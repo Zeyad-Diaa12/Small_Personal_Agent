@@ -9,7 +9,7 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
 - [ ] Survey: existing small models with tool-calling / agentic ability; local inference
       runtimes; computer-use approaches; MCP client implementations; desktop-overlay techniques.
 - [x] Define target hardware tiers ([ADR-0003](decisions/0003-target-hardware-tiers.md)).
-- [ ] Define OS targets.
+- [x] Define OS targets: Windows → macOS → Linux ([ADR-0005](decisions/0005-os-targets.md)).
 
 ## Phase 1 — Measure before building
 - What can off-the-shelf small models already do on tool calling, planning, and MCP-style
