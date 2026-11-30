@@ -33,7 +33,8 @@ check with per-risk defaults, audit log and kill switch (ADR-0012), core ↔ com
 WebSocket whose token, origin check and 127.0.0.1-only binding are mandatory (ADR-0013), companion built with Tauri (Rust shell + TypeScript/canvas),
 bundled assets only (ADR-0014), hybrid evaluation in `eval/` where safety cases are blocking
 gates (ADR-0015), a code-driven agent controller with bounded model decisions and hard
-budgets, no agent frameworks (ADR-0016).)
+budgets, no agent frameworks (ADR-0016), computer use via API → accessibility tree → vision, with
+screenshots never stored (ADR-0017).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
