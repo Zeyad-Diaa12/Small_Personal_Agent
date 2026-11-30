@@ -21,7 +21,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-017 | Storage of large artifacts (weights, datasets, checkpoints) | Repo | Git LFS, external hosting, model hubs |
 | Q-018 | Packaging and distribution | Deployment | Installers, auto-update, offline-first |
 | Q-019 | Code style, lint, format, CI tooling | Engineering | Python part decided in [ADR-0006](0006-languages-and-python-tooling.md); CI service and type checker still open |
-| Q-020 | Monorepo vs. multiple repositories | Repo | Decide once there are ≥2 real components |
 
 ## Resolved
 
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-005 | Which operating systems, in what order? | Windows → macOS → Linux (X11, then Wayland), with OS code behind a platform layer: [ADR-0005](0005-os-targets.md) |
 | Q-006 | Which programming language(s)? | Python (≥3.12) for core, training and eval; companion is a separate process, language decided with Q-013: [ADR-0006](0006-languages-and-python-tooling.md) |
 | Q-003 | Which local inference engine? | llama.cpp (GGUF) for running on devices, Transformers for training/eval, all behind the model interface; confirmed by Phase 1 benchmarks: [ADR-0007](0007-inference-engine.md) |
+| Q-020 | Monorepo or several repositories? | One repository; area folders added when their first code arrives; uv workspace for Python: [ADR-0008](0008-monorepo.md) |
