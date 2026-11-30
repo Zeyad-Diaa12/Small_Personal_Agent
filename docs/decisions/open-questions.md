@@ -9,7 +9,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Must be measured on tool calling / planning first (Roadmap Phase 1) |
 | Q-003 | Which local inference engine / runtime and quantization? | Inference | Depends on target hardware tiers and OS targets |
-| Q-004 | What are the target hardware tiers ("modest device")? | Inference | RAM/VRAM/CPU budgets; drives model size |
 | Q-005 | Which operating systems are targeted, and in what order? | Platform | Affects computer use and companion overlay tech heavily |
 | Q-006 | Which programming language(s) for runtime, companion, training, eval? | Engineering | May differ per area; keep boundaries clean |
 | Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 |----|----------|----------|
 | — | How do we record decisions? | [ADR-0001](0001-record-architecture-decisions.md) |
 | Q-001 | Which open-source license? | Apache-2.0 for code and docs, DCO for contributions; weights decided separately: [ADR-0002](0002-license-apache-2.md) |
+| Q-004 | What are the target hardware tiers? | Three tiers (T1 Light, T2 Standard as the main target, T3 Enhanced): [ADR-0003](0003-target-hardware-tiers.md) |
