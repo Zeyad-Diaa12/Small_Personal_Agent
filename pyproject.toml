@@ -1,0 +1,67 @@
+# SPA uv workspace root (ADR-0006, ADR-0008, ADR-0010).
+# This root is not a package; it only ties the workspace members together and holds shared
+# tool configuration.
+
+[project]
+name = "spa-workspace"
+version = "0.0.0"
+description = "SPA — Small Personal Agent (workspace root)"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["spa-model", "spa-eval"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.17",
+    "pyright>=1.1.400",
+    "pre-commit>=4.0",
+]
+
+[tool.uv]
+package = false
+# The repository may live on filesystems without hardlink support (e.g. exFAT).
+link-mode = "copy"
+
+[tool.uv.workspace]
+members = ["packages/*", "eval"]
+
+[tool.uv.sources]
+spa-model = { workspace = true }
+spa-eval = { workspace = true }
+
+# --- ruff -------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "RUF",      # ruff-specific
+    "S",        # bandit (security)
+    "PTH",      # prefer pathlib
+]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101"]  # assert is fine in tests
+
+# --- pyright ----------------------------------------------------------------
+[tool.pyright]
+typeCheckingMode = "standard"
+pythonVersion = "3.12"
+include = ["packages", "eval"]
+exclude = ["**/.venv", "**/__pycache__", "eval/results"]
+venvPath = "."
+venv = ".venv"
+
+# --- pytest -----------------------------------------------------------------
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "-ra"]
+testpaths = ["packages", "eval"]

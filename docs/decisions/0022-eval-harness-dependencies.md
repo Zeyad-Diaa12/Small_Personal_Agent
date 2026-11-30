@@ -1,0 +1,54 @@
+# ADR-0022: Dependencies and model connection for the evaluation harness
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Related:** AGENTS.md §2, [ADR-0002](0002-license-apache-2.md) (license compatibility), [ADR-0006](0006-languages-and-python-tooling.md), [ADR-0007](0007-inference-engine.md), [ADR-0010](0010-ci-type-checking-pre-commit.md), [ADR-0015](0015-evaluation-framework.md)
+
+## Context
+
+The first code in the repository is the evaluation harness (`eval/`, package `spa-eval`) and the
+model interface it runs through (`packages/spa-model`). AGENTS.md requires an ADR for every
+dependency. ADR-0007 left open whether SPA talks to llama.cpp through Python bindings or a local
+server process.
+
+## Decision
+
+### 1. Runtime dependencies
+
+| Package | Used by | Purpose | License |
+|---------|---------|---------|---------|
+| *(none)* | `spa-model` | Standard library only, including the HTTP client | — |
+| `jsonschema` | `spa-eval` | Validate tool-call arguments against tool input schemas | MIT |
+| ↳ `attrs`, `jsonschema-specifications`, `referencing`, `rpds-py` | transitive (via `jsonschema`) | — | MIT |
+| ↳ `typing-extensions` | transitive (via `referencing`) | — | PSF-2.0 |
+
+Licenses above were read from the installed packages' metadata (2026-11-30); all are compatible
+with Apache-2.0.
+
+### 2. Build and development dependencies
+
+| Package | Purpose | License |
+|---------|---------|---------|
+| `hatchling` | Build backend for workspace packages | MIT |
+| `pytest` | Tests (ADR-0006) | MIT |
+| `ruff` | Lint and format (ADR-0006) | MIT |
+| `pyright` | Type checking (ADR-0010) | MIT |
+| `pre-commit` | Local hooks (ADR-0010) | MIT |
+| pre-commit hooks: `pre-commit-hooks`, `ruff-pre-commit`, `gitleaks` | Hygiene, lint, secret scanning | MIT |
+
+### 3. How the harness reaches a model
+
+- The harness's first real backend speaks the **OpenAI-compatible chat API**, used with
+  **llama.cpp's `llama-server`** (`--jinja` for tool calls). This avoids compiling
+  `llama-cpp-python` on Windows and works with any engine that offers the same API.
+- The backend **connects only to loopback addresses by default**; any other host requires an
+  explicit `allow_remote` flag (local-first principle).
+- This choice applies to **evaluation only**. Whether the agent core uses bindings or a local
+  server process stays open and is decided when the core is built (ADR-0007 §1).
+
+## Consequences
+
+- `spa-model` has zero third-party runtime dependencies, which keeps the future core light.
+- Running an evaluation requires a separately installed `llama-server`; the docs say how.
+- Adding any further dependency still needs an ADR (or an update to this table in the same PR,
+  for development tools).
