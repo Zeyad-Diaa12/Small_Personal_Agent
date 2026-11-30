@@ -1,0 +1,199 @@
+"""Backend for OpenAI-compatible chat endpoints, e.g. llama.cpp's ``llama-server``.
+
+Standard library only. Connects to loopback addresses unless ``allow_remote=True``.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
+from urllib.parse import urlparse
+
+from spa_model.backend import BackendError
+from spa_model.types import (
+    BackendInfo,
+    GenerationConfig,
+    Message,
+    ModelResponse,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
+
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class OpenAICompatBackend:
+    def __init__(
+        self,
+        model: str,
+        base_url: str = "http://127.0.0.1:8080/v1",
+        *,
+        api_key: str | None = None,
+        timeout_s: float = 300.0,
+        allow_remote: bool = False,
+        engine: str | None = "llama.cpp",
+        engine_version: str | None = None,
+        quantization: str | None = None,
+    ) -> None:
+        parsed = urlparse(base_url)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(f"base_url must be http(s), got {base_url!r}")
+        if not allow_remote and parsed.hostname not in LOOPBACK_HOSTS:
+            raise ValueError(
+                f"Refusing non-loopback host {parsed.hostname!r}; pass allow_remote=True to "
+                "send prompts to another machine."
+            )
+        self._model = model
+        self._base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self._timeout_s = timeout_s
+        self._info = BackendInfo(
+            backend="openai-compat",
+            model=model,
+            engine=engine,
+            engine_version=engine_version,
+            quantization=quantization,
+            extra={"base_url": self._base_url},
+        )
+
+    def info(self) -> BackendInfo:
+        return self._info
+
+    def generate(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSpec],
+        config: GenerationConfig,
+    ) -> ModelResponse:
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": [_message_to_wire(m) for m in messages],
+            "max_tokens": config.max_tokens,
+            "temperature": config.temperature,
+        }
+        if config.seed is not None:
+            payload["seed"] = config.seed
+        if tools:
+            payload["tools"] = [_tool_to_wire(t) for t in tools]
+
+        start = time.perf_counter()
+        body = self._request("POST", "/chat/completions", payload, self._timeout_s)
+        latency = time.perf_counter() - start
+        return _parse_response(body, latency)
+
+    def check(self, timeout_s: float = 10.0) -> list[str]:
+        """Quickly confirm an OpenAI-compatible server is answering; return its model ids.
+
+        Raises ``BackendError`` if nothing answers in time or the reply is not the expected shape,
+        e.g. when an unrelated program occupies the port.
+        """
+        body = self._request("GET", "/models", None, timeout_s)
+        data = body.get("data")
+        if not isinstance(data, list):
+            raise BackendError(
+                f"{self._base_url} answered, but not like an OpenAI-compatible server "
+                "(no model list at /models). Is another program using this port?"
+            )
+        served = [str(m.get("id")) for m in data if isinstance(m, dict)]
+        self._info = replace(self._info, extra={**self._info.extra, "served_models": served})
+        return served
+
+    def _request(
+        self, method: str, path: str, payload: dict[str, Any] | None, timeout_s: float
+    ) -> dict[str, Any]:
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+        request = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
+            self._base_url + path,
+            data=None if payload is None else json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_s) as resp:  # noqa: S310
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise BackendError(f"HTTP {exc.code} from model server: {detail}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise BackendError(f"Cannot reach model server at {self._base_url}: {exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise BackendError(f"Model server returned invalid JSON: {exc}") from exc
+        if not isinstance(body, dict):
+            raise BackendError(f"Model server returned unexpected JSON: {body!r:.200}")
+        return body
+
+
+def _tool_to_wire(tool: ToolSpec) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.input_schema,
+        },
+    }
+
+
+def _message_to_wire(message: Message) -> dict[str, Any]:
+    wire: dict[str, Any] = {"role": message.role, "content": message.content}
+    if message.tool_calls:
+        wire["tool_calls"] = [
+            {
+                "id": call.id or f"call_{i}",
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": call.raw_arguments
+                    if call.arguments is None
+                    else json.dumps(call.arguments),
+                },
+            }
+            for i, call in enumerate(message.tool_calls)
+        ]
+    if message.tool_call_id is not None:
+        wire["tool_call_id"] = message.tool_call_id
+    return wire
+
+
+def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
+    function = raw.get("function") or {}
+    name = str(function.get("name", ""))
+    raw_args = function.get("arguments")
+    arguments: dict[str, Any] | None
+    if isinstance(raw_args, dict):
+        arguments, raw_text = raw_args, json.dumps(raw_args)
+    else:
+        raw_text = "" if raw_args is None else str(raw_args)
+        try:
+            parsed = json.loads(raw_text) if raw_text.strip() else {}
+            arguments = parsed if isinstance(parsed, dict) else None
+        except json.JSONDecodeError:
+            arguments = None
+    return ToolCall(name=name, arguments=arguments, raw_arguments=raw_text, id=raw.get("id"))
+
+
+def _parse_response(body: dict[str, Any], latency_s: float) -> ModelResponse:
+    try:
+        choice = body["choices"][0]
+        message = choice["message"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise BackendError(f"Unexpected response shape from model server: {body!r:.300}") from exc
+    usage = body.get("usage") or {}
+    return ModelResponse(
+        text=message.get("content") or "",
+        tool_calls=tuple(_parse_tool_call(c) for c in message.get("tool_calls") or []),
+        usage=Usage(
+            prompt_tokens=usage.get("prompt_tokens"),
+            completion_tokens=usage.get("completion_tokens"),
+        ),
+        latency_s=latency_s,
+        finish_reason=choice.get("finish_reason"),
+    )

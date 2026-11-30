@@ -1,0 +1,99 @@
+"""Engine-independent types shared by all model backends."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+Role = Literal["system", "user", "assistant", "tool"]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """A tool as the model sees it. Field names mirror MCP tool definitions (ADR-0011)."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+    @classmethod
+    def from_mcp(cls, data: dict[str, Any]) -> ToolSpec:
+        """Build from an MCP-style tool definition (``name``, ``description``, ``inputSchema``)."""
+        return cls(
+            name=data["name"],
+            description=data.get("description", ""),
+            input_schema=data.get("inputSchema", {"type": "object", "properties": {}}),
+        )
+
+    def to_mcp(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": self.input_schema,
+        }
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """A tool call produced by the model.
+
+    ``arguments`` is ``None`` when the model emitted arguments that could not be parsed as a JSON
+    object; ``raw_arguments`` then holds what it produced.
+    """
+
+    name: str
+    arguments: dict[str, Any] | None
+    raw_arguments: str | None = None
+    id: str | None = None
+
+
+@dataclass(frozen=True)
+class Message:
+    role: Role
+    content: str = ""
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_call_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Usage:
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    text: str = ""
+    tool_calls: tuple[ToolCall, ...] = ()
+    usage: Usage = field(default_factory=Usage)
+    latency_s: float = 0.0
+    finish_reason: str | None = None
+
+    @classmethod
+    def of_text(cls, text: str) -> ModelResponse:
+        return cls(text=text, finish_reason="stop")
+
+    @classmethod
+    def of_call(cls, name: str, arguments: dict[str, Any]) -> ModelResponse:
+        return cls(
+            tool_calls=(ToolCall(name=name, arguments=arguments),), finish_reason="tool_calls"
+        )
+
+
+@dataclass(frozen=True)
+class GenerationConfig:
+    max_tokens: int = 512
+    temperature: float = 0.0
+    seed: int | None = 0
+
+
+@dataclass(frozen=True)
+class BackendInfo:
+    """Describes what produced a response; recorded with every evaluation run (ADR-0015)."""
+
+    backend: str
+    model: str
+    engine: str | None = None
+    engine_version: str | None = None
+    quantization: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)

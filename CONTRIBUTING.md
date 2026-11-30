@@ -16,6 +16,23 @@ AI agents alike — and skim [docs/vision.md](docs/vision.md).
   [open-questions register](docs/decisions/open-questions.md).
 - **Design:** ideas for the desktop companion's character, states and interaction.
 
+## Development setup
+
+Install [uv](https://docs.astral.sh/uv/), then from the repository root:
+
+```powershell
+uv sync                     # create .venv with all workspace packages and dev tools
+uv run pre-commit install   # run the hooks before every commit
+```
+
+Checks (the same ones CI runs):
+
+```powershell
+uv run pre-commit run --all-files
+uv run pyright
+uv run pytest
+```
+
 ## Workflow
 
 1. Branch from `main`: `feat/…`, `fix/…`, `docs/…`, `exp/…`, `adr/NNNN-…`.

@@ -15,6 +15,10 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
 - What can off-the-shelf small models already do on tool calling, planning, and MCP-style
   capability discovery? Build a **minimal evaluation harness** first, so every later choice is
   measured.
+  - [x] Harness v0.1: model interface, llama.cpp-server backend, `tool_calling_basic` suite with
+        injection gates, reproducible reports ([eval/](../eval/)).
+  - [ ] Multi-step, recovery, clarification and MCP suites; resource metrics; BFCL.
+  - [ ] Run the ADR-0004 shortlist on T1 and T2 hardware.
 - Which local inference stack meets latency / memory budgets on the target tiers?
 - Outcome: ADRs for baseline model(s), inference approach, primary language(s).
 
