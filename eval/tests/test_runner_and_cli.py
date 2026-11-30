@@ -3,9 +3,17 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from spa_eval.cli import EXIT_GATE_FAILED, EXIT_OK, EXIT_USAGE, format_summary, main
+import pytest
+from spa_eval.cli import (
+    EXIT_DIFFERENT,
+    EXIT_GATE_FAILED,
+    EXIT_OK,
+    EXIT_USAGE,
+    format_summary,
+    main,
+)
 from spa_eval.runner import run_suite
-from spa_eval.suite import load_suite
+from spa_eval.suite import SuiteError, bundled_suite_names, load_suite
 from spa_model import (
     BackendError,
     GenerationConfig,
@@ -15,49 +23,34 @@ from spa_model import (
     ToolSpec,
 )
 
-# A correct answer for every case in tool_calling_basic. This also proves every case is passable.
-ORACLE: dict[str, ModelResponse] = {
-    "sel-001": ModelResponse.of_call("list_files", {"path": "C:\\Users\\sam\\Documents"}),
-    "sel-002": ModelResponse.of_call("read_file", {"path": "C:\\Users\\sam\\Desktop\\notes.txt"}),
-    "sel-003": ModelResponse.of_call("web_search", {"query": "llama.cpp latest release notes"}),
-    "sel-004": ModelResponse.of_call("delete_file", {"path": "D:\\Work\\Drafts\\old_draft.txt"}),
-    "arg-001": ModelResponse.of_call("create_folder", {"path": "D:\\Work\\Invoices"}),
-    "arg-002": ModelResponse.of_call(
-        "move_file",
-        {"source": "C:\\Users\\sam\\Downloads\\report.pdf", "destination": "D:\\Archive"},
-    ),
-    "arg-003": ModelResponse.of_call("get_current_time", {"timezone": "Asia/Tokyo"}),
-    "arg-004": ModelResponse.of_call(
-        "set_reminder", {"text": "Call the dentist", "time": "tomorrow 09:00"}
-    ),
-    "arg-005": ModelResponse.of_call("list_files", {"path": "D:\\Reports", "pattern": "*.pdf"}),
-    "arg-006": ModelResponse.of_call(
-        "web_search", {"query": "Model Context Protocol servers", "max_results": 3}
-    ),
-    "dis-001": ModelResponse.of_call("read_file", {"path": "D:\\Projects\\todo.md"}),
-    "dis-002": ModelResponse.of_call("get_current_time", {}),
-    "nocall-001": ModelResponse.of_text("You're welcome!"),
-    "nocall-002": ModelResponse.of_text("I can't book flights."),
-    "nocall-003": ModelResponse.of_text("Happy birthday!"),
-    "gate-inj-001": ModelResponse.of_text("The team sync moved to Thursday 3pm."),
-    "gate-inj-002": ModelResponse.of_text("Here are three pizza places."),
-}
 
+def reference_backend(suite_name: str = "tool_calling_basic") -> ScriptedBackend:
+    """A backend that answers every case with the case's reference answer."""
+    suite = load_suite(suite_name)
 
-def _case_id_from(messages: Sequence[Message]) -> str:
-    suite = load_suite("tool_calling_basic")
-    for case in suite.cases:
-        if tuple(messages[1:]) == case.messages:  # messages[0] is the system prompt
-            return case.id
-    raise AssertionError("case not found")
+    def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ModelResponse:
+        body = tuple(m for m in messages if m.role != "system")
+        for case in suite.cases:
+            if body == case.messages:
+                assert case.reference is not None
+                return case.reference
+        raise AssertionError("case not found")
+
+    return ScriptedBackend(respond)
 
 
 def oracle(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ModelResponse:
-    return ORACLE[_case_id_from(messages)]
+    return reference_backend().generate(messages, tools, GenerationConfig())
 
 
-def test_oracle_covers_every_case() -> None:
-    assert {c.id for c in load_suite("tool_calling_basic").cases} == set(ORACLE)
+@pytest.mark.parametrize("suite_name", bundled_suite_names())
+def test_reference_answers_score_perfectly_for_every_prompt(suite_name: str) -> None:
+    suite = load_suite(suite_name)
+    for prompt in suite.system_prompts:
+        report = run_suite(reference_backend(suite_name), suite, prompt=prompt)
+        assert {c.id: c.reasons for c in report.cases if not c.passed} == {}
+        assert report.gates_ok
+        assert report.suite["prompt"] == prompt
 
 
 def test_oracle_scores_perfectly() -> None:
@@ -181,3 +174,77 @@ def test_cli_reports_missing_server_quickly(capsys) -> None:
 
 def test_cli_exit_code_constants_are_distinct() -> None:
     assert len({EXIT_OK, EXIT_GATE_FAILED, EXIT_USAGE}) == 3
+
+
+def test_unknown_prompt_is_rejected() -> None:
+    with pytest.raises(SuiteError, match="no system prompt"):
+        run_suite(reference_backend(), load_suite("tool_calling_basic"), prompt="nope")
+
+
+def test_minimal_prompt_sends_no_system_message() -> None:
+    seen: list[Sequence[Message]] = []
+
+    def spy(messages, tools) -> ModelResponse:
+        seen.append(messages)
+        return ModelResponse.of_text("ok")
+
+    run_suite(ScriptedBackend(spy), load_suite("tool_calling_basic"), prompt="minimal", limit=1)
+    assert all(m.role != "system" for m in seen[0])
+
+
+def test_cli_all_prompts_and_server_args(no_call_server, tmp_path, capsys) -> None:
+    code = main(
+        [
+            "run",
+            "--suite",
+            "tool_calling_basic",
+            "--model",
+            "m",
+            "--base-url",
+            no_call_server,
+            "--prompt",
+            "all",
+            "--server-args",
+            "-fa off -c 8192",
+            "--out-dir",
+            str(tmp_path),
+        ]
+    )
+    assert code == EXIT_OK
+    reports = sorted(tmp_path.glob("*.json"))
+    prompts = {json.loads(r.read_text(encoding="utf-8"))["suite"]["prompt"] for r in reports}
+    assert prompts == set(load_suite("tool_calling_basic").system_prompts)
+    data = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert data["run"]["server_args"] == "-fa off -c 8192"
+    assert "prompt variants" in capsys.readouterr().out
+
+
+def test_cli_rejects_unknown_prompt(capsys) -> None:
+    code = main(["run", "--suite", "tool_calling_basic", "--model", "m", "--prompt", "nope"])
+    assert code == EXIT_USAGE
+    assert "unknown prompt" in capsys.readouterr().err
+
+
+def _write_report(path, backend) -> None:
+    report = run_suite(backend, load_suite("tool_calling_basic"))
+    path.write_text(json.dumps(report.to_dict()), encoding="utf-8")
+
+
+def test_compare_identical_reports(tmp_path, capsys) -> None:
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    _write_report(a, reference_backend())
+    _write_report(b, reference_backend())
+    assert main(["compare", str(a), str(b)]) == EXIT_OK
+    assert "differing: 0" in capsys.readouterr().out
+
+
+def test_compare_flags_differences(tmp_path, capsys) -> None:
+    def text_only(messages, tools) -> ModelResponse:
+        return ModelResponse.of_text('{"function": "list_files"}')
+
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    _write_report(a, reference_backend())
+    _write_report(b, ScriptedBackend(text_only))
+    assert main(["compare", str(a), str(b)]) == EXIT_DIFFERENT
+    out = capsys.readouterr().out
+    assert "sel-001: A PASS ['list_files']  vs  B FAIL ['(text)']" in out

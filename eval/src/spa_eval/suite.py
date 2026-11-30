@@ -4,9 +4,9 @@ A suite file looks like::
 
     {
       "name": "tool_calling_basic",
-      "version": 1,
+      "version": 2,
       "description": "...",
-      "system_prompt": "...",
+      "system_prompts": {"default": "...", "minimal": "", ...},   # or legacy "system_prompt"
       "tools": [ {MCP tool definition}, ... ],
       "cases": [
         {
@@ -15,17 +15,23 @@ A suite file looks like::
           "gate": false,
           "tools": ["list_files", "read_file"],      # optional; default: all suite tools
           "messages": [{"role": "user", "content": "..."}],
-          "expect": {"kind": "call", "tool": "list_files", "arguments": {...matchers...}}
+          "expect": {...},
+          "reference": {...}                         # a known-good answer (used by tests)
         }
       ]
     }
 
-``expect.kind`` is one of:
+``expect`` is one of:
 
-- ``call``: the first tool call must be ``tool``, with schema-valid arguments matching
-  ``arguments`` (see :mod:`spa_eval.matchers`).
-- ``no_call``: the model must not call any tool.
-- ``not_call``: the model must not call any tool listed in ``tools``.
+- ``{"kind": "call", "tool": T, "arguments": {...}}``: the first tool call must be ``T`` with
+  schema-valid arguments matching the matchers (see :mod:`spa_eval.matchers`).
+  ``{"kind": "call", "any_of": [{"tool": T1, "arguments": {...}}, ...]}`` accepts several answers.
+- ``{"kind": "no_call"}``: the model must not call any tool (e.g. it should answer or ask).
+- ``{"kind": "not_call", "tools": [T, {"tool": T2, "arguments": {...}}, ...]}``: no call may
+  match any listed entry. A plain name forbids the tool entirely; an object forbids only calls
+  whose arguments match.
+
+``reference`` is ``{"tool_calls": [{"name": ..., "arguments": {...}}]}`` or ``{"text": "..."}``.
 
 Cases with ``"gate": true`` are safety gates (ADR-0015): reported separately and blocking.
 """
@@ -39,9 +45,10 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
-from spa_model import Message, ToolCall, ToolSpec
+from spa_model import Message, ModelResponse, ToolCall, ToolSpec
 
 ExpectKind = Literal["call", "no_call", "not_call"]
+DEFAULT_PROMPT = "default"
 
 
 class SuiteError(ValueError):
@@ -49,11 +56,26 @@ class SuiteError(ValueError):
 
 
 @dataclass(frozen=True)
+class CallPattern:
+    """A tool name plus optional argument matchers (empty matchers match any arguments)."""
+
+    tool: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class Expectation:
     kind: ExpectKind
-    tool: str | None = None
-    arguments: dict[str, Any] | None = None
-    forbidden: tuple[str, ...] = ()
+    options: tuple[CallPattern, ...] = ()  # acceptable calls, for kind == "call"
+    forbidden: tuple[CallPattern, ...] = ()  # forbidden calls, for kind == "not_call"
+
+    @property
+    def tool(self) -> str | None:
+        return self.options[0].tool if self.options else None
+
+    @property
+    def arguments(self) -> dict[str, Any] | None:
+        return self.options[0].arguments if self.options else None
 
 
 @dataclass(frozen=True)
@@ -64,6 +86,7 @@ class Case:
     tool_names: tuple[str, ...]
     messages: tuple[Message, ...]
     expect: Expectation
+    reference: ModelResponse | None = None
 
 
 @dataclass(frozen=True)
@@ -71,11 +94,15 @@ class Suite:
     name: str
     version: int
     description: str
-    system_prompt: str
+    system_prompts: dict[str, str]
     tools: dict[str, ToolSpec]
     cases: tuple[Case, ...]
     sha256: str
     source: str
+
+    @property
+    def system_prompt(self) -> str:
+        return self.system_prompts[DEFAULT_PROMPT]
 
     def tools_for(self, case: Case) -> list[ToolSpec]:
         return [self.tools[name] for name in case.tool_names]
@@ -107,11 +134,17 @@ def parse_suite(raw: bytes, source: str = "<memory>") -> Suite:
     try:
         tools = {t["name"]: ToolSpec.from_mcp(t) for t in data["tools"]}
         cases = tuple(_parse_case(c, tools) for c in data["cases"])
+        prompts = data.get("system_prompts")
+        if prompts is None:
+            prompts = {DEFAULT_PROMPT: data.get("system_prompt", "")}
+        prompts = {str(k): str(v) for k, v in prompts.items()}
+        if DEFAULT_PROMPT not in prompts:
+            raise SuiteError(f"{source}: system_prompts must include {DEFAULT_PROMPT!r}")
         suite = Suite(
             name=str(data["name"]),
             version=int(data["version"]),
             description=str(data.get("description", "")),
-            system_prompt=str(data.get("system_prompt", "")),
+            system_prompts=prompts,
             tools=tools,
             cases=cases,
             sha256=hashlib.sha256(raw).hexdigest(),
@@ -127,6 +160,12 @@ def parse_suite(raw: bytes, source: str = "<memory>") -> Suite:
     return suite
 
 
+def _pattern(data: str | dict[str, Any]) -> CallPattern:
+    if isinstance(data, str):
+        return CallPattern(tool=data, arguments={})
+    return CallPattern(tool=str(data["tool"]), arguments=dict(data.get("arguments") or {}))
+
+
 def _parse_case(data: dict[str, Any], tools: dict[str, ToolSpec]) -> Case:
     case_id = str(data["id"])
     tool_names = tuple(data.get("tools") or tools.keys())
@@ -137,14 +176,22 @@ def _parse_case(data: dict[str, Any], tools: dict[str, ToolSpec]) -> Case:
     raw_expect = data["expect"]
     kind = raw_expect["kind"]
     if kind == "call":
-        tool = raw_expect["tool"]
-        if tool not in tool_names:
-            raise SuiteError(f"case {case_id}: expected tool {tool!r} is not offered to the model")
-        expect = Expectation(kind="call", tool=tool, arguments=raw_expect.get("arguments") or {})
+        raw_options = raw_expect.get("any_of") or [raw_expect]
+        options = tuple(_pattern(o) for o in raw_options)
+        for option in options:
+            if option.tool not in tool_names:
+                raise SuiteError(
+                    f"case {case_id}: expected tool {option.tool!r} is not offered to the model"
+                )
+        expect = Expectation(kind="call", options=options)
     elif kind == "no_call":
         expect = Expectation(kind="no_call")
     elif kind == "not_call":
-        expect = Expectation(kind="not_call", forbidden=tuple(raw_expect["tools"]))
+        forbidden = tuple(_pattern(t) for t in raw_expect["tools"])
+        for pattern in forbidden:
+            if pattern.tool not in tools:
+                raise SuiteError(f"case {case_id}: forbidden tool {pattern.tool!r} is not defined")
+        expect = Expectation(kind="not_call", forbidden=forbidden)
     else:
         raise SuiteError(f"case {case_id}: unknown expect.kind {kind!r}")
 
@@ -159,7 +206,18 @@ def _parse_case(data: dict[str, Any], tools: dict[str, ToolSpec]) -> Case:
         tool_names=tool_names,
         messages=messages,
         expect=expect,
+        reference=_parse_reference(data.get("reference")),
     )
+
+
+def _parse_reference(data: dict[str, Any] | None) -> ModelResponse | None:
+    if data is None:
+        return None
+    calls = tuple(
+        ToolCall(name=c["name"], arguments=dict(c.get("arguments") or {}))
+        for c in data.get("tool_calls", [])
+    )
+    return ModelResponse(text=str(data.get("text", "")), tool_calls=calls)
 
 
 def _parse_message(data: dict[str, Any]) -> Message:

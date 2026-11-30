@@ -139,6 +139,26 @@ def test_check_returns_served_models(fake_server) -> None:
     backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
     assert backend.check() == ["fake-model"]
     assert backend.info().extra["served_models"] == ["fake-model"]
+    assert "server_props" not in backend.info().extra  # /props is optional
+
+
+def test_check_records_llama_cpp_props(fake_server) -> None:
+    fake_server.props_body = {
+        "build_info": "b12870-c2d2fc6a1",
+        "model_path": r"F:\models\gguf\Qwen3-4B-Q4_K_M.gguf",
+        "model_ftype": "Q4_K - Medium",
+        "total_slots": 4,
+        "default_generation_settings": {"n_ctx": 8192},
+    }
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    backend.check()
+    assert backend.info().extra["server_props"] == {
+        "build_info": "b12870-c2d2fc6a1",
+        "model_file": "Qwen3-4B-Q4_K_M.gguf",
+        "model_ftype": "Q4_K - Medium",
+        "n_ctx": 8192,
+        "total_slots": 4,
+    }
 
 
 def test_check_rejects_non_openai_reply(fake_server) -> None:
