@@ -18,7 +18,9 @@ Full brief: [docs/vision.md](docs/vision.md). Phase plan: [docs/roadmap.md](docs
 ## 2. The prime rule: no premature commitments
 
 Nothing technical is decided yet: model, parameter count, language, framework, library,
-inference engine, training method, UI/animation technology, OS target, deployment, license.
+inference engine, training method, UI/animation technology, OS target, deployment.
+(Decided so far: license = Apache-2.0, see ADR-0002. New dependencies must be
+Apache-2.0-compatible; commits are signed off with `git commit -s` per the DCO.)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest

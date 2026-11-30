@@ -5,7 +5,7 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
 
 ## Phase 0 — Foundations *(current)*
 - [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.
-- [ ] Choose a license.
+- [x] Choose a license: Apache-2.0 ([ADR-0002](decisions/0002-license-apache-2.md)).
 - [ ] Survey: existing small models with tool-calling / agentic ability; local inference
       runtimes; computer-use approaches; MCP client implementations; desktop-overlay techniques.
 - [ ] Define target hardware tiers ("what is a modest device?") and OS targets.

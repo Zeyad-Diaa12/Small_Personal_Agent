@@ -31,4 +31,6 @@ has been chosen yet. Decisions are made progressively and recorded as ADRs.
 
 ## License
 
-Not yet chosen — see [open questions](docs/decisions/open-questions.md).
+Code and documentation are licensed under the [Apache License 2.0](LICENSE)
+([ADR-0002](docs/decisions/0002-license-apache-2.md)). Licenses for future model weights and
+datasets will be decided separately.
