@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import pytest
+from spa_model import (
+    BackendError,
+    GenerationConfig,
+    Message,
+    ModelBackend,
+    OpenAICompatBackend,
+    ToolCall,
+    ToolSpec,
+)
+
+TOOL = ToolSpec(
+    name="read_file",
+    description="Read a file",
+    input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+)
+
+
+def _tool_call_body(arguments: object) -> dict:
+    return {
+        "choices": [
+            {
+                "finish_reason": "tool_calls",
+                "message": {
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "c1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": arguments},
+                        }
+                    ],
+                },
+            }
+        ],
+        "usage": {"prompt_tokens": 42, "completion_tokens": 7},
+    }
+
+
+def test_is_a_model_backend() -> None:
+    assert isinstance(OpenAICompatBackend(model="m"), ModelBackend)
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.5:8080/v1", "https://api.example.com/v1"])
+def test_refuses_remote_hosts_by_default(url: str) -> None:
+    with pytest.raises(ValueError, match="non-loopback"):
+        OpenAICompatBackend(model="m", base_url=url)
+
+
+def test_allows_remote_when_explicit() -> None:
+    backend = OpenAICompatBackend(
+        model="m", base_url="https://api.example.com/v1", allow_remote=True
+    )
+    assert backend.info().extra["base_url"] == "https://api.example.com/v1"
+
+
+def test_rejects_non_http_scheme() -> None:
+    with pytest.raises(ValueError, match="http"):
+        OpenAICompatBackend(model="m", base_url="file:///etc/passwd")
+
+
+def test_sends_tools_messages_and_config(fake_server) -> None:
+    backend = OpenAICompatBackend(model="test-model", base_url=fake_server.base_url)
+    messages = [
+        Message(role="system", content="sys"),
+        Message(role="user", content="read it"),
+        Message(
+            role="assistant",
+            tool_calls=(ToolCall(name="read_file", arguments={"path": "a.txt"}, id="c0"),),
+        ),
+        Message(role="tool", content="file text", tool_call_id="c0"),
+    ]
+    backend.generate(messages, [TOOL], GenerationConfig(max_tokens=64, temperature=0.0, seed=7))
+
+    payload = fake_server.requests[0]
+    assert payload["model"] == "test-model"
+    assert payload["max_tokens"] == 64
+    assert payload["seed"] == 7
+    assert payload["tools"][0]["function"]["name"] == "read_file"
+    assert payload["tools"][0]["function"]["parameters"] == TOOL.input_schema
+    assert payload["messages"][2]["tool_calls"][0]["function"]["arguments"] == '{"path": "a.txt"}'
+    assert payload["messages"][3] == {"role": "tool", "content": "file text", "tool_call_id": "c0"}
+
+
+def test_omits_tools_when_none_offered(fake_server) -> None:
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    backend.generate([Message(role="user", content="hi")], [], GenerationConfig())
+    assert "tools" not in fake_server.requests[0]
+
+
+def test_parses_tool_call_with_string_arguments(fake_server) -> None:
+    fake_server.handler = lambda payload: (200, _tool_call_body('{"path": "notes.txt"}'))
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    response = backend.generate([Message(role="user", content="x")], [TOOL], GenerationConfig())
+
+    assert response.text == ""
+    assert response.finish_reason == "tool_calls"
+    assert response.tool_calls[0].name == "read_file"
+    assert response.tool_calls[0].arguments == {"path": "notes.txt"}
+    assert response.usage.prompt_tokens == 42
+    assert response.latency_s >= 0
+
+
+def test_parses_tool_call_with_object_arguments(fake_server) -> None:
+    fake_server.handler = lambda payload: (200, _tool_call_body({"path": "x"}))
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    response = backend.generate([Message(role="user", content="x")], [TOOL], GenerationConfig())
+    assert response.tool_calls[0].arguments == {"path": "x"}
+
+
+@pytest.mark.parametrize("bad", ['{"path": ', '["not", "an", "object"]'])
+def test_unparsable_arguments_are_kept_raw(fake_server, bad: str) -> None:
+    fake_server.handler = lambda payload: (200, _tool_call_body(bad))
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    call = backend.generate(
+        [Message(role="user", content="x")], [TOOL], GenerationConfig()
+    ).tool_calls[0]
+    assert call.arguments is None
+    assert call.raw_arguments == bad
+
+
+def test_http_error_raises_backend_error(fake_server) -> None:
+    fake_server.handler = lambda payload: (500, {"error": "boom"})
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    with pytest.raises(BackendError, match="HTTP 500"):
+        backend.generate([Message(role="user", content="x")], [], GenerationConfig())
+
+
+def test_unexpected_shape_raises_backend_error(fake_server) -> None:
+    fake_server.handler = lambda payload: (200, {"nope": True})
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    with pytest.raises(BackendError, match="Unexpected response"):
+        backend.generate([Message(role="user", content="x")], [], GenerationConfig())
+
+
+def test_check_returns_served_models(fake_server) -> None:
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    assert backend.check() == ["fake-model"]
+    assert backend.info().extra["served_models"] == ["fake-model"]
+
+
+def test_check_rejects_non_openai_reply(fake_server) -> None:
+    fake_server.models_body = {"status": "something else"}
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    with pytest.raises(BackendError, match="another program"):
+        backend.check()
+
+
+def test_check_fails_fast_on_a_silent_port(silent_port: int) -> None:
+    backend = OpenAICompatBackend(model="m", base_url=f"http://127.0.0.1:{silent_port}/v1")
+    with pytest.raises(BackendError, match="Cannot reach"):
+        backend.check(timeout_s=0.5)
+
+
+def test_unreachable_server_raises_backend_error() -> None:
+    backend = OpenAICompatBackend(model="m", base_url="http://127.0.0.1:9/v1", timeout_s=2)
+    with pytest.raises(BackendError, match="Cannot reach"):
+        backend.generate([Message(role="user", content="x")], [], GenerationConfig())

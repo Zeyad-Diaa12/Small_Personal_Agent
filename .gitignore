@@ -27,22 +27,23 @@ credentials*.json
 *.bin
 *.h5
 *.npz
-models/
-weights/
-checkpoints/
-datasets/
-data/raw/
-data/processed/
+/models/
+/weights/
+/checkpoints/
+/datasets/
+/data/raw/
+/data/processed/
 
-# --- Experiment / training run outputs ---
-runs/
-outputs/
-wandb/
-mlruns/
-lightning_logs/
-tensorboard/
+# --- Experiment / training run outputs (anchored to repo root so source dirs aren't hidden) ---
+eval/results/
+/runs/
+/outputs/
+/wandb/
+/mlruns/
+/lightning_logs/
+/tensorboard/
 *.log
-logs/
+/logs/
 
 # --- Python (experiments) ---
 __pycache__/
@@ -82,5 +83,5 @@ $RECYCLE.BIN/
 # --- Local tooling caches ---
 graphify-out/
 .cache/
-tmp/
-temp/
+/tmp/
+/temp/

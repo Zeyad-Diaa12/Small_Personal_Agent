@@ -14,7 +14,7 @@ extensible through tools and MCP · expressive and pleasant to work with.
 ## Status
 
 🧪 **Phase 0 → 1: foundations decided, evaluation next.** The core technical direction is
-recorded in [21 ADRs](docs/decisions/): Python agent core with llama.cpp inference, a Tauri
+recorded in [ADRs](docs/decisions/): Python agent core with llama.cpp inference, a Tauri
 pixel-art companion, MCP-based tools, a strict permission policy, and Windows first. The base
 model is chosen next, from measured results (Phase 1 evaluation harness).
 
@@ -28,8 +28,22 @@ model is chosen next, from measured results (Phase 1 evaluation harness).
 | [docs/decisions/](docs/decisions/) | Architecture Decision Records + open-questions register |
 | [docs/research/](docs/research/) | Literature notes, surveys, comparisons |
 | [experiments/](experiments/) | Self-contained, reproducible experiments |
+| [packages/](packages/) | Python packages (uv workspace): `spa-model`, the model interface |
+| [eval/](eval/) | Evaluation harness `spa-eval` and test suites |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and AI coding agents |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/). From the repository root:
+
+```powershell
+uv sync
+uv run pre-commit install
+uv run pytest
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [eval/README.md](eval/README.md).
 
 ## License
 

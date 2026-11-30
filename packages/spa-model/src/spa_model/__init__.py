@@ -1,0 +1,30 @@
+"""SPA model interface: types, backend protocol and backends."""
+
+from spa_model.backend import BackendError, ModelBackend
+from spa_model.openai_compat import OpenAICompatBackend
+from spa_model.scripted import ScriptedBackend
+from spa_model.types import (
+    BackendInfo,
+    GenerationConfig,
+    Message,
+    ModelResponse,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
+
+__all__ = [
+    "BackendError",
+    "BackendInfo",
+    "GenerationConfig",
+    "Message",
+    "ModelBackend",
+    "ModelResponse",
+    "OpenAICompatBackend",
+    "ScriptedBackend",
+    "ToolCall",
+    "ToolSpec",
+    "Usage",
+]
+
+__version__ = "0.1.0"
