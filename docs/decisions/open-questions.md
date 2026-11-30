@@ -9,7 +9,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
 | Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
-| Q-015 | Training methodology (fine-tuning, distillation, data generation) | Model | After Phase 1 measurements |
 | Q-018 | Packaging and distribution | Deployment | Installers, auto-update, offline-first |
 
 ## Resolved
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-007 | Agent loop architecture | Code-driven controller: plan, per-step ReAct, verify, recover, hard budgets; no agent framework: [ADR-0016](0016-agent-loop-architecture.md) |
 | Q-009 | Computer-use perception | Ladder: direct API/tool → accessibility tree (UI Automation) → vision (T2/T3 only); screenshots never stored: [ADR-0017](0017-computer-use-perception.md) |
 | Q-010 | Memory design | Working/episodic/semantic/procedural memory in local SQLite + sqlite-vec, budgeted retrieval, secrets never stored, full user control: [ADR-0018](0018-memory-design.md) |
+| Q-015 | Training methodology | LoRA SFT on distilled + verified data, then DPO; RL later; TRL/PEFT; trained on cloud notebooks with thin launchers and resumable checkpoints: [ADR-0019](0019-training-methodology.md) |
