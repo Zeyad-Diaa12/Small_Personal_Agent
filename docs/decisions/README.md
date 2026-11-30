@@ -23,5 +23,6 @@ Every significant technical or design decision is recorded here as an
 | [0004](0004-base-model-selection-process.md) | Base model selection criteria and shortlist | Accepted (process) |
 | [0005](0005-os-targets.md) | Operating system targets and order | Accepted |
 | [0006](0006-languages-and-python-tooling.md) | Python for core, training and evaluation; companion as a separate process | Accepted |
+| [0007](0007-inference-engine.md) | llama.cpp (GGUF) as the primary local inference engine | Accepted (direction) |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

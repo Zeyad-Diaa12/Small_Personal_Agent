@@ -23,7 +23,8 @@ inference engine, training method, UI/animation technology, OS target, deploymen
 license = Apache-2.0 (ADR-0002; dependencies must be compatible; commits signed off with
 `git commit -s`), hardware tiers T1/T2/T3 (ADR-0003), model selection process (ADR-0004),
 OS order Windows → macOS → Linux (ADR-0005), Python ≥3.12 with uv, ruff and pytest for core,
-training and eval, with the companion as a separate process (ADR-0006).)
+training and eval, with the companion as a separate process (ADR-0006), llama.cpp/GGUF for on-device inference
+and Transformers for training/eval, behind a model interface (ADR-0007).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
