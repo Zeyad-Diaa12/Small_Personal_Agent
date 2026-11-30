@@ -38,5 +38,6 @@ Every significant technical or design decision is recorded here as an
 | [0019](0019-training-methodology.md) | Training methodology and cloud-notebook training | Accepted |
 | [0020](0020-packaging-distribution.md) | Packaging and distribution | Accepted |
 | [0021](0021-character-design-direction.md) | Companion character design direction | Accepted |
+| [0022](0022-eval-harness-dependencies.md) | Dependencies and model connection for the evaluation harness | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
