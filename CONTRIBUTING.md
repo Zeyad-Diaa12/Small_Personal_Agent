@@ -22,7 +22,10 @@ AI agents alike — and skim [docs/vision.md](docs/vision.md).
 2. Keep changes small and focused; update docs in the same change.
 3. Use [Conventional Commits](https://www.conventionalcommits.org/) (see AGENTS.md §4).
 4. Open a pull request using the template; link related ADRs / open questions.
-5. Never commit secrets, personal data, model weights, datasets, or large binaries.
+5. Sign off every commit (`git commit -s`) to certify the
+   [Developer Certificate of Origin](https://developercertificate.org/). Contributions are
+   licensed under [Apache-2.0](LICENSE).
+6. Never commit secrets, personal data, model weights, datasets, or large binaries.
 
 ## Principles your contribution must respect
 
