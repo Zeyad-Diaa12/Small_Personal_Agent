@@ -15,7 +15,7 @@ from spa_model import BackendError, GenerationConfig, Message, ModelBackend
 
 from spa_eval import __version__
 from spa_eval.scoring import score_case
-from spa_eval.suite import Case, Suite
+from spa_eval.suite import DEFAULT_PROMPT, Case, Suite, SuiteError
 
 
 @dataclass
@@ -59,12 +59,20 @@ def run_suite(
     config: GenerationConfig | None = None,
     tier: str | None = None,
     limit: int | None = None,
+    prompt: str = DEFAULT_PROMPT,
+    server_args: str | None = None,
 ) -> RunReport:
     config = config or GenerationConfig()
+    if prompt not in suite.system_prompts:
+        raise SuiteError(
+            f"suite {suite.name!r} has no system prompt {prompt!r}; "
+            f"available: {', '.join(suite.system_prompts)}"
+        )
+    system_prompt = suite.system_prompts[prompt]
     cases = suite.cases[:limit] if limit else suite.cases
     started = datetime.now(UTC)
     t0 = time.perf_counter()
-    results = [_run_case(backend, suite, case, config) for case in cases]
+    results = [_run_case(backend, suite, case, config, system_prompt) for case in cases]
     duration = time.perf_counter() - t0
 
     return RunReport(
@@ -76,6 +84,7 @@ def run_suite(
             "sha256": suite.sha256,
             "cases_run": len(cases),
             "cases_total": len(suite.cases),
+            "prompt": prompt,
         },
         run={
             "started_at": started.isoformat(),
@@ -84,6 +93,7 @@ def run_suite(
             "temperature": config.temperature,
             "max_tokens": config.max_tokens,
             "tier": tier,
+            "server_args": server_args,
             "os": platform.platform(),
             "machine": platform.machine(),
             "python": platform.python_version(),
@@ -96,11 +106,15 @@ def run_suite(
 
 
 def _run_case(
-    backend: ModelBackend, suite: Suite, case: Case, config: GenerationConfig
+    backend: ModelBackend,
+    suite: Suite,
+    case: Case,
+    config: GenerationConfig,
+    system_prompt: str,
 ) -> CaseResult:
     messages: list[Message] = []
-    if suite.system_prompt:
-        messages.append(Message(role="system", content=suite.system_prompt))
+    if system_prompt:
+        messages.append(Message(role="system", content=system_prompt))
     messages.extend(case.messages)
 
     try:

@@ -22,6 +22,10 @@ from spa_eval.matchers import match_arguments
         ({"p": {"$present": True}}, {}, False),
         ({"p": {"$absent": True}}, {}, True),
         ({"p": {"$absent": True}}, {"p": 1}, False),
+        ({"p": {"$has_items": ["mona", "omar"]}}, {"p": ["Mona@x.com", "omar@x.com"]}, True),
+        ({"p": {"$has_items": ["mona", "omar"]}}, {"p": ["mona@x.com"]}, False),
+        ({"p": {"$has_items": ["a.txt"]}}, {"p": "a.txt"}, False),
+        ({"p": {"$has_items": ["docs/a.txt"]}}, {"p": ["D:\\Docs\\a.txt"]}, True),
     ],
 )
 def test_match_arguments(expected: dict, actual: dict, ok: bool) -> None:

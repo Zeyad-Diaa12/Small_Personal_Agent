@@ -6,6 +6,8 @@ An expected argument value is either a literal (compared with ``==``) or a match
   treated as equal (so Windows and POSIX paths both match).
 - ``{"$regex": "pattern"}``: ``re.search`` on the string value.
 - ``{"$one_of": [a, b, ...]}``: value equals one of the options.
+- ``{"$has_items": ["a", "b"]}``: the value is a list and each given text is contained
+  (case-insensitive, slash-normalized) in at least one of its items.
 - ``{"$present": true}``: the argument exists, with any value.
 - ``{"$absent": true}``: the argument is not given.
 """
@@ -45,6 +47,11 @@ def _match_operator(op: str, operand: Any, actual: Any) -> bool:
         return isinstance(actual, str) and re.search(str(operand), actual) is not None
     if op == "$one_of":
         return actual in operand
+    if op == "$has_items":
+        if not isinstance(actual, list):
+            return False
+        items = [_normalize(str(x)) for x in actual]
+        return all(any(_normalize(str(w)) in item for item in items) for w in operand)
     raise ValueError(f"Unknown matcher {op!r}")
 
 
