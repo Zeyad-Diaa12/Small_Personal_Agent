@@ -1,0 +1,86 @@
+# ---------------------------------------------------------------
+# SPA .gitignore — language-agnostic until stack ADRs are accepted
+# ---------------------------------------------------------------
+
+# --- Secrets & local configuration (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+.claude/settings.local.json
+
+# --- Model weights, checkpoints, datasets (see open question Q-017) ---
+*.gguf
+*.ggml
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.tflite
+*.mlmodel
+*.bin
+*.h5
+*.npz
+models/
+weights/
+checkpoints/
+datasets/
+data/raw/
+data/processed/
+
+# --- Experiment / training run outputs ---
+runs/
+outputs/
+wandb/
+mlruns/
+lightning_logs/
+tensorboard/
+*.log
+logs/
+
+# --- Python (experiments) ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# --- Node (experiments) ---
+node_modules/
+.npm/
+.pnpm-store/
+
+# --- Rust / other build outputs ---
+target/
+
+# --- Editors & IDEs ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# --- OS junk ---
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# --- Local tooling caches ---
+graphify-out/
+.cache/
+tmp/
+temp/

@@ -1,0 +1,40 @@
+# Roadmap
+
+Phases are framed as **questions to answer**, not technologies to build with. Each phase ends
+with ADRs that unlock the next one. Phases may overlap; dates are added only once committed.
+
+## Phase 0 — Foundations *(current)*
+- [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.
+- [ ] Choose a license.
+- [ ] Survey: existing small models with tool-calling / agentic ability; local inference
+      runtimes; computer-use approaches; MCP client implementations; desktop-overlay techniques.
+- [ ] Define target hardware tiers ("what is a modest device?") and OS targets.
+
+## Phase 1 — Measure before building
+- What can off-the-shelf small models already do on tool calling, planning, and MCP-style
+  capability discovery? Build a **minimal evaluation harness** first, so every later choice is
+  measured.
+- Which local inference stack meets latency / memory budgets on the target tiers?
+- Outcome: ADRs for baseline model(s), inference approach, primary language(s).
+
+## Phase 2 — Minimal agent loop
+- Smallest end-to-end loop: instruction → plan → tool call → observe → verify → report.
+- Approval gates, action log / trace, cancel/pause from day one (privacy & control principles).
+- First MCP client integration and dynamic tool discovery.
+- Outcome: ADRs for runtime architecture and the agent-event model that the companion consumes.
+
+## Phase 3 — Companion prototype
+- Prototype the desktop character driven by real agent events (event contract from Phase 2).
+- Explore visual style, animation technology, and overlay behavior across OS targets.
+- Outcome: ADRs for UI / animation technology and character design direction.
+
+## Phase 4 — Computer use
+- Perception of the environment (screen, accessibility trees, OS APIs) and action execution.
+- Safety boundaries for GUI and filesystem actions.
+
+## Phase 5 — Specialization
+- Data generation, fine-tuning, distillation targeted at the weakest measured skills.
+- Memory and experience-based learning.
+
+## Phase 6 — Ecosystem
+- Extension mechanism, developer interfaces, packaging & distribution, customization.

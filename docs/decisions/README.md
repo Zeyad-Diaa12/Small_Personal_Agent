@@ -1,0 +1,22 @@
+# Decision records (ADRs)
+
+Every significant technical or design decision is recorded here as an
+**Architecture Decision Record**. See [ADR-0001](0001-record-architecture-decisions.md).
+
+## Process
+
+1. Pick the next number. Copy [0000-template.md](0000-template.md) to `NNNN-short-title.md`.
+2. Fill in context, options, and a recommendation. Status: `Proposed`.
+3. Link supporting experiments (`experiments/...`) and research (`docs/research/...`).
+4. After review, set status to `Accepted` (or `Rejected`), and update
+   [open-questions.md](open-questions.md).
+5. ADRs are never deleted or rewritten after acceptance. To change a decision, write a new ADR
+   that **supersedes** the old one and mark the old one `Superseded by ADR-XXXX`.
+
+## Index
+
+| # | Title | Status |
+|---|-------|--------|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+
+Open, undecided topics: [open-questions.md](open-questions.md).
