@@ -32,5 +32,6 @@ Every significant technical or design decision is recorded here as an
 | [0013](0013-agent-event-contract.md) | Agent-event contract over a local WebSocket | Accepted |
 | [0014](0014-companion-ui-tauri.md) | Tauri for the desktop companion | Accepted |
 | [0015](0015-evaluation-framework.md) | Hybrid evaluation framework | Accepted |
+| [0016](0016-agent-loop-architecture.md) | Code-driven agent controller with planning and per-step ReAct | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
