@@ -13,7 +13,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-010 | Memory design | Memory | Storage, retrieval, privacy, forgetting |
 | Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
 | Q-015 | Training methodology (fine-tuning, distillation, data generation) | Model | After Phase 1 measurements |
-| Q-016 | Evaluation framework and benchmarks | Evaluation | Reuse existing benchmarks vs. build our own |
 | Q-018 | Packaging and distribution | Deployment | Installers, auto-update, offline-first |
 
 ## Resolved
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-011 | Permission / approval policy | Per-risk defaults, scoped grants, allowed areas, audit log, kill switch, user-only authority: [ADR-0012](0012-permission-approval-policy.md) |
 | Q-012 | Agent-event contract | JSON-RPC 2.0 events and commands over a locked-down localhost WebSocket (token, origin check, 127.0.0.1 only): [ADR-0013](0013-agent-event-contract.md) |
 | Q-013 | Companion UI technology | Tauri (Rust shell, TypeScript + canvas for the character); PySide6 as fallback: [ADR-0014](0014-companion-ui-tauri.md) |
+| Q-016 | Evaluation framework | Own harness in `eval/` with a core suite (tools, multi-step, MCP, safety gates, resources) plus selected public benchmarks starting with BFCL: [ADR-0015](0015-evaluation-framework.md) |

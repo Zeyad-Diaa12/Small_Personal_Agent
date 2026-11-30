@@ -31,5 +31,6 @@ Every significant technical or design decision is recorded here as an
 | [0012](0012-permission-approval-policy.md) | Permission and approval policy | Accepted |
 | [0013](0013-agent-event-contract.md) | Agent-event contract over a local WebSocket | Accepted |
 | [0014](0014-companion-ui-tauri.md) | Tauri for the desktop companion | Accepted |
+| [0015](0015-evaluation-framework.md) | Hybrid evaluation framework | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
