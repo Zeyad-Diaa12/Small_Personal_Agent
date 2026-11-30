@@ -13,8 +13,10 @@ extensible through tools and MCP · expressive and pleasant to work with.
 
 ## Status
 
-🧪 **Phase 0 — research & foundations.** No model, language, framework, or architecture
-has been chosen yet. Decisions are made progressively and recorded as ADRs.
+🧪 **Phase 0 → 1: foundations decided, evaluation next.** The core technical direction is
+recorded in [21 ADRs](docs/decisions/): Python agent core with llama.cpp inference, a Tauri
+pixel-art companion, MCP-based tools, a strict permission policy, and Windows first. The base
+model is chosen next, from measured results (Phase 1 evaluation harness).
 
 ## Repository map
 
