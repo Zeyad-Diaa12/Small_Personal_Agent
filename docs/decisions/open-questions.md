@@ -8,7 +8,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | ID | Question | Area | Notes / candidate directions |
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
-| Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
 | Q-009 | Computer-use perception approach | Computer use | Vision (screenshots), accessibility trees, OS APIs, or hybrid |
 | Q-010 | Memory design | Memory | Storage, retrieval, privacy, forgetting |
 | Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-012 | Agent-event contract | JSON-RPC 2.0 events and commands over a locked-down localhost WebSocket (token, origin check, 127.0.0.1 only): [ADR-0013](0013-agent-event-contract.md) |
 | Q-013 | Companion UI technology | Tauri (Rust shell, TypeScript + canvas for the character); PySide6 as fallback: [ADR-0014](0014-companion-ui-tauri.md) |
 | Q-016 | Evaluation framework | Own harness in `eval/` with a core suite (tools, multi-step, MCP, safety gates, resources) plus selected public benchmarks starting with BFCL: [ADR-0015](0015-evaluation-framework.md) |
+| Q-007 | Agent loop architecture | Code-driven controller: plan, per-step ReAct, verify, recover, hard budgets; no agent framework: [ADR-0016](0016-agent-loop-architecture.md) |
