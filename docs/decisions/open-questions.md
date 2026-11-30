@@ -11,7 +11,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
 | Q-009 | Computer-use perception approach | Computer use | Vision (screenshots), accessibility trees, OS APIs, or hybrid |
 | Q-010 | Memory design | Memory | Storage, retrieval, privacy, forgetting |
-| Q-013 | Companion rendering / animation technology | Companion | Must be light, transparent overlay, low CPU/GPU |
 | Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
 | Q-015 | Training methodology (fine-tuning, distillation, data generation) | Model | After Phase 1 measurements |
 | Q-016 | Evaluation framework and benchmarks | Evaluation | Reuse existing benchmarks vs. build our own |
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-008 | Tool description format | MCP tool definitions plus an `spa` block (risk, side effects, data egress, companion state), schema-validated calls: [ADR-0011](0011-tool-description-format.md) |
 | Q-011 | Permission / approval policy | Per-risk defaults, scoped grants, allowed areas, audit log, kill switch, user-only authority: [ADR-0012](0012-permission-approval-policy.md) |
 | Q-012 | Agent-event contract | JSON-RPC 2.0 events and commands over a locked-down localhost WebSocket (token, origin check, 127.0.0.1 only): [ADR-0013](0013-agent-event-contract.md) |
+| Q-013 | Companion UI technology | Tauri (Rust shell, TypeScript + canvas for the character); PySide6 as fallback: [ADR-0014](0014-companion-ui-tauri.md) |
