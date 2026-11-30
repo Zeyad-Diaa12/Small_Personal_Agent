@@ -26,7 +26,8 @@ OS order Windows → macOS → Linux (ADR-0005), Python ≥3.12 with uv, ruff an
 training and eval, with the companion as a separate process (ADR-0006), llama.cpp/GGUF for on-device inference
 and Transformers for training/eval, behind a model interface (ADR-0007), single repository with planned areas `packages/`,
 `training/`, `eval/`, `companion/` created only when real code arrives (ADR-0008), weights and datasets on the Hugging Face Hub,
-never in git, no Git LFS (ADR-0009).)
+never in git, no Git LFS (ADR-0009), GitHub Actions CI with ruff, pyright and pytest, plus
+pre-commit hooks, all added with the first package (ADR-0010).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
