@@ -17,7 +17,9 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
   measured.
   - [x] Harness v0.1: model interface, llama.cpp-server backend, `tool_calling_basic` suite with
         injection gates, reproducible reports ([eval/](../eval/)).
-  - [ ] Multi-step, recovery, clarification and MCP suites; resource metrics; BFCL.
+  - [x] Suites v2: `injection_gates` (20 gates), `tool_calling_hard` (34 tools, clarification,
+        next-action, error recovery), prompt variants, server settings in reports, `compare`.
+  - [ ] Full multi-turn episodes, MCP suite, resource metrics, BFCL.
   - [ ] Run the ADR-0004 shortlist on T1 and T2 hardware.
 - Which local inference stack meets latency / memory budgets on the target tiers?
 - Outcome: ADRs for baseline model(s), inference approach, primary language(s).
