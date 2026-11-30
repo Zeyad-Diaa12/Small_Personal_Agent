@@ -7,7 +7,7 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 
 | ID | Question | Area | Notes / candidate directions |
 |----|----------|------|------------------------------|
-| Q-002 | Which base model(s) and parameter count(s)? | Model | Must be measured on tool calling / planning first (Roadmap Phase 1) |
+| Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
 | Q-003 | Which local inference engine / runtime and quantization? | Inference | Depends on target hardware tiers and OS targets |
 | Q-005 | Which operating systems are targeted, and in what order? | Platform | Affects computer use and companion overlay tech heavily |
 | Q-006 | Which programming language(s) for runtime, companion, training, eval? | Engineering | May differ per area; keep boundaries clean |
