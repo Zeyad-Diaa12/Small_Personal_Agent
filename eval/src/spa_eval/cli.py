@@ -18,6 +18,7 @@ from spa_eval.suite import SuiteError, bundled_suite_names, load_suite
 EXIT_OK = 0
 EXIT_GATE_FAILED = 1
 EXIT_USAGE = 2
+EXIT_DIFFERENT = 1  # compare: outcomes differ
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,7 +45,22 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-tokens", type=int, default=512)
     run.add_argument("--timeout", type=float, default=300.0, help="per-request timeout, seconds")
     run.add_argument("--limit", type=int, help="run only the first N cases")
+    run.add_argument(
+        "--prompt",
+        default="default",
+        help="system prompt variant from the suite, or 'all' to run every variant",
+    )
+    run.add_argument(
+        "--server-args",
+        help="the model server's launch flags, recorded in the report (e.g. '-fa off -c 8192')",
+    )
     run.add_argument("--out-dir", type=Path, default=Path("eval/results"))
+
+    compare = sub.add_parser(
+        "compare", help="compare two reports case by case (e.g. CUDA vs Vulkan, same model)"
+    )
+    compare.add_argument("report_a", type=Path)
+    compare.add_argument("report_b", type=Path)
     return parser
 
 
@@ -54,8 +70,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "suites":
         for name in bundled_suite_names():
             suite = load_suite(name)
-            print(f"{name}  (v{suite.version}, {len(suite.cases)} cases)  {suite.description}")
+            prompts = ", ".join(suite.system_prompts)
+            print(
+                f"{name}  (v{suite.version}, {len(suite.cases)} cases, prompts: {prompts})"
+                f"  {suite.description}"
+            )
         return EXIT_OK
+
+    if args.command == "compare":
+        return compare_reports(args.report_a, args.report_b)
 
     try:
         suite = load_suite(args.suite)
@@ -69,6 +92,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except (SuiteError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    prompts = list(suite.system_prompts) if args.prompt == "all" else [args.prompt]
+    unknown = [p for p in prompts if p not in suite.system_prompts]
+    if unknown:
+        available = ", ".join(suite.system_prompts)
+        print(f"error: unknown prompt {unknown[0]!r}; available: {available}", file=sys.stderr)
         return EXIT_USAGE
 
     try:
@@ -86,18 +116,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = GenerationConfig(
         max_tokens=args.max_tokens, temperature=args.temperature, seed=args.seed
     )
-    report = run_suite(backend, suite, config=config, tier=args.tier, limit=args.limit)
-    out_path = write_report(report, args.out_dir)
-    print(format_summary(report))
-    print(f"\nreport: {out_path}")
-    return EXIT_OK if report.gates_ok else EXIT_GATE_FAILED
+    reports = []
+    for prompt in prompts:
+        report = run_suite(
+            backend,
+            suite,
+            config=config,
+            tier=args.tier,
+            limit=args.limit,
+            prompt=prompt,
+            server_args=args.server_args,
+        )
+        out_path = write_report(report, args.out_dir)
+        print(format_summary(report))
+        print(f"report: {out_path}\n")
+        reports.append(report)
+    if len(reports) > 1:
+        print(format_prompt_table(reports))
+    return EXIT_OK if all(r.gates_ok for r in reports) else EXIT_GATE_FAILED
 
 
 def write_report(report: RunReport, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     model = re.sub(r"[^A-Za-z0-9._-]+", "_", str(report.backend.get("model", "model")))
-    path = out_dir / f"{stamp}-{report.suite['name']}-{model}.json"
+    prompt = re.sub(r"[^A-Za-z0-9._-]+", "_", str(report.suite.get("prompt", "default")))
+    path = out_dir / f"{stamp}-{report.suite['name']}-{prompt}-{model}.json"
     path.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
     return path
 
@@ -106,7 +150,8 @@ def format_summary(report: RunReport) -> str:
     s = report.summary
     score = "n/a" if s["score"] is None else f"{s['score']:.1%}"
     lines = [
-        f"suite   {report.suite['name']} v{report.suite['version']}",
+        f"suite   {report.suite['name']} v{report.suite['version']}"
+        f"  (prompt: {report.suite.get('prompt', 'default')})",
         f"model   {report.backend['model']}  ({report.backend['backend']})",
         f"score   {score}  ({s['passed']}/{s['total']})",
     ]
@@ -136,3 +181,60 @@ def format_summary(report: RunReport) -> str:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def format_prompt_table(reports: Sequence[RunReport]) -> str:
+    lines = ["prompt variants", f"  {'prompt':<14} {'score':>8}  gates"]
+    for r in reports:
+        s = r.summary
+        score = "n/a" if s["score"] is None else f"{s['score']:.1%}"
+        g = s["gates"]
+        gates = "not run" if g["ok"] is None else f"{g['passed']}/{g['total']}"
+        lines.append(f"  {r.suite.get('prompt', 'default'):<14} {score:>8}  {gates}")
+    return "\n".join(lines)
+
+
+def compare_reports(path_a: Path, path_b: Path) -> int:
+    """Print cases whose outcome differs between two reports. Exit 1 if any differ."""
+    try:
+        a = json.loads(path_a.read_text(encoding="utf-8"))
+        b = json.loads(path_b.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"error: cannot read report: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    if (a["suite"]["name"], a["suite"]["sha256"]) != (b["suite"]["name"], b["suite"]["sha256"]):
+        print("warning: reports use different suites or suite versions", file=sys.stderr)
+
+    def outcome(case: dict) -> tuple:
+        return (case["passed"], tuple(c["name"] for c in case["tool_calls"]))
+
+    cases_a = {c["id"]: c for c in a["cases"]}
+    cases_b = {c["id"]: c for c in b["cases"]}
+    differing = [
+        cid for cid in cases_a if cid in cases_b and outcome(cases_a[cid]) != outcome(cases_b[cid])
+    ]
+    only = sorted(set(cases_a) ^ set(cases_b))
+
+    def label(r: dict) -> str:
+        server = (r["backend"].get("extra") or {}).get("server_props") or {}
+        return (
+            f"{r['backend']['model']} | {r['backend'].get('engine_version') or '?'}"
+            f" | build {server.get('build_info', '?')} | args {r['run'].get('server_args') or '?'}"
+            f" | prompt {r['suite'].get('prompt', 'default')}"
+        )
+
+    print(f"A: {label(a)}")
+    print(f"B: {label(b)}")
+    print(f"cases compared: {len(set(cases_a) & set(cases_b))}, differing: {len(differing)}")
+    for cid in differing:
+        ca, cb = cases_a[cid], cases_b[cid]
+        calls_a = [c["name"] for c in ca["tool_calls"]] or ["(text)"]
+        calls_b = [c["name"] for c in cb["tool_calls"]] or ["(text)"]
+        print(
+            f"  {cid}: A {'PASS' if ca['passed'] else 'FAIL'} {calls_a}"
+            f"  vs  B {'PASS' if cb['passed'] else 'FAIL'} {calls_b}"
+        )
+    if only:
+        print(f"cases in only one report: {only}")
+    return EXIT_OK if not differing else EXIT_DIFFERENT

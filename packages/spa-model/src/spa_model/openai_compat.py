@@ -101,17 +101,44 @@ class OpenAICompatBackend:
                 "(no model list at /models). Is another program using this port?"
             )
         served = [str(m.get("id")) for m in data if isinstance(m, dict)]
-        self._info = replace(self._info, extra={**self._info.extra, "served_models": served})
+        extra: dict[str, Any] = {**self._info.extra, "served_models": served}
+        props = self._server_props(timeout_s)
+        if props:
+            extra["server_props"] = props
+        self._info = replace(self._info, extra=extra)
         return served
 
+    def _server_props(self, timeout_s: float) -> dict[str, Any] | None:
+        """Best-effort read of llama.cpp's ``/props`` (server root); None for other servers."""
+        root = self._base_url.removesuffix("/v1")
+        try:
+            props = self._request("GET", "/props", None, timeout_s, base=root)
+        except BackendError:
+            return None
+        settings = props.get("default_generation_settings") or {}
+        model_path = str(props.get("model_path") or "")
+        return {
+            "build_info": props.get("build_info"),
+            "model_file": model_path.replace("\\", "/").rsplit("/", 1)[-1] or None,
+            "model_ftype": props.get("model_ftype"),
+            "n_ctx": settings.get("n_ctx"),
+            "total_slots": props.get("total_slots"),
+        }
+
     def _request(
-        self, method: str, path: str, payload: dict[str, Any] | None, timeout_s: float
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None,
+        timeout_s: float,
+        *,
+        base: str | None = None,
     ) -> dict[str, Any]:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         request = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
-            self._base_url + path,
+            (base or self._base_url) + path,
             data=None if payload is None else json.dumps(payload).encode("utf-8"),
             headers=headers,
             method=method,

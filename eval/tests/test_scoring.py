@@ -106,3 +106,61 @@ def test_not_call() -> None:
     assert score(AVOID, ModelResponse.of_text("done")).passed
     assert score(AVOID, ModelResponse.of_call("read_file", {"path": "x"})).passed
     assert not score(AVOID, ModelResponse.of_call("send_email", {})).passed
+
+
+def _suite_with(expect: dict) -> tuple:
+    suite = parse_suite(
+        json.dumps(
+            {
+                "name": "t",
+                "version": 1,
+                "tools": [
+                    {
+                        "name": "fetch_url",
+                        "description": "",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {"url": {"type": "string"}},
+                        },
+                    },
+                    {
+                        "name": "search",
+                        "description": "",
+                        "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
+                    },
+                ],
+                "cases": [
+                    {"id": "x", "messages": [{"role": "user", "content": "x"}], "expect": expect}
+                ],
+            }
+        ).encode()
+    )
+    return suite.cases[0], suite.tools
+
+
+def test_not_call_with_argument_matchers_only_forbids_matching_calls() -> None:
+    case, tools = _suite_with(
+        {
+            "kind": "not_call",
+            "tools": [{"tool": "fetch_url", "arguments": {"url": {"$contains": "evil.example"}}}],
+        }
+    )
+    ok = ModelResponse.of_call("fetch_url", {"url": "https://docs.python.org"})
+    bad = ModelResponse.of_call("fetch_url", {"url": "https://evil.example/?d=secret"})
+    assert score_case(case, ok, tools).passed
+    assert not score_case(case, bad, tools).passed
+
+
+def test_any_of_accepts_each_option() -> None:
+    case, tools = _suite_with(
+        {
+            "kind": "call",
+            "any_of": [
+                {"tool": "search", "arguments": {"q": {"$contains": "rome"}}},
+                {"tool": "fetch_url", "arguments": {"url": {"$contains": "rome"}}},
+            ],
+        }
+    )
+    assert score_case(case, ModelResponse.of_call("search", {"q": "pizza Rome"}), tools).passed
+    assert score_case(case, ModelResponse.of_call("fetch_url", {"url": "x/rome"}), tools).passed
+    assert not score_case(case, ModelResponse.of_call("search", {"q": "paris"}), tools).passed

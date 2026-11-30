@@ -21,6 +21,7 @@ class FakeServer:
     requests: list[dict[str, Any]] = field(default_factory=list)
     handler: Handler = lambda payload: (200, {"choices": [{"message": {"content": "ok"}}]})
     models_body: Any = field(default_factory=lambda: {"data": [{"id": "fake-model"}]})
+    props_body: Any = None  # llama.cpp /props; None -> 404 like non-llama.cpp servers
 
 
 @pytest.fixture
@@ -41,7 +42,11 @@ def fake_server() -> Iterator[FakeServer]:
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            raw = json.dumps(state.models_body).encode()
+            body = state.props_body if self.path == "/props" else state.models_body
+            if body is None:
+                self.send_error(404)
+                return
+            raw = json.dumps(body).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
