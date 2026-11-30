@@ -9,7 +9,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
 | Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
-| Q-008 | Tool and capability description format | Tools / MCP | Native MCP schemas vs. internal abstraction |
 | Q-009 | Computer-use perception approach | Computer use | Vision (screenshots), accessibility trees, OS APIs, or hybrid |
 | Q-010 | Memory design | Memory | Storage, retrieval, privacy, forgetting |
 | Q-011 | Permission / approval policy model | Safety | What is "sensitive"; how users grant/revoke |
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-020 | Monorepo or several repositories? | One repository; area folders added when their first code arrives; uv workspace for Python: [ADR-0008](0008-monorepo.md) |
 | Q-017 | Where do weights, datasets and checkpoints live? | Hugging Face Hub (private until published), checkpoints local, no Git LFS: [ADR-0009](0009-artifact-storage.md) |
 | Q-019 | Code style, lint, format, CI tooling | uv, ruff, pytest ([ADR-0006](0006-languages-and-python-tooling.md)); GitHub Actions, pyright, pre-commit: [ADR-0010](0010-ci-type-checking-pre-commit.md) |
+| Q-008 | Tool description format | MCP tool definitions plus an `spa` block (risk, side effects, data egress, companion state), schema-validated calls: [ADR-0011](0011-tool-description-format.md) |
