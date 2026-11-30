@@ -36,7 +36,8 @@ gates (ADR-0015), a code-driven agent controller with bounded model decisions an
 budgets, no agent frameworks (ADR-0016), computer use via API → accessibility tree → vision, with
 screenshots never stored (ADR-0017), local SQLite memory where secrets are never stored and the
 user has full control (ADR-0018), training via LoRA SFT + DPO on cloud notebooks, where
-notebooks are thin launchers and teacher and data licenses are checked (ADR-0019).)
+notebooks are thin launchers and teacher and data licenses are checked (ADR-0019), one Tauri installer with a Python sidecar,
+models downloaded after user confirmation, no silent updates (ADR-0020).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
