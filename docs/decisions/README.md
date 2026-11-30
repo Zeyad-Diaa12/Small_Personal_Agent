@@ -19,5 +19,6 @@ Every significant technical or design decision is recorded here as an
 |---|-------|--------|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-license-apache-2.md) | License code and docs under Apache-2.0 | Accepted |
+| [0003](0003-target-hardware-tiers.md) | Support several target hardware tiers | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
