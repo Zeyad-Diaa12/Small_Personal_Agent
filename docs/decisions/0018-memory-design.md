@@ -1,0 +1,69 @@
+# ADR-0018: Local memory design
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Related:** Q-010; [ADR-0007](0007-inference-engine.md) (llama.cpp), [ADR-0012](0012-permission-approval-policy.md) (permissions), [ADR-0015](0015-evaluation-framework.md) (evaluation), [ADR-0016](0016-agent-loop-architecture.md) (controller)
+
+## Context
+
+The vision asks SPA to maintain context, learn from past outcomes, recognize recurring tasks and
+adapt to preferences. A small model has little context space, so memory must be selective.
+Memory is highly personal data, so it must be local and fully under user control.
+
+## Decision
+
+### 1. Four kinds of memory
+
+- **Working:** the current task's plan, steps and observations. Lives in the controller,
+  discarded or summarized when the task ends.
+- **Episodic:** past tasks, actions and outcomes (including failures and what fixed them).
+- **Semantic:** facts and preferences about the user and their environment.
+- **Procedural:** reusable workflows learned from successful tasks.
+
+### 2. Storage
+
+- One local **SQLite** database per user profile, with **vector search via `sqlite-vec`**
+  (license compatibility verified before adoption; a plain in-process vector index is the
+  fallback).
+- Embeddings come from a **small embedding model run locally through llama.cpp** (ADR-0007).
+  The embedding model is chosen with the evaluation harness.
+
+### 3. Retrieval
+
+Before each bounded model question (ADR-0016), the controller retrieves only the most relevant
+memories, ranked by similarity, recency and importance, within a fixed token budget per tier.
+
+### 4. Writing memories
+
+- At the end of a task the agent proposes memories.
+- Semantic and episodic memories are saved automatically and are **visible and editable**.
+- **Procedural memories (workflows) are saved only with user approval.** Replaying one still
+  goes through schema validation and the permission policy for every step (ADR-0011, ADR-0012).
+
+### 5. Privacy
+
+- All memory stays on the device and is never transmitted, except when the user exports it.
+- **Secrets are never stored:** passwords, tokens, keys and payment or ID numbers are filtered
+  out before saving.
+- Sensitive categories (health, finances, other people's private data) are excluded by default
+  and can be enabled by the user.
+- Optional encryption at rest, with the key in the OS keychain.
+- Memory content retrieved into prompts is treated as data and cannot grant permissions.
+
+### 6. User control
+
+A memory viewer to browse, search, edit and delete memories, "forget everything about X",
+pause memory, and export or wipe everything.
+
+### 7. Evaluation
+
+Phase 5 measures whether memory improves task success and efficiency, and checks that the
+secret filter and "forget" work (safety gates, ADR-0015).
+
+## Consequences
+
+- Memory is a capability, not a requirement: SPA works with memory paused.
+- Adds SQLite, `sqlite-vec` and an embedding model to the core's dependencies and resource
+  budget.
+- Revisit triggers: retrieval quality is poor at small budgets, or `sqlite-vec` proves
+  unsuitable.

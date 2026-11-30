@@ -34,5 +34,6 @@ Every significant technical or design decision is recorded here as an
 | [0015](0015-evaluation-framework.md) | Hybrid evaluation framework | Accepted |
 | [0016](0016-agent-loop-architecture.md) | Code-driven agent controller with planning and per-step ReAct | Accepted |
 | [0017](0017-computer-use-perception.md) | Computer use via an API → accessibility tree → vision ladder | Accepted |
+| [0018](0018-memory-design.md) | Local memory design | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
