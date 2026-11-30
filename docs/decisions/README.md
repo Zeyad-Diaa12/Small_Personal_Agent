@@ -25,5 +25,6 @@ Every significant technical or design decision is recorded here as an
 | [0006](0006-languages-and-python-tooling.md) | Python for core, training and evaluation; companion as a separate process | Accepted |
 | [0007](0007-inference-engine.md) | llama.cpp (GGUF) as the primary local inference engine | Accepted (direction) |
 | [0008](0008-monorepo.md) | Single repository (monorepo) | Accepted |
+| [0009](0009-artifact-storage.md) | Store model weights and datasets on the Hugging Face Hub | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

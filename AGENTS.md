@@ -25,7 +25,8 @@ license = Apache-2.0 (ADR-0002; dependencies must be compatible; commits signed 
 OS order Windows → macOS → Linux (ADR-0005), Python ≥3.12 with uv, ruff and pytest for core,
 training and eval, with the companion as a separate process (ADR-0006), llama.cpp/GGUF for on-device inference
 and Transformers for training/eval, behind a model interface (ADR-0007), single repository with planned areas `packages/`,
-`training/`, `eval/`, `companion/` created only when real code arrives (ADR-0008).)
+`training/`, `eval/`, `companion/` created only when real code arrives (ADR-0008), weights and datasets on the Hugging Face Hub,
+never in git, no Git LFS (ADR-0009).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
@@ -65,8 +66,8 @@ These come from the project vision and override convenience.
   empty directories, and it keeps the layout self-documenting).
 - **Never commit:** secrets, `.env` files, API keys, tokens, personal data, model weights,
   checkpoints, datasets, large binaries, logs, or local tool settings
-  (`.claude/settings.local.json`). See `.gitignore`. Large artifacts need an ADR on storage
-  (e.g. Git LFS, external hosting) before they enter the repo.
+  (`.claude/settings.local.json`). See `.gitignore`. Large artifacts go to the Hugging Face Hub
+  (ADR-0009). Small eval fixtures (< ~1 MB each, with source and license noted) may be committed.
 - **Line endings:** LF everywhere (enforced by `.gitattributes`), UTF-8, final newline.
 - **Small, focused changes.** One logical change per commit / PR. Don't mix refactors with
   features or formatting churn with logic.

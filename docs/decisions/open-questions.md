@@ -18,7 +18,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
 | Q-015 | Training methodology (fine-tuning, distillation, data generation) | Model | After Phase 1 measurements |
 | Q-016 | Evaluation framework and benchmarks | Evaluation | Reuse existing benchmarks vs. build our own |
-| Q-017 | Storage of large artifacts (weights, datasets, checkpoints) | Repo | Git LFS, external hosting, model hubs |
 | Q-018 | Packaging and distribution | Deployment | Installers, auto-update, offline-first |
 | Q-019 | Code style, lint, format, CI tooling | Engineering | Python part decided in [ADR-0006](0006-languages-and-python-tooling.md); CI service and type checker still open |
 
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-006 | Which programming language(s)? | Python (≥3.12) for core, training and eval; companion is a separate process, language decided with Q-013: [ADR-0006](0006-languages-and-python-tooling.md) |
 | Q-003 | Which local inference engine? | llama.cpp (GGUF) for running on devices, Transformers for training/eval, all behind the model interface; confirmed by Phase 1 benchmarks: [ADR-0007](0007-inference-engine.md) |
 | Q-020 | Monorepo or several repositories? | One repository; area folders added when their first code arrives; uv workspace for Python: [ADR-0008](0008-monorepo.md) |
+| Q-017 | Where do weights, datasets and checkpoints live? | Hugging Face Hub (private until published), checkpoints local, no Git LFS: [ADR-0009](0009-artifact-storage.md) |
