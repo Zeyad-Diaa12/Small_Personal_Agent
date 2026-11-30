@@ -9,7 +9,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
 | Q-003 | Which local inference engine / runtime and quantization? | Inference | Depends on target hardware tiers and OS targets |
-| Q-006 | Which programming language(s) for runtime, companion, training, eval? | Engineering | May differ per area; keep boundaries clean |
 | Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
 | Q-008 | Tool and capability description format | Tools / MCP | Native MCP schemas vs. internal abstraction |
 | Q-009 | Computer-use perception approach | Computer use | Vision (screenshots), accessibility trees, OS APIs, or hybrid |
@@ -22,7 +21,7 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-016 | Evaluation framework and benchmarks | Evaluation | Reuse existing benchmarks vs. build our own |
 | Q-017 | Storage of large artifacts (weights, datasets, checkpoints) | Repo | Git LFS, external hosting, model hubs |
 | Q-018 | Packaging and distribution | Deployment | Installers, auto-update, offline-first |
-| Q-019 | Code style, lint, format, CI tooling | Engineering | Decided once languages are chosen |
+| Q-019 | Code style, lint, format, CI tooling | Engineering | Python part decided in [ADR-0006](0006-languages-and-python-tooling.md); CI service and type checker still open |
 | Q-020 | Monorepo vs. multiple repositories | Repo | Decide once there are ≥2 real components |
 
 ## Resolved
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-001 | Which open-source license? | Apache-2.0 for code and docs, DCO for contributions; weights decided separately: [ADR-0002](0002-license-apache-2.md) |
 | Q-004 | What are the target hardware tiers? | Three tiers (T1 Light, T2 Standard as the main target, T3 Enhanced): [ADR-0003](0003-target-hardware-tiers.md) |
 | Q-005 | Which operating systems, in what order? | Windows → macOS → Linux (X11, then Wayland), with OS code behind a platform layer: [ADR-0005](0005-os-targets.md) |
+| Q-006 | Which programming language(s)? | Python (≥3.12) for core, training and eval; companion is a separate process, language decided with Q-013: [ADR-0006](0006-languages-and-python-tooling.md) |

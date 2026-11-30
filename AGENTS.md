@@ -19,8 +19,11 @@ Full brief: [docs/vision.md](docs/vision.md). Phase plan: [docs/roadmap.md](docs
 
 Nothing technical is decided yet: model, parameter count, language, framework, library,
 inference engine, training method, UI/animation technology, OS target, deployment.
-(Decided so far: license = Apache-2.0, see ADR-0002. New dependencies must be
-Apache-2.0-compatible; commits are signed off with `git commit -s` per the DCO.)
+(Decided so far, see `docs/decisions/` for details:
+license = Apache-2.0 (ADR-0002; dependencies must be compatible; commits signed off with
+`git commit -s`), hardware tiers T1/T2/T3 (ADR-0003), model selection process (ADR-0004),
+OS order Windows → macOS → Linux (ADR-0005), Python ≥3.12 with uv, ruff and pytest for core,
+training and eval, with the companion as a separate process (ADR-0006).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest

@@ -22,5 +22,6 @@ Every significant technical or design decision is recorded here as an
 | [0003](0003-target-hardware-tiers.md) | Support several target hardware tiers | Accepted |
 | [0004](0004-base-model-selection-process.md) | Base model selection criteria and shortlist | Accepted (process) |
 | [0005](0005-os-targets.md) | Operating system targets and order | Accepted |
+| [0006](0006-languages-and-python-tooling.md) | Python for core, training and evaluation; companion as a separate process | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
