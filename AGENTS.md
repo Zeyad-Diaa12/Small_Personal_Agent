@@ -34,7 +34,8 @@ WebSocket whose token, origin check and 127.0.0.1-only binding are mandatory (AD
 bundled assets only (ADR-0014), hybrid evaluation in `eval/` where safety cases are blocking
 gates (ADR-0015), a code-driven agent controller with bounded model decisions and hard
 budgets, no agent frameworks (ADR-0016), computer use via API → accessibility tree → vision, with
-screenshots never stored (ADR-0017).)
+screenshots never stored (ADR-0017), local SQLite memory where secrets are never stored and the
+user has full control (ADR-0018).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
