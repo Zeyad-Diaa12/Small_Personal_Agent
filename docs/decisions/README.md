@@ -27,5 +27,6 @@ Every significant technical or design decision is recorded here as an
 | [0008](0008-monorepo.md) | Single repository (monorepo) | Accepted |
 | [0009](0009-artifact-storage.md) | Store model weights and datasets on the Hugging Face Hub | Accepted |
 | [0010](0010-ci-type-checking-pre-commit.md) | GitHub Actions CI, pyright type checking, pre-commit hooks | Accepted |
+| [0011](0011-tool-description-format.md) | MCP-based tool descriptions with SPA extensions | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
