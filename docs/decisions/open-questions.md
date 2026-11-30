@@ -8,7 +8,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | ID | Question | Area | Notes / candidate directions |
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
-| Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
 
 ## Resolved
 
@@ -18,7 +17,7 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-001 | Which open-source license? | Apache-2.0 for code and docs, DCO for contributions; weights decided separately: [ADR-0002](0002-license-apache-2.md) |
 | Q-004 | What are the target hardware tiers? | Three tiers (T1 Light, T2 Standard as the main target, T3 Enhanced): [ADR-0003](0003-target-hardware-tiers.md) |
 | Q-005 | Which operating systems, in what order? | Windows → macOS → Linux (X11, then Wayland), with OS code behind a platform layer: [ADR-0005](0005-os-targets.md) |
-| Q-006 | Which programming language(s)? | Python (≥3.12) for core, training and eval; companion is a separate process, language decided with Q-013: [ADR-0006](0006-languages-and-python-tooling.md) |
+| Q-006 | Which programming language(s)? | Python (≥3.12) for core, training and eval; companion is a separate process (Rust + TypeScript via Tauri, ADR-0014): [ADR-0006](0006-languages-and-python-tooling.md) |
 | Q-003 | Which local inference engine? | llama.cpp (GGUF) for running on devices, Transformers for training/eval, all behind the model interface; confirmed by Phase 1 benchmarks: [ADR-0007](0007-inference-engine.md) |
 | Q-020 | Monorepo or several repositories? | One repository; area folders added when their first code arrives; uv workspace for Python: [ADR-0008](0008-monorepo.md) |
 | Q-017 | Where do weights, datasets and checkpoints live? | Hugging Face Hub (private until published), checkpoints local, no Git LFS: [ADR-0009](0009-artifact-storage.md) |
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-010 | Memory design | Working/episodic/semantic/procedural memory in local SQLite + sqlite-vec, budgeted retrieval, secrets never stored, full user control: [ADR-0018](0018-memory-design.md) |
 | Q-015 | Training methodology | LoRA SFT on distilled + verified data, then DPO; RL later; TRL/PEFT; trained on cloud notebooks with thin launchers and resumable checkpoints: [ADR-0019](0019-training-methodology.md) |
 | Q-018 | Packaging and distribution | Tauri installer with the Python core as a frozen sidecar, models downloaded on first run after confirmation, signed user-approved updates: [ADR-0020](0020-packaging-distribution.md) |
+| Q-014 | Character design and art style | Original 32×32 pixel-art humanoid with a neutral identity, core state set, sprite sheets + JSON, event-driven only: [ADR-0021](0021-character-design-direction.md) |

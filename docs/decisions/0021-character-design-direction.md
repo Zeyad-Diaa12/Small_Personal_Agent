@@ -1,0 +1,47 @@
+# ADR-0021: Companion character design direction
+
+- **Status:** Accepted
+- **Date:** 2026-11-30
+- **Related:** Q-014; [vision §4](../vision.md), [ADR-0002](0002-license-apache-2.md) (license, DCO), [ADR-0011](0011-tool-description-format.md) (`companion_state`), [ADR-0013](0013-agent-event-contract.md) (events), [ADR-0014](0014-companion-ui-tauri.md) (Tauri)
+
+## Context
+
+The companion is SPA's visual identity. The initial inspiration is a small pixel-art human
+character, like a retro video-game companion. Its animations must reflect real agent events,
+stay light, and be unobtrusive.
+
+## Decision
+
+1. **Style:** pixel art.
+2. **Size:** sprites drawn at **32×32 pixels**, displayed at integer scale (×2–×3, user
+   adjustable) with nearest-neighbor rendering (no blurring).
+3. **Character:** an **original, small humanoid with a neutral identity**, so it suits everyone.
+   Customization (skins, colors, accessories) comes later through the same sprite-sheet format.
+4. **States:**
+   - **Core set for Phase 3:** idle, listening, thinking, planning, tool use, waiting,
+     requesting approval, error/recovery, success, sleeping.
+   - **Props and icons** cover the remaining vision states: magnifying glass (searching),
+     miniature computer (computer use), documents/folders (file management), connection
+     symbol (MCP).
+   - The mapping from agent events and `companion_state` values to animations is defined in
+     the companion code and documented alongside it.
+5. **Art pipeline:** any editor that exports **sprite sheets with JSON metadata**; the
+   Aseprite JSON format is the reference. Source files and exported sheets live in
+   `companion/`. They are small and may be committed.
+6. **Originality and license:** all art is original. No copying, tracing or ripping from
+   existing games or characters. Art is licensed with the project (Apache-2.0) and
+   contributions follow the DCO sign-off rules.
+7. **Behavior rules:**
+   - Animations are driven only by real agent events (ADR-0013).
+   - Each state has a minimum display time to avoid flicker.
+   - Idle animation runs at a reduced frame rate and pauses when hidden (ADR-0014 targets).
+   - **Reduced-motion** mode and a **hide** option are available.
+   - "Requesting approval" is noticeable but never blocks the user's work.
+
+## Consequences
+
+- The design is cheap to produce and iterate on, and fits the resource targets.
+- Final look, name and personality are refined during Phase 3 prototyping without a new ADR,
+  as long as these rules hold.
+- Revisit triggers: user testing shows 32×32 is too small to read states, or a different style
+  serves the identity better.

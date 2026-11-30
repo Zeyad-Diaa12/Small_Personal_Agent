@@ -37,5 +37,6 @@ Every significant technical or design decision is recorded here as an
 | [0018](0018-memory-design.md) | Local memory design | Accepted |
 | [0019](0019-training-methodology.md) | Training methodology and cloud-notebook training | Accepted |
 | [0020](0020-packaging-distribution.md) | Packaging and distribution | Accepted |
+| [0021](0021-character-design-direction.md) | Companion character design direction | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
