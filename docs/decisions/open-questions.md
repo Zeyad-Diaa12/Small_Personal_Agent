@@ -1,0 +1,35 @@
+# Open questions register
+
+Everything listed here is **undecided**. Do not assume an answer in code or docs.
+When a question is resolved, write an ADR and move the row to **Resolved** with a link.
+
+## Open
+
+| ID | Question | Area | Notes / candidate directions |
+|----|----------|------|------------------------------|
+| Q-001 | Which open-source license? | Project | Affects which models, datasets and libraries can be combined; decide early |
+| Q-002 | Which base model(s) and parameter count(s)? | Model | Must be measured on tool calling / planning first (Roadmap Phase 1) |
+| Q-003 | Which local inference engine / runtime and quantization? | Inference | Depends on target hardware tiers and OS targets |
+| Q-004 | What are the target hardware tiers ("modest device")? | Inference | RAM/VRAM/CPU budgets; drives model size |
+| Q-005 | Which operating systems are targeted, and in what order? | Platform | Affects computer use and companion overlay tech heavily |
+| Q-006 | Which programming language(s) for runtime, companion, training, eval? | Engineering | May differ per area; keep boundaries clean |
+| Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
+| Q-008 | Tool and capability description format | Tools / MCP | Native MCP schemas vs. internal abstraction |
+| Q-009 | Computer-use perception approach | Computer use | Vision (screenshots), accessibility trees, OS APIs, or hybrid |
+| Q-010 | Memory design | Memory | Storage, retrieval, privacy, forgetting |
+| Q-011 | Permission / approval policy model | Safety | What is "sensitive"; how users grant/revoke |
+| Q-012 | Agent-event contract between core and companion | Agent events | Vocabulary, transport, guarantees |
+| Q-013 | Companion rendering / animation technology | Companion | Must be light, transparent overlay, low CPU/GPU |
+| Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
+| Q-015 | Training methodology (fine-tuning, distillation, data generation) | Model | After Phase 1 measurements |
+| Q-016 | Evaluation framework and benchmarks | Evaluation | Reuse existing benchmarks vs. build our own |
+| Q-017 | Storage of large artifacts (weights, datasets, checkpoints) | Repo | Git LFS, external hosting, model hubs |
+| Q-018 | Packaging and distribution | Deployment | Installers, auto-update, offline-first |
+| Q-019 | Code style, lint, format, CI tooling | Engineering | Decided once languages are chosen |
+| Q-020 | Monorepo vs. multiple repositories | Repo | Decide once there are ≥2 real components |
+
+## Resolved
+
+| ID | Question | Decision |
+|----|----------|----------|
+| — | How do we record decisions? | [ADR-0001](0001-record-architecture-decisions.md) |
