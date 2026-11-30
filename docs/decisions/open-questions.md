@@ -11,7 +11,6 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-007 | Agent loop / runtime architecture | Agent core | Planning style, verification, recovery, clarification |
 | Q-009 | Computer-use perception approach | Computer use | Vision (screenshots), accessibility trees, OS APIs, or hybrid |
 | Q-010 | Memory design | Memory | Storage, retrieval, privacy, forgetting |
-| Q-011 | Permission / approval policy model | Safety | What is "sensitive"; how users grant/revoke |
 | Q-012 | Agent-event contract between core and companion | Agent events | Vocabulary, transport, guarantees |
 | Q-013 | Companion rendering / animation technology | Companion | Must be light, transparent overlay, low CPU/GPU |
 | Q-014 | Character design and art style | Companion | Pixel-art human is inspiration only |
@@ -33,3 +32,4 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-017 | Where do weights, datasets and checkpoints live? | Hugging Face Hub (private until published), checkpoints local, no Git LFS: [ADR-0009](0009-artifact-storage.md) |
 | Q-019 | Code style, lint, format, CI tooling | uv, ruff, pytest ([ADR-0006](0006-languages-and-python-tooling.md)); GitHub Actions, pyright, pre-commit: [ADR-0010](0010-ci-type-checking-pre-commit.md) |
 | Q-008 | Tool description format | MCP tool definitions plus an `spa` block (risk, side effects, data egress, companion state), schema-validated calls: [ADR-0011](0011-tool-description-format.md) |
+| Q-011 | Permission / approval policy | Per-risk defaults, scoped grants, allowed areas, audit log, kill switch, user-only authority: [ADR-0012](0012-permission-approval-policy.md) |

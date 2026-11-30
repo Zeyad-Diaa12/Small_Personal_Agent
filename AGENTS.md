@@ -28,7 +28,8 @@ and Transformers for training/eval, behind a model interface (ADR-0007), single 
 `training/`, `eval/`, `companion/` created only when real code arrives (ADR-0008), weights and datasets on the Hugging Face Hub,
 never in git, no Git LFS (ADR-0009), GitHub Actions CI with ruff, pyright and pytest, plus
 pre-commit hooks, all added with the first package (ADR-0010), tools described as MCP definitions plus an `spa`
-block with risk and companion state, every call schema-validated (ADR-0011).)
+block with risk and companion state, every call schema-validated (ADR-0011), every tool call goes through one permission policy
+check with per-risk defaults, audit log and kill switch (ADR-0012).)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest
