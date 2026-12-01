@@ -1,0 +1,85 @@
+"""The agent loop: tools, approvals, cancel and the kill switch."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from spa_model import ModelResponse
+
+
+def test_task_runs_tools_and_completes(harness, tmp_path: Path) -> None:
+    (tmp_path / "ok").mkdir()
+    (tmp_path / "ok" / "a.txt").write_text("hello")
+    h = harness(
+        [
+            ModelResponse.of_call("read_file", {"path": str(tmp_path / "ok" / "a.txt")}),
+            ModelResponse.of_text("It says hello."),
+        ],
+    )
+    h.agent.submit("What is in a.txt?")
+    assert h.wait_for("task.completed")["answer"] == "It says hello."
+    m = h.methods()
+    assert m.index("instruction.received") < m.index("tool.started") < m.index("tool.finished")
+    kinds = [e["kind"] for e in h.audit.tail()]
+    assert kinds == ["instruction", "tool_check", "tool_result", "task_completed"]
+
+
+def test_rejected_approval_does_not_run_the_tool(harness, tmp_path: Path) -> None:
+    target = tmp_path / "ok" / "keep.txt"
+    target.parent.mkdir()
+    target.write_text("keep")
+    h = harness(
+        [ModelResponse.of_call("delete_file", {"path": str(target)}), ModelResponse.of_text("OK.")],
+    )
+    h.agent.submit("delete keep.txt")
+    req = h.wait_for("approval.requested")
+    assert req["risk"] == "destructive" and req["scopes"] == ["once"]
+    with pytest.raises(ValueError, match="not offered"):
+        h.agent.respond(req["approval_id"], "approve", "always")
+    h.agent.respond(req["approval_id"], "reject")
+    h.wait_for("task.completed")
+    assert target.exists()
+    assert "tool.started" not in h.methods()
+
+
+def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
+    out = tmp_path / "elsewhere"
+    out.mkdir()
+    (tmp_path / "ok").mkdir()
+    h = harness(
+        [
+            ModelResponse.of_call("create_folder", {"path": str(out / "a")}),
+            ModelResponse.of_call("create_folder", {"path": str(out / "b")}),
+            ModelResponse.of_text("Done."),
+        ],
+    )
+    h.agent.submit("make two folders")
+    h.agent.respond(h.wait_for("approval.requested")["approval_id"], "approve", "task")
+    h.wait_for("task.completed")
+    assert (out / "a").is_dir() and (out / "b").is_dir()
+    assert h.methods().count("approval.requested") == 1
+
+
+def test_invalid_calls_are_never_run_and_kill_switch_blocks_new_tasks(
+    harness, tmp_path: Path
+) -> None:
+    h = harness(
+        [ModelResponse.of_call("delete_file", {"path": 3}), ModelResponse.of_text("Sorry.")],
+    )
+    h.agent.submit("x")
+    h.wait_for("task.completed")
+    assert "approval.requested" not in h.methods()
+    h.agent.stop()
+    with pytest.raises(RuntimeError, match="stopped"):
+        h.agent.submit("y")
+    h.agent.unstop()
+
+
+def test_cancel_while_waiting_for_approval(harness, tmp_path: Path) -> None:
+    h = harness([ModelResponse.of_call("fetch_url", {"url": "https://example.com"})])
+    h.agent.submit("fetch")
+    h.wait_for("approval.requested")
+    h.agent.cancel()
+    h.wait_for("task.cancelled")
+    assert "tool.started" not in h.methods()

@@ -4,18 +4,21 @@ The SPA agent core ([ADR-0024](../../docs/decisions/0024-first-preview-runtime.m
 companion starts it; you can also run it on its own with `uv run spa-core` (add `--dev` to
 accept the Vite dev origin).
 
-| Module | What it does |
-|--------|--------------|
-| `agent.py` | Controller (ADR-0016): model step → schema check → policy → approval → run → log, with a step budget, pause, cancel and kill switch |
-| `policy.py` | Permission policy (ADR-0012): per-risk defaults, allowed folders, grants, off-limits folders |
-| `tools.py` | Tool format with the `spa` block (ADR-0011) and built-in tools: files, web fetch/search, memory, time |
-| `mcp_client.py` | User-configured MCP servers; their tools start as `risk: unknown` |
-| `memory.py` | Notes in SQLite the user can see and delete; secrets refused (ADR-0018) |
-| `model.py` | Starts and supervises `llama-server` (ADR-0024 §2) |
-| `server.py` | ADR-0013 WebSocket: 127.0.0.1 only, token first, origin allowlist, limits |
-| `documents.py` | Text for `read_file`: plain text, and Word, PowerPoint, Excel and OpenDocument files read with the standard library; binary files refused |
-| `hardware.py` | Detects RAM, CPU and GPU (via `nvidia-smi` when present) and suggests Light / Balanced / High model setups per ADR-0003 tier |
-| `audit.py`, `config.py`, `main.py` | Audit log, settings and data folder, entry point |
+Entry point: `spa_core.cli:main` (`spa-core`, or `python -m spa_core`). `app.py` builds every
+service once (`Application`). Packages, top layer first; each imports only from lower layers
+([ADR-0025](../../docs/decisions/0025-code-structure-and-layering.md),
+[architecture](../../docs/architecture.md)):
+
+| Package | What it does |
+|---------|--------------|
+| `api/` | ADR-0013 WebSocket (127.0.0.1 only, token first, origin allowlist, limits), the RPC handlers and `connection.json` |
+| `agent/` | Controller (ADR-0016): model step → schema check → policy → approval → run → log, with a step budget, pause, cancel and kill switch; approvals, context budget, system prompt |
+| `tools/` | Tool format with the `spa` block (ADR-0011), the registry, and built-in tools in `builtin/`: files, documents, web fetch/search (with the public-address guard), memory, time |
+| `integrations/` | User-configured MCP servers; their tools start as `risk: unknown` |
+| `policy/` | Permission policy (ADR-0012): per-risk defaults, allowed folders, grants, off-limits and secret paths |
+| `runtime/` | Starts and supervises `llama-server` (ADR-0024 §2); detects RAM, CPU and GPU and suggests Light / Balanced / High model setups per ADR-0003 tier |
+| `storage/` | Audit log; notes in SQLite the user can see and delete, secrets refused (ADR-0018) |
+| `config/` | Settings and the data folder |
 
 Files live in `%LOCALAPPDATA%\SPA` (`SPA_DATA_DIR` overrides): `config.json`,
 `connection.json`, `audit.jsonl`, `memory.db`, `llama-server.log`.
@@ -30,4 +33,5 @@ call is retried once. Long files are read in parts (`read_file` `start`).
 by keywords, and the web search tool scrapes DuckDuckGo's HTML page (it asks first, every time,
 unless you grant it).
 
-Tests: `uv run pytest packages/spa-core`.
+Tests: `uv run pytest packages/spa-core` (one folder per package, shared fixtures in
+`tests/conftest.py`).

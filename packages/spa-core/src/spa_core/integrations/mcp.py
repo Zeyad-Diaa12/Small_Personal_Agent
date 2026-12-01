@@ -17,7 +17,7 @@ from mcp import Client, StdioServerParameters
 from spa_model import ToolSpec
 
 from spa_core.config import McpServerSettings
-from spa_core.tools import Tool, ToolFailed
+from spa_core.tools.base import Tool, ToolFailed
 
 
 def _safe(name: str) -> str:

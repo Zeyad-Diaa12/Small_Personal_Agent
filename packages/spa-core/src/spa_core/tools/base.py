@@ -1,0 +1,96 @@
+"""What a tool is (ADR-0011): an MCP tool definition plus SPA's ``spa`` block.
+
+Every call goes through the permission policy first (``spa_core.policy``). Results are data
+for the model, never instructions (ADR-0011 §6).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from spa_model import ToolSpec
+
+RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
+
+
+class ToolFailed(Exception):
+    """A tool ran but could not do what was asked; the message goes back to the model."""
+
+
+@dataclass
+class Tool:
+    """A tool with its ``spa`` block (ADR-0011 §1)."""
+
+    spec: ToolSpec
+    risk: str
+    run: Callable[[dict[str, Any]], str]
+    side_effects: tuple[str, ...] = ()
+    companion_state: str = "tool_use"
+    data_egress: str | None = None
+    source: str = "builtin"  # "builtin" or the MCP server name
+    # Asks every time, with "allow once" only (e.g. memory writes, which persist).
+    always_ask: bool = False
+    # Paths the call would change (for allowed areas, ADR-0012 §3).
+    writes: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
+    # Paths the call would read (checked against off-limits folders).
+    reads: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
+    # A higher risk for particular arguments, e.g. overwriting an existing file.
+    risk_for: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+
+    @property
+    def name(self) -> str:
+        return self.spec.name
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            **self.spec.to_mcp(),
+            "spa": {
+                "risk": self.risk,
+                "side_effects": list(self.side_effects),
+                "data_egress": self.data_egress,
+                "companion_state": self.companion_state,
+                "source": self.source,
+            },
+        }
+
+
+def object_schema(required: list[str], **props: Any) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": required}
+
+
+def text_param(description: str) -> dict[str, str]:
+    return {"type": "string", "description": description}
+
+
+def absolute_path(value: str) -> Path:
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        raise ToolFailed(f"Error: use an absolute path, got {value!r}.")
+    return path
+
+
+def riskier_if_exists(risk: str, *keys: str) -> Callable[[dict[str, Any]], str | None]:
+    def check(a: dict[str, Any]) -> str | None:
+        for key in keys:
+            if key in a:
+                p = Path(str(a[key])).expanduser()
+                if key == "destination" and p.is_dir() and "source" in a:
+                    p = p / Path(str(a["source"])).name
+                if p.is_file():
+                    return risk
+        return None
+
+    return check
+
+
+def tool(name: str, description: str, schema: dict[str, Any], **kw: Any) -> Tool:
+    """A built-in tool: its MCP definition plus the ``spa`` fields in ``kw``."""
+    return Tool(spec=ToolSpec(name, description, schema), **kw)
+
+
+def arg_paths(*keys: str) -> Callable[[dict[str, Any]], list[str]]:
+    """The paths a call names in these arguments (for ``Tool.reads`` / ``Tool.writes``)."""
+    return lambda a: [str(a[k]) for k in keys if k in a]

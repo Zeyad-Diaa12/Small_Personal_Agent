@@ -41,5 +41,6 @@ Every significant technical or design decision is recorded here as an
 | [0022](0022-eval-harness-dependencies.md) | Dependencies and model connection for the evaluation harness | Accepted |
 | [0023](0023-companion-sprite-size.md) | Companion sprite size 48×48 | Accepted |
 | [0024](0024-first-preview-runtime.md) | Runtime choices for the first preview (core + companion) | Accepted |
+| [0025](0025-code-structure-and-layering.md) | Code structure and layering | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
