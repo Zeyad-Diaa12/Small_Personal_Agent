@@ -90,7 +90,7 @@ changed. **Action** = a one-off command. **Guarded** = needs an explicit confirm
 | Per tool: data egress (no / yes → host / unknown) | Rule (display) | ADR-0011 `data_egress` |
 | Per tool: Allow / Ask / Deny | Choice | ADR-0012 §1–2 |
 | "Allow" locked for destructive tools, money tools and unknown-risk tools | Rule | ADR-0012 §1–2 |
-| "Allow" for a sensitive tool needs a scope (folder, site or app) and is guarded; it creates a grant | Choice, guarded | ADR-0012 §2 |
+| "Allow" for a sensitive tool needs a scope (folder, site or app) and is guarded; it creates a grant. Input tools (computer use) only get a per-app grant for the current task | Choice, guarded | ADR-0012 §2, ADR-0017 §4 |
 | Only the user can grant permission or change risk; MCP annotations are hints | Rule | ADR-0011, ADR-0012 §7 |
 
 #### Permissions & approvals
@@ -134,6 +134,7 @@ changed. **Action** = a one-off command. **Guarded** = needs an explicit confirm
 | Sensitive windows hidden by default (password managers, banking, private browsing); turning one off is guarded; custom exclusions can be added | Choice, guarded | ADR-0017 §3 |
 | Screenshots processed in memory, never stored or sent | Rule | ADR-0017 §3 |
 | Input actions are sensitive and ask; companion shows "computer use" state; kill switch always works | Rule | ADR-0017 §4 |
+| Allowing an input tool (`computer.click`, `computer.type_text`) grants it for **one app, for the current task only**, behind a confirmation; no standing grant | Choice, guarded | ADR-0017 §4 |
 
 #### Memory
 
@@ -225,8 +226,11 @@ are small enough to settle in the ADR or code that first needs them.
     fine-tune) is offered. The mockup treats it like a new download that needs confirmation.
 13. **Model and tier at first run.** ADR-0020 §3 says SPA "shows which models it proposes".
     Which model per tier is proposed depends on Q-002. The sample data uses the Phase 1
-    leading candidates (2B → T1, 4B → T2, 9B → T3). The 9B model (5.7 GB) exceeds the T2
-    budget (≤ ~5 GB), and the mockup shows that warning.
+    leading candidates (2B → T1, 4B → T2, 9B → T3). The 9B model (5.7 GB) exceeds the
+    ADR-0003 T2 memory budget (≤ ~5 GB for all of SPA), and the mockup shows that warning.
+    The [model-candidates experiment](../2026-12-01-newer-model-candidates/README.md) calls
+    the 9B a "T3/upper-T2 option" because it fits an 8 GB GPU. Whether "fits a tier" means
+    the ADR-0003 budget or the available VRAM should be stated once, in ADR-0003 or Q-002.
 14. **Memory retention.** ADR-0018 has no retention or expiry setting (for example, "forget
     past tasks after 90 days") and no per-kind pause.
 15. **Sensitive memory categories.** ADR-0018 names health, finances and other people's
@@ -243,6 +247,10 @@ are small enough to settle in the ADR or code that first needs them.
 20. **Telemetry opt-in.** AGENTS.md allows telemetry only with explicit opt-in. No ADR
     defines any opt-in feature, so the mockup states "no telemetry" as a rule. Adding any
     opt-in (for example, crash reports) would need its own ADR.
+21. **Standing grants for input actions.** ADR-0012 §2 allows "always allow" for a
+    sensitive tool in one app, but ADR-0017 §4 only lets the user grant input actions per app
+    **for the current task**. The mockup follows ADR-0017 (the more specific rule) and offers
+    no standing grant for clicking or typing. The two ADRs should say this explicitly.
 
 ## Conclusion
 
@@ -252,8 +260,9 @@ and fits a small desktop window. Splitting **rules** (locked, shown for transpar
 **choices** makes the security model visible without making it configurable. About half of
 the rows are rules.
 
-The ADRs are consistent with each other. None of the settings contradicts an accepted ADR.
-The gaps above are details the ADRs left open, not conflicts. Gaps 2–5 (how the permission
+The mockup follows every accepted ADR. Where two ADRs overlap (gap 21), it applies the
+more specific, stricter rule. The other gaps are details the ADRs left open, not
+conflicts. Gaps 2–5 (how the permission
 policy is configured) matter most and should be settled together, probably as an amendment
 or follow-up to ADR-0012, before the agent core implements the policy check.
 
@@ -262,7 +271,7 @@ users.
 
 ## Follow-ups
 
-- [ ] Decide gaps 2–5 (permission configuration) in an ADR-0012 follow-up before the
+- [ ] Decide gaps 2–5 and 21 (permission configuration) in an ADR-0012 follow-up before the
       policy check is implemented.
 - [ ] Pick the kill-switch shortcut (gap 1) when the companion shell is built (Phase 3).
 - [ ] Revisit the Models section once Q-002 is decided.
