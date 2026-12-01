@@ -1,0 +1,128 @@
+<script lang="ts">
+  // The model setup: this computer's hardware, the suggested setups, status and advanced options.
+  import { core } from "../../../core/client.svelte";
+  import Icon from "../../../ui/Icon.svelte";
+  import Switch from "../controls/Switch.svelte";
+  import type { SettingsStore } from "../store.svelte";
+
+  let { store }: { store: SettingsStore } = $props();
+  const s = $derived(store.s);
+  const dirty = $derived(store.dirty);
+  const hw = $derived(store.hw);
+  const family = $derived(store.family);
+  const setFamily = (f: "qwen" | "gemma") => store.setFamily(f);
+
+  const TIER: Record<string, string> = { T1: "Light machine", T2: "Standard machine", T3: "Enhanced machine" };
+
+  function applyProfile(p: any) {
+    const dir = s.model.gguf_path.replace(/[\\/][^\\/]*$/, "");
+    Object.assign(s.model, {
+      alias: p.alias, gpu_layers: p.gpu_layers, context: p.context, threads: p.threads,
+      max_tokens: p.max_tokens, reasoning: p.reasoning,
+    });
+    if (dir) s.model.gguf_path = `${dir}\\${p.file}`;
+  }
+  const isCurrent = (p: any) =>
+    s && s.model.alias === p.alias && s.model.context === p.context && s.model.gpu_layers === p.gpu_layers;
+  const matched = $derived(hw?.profiles?.some(isCurrent) ?? false);
+</script>
+
+<section class="panel">
+  <h2><Icon name="cpu" size={14} /> This computer</h2>
+  {#if hw}
+    <div class="specs">
+      <div><small>Memory</small><b>{hw.hardware.ram_gb} GB</b></div>
+      <div><small>CPU threads</small><b>{hw.hardware.cpu_threads}</b></div>
+      <div class="wide"><small>Graphics</small><b>{hw.hardware.gpu_name ?? "No dedicated GPU found"}{hw.hardware.vram_gb ? ` · ${hw.hardware.vram_gb} GB` : ""}</b></div>
+      <div><small>Class</small><b>{TIER[hw.hardware.tier]}</b></div>
+    </div>
+  {:else}
+    <p class="muted">Checking the hardware…</p>
+  {/if}
+</section>
+
+<section class="panel">
+  <div class="panel-top">
+    <h2><Icon name="bolt" size={14} /> Choose a setup</h2>
+    <div class="seg small" role="radiogroup" aria-label="Model family">
+      <button role="radio" aria-checked={family === "qwen"} class:on={family === "qwen"} onclick={() => setFamily("qwen")}>Qwen 3.5 · best at tasks</button>
+      <button role="radio" aria-checked={family === "gemma"} class:on={family === "gemma"} onclick={() => setFamily("gemma")}>Gemma 4 · most careful</button>
+    </div>
+  </div>
+  <p class="note">Picked for this computer, like an effort level: more effort gives better answers and takes more memory and time.</p>
+  <div class="profiles">
+    {#each hw?.profiles ?? [] as p, i}
+      <button class="profile" class:on={isCurrent(p)} onclick={() => applyProfile(p)} aria-pressed={isCurrent(p)}>
+        <span class="ptop">
+          <span class="bars" aria-hidden="true">{#each [0, 1, 2] as b}<i class:lit={b <= i}></i>{/each}</span>
+          <b>{p.label}</b>
+          {#if p.recommended}<span class="badge">Recommended</span>{/if}
+        </span>
+        <span class="pdesc">{p.summary}</span>
+        <span class="pmeta">
+          <span>{p.alias}</span><span>{p.context / 1024}k context</span><span>{p.gpu_layers ? "GPU" : "CPU"}</span>
+        </span>
+        {#if !p.available}<span class="warn">Model file not found in the model folder</span>{/if}
+      </button>
+    {/each}
+  </div>
+  {#if hw && !matched}<p class="note">Your current settings are custom (see Advanced).</p>{/if}
+</section>
+
+<section class="panel">
+  <div class="status-row">
+    <span class="led" class:ok={core.model.state === "ready"} class:wait={core.model.state === "starting"}></span>
+    <div class="lbl"><b>Model {core.model.state}</b><small>{core.model.detail || s.model.alias}</small></div>
+    <button onclick={() => core.request("model.restart")} disabled={dirty} title={dirty ? "Save first" : ""}><Icon name="refresh" size={12} /> Restart model</button>
+  </div>
+  <details class="advanced">
+    <summary><Icon name="chevron" size={12} /> Advanced</summary>
+    <div class="grid">
+      <label class="span2">Model file (.gguf)<input bind:value={s.model.gguf_path} placeholder="D:\models\Qwen3.5-4B-Q4_K_M.gguf" /></label>
+      <label class="span2">llama-server program<input bind:value={s.model.llama_server} placeholder="C:\llama.cpp\llama-server.exe" /></label>
+      <label>Name<input bind:value={s.model.alias} /></label>
+      <label>GPU layers <small>0 = CPU only</small><input type="number" min="0" bind:value={s.model.gpu_layers} /></label>
+      <label>Context <small>tokens</small><input type="number" min="2048" step="1024" bind:value={s.model.context} /></label>
+      <label>Answer length <small>max tokens</small><input type="number" min="128" bind:value={s.model.max_tokens} /></label>
+      <label>Steps per task<input type="number" min="1" max="50" bind:value={s.max_steps} /></label>
+      <div class="inline"><Switch on={s.model.reasoning} set={(v) => (s.model.reasoning = v)} label="Reasoning" /><span>Reasoning <small>slower, sometimes better</small></span></div>
+    </div>
+  </details>
+</section>
+
+<style>
+  /* hardware */
+  .specs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+  .specs > div { background: var(--paper); border: 2px solid var(--cream); padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .specs .wide { grid-column: span 2; }
+  .specs small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .specs b { font-size: 13.5px; overflow-wrap: anywhere; }
+  .profiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .profile {
+    display: flex; flex-direction: column; align-items: stretch; gap: 8px; text-align: left; padding: 14px;
+    background: var(--paper); border: 2px solid var(--line); font-weight: 400; min-height: 150px; position: relative;
+  }
+  .profile:hover:not(.on) { border-color: var(--navy); background: #fff; }
+  .profile.on { border-color: var(--navy); background: var(--gold-soft); box-shadow: 3px 3px 0 var(--navy); }
+  .ptop { display: flex; align-items: center; gap: 8px; }
+  .ptop b { font-size: 15px; color: var(--navy); }
+  .bars { display: inline-flex; gap: 2px; align-items: flex-end; }
+  .bars i { width: 5px; background: var(--line); }
+  .bars i:nth-child(1) { height: 6px; } .bars i:nth-child(2) { height: 10px; } .bars i:nth-child(3) { height: 14px; }
+  .bars i.lit { background: var(--navy); }
+  .badge { position: absolute; top: -11px; right: 10px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 6px; background: var(--gold); color: var(--navy); }
+  .pdesc { font-size: 12.5px; color: var(--muted); line-height: 1.45; flex: 1; }
+  .pmeta { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pmeta span { font-size: 11px; font-weight: 600; padding: 2px 6px; background: #fff; border: 1px solid var(--line); color: var(--ink); }
+  .warn { font-size: 11.5px; color: var(--sens); font-weight: 600; }
+  .status-row { display: flex; align-items: center; gap: 12px; }
+  .status-row .lbl { flex: 1; }
+  .advanced { margin-top: 12px; border-top: 2px solid var(--cream); padding-top: 10px; }
+  .advanced summary { display: flex; gap: 6px; align-items: center; cursor: pointer; font-weight: 700; font-size: 13px; color: var(--navy); width: max-content; list-style: none; }
+  .advanced summary::-webkit-details-marker { display: none; }
+  .advanced[open] summary :global(svg) { rotate: 180deg; }
+  @media (max-width: 860px) {
+    .profiles { grid-template-columns: 1fr; }
+    .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>

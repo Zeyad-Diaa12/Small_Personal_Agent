@@ -2,53 +2,12 @@
 // The companion only displays what the core reports and sends the user's commands; the
 // character's state is derived from real events only (honest companion, ADR-0021).
 
-import { invoke } from "@tauri-apps/api/core";
+import { coreConnection } from "../platform/window";
+import { explain } from "./errors";
+import type { Anim, Approval, ChatItem, Prop } from "./types";
 
-export type Anim =
-  | "idle" | "listening" | "thinking" | "planning" | "tool_use" | "waiting"
-  | "requesting_approval" | "error_recovery" | "success" | "sleeping"
-  // the companion's own sleep scene (real idleness, ADR-0021 note), never agent work:
-  | "walk" | "bed";
-// Reactions answer the user's own mouse input (and waking from sleep), never agent work.
-export type Reaction = "poked" | "giggle" | "petted" | "dizzy" | "wave" | "held" | "land" | "yawn";
-export type Prop = "searching" | "computer_use" | "file_management" | "mcp_connection" | null;
-
-export interface Approval {
-  approval_id: string;
-  tool: string;
-  arguments: Record<string, unknown>;
-  risk: string;
-  reason: string;
-  scopes: string[];
-  data_egress?: string | null;
-  description?: string;
-}
-
-export interface ChatItem {
-  kind: "user" | "agent" | "tool" | "error" | "info";
-  text: string;
-  detail?: string;
-  raw?: string; // technical text behind a "Details" fold
-  status?: "running" | "ok" | "failed";
-  time: number;
-}
-
-export interface CompanionPrefs {
-  sleep_after_minutes: number;
-  sleep_corner: "bottom-right" | "bottom-left" | "top-right" | "top-left" | "stay";
-  scale: 2 | 3;
-}
-
-/** A plain sentence for an error, and the raw text when it differs. */
-export function explain(error: string): { text: string; raw?: string } {
-  const e = String(error ?? "");
-  if (/exceed_context_size|context size|context \(/i.test(e) && /HTTP|"error"/.test(e))
-    return { text: "That was more text than the model can hold at once. Try a smaller file, or start a new chat.", raw: e };
-  if (/Cannot reach model server|Connection refused|timed out/i.test(e))
-    return { text: "The model is not answering. It may still be loading, or it stopped.", raw: e };
-  if (/^HTTP \d+ from model server/.test(e)) return { text: "The model returned an error.", raw: e };
-  return { text: e };
-}
+export type * from "./types";
+export { explain } from "./errors";
 
 interface Pending {
   resolve: (v: any) => void;
@@ -86,7 +45,7 @@ class CoreClient {
     if (this.#ws || this.#starting) return;
     this.#starting = true;
     try {
-      const conn = await invoke<{ port: number; token: string }>("core_connection");
+      const conn = await coreConnection();
       await this.#open(conn.port, conn.token);
       this.#retry = 500;
     } catch (e) {

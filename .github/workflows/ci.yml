@@ -1,4 +1,4 @@
-# CI (ADR-0010): lint, type-check and test the Python workspace.
+# CI (ADR-0010): lint, type-check and test the Python workspace and the companion.
 name: CI
 
 on:
@@ -9,6 +9,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".pre-commit-config.yaml"
+      - "companion/**"
       - ".github/workflows/ci.yml"
   push:
     branches: [main]
@@ -18,6 +19,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".pre-commit-config.yaml"
+      - "companion/**"
       - ".github/workflows/ci.yml"
 
 permissions:
@@ -55,3 +57,28 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
       - run: uv run pytest
+
+  companion:
+    name: companion (svelte-check, vite, cargo)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: companion/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      # Tauri's generate_context! embeds dist/, so build the web view before any cargo step.
+      - run: pnpm exec vite build
+      - run: cargo fmt --check
+        working-directory: companion/src-tauri
+      - run: cargo clippy --locked -- -D warnings
+        working-directory: companion/src-tauri

@@ -1,0 +1,36 @@
+// Shapes shared by the core client and the UI (ADR-0013 event payloads, companion settings).
+
+export type Anim =
+  | "idle" | "listening" | "thinking" | "planning" | "tool_use" | "waiting"
+  | "requesting_approval" | "error_recovery" | "success" | "sleeping"
+  // the companion's own sleep scene (real idleness, ADR-0021 note), never agent work:
+  | "walk" | "bed";
+// Reactions answer the user's own mouse input (and waking from sleep), never agent work.
+export type Reaction = "poked" | "giggle" | "petted" | "dizzy" | "wave" | "held" | "land" | "yawn";
+export type Prop = "searching" | "computer_use" | "file_management" | "mcp_connection" | null;
+
+export interface Approval {
+  approval_id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  risk: string;
+  reason: string;
+  scopes: string[];
+  data_egress?: string | null;
+  description?: string;
+}
+
+export interface ChatItem {
+  kind: "user" | "agent" | "tool" | "error" | "info";
+  text: string;
+  detail?: string;
+  raw?: string; // technical text behind a "Details" fold
+  status?: "running" | "ok" | "failed";
+  time: number;
+}
+
+export interface CompanionPrefs {
+  sleep_after_minutes: number;
+  sleep_corner: "bottom-right" | "bottom-left" | "top-right" | "top-left" | "stay";
+  scale: 2 | 3;
+}
