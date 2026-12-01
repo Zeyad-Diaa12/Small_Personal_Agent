@@ -1,0 +1,91 @@
+"""The companion's JSON-RPC methods (ADR-0013 §2): each one a thin call into a service."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Protocol
+
+from spa_core.agent import Agent
+from spa_core.api.server import EventServer, RpcError
+from spa_core.config import Settings
+from spa_core.policy import effective_risk
+from spa_core.runtime import profiles
+from spa_core.runtime.llama import LlamaServer
+from spa_core.storage import AuditLog, Memory
+from spa_core.tools.base import RISKS
+from spa_core.tools.registry import ToolRegistry
+
+
+class Services(Protocol):
+    """What the handlers need from the application (it is passed in; never imported)."""
+
+    settings: Settings
+    agent: Agent
+    tools: ToolRegistry
+    memory: Memory
+    audit: AuditLog
+    model: LlamaServer
+
+    def state(self) -> dict[str, Any]: ...
+
+    def apply_settings(self, new: Settings) -> None: ...
+
+
+class RpcHandlers:
+    """Maps method names to the application's services. No logic of its own beyond checking
+    the parameters the companion sent."""
+
+    def __init__(self, app: Services) -> None:
+        self._app = app
+
+    def register(self, server: EventServer) -> None:
+        app, agent, h = self._app, self._app.agent, server.handle
+        h("state.get", lambda p: app.state())
+        h("instruction.submit", lambda p: agent.submit(str(p["text"])))
+        h("approval.respond", lambda p: agent.respond(
+            str(p["approval_id"]), str(p["answer"]), str(p.get("scope", "once"))))  # fmt: skip
+        h("task.pause", lambda p: agent.pause())
+        h("task.resume", lambda p: agent.resume())
+        h("task.cancel", lambda p: agent.cancel())
+        h("agent.stop", lambda p: agent.stop())
+        h("agent.resume", lambda p: agent.unstop())
+        h("chat.clear", lambda p: agent.clear_history())
+        h("settings.get", lambda p: app.settings.to_dict())
+        h("settings.set", self.settings_set)
+        h("tools.list", lambda p: self.tools_list())
+        h("memory.list", lambda p: {"notes": app.memory.all()})
+        h("memory.delete", lambda p: {"deleted": app.memory.delete(int(p["id"]))})
+        h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
+        h("model.restart", lambda p: app.model.start(app.settings.model))
+        h("system.profiles", self.system_profiles)
+
+    def tools_list(self) -> dict[str, Any]:
+        settings = self._app.settings
+        off = set(settings.disabled_tools)
+        tools = []
+        for t in self._app.tools.all():
+            d = t.describe()
+            d["enabled"] = t.name not in off
+            d["effective_risk"] = effective_risk(t, {}, settings.risk_overrides)
+            d["always_allow"] = t.name in settings.always_allow
+            tools.append(d)
+        return {"tools": tools}
+
+    def settings_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        new = Settings.from_dict(params["settings"])
+        bad = [r for r in new.risk_overrides.values() if r not in RISKS]
+        if bad:
+            raise RpcError(-32602, f"unknown risk level {bad[0]!r}")
+        by_name = self._app.tools.by_name()
+        new.always_allow = [
+            n for n in new.always_allow
+            if n in by_name and effective_risk(by_name[n], {}, new.risk_overrides) != "destructive"
+        ]  # fmt: skip
+        self._app.apply_settings(new)
+        return new.to_dict()
+
+    def system_profiles(self, params: dict[str, Any]) -> dict[str, Any]:
+        family = "gemma" if params.get("family") == "gemma" else "qwen"
+        gguf = self._app.settings.model.gguf_path
+        folder = Path(gguf).parent if gguf else None
+        return profiles.report(family, folder if folder and folder.is_dir() else None)

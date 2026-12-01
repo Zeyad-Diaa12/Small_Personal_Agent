@@ -24,7 +24,7 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-class ModelManager:
+class LlamaServer:
     """Owns the llama-server child process. ``on_status`` is called on every change."""
 
     def __init__(self, log_dir: Path, on_status: Callable[[Status], None]) -> None:
