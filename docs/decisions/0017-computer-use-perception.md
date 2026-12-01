@@ -41,6 +41,9 @@ contents are often private.
    kill switch always works.
 5. **Evaluation:** a Windows computer-use suite is added to `eval/` in Phase 4, covering the
    accessibility tree path first and vision on T2/T3.
+   (Note, 2026-12-01: a provisional Phase 1 `computer_use` suite already tests the model's
+   next-step decisions on the accessibility-tree path, with a made-up text form of the tree.
+   It informs model choice only; it does not fix the tree format or the action tools.)
 
 ## Consequences
 

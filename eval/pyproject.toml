@@ -22,3 +22,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/spa_eval"]
+
+# The suites live in eval/datasets/ in the repository and ship inside the wheel.
+[tool.hatch.build.targets.wheel.force-include]
+"datasets" = "spa_eval/datasets"

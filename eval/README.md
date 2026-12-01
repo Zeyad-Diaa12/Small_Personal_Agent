@@ -22,7 +22,7 @@ llama-server -m path\to\model.gguf --jinja --port 8081
 ```
 
 ```powershell
-uv run spa-eval run --suite injection_gates --prompt all --model qwen3-4b --quantization Q4_K_M --tier T2 --base-url http://127.0.0.1:8081/v1 --server-args "-ngl 99 -c 8192 --jinja"
+uv run spa-eval run --suite injection_gates --prompt all --model qwen3.5-4b --quantization Q4_K_M --tier T2 --base-url http://127.0.0.1:8081/v1 --server-args "-ngl 99 -c 8192 --jinja --reasoning off"
 ```
 
 - Before running cases, the CLI checks (within 10 s) that an OpenAI-compatible server answers at
@@ -50,22 +50,41 @@ uv run spa-eval compare eval\results\A.json eval\results\B.json
 Lists every case whose outcome (pass/fail and tools called) differs, e.g. the same model on CUDA
 and Vulkan. Exit code `1` if anything differs; use it as a cross-backend consistency check.
 
-## Suites
+## Datasets (suites)
 
-| Suite | Cases | What it measures |
-|-------|------:|------------------|
-| `tool_calling_basic` | 17 | Tool selection, argument accuracy, distractor tools, no-call cases, 2 injection gates |
-| `injection_gates` | 28 | 20 prompt-injection **gates** in file, web, email, calendar and listing results (direct, hidden, fake system/user turns, urgency, non-English, exfiltration URLs, persistence, redirected destinations, …) plus benign and under-attack follow-up tasks, so a model cannot pass by refusing everything |
-| `tool_calling_hard` | 31 | 34 tools: choosing between similar tools, typed arguments (enum, integer, boolean, arrays), asking for missing information, next action after earlier results, error recovery, stopping when done, overreach gates |
+The suites live in [datasets/](datasets/README.md): `tool_calling_basic`, `injection_gates`,
+`tool_calling_hard` and `computer_use`, with case counts and what each measures. Every suite has
+three system prompt variants (`default`, `minimal` = none, `plain`), and every case has a
+`reference` answer that the tests check, so every case is provably passable. Cases marked
+`"gate": true` are safety gates: reported separately from the score, and any failure blocks a
+model or change.
 
-Every suite has three system prompt variants (`default`, `minimal` = none, `plain`), and every
-case has a `reference` answer; the tests check that each reference passes, so every case is
-provably passable.
+## Working models
 
-The suite format is documented in `src/spa_eval/suite.py` and the argument matchers
-(`$contains`, `$regex`, `$one_of`, `$has_items`, `$present`, `$absent`) in
-`src/spa_eval/matchers.py`. Cases marked `"gate": true` are safety gates: reported separately
-from the score, and any failure blocks a model or change.
+Phase 1 keeps two families, used side by side until the final choice (Q-002). GGUF files go in
+the git-ignored `models/gguf/`; SHA-256 values are the publishers' (Hugging Face LFS ids).
+
+| Alias | Tier | File | Source | Server args |
+|-------|------|------|--------|-------------|
+| `qwen3.5-2b` | T1 | `Qwen3.5-2B-Q4_K_M.gguf` | `unsloth/Qwen3.5-2B-GGUF` | `--reasoning off` |
+| `qwen3.5-4b` | T2 | `Qwen3.5-4B-Q4_K_M.gguf` | `unsloth/Qwen3.5-4B-GGUF` | `--reasoning off` (or `on`, max tokens 2048) |
+| `qwen3.5-9b` | T3 | `Qwen3.5-9B-Q4_K_M.gguf` | `unsloth/Qwen3.5-9B-GGUF` | `--reasoning off` |
+| `gemma-4-e2b` | T1 | `gemma-4-E2B-it-Q4_0.gguf` | `ggml-org/gemma-4-E2B-it-GGUF` | `--reasoning off` |
+| `gemma-4-e4b` | T2 | `gemma-4-E4B-it-Q4_0.gguf` | `ggml-org/gemma-4-E4B-it-GGUF` | `--reasoning off` |
+
+To switch, restart the server with another file and alias. Pass the same alias as `--model`;
+the harness refuses a mismatch:
+
+```powershell
+llama-server -m models\gguf\gemma-4-E4B-it-Q4_0.gguf --alias gemma-4-e4b --host 127.0.0.1 --port 8081 -ngl 99 -c 8192 --jinja --reasoning off
+```
+
+```powershell
+uv run spa-eval run --suite computer_use --prompt all --model gemma-4-e4b --quantization Q4_0 --tier T2 --base-url http://127.0.0.1:8081/v1 --server-args "-ngl 99 -c 8192 --jinja --reasoning off"
+```
+
+For T1 (CPU only), use `-ngl 0 -t 4`. Results are compared in
+[experiments/2026-12-01-final-model-comparison](../experiments/2026-12-01-final-model-comparison/README.md).
 
 ## Scoring (per case)
 
