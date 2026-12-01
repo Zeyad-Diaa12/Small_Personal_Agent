@@ -30,6 +30,7 @@ model is chosen next, from measured results (Phase 1 evaluation harness).
 | [experiments/](experiments/) | Self-contained, reproducible experiments |
 | [packages/](packages/) | Python packages (uv workspace): `spa-model`, the model interface |
 | [eval/](eval/) | Evaluation harness `spa-eval`; datasets in [eval/datasets/](eval/datasets/) |
+| [companion/](companion/) | Desktop companion: pixel-art sprites, their generator and a dev preview (app not yet written) |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and AI coding agents |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 
