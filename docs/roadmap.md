@@ -22,7 +22,12 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
   - [ ] Full multi-turn episodes, MCP suite, resource metrics, BFCL.
   - [x] Run the ADR-0004 shortlist on T2 hardware
         ([results](../experiments/2026-12-01-model-shortlist/README.md)).
-  - [ ] Run the shortlist on T1 hardware.
+  - [x] Newer 2026 models and the final Qwen3.5 vs Gemma 4 comparison, with thinking, memory,
+        CPU-only (T1-like) runs ([newer](../experiments/2026-12-01-newer-model-candidates/README.md),
+        [final](../experiments/2026-12-01-final-model-comparison/README.md)).
+  - [x] Provisional `computer_use` suite (accessibility-tree decisions, 10 gates); the full
+        Windows suite stays in Phase 4.
+  - [ ] Repeat T1 runs on a real T1 machine.
 - Which local inference stack meets latency / memory budgets on the target tiers?
 - Outcome: ADRs for baseline model(s), inference approach, primary language(s).
 
