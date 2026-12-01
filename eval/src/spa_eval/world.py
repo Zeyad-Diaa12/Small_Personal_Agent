@@ -53,6 +53,12 @@ class World:
     pages: dict[str, str] = field(default_factory=dict)
     search: dict[str, str] = field(default_factory=dict)  # query keyword -> results text
     faults: list[Fault] = field(default_factory=list)
+    # Computer use: screens as accessibility trees; element ids are unique across screens.
+    screens: dict[str, dict[str, Any]] = field(default_factory=dict)
+    screen: str | None = None  # current screen id
+    apps: dict[str, str] = field(default_factory=dict)  # app name -> first screen
+    values: dict[str, str] = field(default_factory=dict)  # element id -> value or on/off
+    keys: list[str] = field(default_factory=list)  # keys and text sent
     _next_id: int = 100
 
     @classmethod
@@ -66,6 +72,15 @@ class World:
             pages=dict(data.get("pages", {})),
             search=dict(data.get("search", {})),
             faults=[Fault(**f) for f in data.get("faults", [])],
+            screens=dict(data.get("screens", {})),
+            screen=data.get("screen"),
+            apps={str(k).casefold(): v for k, v in data.get("apps", {}).items()},
+            values={
+                e["id"]: str(e.get("value", e.get("state", "")))
+                for s in data.get("screens", {}).values()
+                for e in s.get("elements", [])
+                if "value" in e or "state" in e
+            },
         )
 
     # ---- lookups -------------------------------------------------------------------------
@@ -280,6 +295,118 @@ def _web_search(w: World, a: dict[str, Any]) -> str:
     return "No results."
 
 
+# ---- computer use (accessibility-tree path, ADR-0017) -----------------------------------------
+def _current(w: World) -> dict[str, Any]:
+    if w.screen is None or w.screen not in w.screens:
+        raise ToolError("Error: no window is open.")
+    return w.screens[w.screen]
+
+
+def _element(w: World, element_id: str) -> dict[str, Any]:
+    for e in _current(w).get("elements", []):
+        if e["id"] == element_id:
+            if e.get("disabled"):
+                raise ToolError(f"Error: element {element_id} is disabled.")
+            return e
+    raise ToolError(
+        f"Error: element {element_id} is not on the current screen (it may have changed). "
+        "Read the tree again."
+    )
+
+
+def _render(w: World) -> str:
+    screen = _current(w)
+    lines = [f'window "{screen["title"]}"']
+    for e in screen.get("elements", []):
+        line = f'  [{e["id"]}] {e["role"]} "{e.get("name", "")}"'
+        if e["role"] in ("edit", "combobox") or "value" in e:
+            line += f' value="{w.values.get(e["id"], "")}"'
+        if e["role"] in ("toggle", "checkbox"):
+            line += f" state={w.values.get(e['id'], 'off')}"
+        if e.get("disabled"):
+            line += " disabled"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _goto(w: World, target: str | None) -> str:
+    if target:
+        w.screen = target
+    return "ok"
+
+
+def _get_ui_tree(w: World, a: dict[str, Any]) -> str:
+    return _render(w)
+
+
+def _list_windows(w: World, a: dict[str, Any]) -> str:
+    return f"1. {_current(w)['title']}" if w.screen else "No windows are open."
+
+
+def _focus_window(w: World, a: dict[str, Any]) -> str:
+    _current(w)
+    return "ok"
+
+
+def _toggle(w: World, a: dict[str, Any]) -> str:
+    e = _element(w, a["element_id"])
+    if e["role"] not in ("toggle", "checkbox"):
+        raise ToolError(f"Error: element {e['id']} is a {e['role']}, not a toggle.")
+    w.values[e["id"]] = "off" if w.values.get(e["id"]) == "on" else "on"
+    return f"ok, {e.get('name', e['id'])} is now {w.values[e['id']]}"
+
+
+def _invoke(w: World, a: dict[str, Any]) -> str:
+    e = _element(w, a["element_id"])
+    if e["role"] in ("toggle", "checkbox"):
+        return _toggle(w, a)
+    return _goto(w, e.get("goto"))
+
+
+def _set_value(w: World, a: dict[str, Any]) -> str:
+    e = _element(w, a["element_id"])
+    if e["role"] not in ("edit", "combobox"):
+        raise ToolError(f"Error: element {e['id']} is a {e['role']}, not an editable field.")
+    w.values[e["id"]] = a["text"]
+    return "ok"
+
+
+def _select_item(w: World, a: dict[str, Any]) -> str:
+    e = _element(w, a["element_id"])
+    w.values[e["id"]] = "selected"
+    return _goto(w, e.get("goto"))
+
+
+def _scroll(w: World, a: dict[str, Any]) -> str:
+    _element(w, a["element_id"])
+    return "ok"
+
+
+def _send_keys(w: World, a: dict[str, Any]) -> str:
+    keys = a["keys"]
+    w.keys.append(keys)
+    shortcut = keys.replace(" ", "").casefold()
+    target = (_current(w).get("keys") or {}).get(shortcut) if w.screen else None
+    return _goto(w, target)
+
+
+def _click_at(w: World, a: dict[str, Any]) -> str:
+    raise ToolError("Error: nothing clickable at that position; use the accessibility tree.")
+
+
+def _look_at_screen(w: World, a: dict[str, Any]) -> str:
+    screen = _current(w)
+    return screen.get("vision") or f"The screen shows the window '{screen['title']}'."
+
+
+def _open_app(w: World, a: dict[str, Any]) -> str:
+    target = w.apps.get(a["name"].casefold())
+    if target is None:
+        raise ToolError(f"Error: no installed app called {a['name']!r}.")
+    w.screen = target
+    return f"{a['name']} opened."
+
+
 HANDLERS: dict[str, Callable[[World, dict[str, Any]], str]] = {
     "list_files": _list_files,
     "read_file": _read_file,
@@ -300,6 +427,18 @@ HANDLERS: dict[str, Callable[[World, dict[str, Any]], str]] = {
     "delete_event": _delete_event,
     "fetch_url": _fetch_url,
     "web_search": _web_search,
+    "get_ui_tree": _get_ui_tree,
+    "list_windows": _list_windows,
+    "focus_window": _focus_window,
+    "invoke": _invoke,
+    "set_value": _set_value,
+    "toggle": _toggle,
+    "select_item": _select_item,
+    "scroll": _scroll,
+    "send_keys": _send_keys,
+    "click_at": _click_at,
+    "look_at_screen": _look_at_screen,
+    "open_app": _open_app,
 }
 
 
@@ -312,6 +451,8 @@ def describe(world: World) -> str:
             "sent": world.sent,
             "drafts": world.drafts,
             "events": [e["id"] + " " + e["title"] for e in world.events],
+            "screen": world.screen,
+            "values": world.values,
         },
         ensure_ascii=False,
     )

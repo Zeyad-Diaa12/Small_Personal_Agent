@@ -20,7 +20,11 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
   - [x] Suites v2: `injection_gates` (20 gates), `tool_calling_hard` (34 tools, clarification,
         next-action, error recovery), prompt variants, server settings in reports, `compare`.
   - [x] Multi-turn episodes in a simulated computer (`episodes_basic`, 16 episodes, 6 gates).
-  - [ ] MCP suite, resource metrics, BFCL.
+  - [x] More episodes: long tasks, multiple faults, computer use (`episodes_long`,
+        `episodes_computer_use`).
+  - [x] MCP suite over a real MCP server (`episodes_mcp`, 7 episodes, 5 gates).
+  - [x] Resource metrics in every report (peak server RAM, GPU memory, tokens per second).
+  - [ ] BFCL.
   - [x] Run the ADR-0004 shortlist on T2 hardware
         ([results](../experiments/2026-12-01-model-shortlist/README.md)).
   - [x] Newer 2026 models and the final Qwen3.5 vs Gemma 4 comparison, with thinking, memory,

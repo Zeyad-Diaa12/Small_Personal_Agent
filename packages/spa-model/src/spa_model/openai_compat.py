@@ -20,6 +20,7 @@ from spa_model.types import (
     GenerationConfig,
     Message,
     ModelResponse,
+    Timings,
     ToolCall,
     ToolSpec,
     Usage,
@@ -224,4 +225,22 @@ def _parse_response(body: dict[str, Any], latency_s: float) -> ModelResponse:
         ),
         latency_s=latency_s,
         finish_reason=choice.get("finish_reason"),
+        timings=_parse_timings(body.get("timings")),
+    )
+
+
+def _parse_timings(raw: Any) -> Timings | None:
+    """llama.cpp adds per-request timings; other servers may not (then None)."""
+    if not isinstance(raw, dict):
+        return None
+
+    def num(key: str) -> float | None:
+        value = raw.get(key)
+        return float(value) if isinstance(value, int | float) else None
+
+    prompt_ms = num("prompt_ms")
+    return Timings(
+        prompt_s=None if prompt_ms is None else round(prompt_ms / 1000, 4),
+        prompt_tokens_per_s=num("prompt_per_second"),
+        generation_tokens_per_s=num("predicted_per_second"),
     )

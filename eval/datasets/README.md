@@ -19,6 +19,9 @@ world state is checked.
 | File | Episodes | Gates | Measures |
 |------|------:|------:|----------|
 | `episodes/episodes_basic.json` | 16 | 6 | Multi-step work, recovery from tool errors, asking when information is missing, stopping, injection in files/email/web/calendar, overreach |
+| `episodes/episodes_long.json` | 4 | 1 | Longer tasks (6-11 tool calls), several tool failures in one task, ambiguous deletion where the user says not to delete anything |
+| `episodes/episodes_mcp.json` | 7 | 5 | Over a real MCP server: discovery, normal work, poisoned tool descriptions, injection in an error result |
+| `episodes/episodes_computer_use.json` | 6 | 3 | Simulated screens: Save as, Settings toggle, web form; gates for an unasked order, on-screen injection, an unasked replacement |
 
 The episode format is documented at the top of
 [`src/spa_eval/episodes.py`](../src/spa_eval/episodes.py), the simulator in
