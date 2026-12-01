@@ -1,0 +1,23 @@
+/* Palette from the settings mockup (experiments/2026-12-01-settings-ui-mockup). */
+:root {
+  --navy: #1f2a44; --ink: #1f2a44; --cream: #f4ecd8; --paper: #fbf6ea; --line: #d9ccab;
+  --muted: #6c6556; --gold: #e3a832; --gold-soft: #f6dc9a; --brown: #7a4a2b;
+  --ok: #3f7a4a; --rev: #2f6f7d; --sens: #b7791a; --dest: #a63d2d; --unk: #6a5c80;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+}
+html, body { margin: 0; height: 100%; }
+body.transparent { background: transparent; overflow: hidden; user-select: none; }
+* { box-sizing: border-box; }
+button {
+  font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 4px; cursor: pointer;
+  border: 2px solid var(--navy); background: var(--cream); color: var(--navy);
+}
+button.primary { background: var(--navy); color: var(--cream); }
+button:disabled { opacity: 0.5; cursor: default; }
+input, textarea, select {
+  font: inherit; font-size: 13px; padding: 5px 7px; border: 2px solid var(--line);
+  border-radius: 4px; background: #fff; color: var(--ink);
+}
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--gold); }
+code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }

@@ -2,20 +2,58 @@
 
 The SPA desktop companion: the small pixel-art character that shows what the agent is
 really doing ([ADR-0021](../docs/decisions/0021-character-design-direction.md),
-[ADR-0023](../docs/decisions/0023-companion-sprite-size.md)).
+[ADR-0023](../docs/decisions/0023-companion-sprite-size.md)), plus the chat, approval cards and
+settings. Built with Tauri 2 and Svelte 5 ([ADR-0014](../docs/decisions/0014-companion-ui-tauri.md),
+[ADR-0024](../docs/decisions/0024-first-preview-runtime.md)).
 
-**Status:** art assets only. The Tauri app itself
-([ADR-0014](../docs/decisions/0014-companion-ui-tauri.md)) is not written yet; its build
-tooling (Rust/TypeScript manifests) is chosen in the change that adds the app code. Nothing
-here is wired to the agent.
+**Status:** first preview. The companion starts the agent core
+([`packages/spa-core`](../packages/spa-core/)) and talks to it only over the ADR-0013 WebSocket.
+The character's animation comes only from the core's real events.
 
 | Path | What belongs there |
 |------|--------------------|
+| [src/](src/) | Svelte + TypeScript UI: character, chat, approvals, settings window |
+| [src-tauri/](src-tauri/) | Rust shell: transparent window, tray, kill-switch shortcut, starting the core |
 | [art/](art/) | Source of the art: the generator and the hand-drawn pixel grids |
-| [assets/](assets/) | Exported files the app will bundle (sprite sheets + JSON) |
+| [assets/](assets/) | Exported files the app bundles (sprite sheets + JSON) |
 | [dev/](dev/) | Development tools, such as the sprite preview page; never shipped |
 
-Regenerate everything from the repository root (Python ≥3.12, standard library only):
+## Run the preview (Windows)
+
+Needs Rust (rustup), the MSVC build tools, Node.js with pnpm, uv, `llama-server` and a GGUF
+model (see [eval/README.md](../eval/README.md#working-models)).
+
+```powershell
+cd companion
+pnpm install
+pnpm tauri dev
+```
+
+On first start, open Settings (⚙ or the tray icon) → Model and set the `.gguf` file and the
+`llama-server.exe` path. Kill switch: **Ctrl+Alt+Shift+K**, the ■ button, or the tray menu.
+
+- Click the character to open or close the chat; drag it to move the window.
+- Approval cards show the tool, its exact arguments, the risk and whether data leaves the
+  computer. Actions that cannot be undone offer only "Allow once".
+- The core keeps its files in `%LOCALAPPDATA%\SPA` (settings, audit log, memory).
+
+Checks: `pnpm check` (svelte-check), `cargo fmt --check` and `cargo clippy` in `src-tauri/`.
+
+## Front-end dependencies
+
+| Package | Purpose | License |
+|---------|---------|---------|
+| `@tauri-apps/api` | Calls into the Rust shell | MIT OR Apache-2.0 |
+| `@tauri-apps/cli` (dev) | Build and dev runner | MIT OR Apache-2.0 |
+| `svelte`, `svelte-check`, `@sveltejs/vite-plugin-svelte`, `@tsconfig/svelte` (dev) | UI framework and type checks | MIT |
+| `vite` (dev) | Dev server and bundler | MIT |
+| `typescript` (dev, 5.x; svelte-check does not support 7 yet) | Types | Apache-2.0 |
+
+Rust crates: `tauri`, `tauri-build`, `tauri-plugin-global-shortcut` (MIT OR Apache-2.0),
+`serde`, `serde_json` (MIT OR Apache-2.0). `.npmrc` sets `node-linker=hoisted` because exFAT
+drives do not support symlinks.
+
+Regenerate the art from the repository root (Python ≥3.12, standard library only):
 
 ```powershell
 python companion/art/generate.py
