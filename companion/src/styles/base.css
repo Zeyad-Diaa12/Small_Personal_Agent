@@ -1,9 +1,6 @@
-/* SPA companion: a pixel world in navy, cream and gold (palette from
-   experiments/2026-12-01-settings-ui-mockup). Controls are square like the sprite's pixels. */
+/* SPA base styles: element defaults and shared button variants. Colours come from
+   tokens.css. Controls are square like the sprite's pixels. */
 :root {
-  --navy: #1f2a44; --ink: #1f2a44; --night: #121a2c; --cream: #f4ecd8; --paper: #fbf6ea;
-  --line: #d9ccab; --muted: #6c6556; --gold: #e3a832; --gold-soft: #f6dc9a; --brown: #7a4a2b;
-  --ok: #3f7a4a; --rev: #2f6f7d; --sens: #9a6414; --dest: #a63d2d; --unk: #6a5c80;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
@@ -23,6 +20,10 @@ button:hover:not(:disabled) { background: var(--gold-soft); }
 button:active:not(:disabled) { transform: translateY(1px); }
 button.primary { background: var(--navy); color: var(--cream); }
 button.primary:hover:not(:disabled) { background: #2c3b5e; }
+button.ghost { background: transparent; border-color: var(--line); }
+button.ghost:hover:not(:disabled) { border-color: var(--navy); background: var(--gold-soft); }
+button.danger { background: var(--dest); border-color: var(--dest); color: #fff; }
+button.danger:hover:not(:disabled) { background: #8c3123; }
 button:disabled { opacity: 0.45; cursor: default; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
   outline: 2px solid var(--gold); outline-offset: 2px;

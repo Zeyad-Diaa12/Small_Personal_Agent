@@ -1,0 +1,7 @@
+/* SPA design tokens: a pixel world in navy, cream and gold (palette from
+   experiments/2026-12-01-settings-ui-mockup). */
+:root {
+  --navy: #1f2a44; --ink: #1f2a44; --night: #121a2c; --cream: #f4ecd8; --paper: #fbf6ea;
+  --line: #d9ccab; --muted: #6c6556; --gold: #e3a832; --gold-soft: #f6dc9a; --brown: #7a4a2b;
+  --ok: #3f7a4a; --rev: #2f6f7d; --sens: #9a6414; --dest: #a63d2d; --unk: #6a5c80;
+}

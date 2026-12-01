@@ -2,11 +2,11 @@
   // Draws the 48×48 character at an integer scale (ADR-0023) from the bundled sprite sheet,
   // with an optional 24×24 prop. `anim` comes only from real agent events; `reaction` is a
   // one-shot response to the user's own click and hands back to `anim` when it ends.
-  import sheetUrl from "../../assets/sprites/spa-companion.png?url";
-  import sheet from "../../assets/sprites/spa-companion.json";
-  import propsUrl from "../../assets/sprites/spa-props.png?url";
-  import propSheet from "../../assets/sprites/spa-props.json";
-  import type { Anim, Prop, Reaction } from "./core.svelte";
+  import sheetUrl from "../../../assets/sprites/spa-companion.png?url";
+  import sheet from "../../../assets/sprites/spa-companion.json";
+  import propsUrl from "../../../assets/sprites/spa-props.png?url";
+  import propSheet from "../../../assets/sprites/spa-props.json";
+  import type { Anim, Prop, Reaction } from "../../core/types";
 
   let {
     anim,

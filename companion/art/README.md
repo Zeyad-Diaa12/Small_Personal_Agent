@@ -7,7 +7,7 @@ no new dependency is needed (ADR-0022).
 
 | File | What it holds |
 |------|---------------|
-| [character.py](character.py) | Palette, outfits, body parts, faces, props held in hand, and the 10 state animations |
+| [character/](character/) | Palette, outfits, body parts, faces, props held in hand, the bed, and every state animation |
 | [props.py](props.py) | The 4 prop icons (magnifying glass, mini computer, documents, MCP connection) |
 | [pixelart.py](pixelart.py) | Canvas, PNG encoder/decoder and Aseprite JSON writer |
 | [generate.py](generate.py) | Entry point: writes `../assets/sprites/` and `../dev/sprite-preview.html` |
@@ -32,7 +32,7 @@ The output is deterministic: no timestamps, fixed frame order, LF line endings.
 
 ## How a frame is built
 
-`character.build(Pose)` layers parts on a 48×48 canvas: legs → torso → head → eyes and mouth →
+`character.build(Pose)` (in `character/pose.py`) layers parts on a 48×48 canvas: legs → torso → head → eyes and mouth →
 glasses → arms → props and effects. A `Pose` picks the outfit, expression, arm poses and
 offsets (breathing, head bob, foot tap). Outfits recolor the same torso and sleeves through
 the keys `J j d z A a Q`:

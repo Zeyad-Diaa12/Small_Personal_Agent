@@ -1,0 +1,28 @@
+// Shared labels and formatting for the settings pages.
+
+export type Tab = "companion" | "model" | "folders" | "tools" | "mcp" | "memory" | "activity" | "about";
+
+export const NAV: { group: string; items: [Tab, string, string][] }[] = [
+  { group: "", items: [["companion", "Companion", "face"], ["model", "Model", "cpu"]] },
+  { group: "Permissions", items: [["folders", "Allowed folders", "folder"], ["tools", "Tools", "tools"]] },
+  { group: "Connections", items: [["mcp", "MCP servers", "plug"]] },
+  { group: "Your data", items: [["memory", "Memory", "brain"], ["activity", "Activity log", "list"]] },
+  { group: "", items: [["about", "About", "info"]] },
+];
+
+export const TITLES: Record<Tab, [string, string]> = {
+  companion: ["Companion", "How the character behaves on your desktop."],
+  model: ["Model", "The language model SPA thinks with. It runs on this computer; nothing is sent anywhere."],
+  folders: ["Allowed folders", "SPA may create, move and write files here without asking. Anywhere else it asks first."],
+  tools: ["Tools", "What SPA can use, and when it has to ask you first."],
+  mcp: ["MCP servers", "Extra tools from MCP servers. They always start as unknown risk, so SPA asks before each use."],
+  memory: ["Memory", "Notes SPA saved because you asked it to remember something. Stored only on this computer."],
+  activity: ["Activity log", "Every action, check and approval, newest first."],
+  about: ["About", "SPA, your small personal agent."],
+};
+
+/** A timestamp as "Dec 1, 14:03:22" in the user's locale. */
+export const when = (t: string) => {
+  const d = new Date(t);
+  return isNaN(+d) ? t : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+};
