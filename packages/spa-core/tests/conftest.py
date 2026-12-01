@@ -57,7 +57,8 @@ class Harness:
                 if m == method:
                     return p
             time.sleep(0.01)
-        raise AssertionError(f"no {method}; got {[m for m, _ in self.events]}")
+        failed = [p.get("error") for m, p in self.events if m == "task.failed"]
+        raise AssertionError(f"no {method}; got {[m for m, _ in self.events]} {failed}")
 
     def methods(self) -> list[str]:
         return [m for m, _ in self.events]

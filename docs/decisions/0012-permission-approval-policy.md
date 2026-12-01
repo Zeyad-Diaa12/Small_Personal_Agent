@@ -75,3 +75,26 @@ raise a grant's scope, or change a tool's risk level.
   suite and must pass on every supported OS (ADR-0005).
 - Revisit triggers: users report approval fatigue, or new action types (e.g. payments through a
   dedicated provider) need finer rules.
+
+**Note (2026-12-01): risk rules for the action tools.** These tools act on the computer
+instead of only reading or writing files. Each rule follows from what the tool can cause.
+
+- `open_path` opens a file or folder with its usual program. It is *reversible* and is treated
+  like a change to that path, so outside the allowed folders it asks first.
+  - Only folders and well-known document and media types open without asking.
+  - Any other type is raised to *sensitive*.
+  - Executables, scripts, shortcuts and macro-enabled Office files can run code. They are
+    raised to *destructive*: asked every time, "Allow once" only.
+- `open_url` is *sensitive*, because the browser sends the address to a website. A
+  prompt-injected page could otherwise leak data through a URL.
+- `launch_app` is *sensitive*. It never starts command shells; those belong to `run_command`.
+- `clipboard_read` is *sensitive*, because clipboards often hold passwords and codes.
+  `clipboard_write` is *reversible*.
+- `download_file` is *sensitive* and only saves the file, never opens or runs it.
+- `unzip` never overwrites a file and never writes outside its folder.
+- `run_command` is *destructive* and `always_ask`. It asks every time with "Allow once", even
+  if the user lowers its risk.
+  - It runs only inside an allowed folder, never elevated, and is stopped after 60 seconds.
+- Web requests made by tools resolve the host once, check every address, and connect to that
+  checked address on every redirect hop. A changing DNS answer (DNS rebinding) therefore
+  cannot reach this computer or the local network.

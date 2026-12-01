@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,27 @@ def _delete_file(a: dict[str, Any]) -> str:
     return f"Deleted {path}."
 
 
+def _file_info(a: dict[str, Any]) -> str:
+    path = absolute_path(str(a["path"]))
+    if not path.exists():
+        raise ToolFailed(f"Error: {path} does not exist.")
+    st = path.stat()
+
+    def when(t: float) -> str:
+        return datetime.fromtimestamp(t).astimezone().strftime("%Y-%m-%d %H:%M")
+
+    lines = [f"Path: {path}", f"Modified: {when(st.st_mtime)}", f"Created: {when(st.st_ctime)}"]
+    if path.is_dir():
+        items = list(path.iterdir())
+        files = sum(1 for i in items if i.is_file())
+        lines.insert(1, f"Folder with {files} files and {len(items) - files} folders")
+    else:
+        size = st.st_size
+        human = f"{size / 1024**2:.1f} MB" if size >= 1024**2 else f"{size / 1024:.1f} KB"
+        lines.insert(1, f"File, {human} ({size} bytes), type {path.suffix or 'none'}")
+    return "\n".join(lines)
+
+
 def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
     """The file tools; ``search_roots`` gives the folders ``search_files`` looks in."""
     path = text_param("Absolute path.")
@@ -156,6 +178,16 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             ),
             risk="read_only",
             run=_read_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            reads=arg_paths("path"),
+        ),
+        tool(
+            "file_info",
+            "Size, type and dates of a file, or what a folder holds.",
+            object_schema(["path"], path=path),
+            risk="read_only",
+            run=_file_info,
             side_effects=("filesystem",),
             companion_state="file_management",
             reads=arg_paths("path"),
