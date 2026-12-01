@@ -17,7 +17,7 @@ def no_call_server() -> Iterator[str]:
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            raw = json.dumps({"data": [{"id": "fake"}]}).encode()
+            raw = json.dumps({"data": [{"id": "fake/model:1"}, {"id": "m"}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
