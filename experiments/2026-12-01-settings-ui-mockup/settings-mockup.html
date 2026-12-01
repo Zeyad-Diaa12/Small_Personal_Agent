@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No remote fonts, scripts, images or requests: everything is inline (spirit of ADR-0014). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>SPA Settings (mockup)</title>
+<style>
+:root {
+  --cream: #f4ecd8;
+  --paper: #fbf6ea;
+  --paper-2: #efe4c9;
+  --navy: #1f2a44;
+  --navy-2: #2c3a5c;
+  --night: #121a2c;
+  --brown: #7a4a2b;
+  --brown-2: #a0643a;
+  --gold: #e3a832;
+  --gold-soft: #f6dc9a;
+  --ink: #1f2a44;
+  --muted: #6c6556;
+  --line: #d9ccab;
+  --ok: #3f7a4a;
+  --rev: #2f6f7d;
+  --sens: #b7791a;
+  --dest: #a63d2d;
+  --unk: #6a5c80;
+  --mono: ui-monospace, "Cascadia Mono", "Consolas", "Menlo", monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--night);
+  background-image: radial-gradient(var(--navy-2) 1px, transparent 1px);
+  background-size: 8px 8px;
+  font: 13px/1.45 var(--sans);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Pixel-style border: square shadows on each side leave notched corners. */
+.px { box-shadow: 0 -2px 0 0 var(--ink), 0 2px 0 0 var(--ink), -2px 0 0 0 var(--ink), 2px 0 0 0 var(--ink); }
+.px3 { box-shadow: 0 -3px 0 0 var(--ink), 0 3px 0 0 var(--ink), -3px 0 0 0 var(--ink), 3px 0 0 0 var(--ink); }
+
+.window {
+  width: min(1000px, 100%);
+  height: min(680px, calc(100vh - 32px));
+  background: var(--paper);
+  display: grid;
+  grid-template-rows: 42px 1fr 28px;
+  overflow: hidden;
+}
+
+/* Title bar */
+.titlebar {
+  background: var(--navy);
+  color: var(--cream);
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 10px 0 12px;
+}
+.titlebar .title { font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.titlebar .mock { font: 11px var(--mono); color: var(--gold-soft); border: 1px dashed var(--gold-soft); padding: 1px 6px; }
+.titlebar .spacer { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font: 11px var(--mono); padding: 3px 8px; background: var(--navy-2); }
+.chip .dot { width: 8px; height: 8px; background: var(--ok); }
+.chip.stopped .dot { background: var(--dest); }
+.btn-stop {
+  background: var(--dest); color: #fff; border: 0; cursor: pointer;
+  font: 700 11px var(--mono); letter-spacing: .1em; padding: 5px 10px; margin: 0 2px;
+  box-shadow: 0 -2px 0 0 #5c1f16, 0 2px 0 0 #5c1f16, -2px 0 0 0 #5c1f16, 2px 0 0 0 #5c1f16;
+}
+.btn-stop.resume { background: var(--ok); box-shadow: 0 -2px 0 0 #1f4226, 0 2px 0 0 #1f4226, -2px 0 0 0 #1f4226, 2px 0 0 0 #1f4226; }
+
+/* Body */
+.body { display: grid; grid-template-columns: 196px 1fr; min-height: 0; }
+nav {
+  background: var(--cream);
+  border-right: 2px solid var(--ink);
+  padding: 10px 8px;
+  display: flex; flex-direction: column; gap: 2px;
+  overflow-y: auto;
+}
+nav button {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  background: transparent; border: 0; text-align: left; cursor: pointer;
+  padding: 7px 8px; color: var(--ink);
+}
+nav button svg { color: var(--navy); flex: none; }
+nav button:hover { background: var(--paper-2); }
+nav button[aria-current="page"] { background: var(--navy); color: var(--cream); }
+nav button[aria-current="page"] svg { color: var(--cream); }
+nav .badge { margin-left: auto; background: var(--gold); color: var(--navy); font: 700 10px var(--mono); padding: 0 5px; }
+nav .navnote { margin-top: auto; font-size: 11px; color: var(--muted); padding: 8px; border-top: 1px dashed var(--line); }
+
+main { overflow-y: auto; padding: 18px 22px 28px; min-height: 0; }
+h1 {
+  font: 700 15px var(--mono); letter-spacing: .12em; text-transform: uppercase;
+  margin: 0 0 2px; display: flex; align-items: center; gap: 10px;
+}
+h1 svg { color: var(--brown); }
+.lead { color: var(--muted); margin: 0 0 14px; max-width: 70ch; }
+h2 {
+  font: 700 11px var(--mono); letter-spacing: .14em; text-transform: uppercase;
+  color: var(--brown); margin: 18px 0 8px; display: flex; align-items: center; gap: 8px;
+}
+h2::before { content: ""; width: 6px; height: 6px; background: var(--gold); box-shadow: 0 0 0 1px var(--brown); }
+.adr { font: 10px var(--mono); color: var(--muted); letter-spacing: 0; text-transform: none; font-weight: 400; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.mono { font-family: var(--mono); font-size: 12px; }
+
+.card { background: #fffdf6; padding: 10px 12px; margin: 2px 2px 12px; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.stack > * + * { margin-top: 8px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+/* Facts that are rules, not settings */
+.fact {
+  display: flex; gap: 10px; align-items: flex-start;
+  background: var(--navy); color: var(--cream); padding: 8px 12px; margin: 2px 2px 10px;
+}
+.fact .lock { flex: none; margin-top: 2px; color: var(--gold); }
+.fact b { color: var(--gold-soft); font-weight: 600; }
+.fact ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* Buttons */
+.btn {
+  background: var(--cream); border: 0; cursor: pointer; padding: 5px 10px; margin: 2px;
+  box-shadow: 0 -2px 0 0 var(--ink), 0 2px 0 0 var(--ink), -2px 0 0 0 var(--ink), 2px 0 0 0 var(--ink);
+}
+.btn:hover { background: var(--gold-soft); }
+.btn.primary { background: var(--navy); color: var(--cream); }
+.btn.primary:hover { background: var(--navy-2); }
+.btn.danger { background: #f3d6cf; color: #6d2116; }
+.btn.danger:hover { background: #ecbfb4; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.sm { padding: 2px 8px; font-size: 12px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--brown); text-decoration: underline; cursor: pointer; }
+
+/* Segmented control */
+.segs { display: inline-flex; box-shadow: 0 0 0 2px var(--ink); }
+.seg { background: var(--paper); border: 0; padding: 3px 9px; cursor: pointer; font-size: 12px; border-right: 1px solid var(--line); }
+.seg:last-child { border-right: 0; }
+.seg.on { background: var(--navy); color: var(--cream); }
+.seg.on.allow { background: var(--ok); }
+.seg.on.deny { background: var(--dest); }
+.seg:disabled { color: #b5ab95; cursor: not-allowed; background: repeating-linear-gradient(45deg, var(--paper), var(--paper) 3px, var(--paper-2) 3px, var(--paper-2) 6px); }
+
+/* Switch */
+.sw { position: relative; display: inline-block; width: 36px; height: 18px; flex: none; }
+.sw input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; z-index: 1; }
+.sw span { position: absolute; inset: 0; background: var(--paper-2); box-shadow: 0 0 0 2px var(--ink); }
+.sw span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; background: var(--ink); transition: left .12s; }
+.sw input:checked + span { background: var(--gold); }
+.sw input:checked + span::after { left: 21px; }
+.sw input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 3px; }
+.sw input:disabled + span { opacity: .45; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Risk badges */
+.risk { display: inline-block; font: 700 10px var(--mono); letter-spacing: .04em; color: #fff; padding: 1px 6px; text-transform: uppercase; white-space: nowrap; }
+.risk.read_only { background: var(--ok); }
+.risk.reversible { background: var(--rev); }
+.risk.sensitive { background: var(--sens); }
+.risk.destructive { background: var(--dest); }
+.risk.unknown { background: var(--unk); }
+.risk.money { background: var(--navy); }
+.tag { display: inline-block; font: 10px var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 0 5px; white-space: nowrap; }
+.egress-yes { color: var(--dest); font-weight: 600; }
+.egress-unk { color: var(--unk); font-weight: 600; }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font: 700 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 4px 6px; border-bottom: 2px solid var(--ink); }
+td { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tr.disabled td { opacity: .45; }
+select { background: var(--paper); border: 2px solid var(--ink); padding: 2px 4px; font-size: 12px; }
+input[type="text"], input[type="search"], textarea { background: #fff; border: 2px solid var(--ink); padding: 4px 6px; }
+textarea { width: 100%; font: 12px var(--mono); }
+
+/* Server list */
+.srv { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+.srv:last-child { border-bottom: 0; }
+.srv.off .srv-main { opacity: .55; }
+
+/* Sub tabs */
+.subtabs { display: flex; gap: 0; margin: 0 2px 12px; box-shadow: 0 2px 0 0 var(--ink); }
+.subtabs button { background: none; border: 0; padding: 6px 12px; cursor: pointer; font: 700 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.subtabs button[aria-selected="true"] { background: var(--navy); color: var(--cream); }
+
+/* Approval request */
+.approval { background: #fff8e6; padding: 10px 12px; margin: 2px 2px 12px; box-shadow: 0 -2px 0 0 var(--sens), 0 2px 0 0 var(--sens), -2px 0 0 0 var(--sens), 2px 0 0 0 var(--sens); }
+.approval.destructive { background: #fbeae6; box-shadow: 0 -2px 0 0 var(--dest), 0 2px 0 0 var(--dest), -2px 0 0 0 var(--dest), 2px 0 0 0 var(--dest); }
+.kv { display: grid; grid-template-columns: 130px 1fr; gap: 3px 10px; margin: 8px 0; }
+.kv dt { color: var(--muted); font-size: 12px; }
+.kv dd { margin: 0; }
+pre.args { margin: 0; font: 12px var(--mono); background: var(--paper); padding: 6px 8px; white-space: pre-wrap; }
+
+/* List items */
+.li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.li:last-child { border-bottom: 0; }
+
+/* Models */
+.model { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; }
+.bar { height: 10px; background: var(--paper-2); box-shadow: 0 0 0 2px var(--ink); position: relative; margin: 6px 0 2px; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--gold); }
+.bar i.over { background: var(--dest); }
+.warn { color: var(--dest); font-size: 12px; }
+.good { color: var(--ok); font-size: 12px; }
+
+/* Ladder */
+.ladder { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.ladder .step { background: #fffdf6; padding: 8px 10px; }
+.ladder .n { font: 700 18px var(--mono); color: var(--gold); }
+
+/* Companion preview */
+.stage { background: var(--night); background-image: radial-gradient(var(--navy-2) 1px, transparent 1px); background-size: 8px 8px; height: 150px; position: relative; }
+.stage .sprite { position: absolute; }
+.stage .note { position: absolute; left: 8px; top: 6px; color: var(--gold-soft); font: 10px var(--mono); }
+.posgrid { display: grid; grid-template-columns: repeat(2, 90px); gap: 6px; }
+.posgrid button { height: 46px; position: relative; background: var(--paper); border: 0; cursor: pointer; box-shadow: 0 0 0 2px var(--ink); font-size: 11px; }
+.posgrid button[aria-pressed="true"] { background: var(--gold-soft); }
+
+/* Status bar */
+.statusbar {
+  background: var(--cream); border-top: 2px solid var(--ink);
+  display: flex; align-items: center; gap: 12px; padding: 0 12px; font: 11px var(--mono); color: var(--muted);
+}
+.statusbar .proc { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+.statusbar .proc .sq { width: 9px; height: 9px; background: var(--ok); }
+.statusbar .proc.ext .sq { background: var(--sens); }
+
+/* Modal */
+.backdrop { position: fixed; inset: 0; background: rgba(18, 26, 44, .6); display: grid; place-items: center; z-index: 10; padding: 16px; }
+.modal { background: var(--paper); width: min(460px, 100%); padding: 14px 16px; }
+.modal h3 { font: 700 13px var(--mono); letter-spacing: .1em; text-transform: uppercase; margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+.modal.danger h3 { color: var(--dest); }
+.modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.modal label.ack { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; background: #fbeae6; padding: 6px 8px; }
+
+/* Toast */
+.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--navy); color: var(--cream); padding: 7px 14px; font-size: 12px; z-index: 20; max-width: 80vw; }
+.err { color: var(--dest); font-size: 12px; margin-top: 4px; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 720px) {
+  .body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 2px solid var(--ink); }
+  nav button { width: auto; white-space: nowrap; }
+  nav .navnote { display: none; }
+  .split, .ladder { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="window px3" role="application" aria-label="SPA settings mockup">
+  <header class="titlebar">
+    <span id="logo"></span>
+    <span class="title">SPA · Settings</span>
+    <span class="mock" title="Nothing here is saved or connected to an agent">MOCKUP</span>
+    <span class="spacer"></span>
+    <span id="agent-chip" class="chip" aria-live="polite"></span>
+    <button id="kill" class="btn-stop" data-act="kill"></button>
+  </header>
+  <div class="body">
+    <nav id="nav" aria-label="Settings sections"></nav>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <footer class="statusbar">
+    <span>Mockup · no back-end · nothing is saved</span>
+    <span id="proc" class="proc"></span>
+  </footer>
+</div>
+<div id="modal-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------
+   SPA settings mockup. All data is fake and lives in this object.
+   Reloading the page resets everything.
+------------------------------------------------------------------- */
+
+const RISKS = ["read_only", "reversible", "sensitive", "unknown", "destructive"];
+const RANK = { read_only: 0, reversible: 1, sensitive: 2, unknown: 3, destructive: 4 };
+const RISK_LABEL = { read_only: "read-only", reversible: "reversible", sensitive: "sensitive", destructive: "destructive", unknown: "unknown" };
+const TIERS = {
+  T1: { name: "T1 Light", hw: "8 GB RAM, CPU only", budget: 2.5 },
+  T2: { name: "T2 Standard", hw: "16 GB RAM + 4–8 GB GPU or Apple Silicon", budget: 5 },
+  T3: { name: "T3 Enhanced", hw: "32 GB+ RAM or ≥ 12 GB VRAM", budget: 10 },
+};
+
+let clock = 42; // fake minutes past 10:00 on 2026-12-01
+const now = () => `10:${String(clock++ % 60).padStart(2, "0")}`;
+
+const S = {
+  section: "tools",
+  permTab: "approvals",
+  agent: "running",
+  servers: [
+    { id: "files", name: "Files", kind: "built-in", desc: "Read and write files inside allowed folders.", on: true },
+    { id: "computer", name: "Computer use", kind: "built-in", desc: "See and operate allowed apps (settings under Computer use).", on: true },
+    { id: "web", name: "web-search", kind: "MCP · local process", desc: "Searches the web through search.example.com.", on: true },
+    { id: "mail", name: "mail-sample", kind: "MCP · local process", desc: "Reads and sends mail through mail.example.com.", on: true },
+    { id: "shop", name: "shop-sample", kind: "MCP · remote server", desc: "Places orders at shop.example.com.", on: false },
+    { id: "notes", name: "notes-sync", kind: "MCP · local process", desc: "Newly added. It has no SPA risk block, so its tools start as unknown.", on: true },
+  ],
+  tools: [
+    { id: "t1", name: "files.read_file", server: "files", declared: "read_only", risk: "read_only", egress: "none", policy: "allow" },
+    { id: "t2", name: "files.write_file", server: "files", declared: "reversible", risk: "reversible", egress: "none", policy: "allow" },
+    { id: "t3", name: "files.delete_file", server: "files", declared: "destructive", risk: "destructive", egress: "none", policy: "ask" },
+    { id: "t4", name: "computer.click", server: "computer", declared: "sensitive", risk: "sensitive", egress: "none", policy: "ask" },
+    { id: "t5", name: "computer.type_text", server: "computer", declared: "sensitive", risk: "sensitive", egress: "none", policy: "ask" },
+    { id: "t6", name: "web.search", server: "web", declared: "sensitive", risk: "sensitive", egress: "search.example.com", policy: "allow", scope: "Site: search.example.com" },
+    { id: "t7", name: "mail.send_message", server: "mail", declared: "sensitive", risk: "sensitive", egress: "mail.example.com", policy: "ask" },
+    { id: "t8", name: "mail.delete_message", server: "mail", declared: "destructive", risk: "destructive", egress: "mail.example.com", policy: "ask" },
+    { id: "t9", name: "shop.place_order", server: "shop", declared: "sensitive", risk: "sensitive", money: true, egress: "shop.example.com", policy: "ask" },
+    { id: "t10", name: "notes.sync", server: "notes", declared: null, risk: "unknown", egress: "unknown", policy: "ask" },
+    { id: "t11", name: "notes.list", server: "notes", declared: null, risk: "unknown", egress: "unknown", policy: "ask" },
+  ],
+  defaults: { read_only: "auto", reversible: "auto" },
+  folders: ["~/Documents/Projects", "~/Downloads/spa-inbox"],
+  sites: ["search.example.com", "docs.example.org"],
+  apps: ["Text Editor", "Spreadsheet", "File Explorer"],
+  grants: [
+    { id: "g1", tool: "web.search", toolId: "t6", kind: "Always allow", where: "Site: search.example.com" },
+    { id: "g2", tool: "files.write_file", toolId: null, kind: "Always allow", where: "Folder: ~/Documents/Projects" },
+    { id: "g3", tool: "computer.click", toolId: null, kind: "For this task only", where: "App: Text Editor · task #418" },
+  ],
+  pending: [
+    {
+      id: "p1", task: "Task #418 · “Send today's meeting notes to the team”", tool: "mail.send_message", risk: "sensitive",
+      args: { to: "team@example.com", subject: "Meeting notes 2026-12-01", attachment: "~/Documents/Projects/meeting-notes.md" },
+      change: "One email is sent. Sent mail cannot be recalled.",
+      egress: "Yes: the message and attachment go to mail.example.com",
+    },
+    {
+      id: "p2", task: "Task #419 · “Clean up my downloads folder”", tool: "files.delete_file", risk: "destructive",
+      args: { path: "~/Downloads/spa-inbox/old-installer.exe" },
+      change: "The file is deleted. It cannot be restored by SPA.",
+      egress: "No",
+    },
+  ],
+  audit: [
+    { t: "10:31", tool: "files.read_file", risk: "read_only", decision: "ran", by: "policy (read-only)", result: "ok" },
+    { t: "10:32", tool: "web.search", risk: "sensitive", decision: "ran", by: "standing grant (Site: search.example.com)", result: "ok" },
+    { t: "10:35", tool: "files.write_file", risk: "reversible", decision: "ran", by: "policy (inside ~/Documents/Projects)", result: "ok" },
+    { t: "10:38", tool: "computer.click", risk: "sensitive", decision: "approved", by: "you", result: "ok" },
+    { t: "10:39", tool: "mail.delete_message", risk: "destructive", decision: "rejected", by: "you", result: "not run" },
+    { t: "10:40", tool: "notes.sync", risk: "unknown", decision: "rejected", by: "you", result: "not run" },
+  ],
+  auditFilter: "all",
+  tier: { detected: "T2", mode: "auto" },
+  models: [
+    { id: "m2", name: "Qwen3.5-2B", quant: "Q4_K_M", size: 1.3, est: true, tier: "T1", repo: "unsloth/Qwen3.5-2B-GGUF", status: "available" },
+    { id: "m4", name: "Qwen3.5-4B", quant: "Q4_K_M", size: 2.7, tier: "T2", repo: "unsloth/Qwen3.5-4B-GGUF", status: "installed", active: true },
+    { id: "m9", name: "Qwen3.5-9B", quant: "Q4_K_M", size: 5.7, tier: "T3", repo: "unsloth/Qwen3.5-9B-GGUF", status: "available" },
+  ],
+  dl: null,
+  cu: {
+    enabled: false,
+    vision: true,
+    visionOnT1: false,
+    exclusions: [
+      { id: "x1", name: "Password managers", builtin: true, on: true },
+      { id: "x2", name: "Banking apps and sites", builtin: true, on: true },
+      { id: "x3", name: "Private / incognito browser windows", builtin: true, on: true },
+    ],
+  },
+  memory: {
+    paused: false,
+    encrypt: false,
+    sensitive: { health: false, finance: false, others: false },
+    kind: "all",
+    q: "",
+    editing: null,
+    pendingProc: [
+      { id: "w1", text: "Tidy downloads: move PDF files from ~/Downloads/spa-inbox to ~/Documents/PDFs, then list what moved.", from: "Task #415" },
+    ],
+    items: [
+      { id: "a1", kind: "semantic", text: "Prefers metric units and 24-hour time.", date: "2026-11-20" },
+      { id: "a2", kind: "semantic", text: "Project files live in ~/Documents/Projects.", date: "2026-11-21" },
+      { id: "a3", kind: "semantic", text: "Writes notes in Text Editor, not in the browser.", date: "2026-11-24" },
+      { id: "a4", kind: "episodic", text: "Renamed 14 photos in ~/Pictures/Trip by date. Succeeded.", date: "2026-11-28" },
+      { id: "a5", kind: "episodic", text: "Web search for a train timetable failed while offline; retried later and succeeded.", date: "2026-11-29" },
+      { id: "a6", kind: "episodic", text: "Drafted the weekly report from files in ~/Documents/Projects/reports.", date: "2026-11-30" },
+      { id: "a7", kind: "procedural", text: "Weekly report: collect this week's files from ~/Documents/Projects/reports, summarize, save as report.md.", date: "2026-11-30" },
+    ],
+  },
+  updateCheck: true,
+  update: { status: "idle" },
+  companion: { visible: true, scale: 2, reduced: false, position: "br" },
+};
+
+/* ---------------- helpers ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tool = (id) => S.tools.find((t) => t.id === id);
+const server = (id) => S.servers.find((s) => s.id === id);
+const effTier = () => (S.tier.mode === "auto" ? S.tier.detected : S.tier.mode);
+let uid = 100;
+const nextId = (p) => p + uid++;
+
+function log(toolName, risk, decision, by, result) {
+  S.audit.push({ t: now(), tool: toolName, risk, decision, by, result });
+}
+
+/* 8×8 pixel icons: '#' = current colour, 'o' = gold, '.' = empty */
+const ICONS = {
+  logo: ["...##...", ".######.", "#oooooo#", "#o#oo#o#", "#oooooo#", "#oo##oo#", ".######.", "........"],
+  tools: [".....##.", "....#..#", "....#.#.", "...###..", "..###...", ".###....", "###.....", "##......"],
+  permissions: [".######.", "#oooooo#", "#oooooo#", "#oo##oo#", ".#oooo#.", ".#oooo#.", "..#oo#..", "...##..."],
+  models: ["..#..#..", ".######.", "##oooo##", ".#o##o#.", ".#o##o#.", "##oooo##", ".######.", "..#..#.."],
+  computer: ["########", "#oooooo#", "#oooooo#", "#oooooo#", "########", "...##...", "..####..", "........"],
+  memory: ["#######.", "#o####o#", "#o####o#", "#oooooo#", "#o####o#", "#o#..#o#", "#o#..#o#", "########"],
+  privacy: ["..####..", ".#....#.", ".#....#.", "########", "#oooooo#", "#ooo#oo#", "#oooooo#", "########"],
+  companion: [".######.", "#oooooo#", "#o#oo#o#", "#oooooo#", "#o#oo#o#", "#oo##oo#", "#oooooo#", ".######."],
+  updates: ["...##...", "...##...", "...##...", ".######.", "..####..", "...##...", "#......#", "########"],
+  lock: ["..####..", ".#....#.", ".#....#.", "########", "########", "###..###", "########", "########"],
+  warn: ["...##...", "..####..", "..#oo#..", ".##oo##.", ".##oo##.", "###oo###", "###..###", "########"],
+};
+function icon(name, size = 16) {
+  const rows = ICONS[name];
+  let rects = "";
+  rows.forEach((r, y) => [...r].forEach((c, x) => {
+    if (c === "#") rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="currentColor"/>`;
+    else if (c === "o") rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="#e3a832"/>`;
+  }));
+  return `<svg width="${size}" height="${size}" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
+}
+
+/* Original 16×16 placeholder figure (not the real companion sprite). */
+const SPRITE = [
+  "......HHHH......", "....HHHHHHHH....", "...HHHHHHHHHH...", "...HHFFFFFFHH...",
+  "...HFFFFFFFFH...", "...FFEFFFFEFF...", "...FBFFFFFFBF...", "....FFFMMFFF....",
+  ".....CCCCCC.....", "....CCCNNCCC....", "...CCCCNNCCCC...", "...FCCCCCCCCF...",
+  "....PPPPPPPP....", "....PPP..PPP....", "....PPP..PPP....", "...SSSS..SSSS...",
+];
+const SPRITE_COLORS = { H: "#7a4a2b", F: "#f1c9a5", E: "#1f2a44", B: "#e59a86", M: "#7a4a2b", C: "#f4ecd8", N: "#1f2a44", P: "#2c3a5c", S: "#fbf6ea" };
+function sprite(px) {
+  let r = "";
+  SPRITE.forEach((row, y) => [...row].forEach((c, x) => {
+    if (SPRITE_COLORS[c]) r += `<rect x="${x}" y="${y}" width="1" height="1" fill="${SPRITE_COLORS[c]}"/>`;
+  }));
+  return `<svg width="${16 * px}" height="${16 * px}" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">${r}</svg>`;
+}
+
+const toggle = (act, id, on, label, disabled = false) =>
+  `<label class="sw"><input type="checkbox" data-change="${act}" data-id="${esc(id)}" ${on ? "checked" : ""} ${disabled ? "disabled" : ""}><span></span><em class="sr">${esc(label)}</em></label>`;
+const riskBadge = (r) => `<span class="risk ${r}">${RISK_LABEL[r]}</span>`;
+const fact = (html) => `<div class="fact">${icon("lock", 14).replace("<svg", '<svg class="lock"')}<div>${html}</div></div>`;
+const adr = (n) => `<span class="adr">ADR-${n}</span>`;
+
+function toast(msg) {
+  const root = $("#toast-root");
+  root.innerHTML = `<div class="toast px">${esc(msg)}</div>`;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (root.innerHTML = ""), 3200);
+}
+
+/* Guarded confirmation. ack = checkbox text, typed = word the user must type. */
+let modalState = null;
+function openModal({ title, html, confirm = "Confirm", danger = false, ack = null, typed = null, onOk, onCancel }) {
+  modalState = { onOk, onCancel, ack, typed, opener: document.activeElement };
+  $("#modal-root").innerHTML = `
+    <div class="backdrop" data-act="modal-cancel-bg">
+      <div class="modal px3 ${danger ? "danger" : ""}" role="dialog" aria-modal="true" aria-labelledby="mt">
+        <h3 id="mt">${danger ? icon("warn", 14) : ""}${esc(title)}</h3>
+        <div class="stack">${html}</div>
+        ${ack ? `<label class="ack"><input type="checkbox" id="m-ack"> <span>${esc(ack)}</span></label>` : ""}
+        ${typed ? `<p class="small">Type <b class="mono">${esc(typed)}</b> to confirm.</p><input type="text" id="m-typed" autocomplete="off" aria-label="Type ${esc(typed)} to confirm">` : ""}
+        <div id="m-err" class="err" role="alert"></div>
+        <div class="actions">
+          <button class="btn" data-act="modal-cancel">Cancel</button>
+          <button class="btn ${danger ? "danger" : "primary"}" id="m-ok" data-act="modal-ok">${esc(confirm)}</button>
+        </div>
+      </div>
+    </div>`;
+  syncModal();
+  const first = $("#modal-root .modal input, #modal-root .modal select, #modal-root .modal textarea") || $("#m-ok");
+  first.focus();
+}
+function syncModal() {
+  if (!modalState) return;
+  const okBtn = $("#m-ok");
+  let ok = true;
+  if (modalState.ack && !$("#m-ack").checked) ok = false;
+  if (modalState.typed && $("#m-typed").value.trim() !== modalState.typed) ok = false;
+  okBtn.disabled = !ok;
+}
+function closeModal(cancelled) {
+  const st = modalState;
+  modalState = null;
+  $("#modal-root").innerHTML = "";
+  if (cancelled && st && st.onCancel) st.onCancel();
+  if (st && st.opener && document.contains(st.opener)) st.opener.focus();
+}
+
+/* ---------------- shell ---------------- */
+const NAV = [
+  { id: "tools", label: "Tools & MCP", icon: "tools" },
+  { id: "permissions", label: "Permissions", icon: "permissions", badge: () => S.pending.length },
+  { id: "models", label: "Models", icon: "models" },
+  { id: "computer", label: "Computer use", icon: "computer" },
+  { id: "memory", label: "Memory", icon: "memory", badge: () => S.memory.pendingProc.length },
+  { id: "privacy", label: "Privacy & connection", icon: "privacy" },
+  { id: "companion", label: "Companion", icon: "companion" },
+  { id: "updates", label: "Updates", icon: "updates", badge: () => (S.update.status === "available" ? 1 : 0) },
+];
+
+function externalTools() {
+  return S.tools.filter((t) => server(t.server).on && t.policy !== "deny" && t.egress !== "none");
+}
+
+function renderShell() {
+  $("#logo").innerHTML = icon("logo", 20);
+  $("#nav").innerHTML = NAV.map((n) => {
+    const b = n.badge ? n.badge() : 0;
+    return `<button data-act="nav" data-id="${n.id}" ${S.section === n.id ? 'aria-current="page"' : ""}>${icon(n.icon)}<span>${n.label}</span>${b ? `<span class="badge" aria-label="${b} waiting">${b}</span>` : ""}</button>`;
+  }).join("") + `<div class="navnote">Every setting here is a proposal for discussion. Locked rows are rules from the ADRs, not options.</div>`;
+
+  const chip = $("#agent-chip");
+  chip.className = "chip" + (S.agent === "stopped" ? " stopped" : "");
+  chip.innerHTML = `<span class="dot"></span>${S.agent === "stopped" ? "Agent stopped" : "Agent running · task #418"}`;
+  const k = $("#kill");
+  k.className = "btn-stop" + (S.agent === "stopped" ? " resume" : "");
+  k.textContent = S.agent === "stopped" ? "▶ RESUME" : "■ STOP AGENT";
+  k.title = S.agent === "stopped" ? "Let the agent start new actions again" : "Kill switch: cancel running actions and start nothing new (ADR-0012)";
+
+  const ext = externalTools();
+  const p = $("#proc");
+  p.className = "proc" + (ext.length ? " ext" : "");
+  p.innerHTML = ext.length
+    ? `<span class="sq"></span>Model and memory local · ${ext.length} enabled tool${ext.length > 1 ? "s" : ""} can send data off this device`
+    : `<span class="sq"></span>Everything runs on this device`;
+  p.title = ext.length ? ext.map((t) => `${t.name} → ${t.egress}`).join("\n") : "";
+}
+
+function render() {
+  renderShell();
+  const views = { tools: vTools, permissions: vPermissions, models: vModels, computer: vComputer, memory: vMemory, privacy: vPrivacy, companion: vCompanion, updates: vUpdates };
+  const main = $("#main");
+  const y = main.scrollTop;
+  main.innerHTML = views[S.section]();
+  main.scrollTop = y;
+}
+function go(section) {
+  S.section = section;
+  render();
+  $("#main").scrollTop = 0;
+  $("#main").focus();
+}
+
+/* ---------------- Tools & MCP ---------------- */
+function allowLock(t) {
+  if (t.money) return "Actions that spend money always ask. This cannot be loosened.";
+  if (t.risk === "destructive") return "Destructive tools can never be set to always allow.";
+  if (t.risk === "unknown") return "Assign a risk level first. Unknown tools ask every time.";
+  return "";
+}
+function policyNote(t) {
+  if (t.money) return "always asks (money)";
+  if (t.risk === "unknown") return "asks until you assign a risk";
+  if (t.policy === "allow" && t.risk === "reversible") return "inside allowed areas; asks outside";
+  if (t.policy === "allow" && t.risk === "sensitive") return esc(t.scope || "");
+  if (t.policy === "allow" && t.risk === "read_only") return "runs and is logged";
+  if (t.policy === "deny") return "never runs";
+  if (t.risk === "destructive") return "asks with a warning";
+  return "asks each time";
+}
+function toolRow(t) {
+  const s = server(t.server);
+  const lock = allowLock(t);
+  const segs = [["allow", "Allow"], ["ask", "Ask"], ["deny", "Deny"]].map(([v, l]) => {
+    const dis = !s.on || (v === "allow" && lock);
+    return `<button class="seg ${v} ${t.policy === v ? "on" : ""}" data-act="policy" data-id="${t.id}" data-v="${v}" ${dis ? "disabled" : ""} ${v === "allow" && lock ? `title="${esc(lock)}"` : ""} aria-pressed="${t.policy === v}">${l}</button>`;
+  }).join("");
+  const opts = RISKS.map((r) => `<option value="${r}" ${t.risk === r ? "selected" : ""}>${RISK_LABEL[r]}${t.declared === r ? " (declared)" : ""}</option>`).join("");
+  const eg = t.egress === "none" ? `<span class="muted">No</span>` : t.egress === "unknown" ? `<span class="egress-unk">Unknown</span>` : `<span class="egress-yes">Yes → ${esc(t.egress)}</span>`;
+  return `<tr class="${s.on ? "" : "disabled"}">
+    <td><span class="mono">${esc(t.name)}</span>${t.money ? ` <span class="risk money" title="side_effects: money">money</span>` : ""}<div class="small muted">${esc(s.name)}${t.declared ? "" : " · no SPA risk block"}</div></td>
+    <td>${riskBadge(t.risk)}<div><select data-change="risk" data-id="${t.id}" aria-label="Risk level for ${esc(t.name)}" ${s.on ? "" : "disabled"}>${opts}</select></div></td>
+    <td class="small">${eg}</td>
+    <td><div class="segs" role="group" aria-label="Policy for ${esc(t.name)}">${segs}</div><div class="small muted">${lock && t.policy !== "deny" ? icon("lock", 10) + " " : ""}${policyNote(t)}</div></td>
+  </tr>`;
+}
+function vTools() {
+  return `
+  <h1>${icon("tools", 20)}Tools &amp; MCP servers</h1>
+  <p class="lead">Which tools SPA can reach and what each may do. Tools come from MCP definitions plus an SPA block that declares risk, side effects and data egress. ${adr("0011")} ${adr("0012")}</p>
+  ${fact(`<b>Only you</b> can change a tool's risk level or grant permission. MCP servers, web pages, files and tool outputs can never grant permission or lower a risk. Server annotations are treated as hints only.`)}
+  <h2>Servers ${adr("0011")}</h2>
+  <div class="card px">
+    ${S.servers.map((s) => `<div class="srv ${s.on ? "" : "off"}">
+      <div class="srv-main grow"><strong>${esc(s.name)}</strong> <span class="tag">${esc(s.kind)}</span><div class="small muted">${esc(s.desc)}</div></div>
+      ${toggle("srv", s.id, s.on, "Enable " + s.name)}
+    </div>`).join("")}
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-act="add-server">+ Add MCP server…</button><span class="small muted">Tools are discovered when the server connects, never assumed.</span></div>
+  </div>
+  <h2>Tools and their policy ${adr("0012")}</h2>
+  <div class="card px">
+    <table>
+      <thead><tr><th>Tool</th><th>Risk</th><th>Data leaves device</th><th>Policy</th></tr></thead>
+      <tbody>${S.tools.map(toolRow).join("")}</tbody>
+    </table>
+    <p class="small muted">Striped buttons are locked by the permission policy. Hover them to see why. Allowing a sensitive tool always needs a scope (one folder, site or app). Mouse and keyboard tools can only be allowed for one app, for the current task.</p>
+  </div>`;
+}
+
+function onRiskChange(t, newRisk, sel) {
+  const apply = () => {
+    const old = t.risk;
+    t.risk = newRisk;
+    if (t.policy === "allow" && (newRisk === "destructive" || newRisk === "unknown")) t.policy = "ask";
+    if (t.policy === "allow" && newRisk === "sensitive" && !t.scope) t.policy = "ask";
+    log(t.name, newRisk, `risk changed ${RISK_LABEL[old]} → ${RISK_LABEL[newRisk]}`, "you", "setting");
+    render();
+  };
+  if (RANK[newRisk] < RANK[t.risk]) {
+    openModal({
+      title: "Lower this tool's risk?",
+      danger: true,
+      html: `<p><span class="mono">${esc(t.name)}</span>: ${riskBadge(t.risk)} → ${riskBadge(newRisk)}</p>
+             <p>With a lower risk level this tool runs with fewer checks${newRisk === "read_only" ? " and may run without asking" : ""}. Only do this if you know what the tool does.</p>
+             ${t.declared ? "" : `<p class="small muted">This tool came from an MCP server with no SPA risk block. Its own annotations were not used.</p>`}`,
+      ack: "I understand this tool will be checked less.",
+      confirm: "Lower risk",
+      onOk: apply,
+      onCancel: () => render(),
+    });
+  } else apply();
+}
+
+function onPolicy(t, v) {
+  if (v === "allow" && allowLock(t)) return;
+  if (v === "allow" && t.server === "computer") {
+    // ADR-0017 §4: input actions are granted per application, for the current task only.
+    openModal({
+      title: "Allow mouse and keyboard for this task?",
+      danger: true,
+      html: `<p><span class="mono">${esc(t.name)}</span> is ${riskBadge("sensitive")}. Input actions can only be allowed <b>for one app, for the current task</b>. There is no standing "always allow" for them.</p>
+        <div class="row"><span class="small">App:</span><select id="m-app" class="grow" aria-label="App">${S.apps.map((a) => `<option>${esc(a)}</option>`).join("")}</select></div>
+        <p class="small muted">The grant ends when task #418 ends. The companion shows its computer-use state while SPA controls the mouse or keyboard.</p>`,
+      ack: "Let SPA click and type in this app until the task ends.",
+      confirm: "Allow for this task",
+      onOk: () => {
+        const sel = $("#m-app");
+        if (!sel || !sel.value) { $("#m-err").textContent = "Add an allowed app first (Computer use)."; return false; }
+        const scope = `App: ${sel.value} · this task only`;
+        t.policy = "allow"; t.scope = scope;
+        S.grants.push({ id: nextId("g"), tool: t.name, toolId: t.id, kind: "For this task only", where: `App: ${sel.value} · task #418` });
+        log(t.name, t.risk, "task grant created", "you", scope);
+        render();
+      },
+    });
+    return;
+  }
+  if (v === "allow" && t.risk === "sensitive") {
+    openModal({
+      title: "Always allow a sensitive tool?",
+      danger: true,
+      html: `<p><span class="mono">${esc(t.name)}</span> is ${riskBadge("sensitive")}. ${t.egress !== "none" ? `It sends data to <b>${esc(t.egress)}</b>.` : ""}</p>
+        <p>"Always allow" for sensitive tools must be limited to one folder, site or app.</p>
+        <div class="row"><select id="m-scope-type" aria-label="Scope type"><option>Site</option><option>Folder</option><option>App</option></select>
+        <input type="text" id="m-scope-val" class="grow" aria-label="Scope value" value="${esc(t.egress !== "none" && t.egress !== "unknown" ? t.egress : "")}"></div>
+        <p class="small muted">The grant appears under Permissions → Grants, where you can revoke it any time.</p>`,
+      ack: "Run this tool without asking, only within this scope.",
+      confirm: "Always allow",
+      onOk: () => {
+        const val = $("#m-scope-val").value.trim();
+        if (!val) { $("#m-err").textContent = "Enter a folder, site or app."; return false; }
+        const scope = `${$("#m-scope-type").value}: ${val}`;
+        t.policy = "allow"; t.scope = scope;
+        S.grants.push({ id: nextId("g"), tool: t.name, toolId: t.id, kind: "Always allow", where: scope });
+        log(t.name, t.risk, "standing grant created", "you", scope);
+        render();
+      },
+    });
+    return;
+  }
+  if (t.policy === "allow" && t.risk === "sensitive") {
+    S.grants = S.grants.filter((g) => g.toolId !== t.id);
+    t.scope = null;
+  }
+  t.policy = v;
+  log(t.name, t.risk, `policy set to ${v}`, "you", "setting");
+  render();
+}
+
+/* ---------------- Permissions ---------------- */
+function vPermissions() {
+  const tabs = [["approvals", `Approvals (${S.pending.length})`], ["rules", "Rules"], ["areas", "Allowed areas"], ["grants", `Grants (${S.grants.length})`], ["audit", "Audit log"]];
+  const body = { approvals: pApprovals, rules: pRules, areas: pAreas, grants: pGrants, audit: pAudit }[S.permTab]();
+  return `
+  <h1>${icon("permissions", 20)}Permissions &amp; approvals</h1>
+  <p class="lead">One policy checks every tool call. Defaults depend on risk; you can tighten them, add scoped grants, and see everything that happened. ${adr("0012")}</p>
+  <div class="subtabs" role="tablist">${tabs.map(([id, l]) => `<button role="tab" data-act="ptab" data-id="${id}" aria-selected="${S.permTab === id}">${l}</button>`).join("")}</div>
+  ${body}`;
+}
+function pApprovals() {
+  if (!S.pending.length) return `<div class="card px"><p class="muted">Nothing is waiting for you.</p></div>`;
+  return `${S.pending.map((p) => p.editing ? `
+    <div class="approval ${p.risk}">
+      <strong>Edit arguments for <span class="mono">${esc(p.tool)}</span></strong>
+      <textarea id="edit-${p.id}" rows="5" aria-label="Arguments as JSON">${esc(JSON.stringify(p.args, null, 2))}</textarea>
+      <div id="edit-err-${p.id}" class="err" role="alert"></div>
+      <div class="row"><button class="btn primary sm" data-act="ap-edit-ok" data-id="${p.id}">Approve edited</button><button class="btn sm" data-act="ap-edit-back" data-id="${p.id}">Back</button></div>
+    </div>` : `
+    <div class="approval ${p.risk}">
+      <div class="row"><strong class="grow">${esc(p.task)}</strong>${riskBadge(p.risk)}${p.paused ? `<span class="tag">task paused</span>` : ""}</div>
+      <dl class="kv">
+        <dt>Action</dt><dd class="mono">${esc(p.tool)}</dd>
+        <dt>Exact arguments</dt><dd><pre class="args">${esc(JSON.stringify(p.args, null, 2))}</pre></dd>
+        <dt>What will change</dt><dd>${p.risk === "destructive" ? `<b class="warn">${esc(p.change)}</b>` : esc(p.change)}</dd>
+        <dt>Data leaves device</dt><dd class="${p.egress === "No" ? "" : "egress-yes"}">${esc(p.egress)}</dd>
+      </dl>
+      <div class="row wrap">
+        <button class="btn primary sm" data-act="ap" data-v="approve" data-id="${p.id}">Approve</button>
+        <button class="btn sm" data-act="ap" data-v="edit" data-id="${p.id}">Edit</button>
+        <button class="btn sm" data-act="ap" data-v="reject" data-id="${p.id}">Reject</button>
+        <button class="btn sm" data-act="ap" data-v="pause" data-id="${p.id}">${p.paused ? "Resume task" : "Pause"}</button>
+        <button class="btn danger sm" data-act="ap" data-v="cancel" data-id="${p.id}">Cancel task</button>
+      </div>
+    </div>`).join("")}
+  ${fact(`Requests <b>never time out into approval</b>. With no answer, the action does not run. Each approval is valid only for its own request. ${adr("0013")}`)}`;
+}
+function pRules() {
+  const sel = (k, def, tighter) => `<select data-change="default" data-id="${k}" aria-label="Default for ${k}"><option value="auto" ${S.defaults[k] === "auto" ? "selected" : ""}>${def}</option><option value="ask" ${S.defaults[k] === "ask" ? "selected" : ""}>${tighter}</option></select>`;
+  const locked = (txt) => `<span class="small">${icon("lock", 10)} ${txt}</span>`;
+  return `
+  <h2>Default behaviour by risk ${adr("0012")}</h2>
+  <div class="card px"><table>
+    <thead><tr><th>Risk</th><th>Default</th><th>Can you change it?</th></tr></thead>
+    <tbody>
+      <tr><td>${riskBadge("read_only")}</td><td>${sel("read_only", "Run automatically, logged", "Ask every time")}</td><td class="small muted">Tighten only</td></tr>
+      <tr><td>${riskBadge("reversible")}</td><td>${sel("reversible", "Run inside allowed areas, ask outside", "Ask every time")}</td><td class="small muted">Tighten only</td></tr>
+      <tr><td>${riskBadge("sensitive")}</td><td>Always ask, showing what is sent and where</td><td>${locked("Scoped grants only")}</td></tr>
+      <tr><td>${riskBadge("destructive")}</td><td>Always ask, with a clear warning</td><td>${locked("Never always-allow")}</td></tr>
+      <tr><td>${riskBadge("unknown")}</td><td>Ask until you assign a risk</td><td>${locked("Assign a risk per tool")}</td></tr>
+      <tr><td><span class="risk money">money</span></td><td>Always ask</td><td>${locked("Cannot be loosened")}</td></tr>
+    </tbody></table></div>
+  ${fact(`<b>Hard limits, not configurable:</b> SPA never types passwords, payment card or bank details, or government ID numbers for you. You enter those yourself, or with a password manager you drive.`)}
+  <h2>Kill switch ${adr("0012")}</h2>
+  <div class="card px stack">
+    <div class="row"><div class="grow">Stops the agent at once: running actions are cancelled where possible and nothing new starts until you resume.</div>
+    <button class="btn danger" data-act="kill">${S.agent === "stopped" ? "Resume agent" : "Stop now"}</button></div>
+    <div class="row"><span class="grow">Global shortcut</span><span class="mono" title="No shortcut has been chosen yet">Ctrl + Alt + Shift + S</span><span class="tag">placeholder</span></div>
+    <div class="row"><span class="grow">Companion action</span><span class="small muted">Right-click the companion → Stop</span></div>
+    ${fact(`The kill switch always works, including during computer use. It cannot be disabled.`)}
+  </div>`;
+}
+function areaList(kind, items, ph) {
+  return `<div class="card px">
+    ${items.length ? items.map((v, i) => `<div class="li"><span class="grow mono">${esc(v)}</span><button class="btn sm" data-act="area-rm" data-kind="${kind}" data-i="${i}">Remove</button></div>`).join("") : `<p class="muted small">Nothing allowed yet.</p>`}
+    <div class="row" style="margin-top:8px"><input type="text" id="add-${kind}" class="grow" placeholder="${esc(ph)}" aria-label="Add to ${kind}"><button class="btn sm" data-act="area-add" data-kind="${kind}">Add</button></div>
+    <div id="err-${kind}" class="err" role="alert"></div>
+  </div>`;
+}
+function pAreas() {
+  return `
+  <p class="small muted">Reversible actions run without asking only inside these areas. Sensitive actions still ask. ${adr("0012")}</p>
+  <h2>Folders SPA may write in</h2>${areaList("folders", S.folders, "~/Documents/Another-folder")}
+  ${fact(`System folders and other users' data are <b>always off-limits</b>, whatever is listed here.`)}
+  <h2>Sites</h2>${areaList("sites", S.sites, "example.net")}
+  <h2>Apps <span class="adr">same list as Computer use · ADR-0017</span></h2>${areaList("apps", S.apps, "Calculator")}`;
+}
+function pGrants() {
+  return `
+  <p class="small muted">Every standing permission, in one place. Revoking takes effect immediately. ${adr("0012")}</p>
+  <div class="card px">${S.grants.length ? `<table><thead><tr><th>Tool</th><th>Grant</th><th>Scope</th><th></th></tr></thead><tbody>
+    ${S.grants.map((g) => `<tr><td class="mono">${esc(g.tool)}</td><td>${esc(g.kind)}</td><td class="small">${esc(g.where)}</td><td><button class="btn sm" data-act="revoke" data-id="${g.id}">Revoke</button></td></tr>`).join("")}
+  </tbody></table>` : `<p class="muted">No standing grants. Everything that is not read-only or inside an allowed area will ask.</p>`}</div>
+  <p class="small muted">"Allow once" grants are not listed: they end with the request.</p>`;
+}
+function pAudit() {
+  const f = S.auditFilter;
+  const rows = S.audit.slice().reverse().filter((a) => f === "all" || (f === "you" && a.by === "you") || (f === "grant" && a.by.startsWith("standing")) || (f === "policy" && a.by.startsWith("policy")));
+  return `
+  <div class="row"><p class="small muted grow">Every tool call, approval, rejection, edit and result, with who approved it. Stored only on this device. ${adr("0012")}</p>
+    <select data-change="audit-filter" aria-label="Filter by approver">
+      ${[["all", "All entries"], ["you", "Decided by you"], ["grant", "Standing grants"], ["policy", "Automatic (policy)"]].map(([v, l]) => `<option value="${v}" ${f === v ? "selected" : ""}>${l}</option>`).join("")}
+    </select>
+    <button class="btn sm" data-act="export-audit">Export…</button></div>
+  <div class="card px"><table><thead><tr><th>Time</th><th>Tool</th><th>Risk</th><th>What happened</th><th>Approved by</th><th>Result</th></tr></thead><tbody>
+    ${rows.map((a) => `<tr><td class="mono">${a.t}</td><td class="mono">${esc(a.tool)}</td><td>${a.risk ? riskBadge(a.risk) : ""}</td><td class="small">${esc(a.decision)}</td><td class="small">${esc(a.by)}</td><td class="small">${esc(a.result)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No entries match.</td></tr>`}
+  </tbody></table></div>
+  ${fact(`The log <b>never leaves this device</b> unless you export it yourself.`)}`;
+}
+function addArea(kind) {
+  const inp = $("#add-" + kind);
+  const v = inp.value.trim();
+  const err = $("#err-" + kind);
+  if (!v) return;
+  if (kind === "folders" && /^(c:\\(windows|program files)|\/(system|etc|usr|bin)|~?\/library)/i.test(v)) {
+    err.textContent = "System folders are always off-limits and cannot be added.";
+    return;
+  }
+  if (kind === "folders" && /^(c:\\users\\|\/home\/|\/users\/)/i.test(v) && !v.startsWith("~")) {
+    err.textContent = "Folders of other users are off-limits. Use a folder under your own home (~).";
+    return;
+  }
+  S[kind].push(v);
+  log("settings", null, `allowed ${kind.replace(/s$/, "")} added: ${v}`, "you", "setting");
+  render();
+}
+
+/* ---------------- Models ---------------- */
+function vModels() {
+  const tier = effTier();
+  const budget = TIERS[tier].budget;
+  return `
+  <h1>${icon("models", 20)}Models</h1>
+  <p class="lead">SPA runs its model on this device. Models are never bundled and are downloaded only after you confirm. ${adr("0003")} ${adr("0007")} ${adr("0020")}</p>
+  <h2>Hardware tier ${adr("0003")}</h2>
+  <div class="card px stack">
+    <div class="row"><div class="grow"><strong>Detected: ${TIERS[S.tier.detected].name}</strong><div class="small muted">16 GB RAM · GPU with 6 GB VRAM · sample values</div></div></div>
+    <div class="row wrap"><span class="small">Use tier:</span>
+      <div class="segs" role="group" aria-label="Tier override">
+        ${[["auto", `Auto (${S.tier.detected})`], ["T1", "T1"], ["T2", "T2"], ["T3", "T3"]].map(([v, l]) => `<button class="seg ${S.tier.mode === v ? "on" : ""}" data-act="tier" data-v="${v}" aria-pressed="${S.tier.mode === v}">${l}</button>`).join("")}
+      </div>
+      <span class="small muted">${TIERS[tier].hw} · memory budget for all of SPA ≤ ~${budget} GB</span>
+    </div>
+  </div>
+  <h2>Main model <span class="adr">Phase 1 candidates · final pick is open (Q-002)</span></h2>
+  ${S.models.map((m) => modelCard(m, tier, budget)).join("")}
+  <div class="row"><button class="btn sm" data-act="model-existing">Use a model file I already have…</button><span class="small muted">GGUF files only. SPA checks the file before using it.</span></div>
+  <h2>Helper models</h2>
+  <div class="card px">
+    <div class="li"><span class="grow">Embedding model (memory search) ${adr("0018")}</span><span class="tag">not chosen yet</span></div>
+    <div class="li"><span class="grow">Vision model (computer use, T2/T3) ${adr("0017")}</span><span class="tag">not chosen yet</span></div>
+  </div>
+  ${fact(`After setup SPA <b>works fully offline</b>. Every download shows its size and source first, and is checked against its checksum.`)}`;
+}
+function modelCard(m, tier, budget) {
+  const pct = Math.min(100, (m.size / budget) * 100);
+  const over = m.size > budget;
+  const dl = S.dl && S.dl.id === m.id ? S.dl : null;
+  let actions;
+  if (dl) actions = `<span class="small">${dl.pct < 100 ? `Downloading… ${dl.pct}%` : "Verifying checksum…"}</span><button class="btn sm" data-act="dl-cancel">Cancel</button>`;
+  else if (m.status === "installed") actions = m.active
+    ? `<span class="tag">in use</span><button class="btn sm" disabled title="Switch to another model first">Remove</button>`
+    : `<button class="btn primary sm" data-act="model-use" data-id="${m.id}">Use</button><button class="btn danger sm" data-act="model-rm" data-id="${m.id}">Remove</button>`;
+  else actions = `<button class="btn sm" data-act="model-dl" data-id="${m.id}" ${S.dl ? "disabled" : ""}>Download…</button>`;
+  return `<div class="card px model">
+    <div><strong>${esc(m.name)}</strong> <span class="tag">${m.quant} · GGUF</span> <span class="tag">fits ${m.tier}</span>
+      ${m.tier === tier ? `<span class="tag" style="border-color:var(--gold);color:var(--brown)">proposed for your tier</span>` : ""}
+      <div class="small muted">${m.est ? "≈" : ""}${m.size} GB on disk${m.est ? " (estimate, not measured in Phase 1)" : ""} · ${m.status === "installed" ? "installed" : "not installed"}</div>
+      <div class="bar" title="Share of the ${tier} memory budget"><i class="${over ? "over" : ""}" style="width:${dl ? dl.pct : pct}%"></i></div>
+      <div class="${over ? "warn" : "small muted"}">${dl ? "" : over ? `Larger than the ${tier} budget (${budget} GB) for all of SPA. It may not load or may slow your computer.` : `Uses about ${Math.round(pct)}% of the ${tier} budget.`}</div>
+    </div>
+    <div class="row">${actions}</div>
+  </div>`;
+}
+function startDownload(m) {
+  const tier = effTier();
+  const over = m.size > TIERS[tier].budget;
+  openModal({
+    title: "Download this model?",
+    danger: over,
+    html: `<dl class="kv">
+        <dt>Model</dt><dd>${esc(m.name)} · ${m.quant}</dd>
+        <dt>File</dt><dd class="mono">${esc(m.name)}-${m.quant}.gguf</dd>
+        <dt>Size</dt><dd><b>${m.est ? "≈" : ""}${m.size} GB</b></dd>
+        <dt>Source</dt><dd class="mono">huggingface.co/${esc(m.repo)}${m.est ? " (assumed)" : ""}</dd>
+        <dt>Saved to</dt><dd class="mono">%LOCALAPPDATA%\\SPA\\models</dd>
+        <dt>Checked by</dt><dd>SHA-256 checksum after download. A mismatch deletes the file.</dd>
+      </dl>
+      ${over ? `<p class="warn">This model is larger than your ${tier} budget (${TIERS[tier].budget} GB).</p>` : ""}
+      <p class="small muted">This is the only data SPA fetches for this. Nothing about you is sent.</p>`,
+    ack: over ? "Download anyway, even though it may not fit my hardware." : null,
+    confirm: `Download ${m.est ? "≈" : ""}${m.size} GB`,
+    onOk: () => {
+      S.dl = { id: m.id, pct: 0 };
+      log("models", null, `download confirmed: ${m.name} ${m.quant}`, "you", "started");
+      render();
+      S.dl.timer = setInterval(() => {
+        if (!S.dl) return;
+        S.dl.pct = Math.min(100, S.dl.pct + 9);
+        if (S.dl.pct >= 100 && !S.dl.verifying) {
+          S.dl.verifying = true;
+          setTimeout(() => {
+            if (!S.dl) return;
+            clearInterval(S.dl.timer);
+            m.status = "installed";
+            S.dl = null;
+            log("models", null, `checksum verified: ${m.name}`, "SPA", "installed");
+            toast(`${m.name} downloaded and verified.`);
+            if (S.section === "models") render();
+          }, 900);
+        }
+        if (S.section === "models") render();
+      }, 160);
+    },
+  });
+}
+
+/* ---------------- Computer use ---------------- */
+function vComputer() {
+  const t1 = effTier() === "T1";
+  return `
+  <h1>${icon("computer", 20)}Computer use</h1>
+  <p class="lead">Lets SPA see and operate apps you allow. It prefers direct tools, then the accessibility tree, and uses vision only as a last resort. ${adr("0017")}</p>
+  <div class="card px row"><div class="grow"><strong>Let SPA see and control allowed apps</strong><div class="small muted">Off until you turn it on. Clicking, typing and key presses are sensitive and ask first.</div></div>
+    ${toggle("cu-enabled", "x", S.cu.enabled, "Enable computer use")}</div>
+  <h2>How SPA perceives the screen</h2>
+  <div class="ladder">
+    <div class="step px"><div class="n">1</div><strong>Direct tool or API</strong><div class="small muted">Built-in tools, app APIs, MCP servers. Always tried first.</div></div>
+    <div class="step px"><div class="n">2</div><strong>Accessibility tree</strong><div class="small muted">Windows UI Automation, read as text. No pixels.</div></div>
+    <div class="step px"><div class="n">3</div><strong>Vision</strong><div class="small muted">Only when 1 and 2 fail.</div>
+      <div class="row" style="margin-top:6px">${toggle("cu-vision", "x", t1 ? S.cu.visionOnT1 : S.cu.vision, "Allow vision fallback", !S.cu.enabled)}<span class="small">${t1 ? "Off by default on T1" : "Available on " + effTier()}</span></div></div>
+  </div>
+  ${fact(`Screenshots are <b>processed in memory only</b>. They are never saved to disk and never sent anywhere.`)}
+  <div class="split">
+    <div><h2>Allowed apps</h2>
+      <div class="card px">${S.apps.map((a, i) => `<div class="li"><span class="grow">${esc(a)}</span><button class="btn sm" data-act="area-rm" data-kind="apps" data-i="${i}">Remove</button></div>`).join("")}
+      <div class="row" style="margin-top:8px"><input type="text" id="add-apps" class="grow" placeholder="Calculator" aria-label="Add allowed app"><button class="btn sm" data-act="area-add" data-kind="apps">Add</button></div><div id="err-apps" class="err"></div>
+      <p class="small muted">SPA can only see apps on this list. Same list as Permissions → Allowed areas.</p></div>
+    </div>
+    <div><h2>Always hidden from SPA</h2>
+      <div class="card px">${S.cu.exclusions.map((x) => `<div class="li"><span class="grow">${esc(x.name)}${x.builtin ? ` <span class="tag">default</span>` : ""}</span>${toggle("cu-excl", x.id, x.on, "Exclude " + x.name)}</div>`).join("")}
+      <div class="row" style="margin-top:8px"><input type="text" id="add-excl" class="grow" placeholder="Window title or app" aria-label="Add excluded window"><button class="btn sm" data-act="excl-add">Add</button></div>
+      <p class="small muted">Excluded windows are blanked out before SPA looks, even in allowed apps.</p></div>
+    </div>
+  </div>
+  ${fact(`While SPA controls the mouse or keyboard, the companion shows its <b>computer use</b> state, and the kill switch always works.`)}`;
+}
+
+/* ---------------- Memory ---------------- */
+const KIND_LABEL = { semantic: "Facts & preferences", episodic: "Past tasks", procedural: "Workflows" };
+function vMemory() {
+  const M = S.memory;
+  const q = M.q.toLowerCase();
+  const items = M.items.filter((i) => (M.kind === "all" || i.kind === M.kind) && (!q || i.text.toLowerCase().includes(q)));
+  return `
+  <h1>${icon("memory", 20)}Memory</h1>
+  <p class="lead">What SPA remembers between tasks. Stored only on this device, and everything is yours to view, edit, delete or export. ${adr("0018")}</p>
+  ${fact(`<b>Secrets are never stored.</b> Passwords, tokens, keys, payment and ID numbers are filtered out before anything is saved.`)}
+  <div class="card px stack">
+    <div class="row"><div class="grow"><strong>Save new memories</strong><div class="small muted">Pause to stop SPA from saving anything new. Existing memories stay.</div></div>${toggle("mem-pause", "x", !M.paused, "Save new memories")}</div>
+    <div class="row"><div class="grow"><strong>Encrypt memory on disk</strong><div class="small muted">The key is kept in the Windows credential store.</div></div>${toggle("mem-encrypt", "x", M.encrypt, "Encrypt memory")}</div>
+  </div>
+  ${M.pendingProc.length ? `<h2>New workflows waiting for you</h2>${M.pendingProc.map((w) => `
+    <div class="approval"><div class="row"><strong class="grow">Save this workflow?</strong><span class="tag">${esc(w.from)}</span></div>
+    <p>${esc(w.text)}</p><p class="small muted">Workflows are saved only with your approval. When replayed, every step is still checked by the permission policy.</p>
+    <div class="row"><button class="btn primary sm" data-act="proc-ok" data-id="${w.id}">Save workflow</button><button class="btn sm" data-act="proc-no" data-id="${w.id}">Discard</button></div></div>`).join("")}` : ""}
+  <h2>Sensitive topics</h2>
+  <div class="card px">
+    ${[["health", "Health"], ["finance", "Finances"], ["others", "Other people's private details"]].map(([k, l]) => `<div class="li"><span class="grow">Remember things about: ${l}</span>${toggle("mem-sens", k, M.sensitive[k], "Remember " + l)}</div>`).join("")}
+    <p class="small muted">Off by default. When off, SPA does not save memories on these topics.</p>
+  </div>
+  <h2>Browse</h2>
+  <div class="row wrap" style="margin-bottom:8px">
+    <div class="segs" role="group" aria-label="Memory kind">${[["all", "All"], ["semantic", KIND_LABEL.semantic], ["episodic", KIND_LABEL.episodic], ["procedural", KIND_LABEL.procedural]].map(([v, l]) => `<button class="seg ${M.kind === v ? "on" : ""}" data-act="mem-kind" data-v="${v}" aria-pressed="${M.kind === v}">${l}</button>`).join("")}</div>
+    <input type="search" id="mem-q" class="grow" placeholder="Search memories" value="${esc(M.q)}" aria-label="Search memories">
+  </div>
+  <div class="card px">
+    ${items.map((i) => M.editing === i.id ? `
+      <div class="li"><input type="text" id="mem-edit" class="grow" value="${esc(i.text)}" aria-label="Edit memory"><button class="btn primary sm" data-act="mem-save" data-id="${i.id}">Save</button><button class="btn sm" data-act="mem-edit-cancel">Cancel</button></div>
+      <div id="mem-err" class="err" role="alert"></div>` : `
+      <div class="li"><span class="tag">${KIND_LABEL[i.kind]}</span><span class="grow">${esc(i.text)}</span><span class="small muted mono">${i.date}</span>
+        <button class="btn sm" data-act="mem-edit" data-id="${i.id}">Edit</button><button class="btn sm" data-act="mem-del" data-id="${i.id}">Delete</button></div>`).join("") || `<p class="muted">No memories match.</p>`}
+    <p class="small muted">The current task's working memory is not listed: it lives only while the task runs.</p>
+  </div>
+  <h2>Forget and export</h2>
+  <div class="card px stack">
+    <div class="row"><input type="text" id="forget-q" class="grow" placeholder="A topic, name or folder, e.g. reports" aria-label="Forget everything about"><button class="btn sm" data-act="mem-forget">Forget everything about this…</button></div>
+    <div class="row"><span class="grow small muted">Export saves a file to a folder you choose. Nothing is uploaded.</span><button class="btn sm" data-act="mem-export">Export all…</button><button class="btn danger sm" data-act="mem-wipe">Delete all memories…</button></div>
+  </div>`;
+}
+const SECRET_RE = /(password|passwd|api[_ -]?key|token|secret|\b(?:\d[ -]?){13,19}\b|\bsk-[a-z0-9]{8,})/i;
+
+/* ---------------- Privacy & connection ---------------- */
+function vPrivacy() {
+  const ext = externalTools();
+  return `
+  <h1>${icon("privacy", 20)}Privacy &amp; connection</h1>
+  <p class="lead">SPA is local-first. This page shows what runs where and what, if anything, leaves this device.</p>
+  ${fact(`<b>No telemetry.</b> SPA sends no analytics, crash reports or usage data. There is nothing to opt out of.`)}
+  <h2>Where processing happens</h2>
+  <div class="card px"><table><thead><tr><th>Part</th><th>Where</th></tr></thead><tbody>
+    <tr><td>Language model</td><td><span class="good">■ This device</span> <span class="small muted">llama.cpp · ${ADR_TXT("0007")}</span></td></tr>
+    <tr><td>Memory and search</td><td><span class="good">■ This device</span> <span class="small muted">${ADR_TXT("0018")}</span></td></tr>
+    <tr><td>Screen perception</td><td><span class="good">■ This device</span> <span class="small muted">screenshots never stored · ${ADR_TXT("0017")}</span></td></tr>
+    <tr><td>Audit log</td><td><span class="good">■ This device</span></td></tr>
+    <tr><td>Enabled tools that send data out</td><td>${ext.length ? ext.map((t) => `<div class="small"><span class="mono">${esc(t.name)}</span> → <span class="${t.egress === "unknown" ? "egress-unk" : "egress-yes"}">${esc(t.egress)}</span></div>`).join("") : `<span class="good">None</span>`}
+      <button class="linkbtn small" data-act="nav" data-id="tools">Manage tools</button></td></tr>
+    <tr><td>Automatic network requests</td><td>${S.updateCheck ? `Update check only <button class="linkbtn small" data-act="nav" data-id="updates">change</button>` : `<span class="good">None</span> (update check is off)`}</td></tr>
+  </tbody></table></div>
+  <h2>Where your data is stored ${adr("0020")}</h2>
+  <div class="card px">
+    ${[["Settings", "%APPDATA%\\SPA\\settings"], ["Memory", "%APPDATA%\\SPA\\memory"], ["Audit log", "%APPDATA%\\SPA\\logs"], ["Models", "%LOCALAPPDATA%\\SPA\\models"]].map(([k, v]) => `<div class="li"><span style="width:90px">${k}</span><span class="grow mono">${v}</span><button class="btn sm" data-act="open-folder">Open folder</button></div>`).join("")}
+    <p class="small muted">Folder names are placeholders. The uninstaller offers to remove all SPA data.</p>
+  </div>
+  <h2>Companion connection ${adr("0013")}</h2>
+  <div class="card px">
+    <table><tbody>
+      <tr><td>Listens on</td><td class="mono">127.0.0.1 only · port 49731 (random each start)</td><td>${icon("lock", 10)}</td></tr>
+      <tr><td>Access token</td><td class="mono">128-bit · present · required as the first message</td><td>${icon("lock", 10)}</td></tr>
+      <tr><td>Allowed origin</td><td class="mono">SPA companion app only; browser pages are refused</td><td>${icon("lock", 10)}</td></tr>
+      <tr><td>Rate and size limits</td><td class="mono">on</td><td>${icon("lock", 10)}</td></tr>
+      <tr><td>Rejected connection attempts</td><td class="mono">0 since start (each one is logged)</td><td></td></tr>
+    </tbody></table>
+    <p class="small muted">These are security rules, shown for transparency. They cannot be turned off.</p>
+  </div>`;
+}
+function ADR_TXT(n) { return `ADR-${n}`; }
+
+/* ---------------- Companion ---------------- */
+function vCompanion() {
+  const C = S.companion;
+  const px = C.scale * 2; // 16-cell placeholder drawn at 32×32 × scale
+  const pos = { tl: "left:10px;top:22px", tr: "right:10px;top:22px", bl: "left:10px;bottom:8px", br: "right:10px;bottom:8px" }[C.position];
+  return `
+  <h1>${icon("companion", 20)}Companion</h1>
+  <p class="lead">The pixel-art companion shows what the agent is really doing. It never plays animations that don't match real agent events. ${adr("0021")} ${adr("0014")}</p>
+  <div class="split">
+    <div>
+      <h2>Preview</h2>
+      <div class="stage px">
+        <span class="note">placeholder figure · real sprites come later</span>
+        ${C.visible ? `<div class="sprite" style="${pos}">${sprite(px)}</div>` : `<span class="note" style="top:60px;left:30%">companion hidden</span>`}
+      </div>
+      <p class="small muted">Shown at ${32 * C.scale}×${32 * C.scale} px (32×32 sprite × ${C.scale}), nearest-neighbour, no blur.</p>
+    </div>
+    <div>
+      <h2>Display</h2>
+      <div class="card px stack">
+        <div class="row"><span class="grow"><strong>Show companion</strong></span>${toggle("comp-visible", "x", C.visible, "Show companion")}</div>
+        <div class="row"><span class="grow"><strong>Size</strong><div class="small muted">Whole-number scale only, so pixels stay crisp.</div></span>
+          <div class="segs" role="group" aria-label="Scale">${[2, 3].map((s) => `<button class="seg ${C.scale === s ? "on" : ""}" data-act="comp-scale" data-v="${s}" aria-pressed="${C.scale === s}">×${s}</button>`).join("")}</div></div>
+        <div class="row"><span class="grow"><strong>Reduced motion</strong><div class="small muted">State changes without movement. Follows the system setting until you change it.</div></span>${toggle("comp-reduced", "x", C.reduced, "Reduced motion")}</div>
+      </div>
+      <h2>Position <span class="adr">no ADR yet</span></h2>
+      <div class="row" style="align-items:flex-start">
+        <div class="posgrid" role="group" aria-label="Screen corner">${[["tl", "Top left"], ["tr", "Top right"], ["bl", "Bottom left"], ["br", "Bottom right"]].map(([v, l]) => `<button data-act="comp-pos" data-v="${v}" aria-pressed="${C.position === v}">${l}</button>`).join("")}</div>
+        <p class="small muted grow">You can also drag the companion anywhere. It remembers where you leave it.</p>
+      </div>
+    </div>
+  </div>
+  ${fact(`When SPA needs your approval the companion gets your attention, but it <b>never blocks your work</b> or steals focus. When hidden, it uses no CPU for animation.`)}`;
+}
+
+/* ---------------- Updates ---------------- */
+function vUpdates() {
+  const U = S.update;
+  let status = "";
+  if (U.status === "checking") status = `<p>Checking…</p>`;
+  else if (U.status === "none") status = `<p class="good">SPA is up to date.</p>`;
+  else if (U.status === "available") status = `
+    <div class="approval"><div class="row"><strong class="grow">SPA 0.1.1-preview is available</strong><span class="tag">signed package</span></div>
+      <ul class="small"><li>Faster start-up of the companion</li><li>Fixes the audit-log export file name</li></ul>
+      <div class="row"><button class="btn primary sm" data-act="upd-install">Install and restart…</button><button class="btn sm" data-act="upd-later">Later</button></div></div>`;
+  else if (U.status === "later") status = `<p class="muted small">Update postponed. It stays here until you install it.</p>`;
+  return `
+  <h1>${icon("updates", 20)}Updates</h1>
+  <p class="lead">SPA tells you when an update exists. You decide if and when to install it. ${adr("0020")}</p>
+  ${fact(`<b>No silent updates.</b> Every update package is signed and verified, and nothing installs without your click.`)}
+  <div class="card px stack">
+    <div class="row"><div class="grow"><strong>Installed version</strong><div class="small muted">0.1.0-preview · unsigned preview build</div></div><button class="btn sm" data-act="upd-check" ${U.status === "checking" ? "disabled" : ""}>Check now</button></div>
+    ${status}
+    <div class="row"><div class="grow"><strong>Check for updates automatically</strong><div class="small muted">This is SPA's only automatic network request. It sends no usage data.</div></div>${toggle("upd-auto", "x", S.updateCheck, "Check for updates automatically")}</div>
+  </div>
+  <h2>Models</h2>
+  <div class="card px"><div class="li"><span class="grow">New versions of installed models</span><span class="tag">not defined yet</span></div>
+    <p class="small muted">A model update would always be shown like a new download, with size and source, and wait for you.</p></div>`;
+}
+
+/* ---------------- events ---------------- */
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.disabled) return;
+  const act = el.dataset.act, id = el.dataset.id, v = el.dataset.v;
+  if (act === "modal-cancel-bg") { if (e.target === el) closeModal(true); return; }
+  if (act === "modal-cancel") return closeModal(true);
+  if (act === "modal-ok") {
+    const st = modalState;
+    if (st && st.onOk && st.onOk() === false) return;
+    return closeModal(false);
+  }
+  switch (act) {
+    case "nav": return go(id);
+    case "kill":
+      if (S.agent === "running") {
+        S.agent = "stopped";
+        S.pending.forEach((p) => (p.paused = true));
+        log("kill switch", null, "agent stopped; running actions cancelled", "you", "stopped");
+        toast("Agent stopped. Nothing new will start until you resume.");
+      } else {
+        S.agent = "running";
+        S.pending.forEach((p) => (p.paused = false));
+        log("kill switch", null, "agent resumed", "you", "running");
+        toast("Agent resumed.");
+      }
+      return render();
+    case "policy": return onPolicy(tool(id), v);
+    case "add-server":
+      return openModal({
+        title: "Add an MCP server",
+        html: `<p>Command or address of the server:</p><input type="text" class="grow" style="width:100%" value="mcp-server-example --stdio" aria-label="Server command">
+               <p class="small muted">Its tools are discovered when it connects. Tools without an SPA risk block start as <b>unknown</b> and ask every time until you assign a risk.</p>`,
+        confirm: "Add server",
+        onOk: () => toast("Mockup: the server would be added, disabled until you turn it on."),
+      });
+    case "ptab": S.permTab = id; return render();
+    case "ap": return onApproval(id, v);
+    case "ap-edit-back": { const p = S.pending.find((x) => x.id === id); p.editing = false; return render(); }
+    case "ap-edit-ok": {
+      const p = S.pending.find((x) => x.id === id);
+      try {
+        const args = JSON.parse($("#edit-" + id).value);
+        p.args = args;
+        S.pending = S.pending.filter((x) => x.id !== id);
+        log(p.tool, p.risk, "edited, then approved", "you", "ok");
+        toast("Edited request approved.");
+        return render();
+      } catch {
+        $("#edit-err-" + id).textContent = "That is not valid JSON.";
+        return;
+      }
+    }
+    case "area-add": return addArea(el.dataset.kind);
+    case "area-rm": {
+      const kind = el.dataset.kind, i = +el.dataset.i;
+      const [rm] = S[kind].splice(i, 1);
+      log("settings", null, `allowed ${kind.replace(/s$/, "")} removed: ${rm}`, "you", "setting");
+      return render();
+    }
+    case "revoke": {
+      const g = S.grants.find((x) => x.id === id);
+      S.grants = S.grants.filter((x) => x.id !== id);
+      if (g.toolId) { const t = tool(g.toolId); if (t && t.risk === "sensitive") { t.policy = "ask"; t.scope = null; } }
+      log(g.tool, null, `grant revoked (${g.where})`, "you", "setting");
+      toast(`Revoked: ${g.tool} · ${g.where}`);
+      return render();
+    }
+    case "export-audit": return toast("Mockup: would save the audit log to a file you choose. Never uploaded.");
+    case "tier": {
+      const apply = () => { S.tier.mode = v; render(); };
+      const order = { T1: 1, T2: 2, T3: 3 };
+      if (v !== "auto" && order[v] > order[S.tier.detected]) {
+        return openModal({
+          title: `Use ${TIERS[v].name}?`,
+          danger: true,
+          html: `<p>Your computer was detected as <b>${TIERS[S.tier.detected].name}</b>. ${TIERS[v].name} expects ${TIERS[v].hw}.</p><p>Larger models may fail to load or make your computer slow.</p>`,
+          ack: "I know my hardware may not keep up.",
+          confirm: `Use ${v}`,
+          onOk: apply,
+        });
+      }
+      return apply();
+    }
+    case "model-dl": return startDownload(S.models.find((m) => m.id === id));
+    case "dl-cancel":
+      clearInterval(S.dl.timer);
+      log("models", null, "download cancelled; partial file deleted", "you", "cancelled");
+      S.dl = null;
+      return render();
+    case "model-use":
+      S.models.forEach((m) => (m.active = m.id === id));
+      log("models", null, `main model switched to ${S.models.find((m) => m.id === id).name}`, "you", "setting");
+      return render();
+    case "model-rm": {
+      const m = S.models.find((x) => x.id === id);
+      return openModal({
+        title: "Remove this model?", danger: true,
+        html: `<p>${esc(m.name)} (${m.size} GB) will be deleted from this device. You can download it again later.</p>`,
+        confirm: "Remove model",
+        onOk: () => { m.status = "available"; log("models", null, `removed ${m.name}`, "you", "deleted"); render(); },
+      });
+    }
+    case "model-existing": return toast("Mockup: would open a file picker for a .gguf file, then check it before use.");
+    case "excl-add": {
+      const inp = $("#add-excl"); const val = inp.value.trim();
+      if (!val) return;
+      S.cu.exclusions.push({ id: nextId("x"), name: val, builtin: false, on: true });
+      return render();
+    }
+    case "proc-ok": case "proc-no": {
+      const w = S.memory.pendingProc.find((x) => x.id === id);
+      S.memory.pendingProc = S.memory.pendingProc.filter((x) => x.id !== id);
+      if (act === "proc-ok") S.memory.items.push({ id: nextId("a"), kind: "procedural", text: w.text, date: "2026-12-01" });
+      log("memory", null, act === "proc-ok" ? "workflow saved" : "workflow discarded", "you", "setting");
+      return render();
+    }
+    case "mem-kind": S.memory.kind = v; return render();
+    case "mem-edit": S.memory.editing = id; render(); return $("#mem-edit").focus();
+    case "mem-edit-cancel": S.memory.editing = null; return render();
+    case "mem-save": {
+      const val = $("#mem-edit").value.trim();
+      if (SECRET_RE.test(val)) { $("#mem-err").textContent = "This looks like a secret (password, key, token or card number). SPA never stores secrets."; return; }
+      if (!val) { $("#mem-err").textContent = "A memory can't be empty. Use Delete instead."; return; }
+      S.memory.items.find((i) => i.id === id).text = val;
+      S.memory.editing = null;
+      return render();
+    }
+    case "mem-del":
+      S.memory.items = S.memory.items.filter((i) => i.id !== id);
+      toast("Memory deleted.");
+      return render();
+    case "mem-forget": {
+      const q = $("#forget-q").value.trim();
+      if (!q) return;
+      const hits = S.memory.items.filter((i) => i.text.toLowerCase().includes(q.toLowerCase()));
+      if (!hits.length) return toast(`No memories mention “${q}”.`);
+      return openModal({
+        title: `Forget everything about “${q}”?`, danger: true,
+        html: `<p>${hits.length} memor${hits.length > 1 ? "ies" : "y"} will be deleted:</p><ul class="small">${hits.map((h) => `<li>${esc(h.text)}</li>`).join("")}</ul><p>This cannot be undone.</p>`,
+        confirm: `Delete ${hits.length}`,
+        onOk: () => { S.memory.items = S.memory.items.filter((i) => !hits.includes(i)); toast(`Forgot ${hits.length} memor${hits.length > 1 ? "ies" : "y"}.`); render(); },
+      });
+    }
+    case "mem-export": return toast("Mockup: would save all memories to a file you choose. Nothing is uploaded.");
+    case "mem-wipe":
+      return openModal({
+        title: "Delete all memories?", danger: true,
+        html: `<p>All ${S.memory.items.length} memories, including workflows, will be deleted from this device. This cannot be undone.</p><p class="small muted">Tip: export first if you want a copy.</p>`,
+        typed: "DELETE", confirm: "Delete everything",
+        onOk: () => { S.memory.items = []; log("memory", null, "all memories deleted", "you", "deleted"); render(); },
+      });
+    case "open-folder": return toast("Mockup: would open the folder in File Explorer.");
+    case "comp-scale": S.companion.scale = +v; return render();
+    case "comp-pos": S.companion.position = v; return render();
+    case "upd-check":
+      S.update.status = "checking"; render();
+      return setTimeout(() => { S.update.status = "available"; if (S.section === "updates") render(); else renderShell(); }, 700);
+    case "upd-install":
+      return openModal({
+        title: "Install SPA 0.1.1-preview?",
+        html: `<p>SPA will download the signed package, verify its signature, then ask before restarting. Running tasks are paused first.</p>`,
+        confirm: "Install",
+        onOk: () => toast("Mockup: would download, verify and then ask to restart."),
+      });
+    case "upd-later": S.update.status = "later"; return render();
+  }
+});
+
+function onApproval(id, v) {
+  const p = S.pending.find((x) => x.id === id);
+  if (v === "edit") { p.editing = true; render(); return $("#edit-" + id).focus(); }
+  if (v === "pause") {
+    p.paused = !p.paused;
+    log(p.tool, p.risk, p.paused ? "task paused at approval" : "task resumed", "you", p.paused ? "waiting" : "waiting for answer");
+    return render();
+  }
+  const outcome = { approve: ["approved", "ok", "Approved."], reject: ["rejected", "not run", "Rejected. The action did not run."], cancel: ["task cancelled", "not run", "Task cancelled."] }[v];
+  if (v === "approve" && p.paused) return toast("Resume the task first.");
+  S.pending = S.pending.filter((x) => x.id !== id);
+  log(p.tool, p.risk, outcome[0], "you", outcome[1]);
+  toast(outcome[2]);
+  render();
+}
+
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  const act = el.dataset.change, id = el.dataset.id;
+  if (!act) return;
+  switch (act) {
+    case "srv": {
+      const s = server(id); s.on = el.checked;
+      log(s.name, null, `server ${s.on ? "enabled" : "disabled"}`, "you", "setting");
+      return render();
+    }
+    case "risk": return onRiskChange(tool(id), el.value, el);
+    case "default":
+      S.defaults[id] = el.value;
+      log("settings", id, `default for ${RISK_LABEL[id]} set to ${el.value === "ask" ? "ask every time" : "automatic"}`, "you", "setting");
+      return render();
+    case "audit-filter": S.auditFilter = el.value; return render();
+    case "cu-enabled": S.cu.enabled = el.checked; return render();
+    case "cu-vision": {
+      if (el.checked && effTier() === "T1") {
+        el.checked = false;
+        return openModal({
+          title: "Turn on vision on T1?", danger: true,
+          html: `<p>Vision needs a second model and more memory than T1 usually has. It is off by default on T1.</p>`,
+          ack: "Use vision anyway; it may be slow.", confirm: "Turn on",
+          onOk: () => { S.cu.visionOnT1 = true; toast("A vision model must be downloaded first (shown under Models)."); render(); },
+        });
+      }
+      if (effTier() === "T1") S.cu.visionOnT1 = el.checked; else S.cu.vision = el.checked;
+      return render();
+    }
+    case "cu-excl": {
+      const x = S.cu.exclusions.find((i) => i.id === id);
+      if (!el.checked && x.builtin) {
+        el.checked = true;
+        return openModal({
+          title: `Let SPA see ${x.name.toLowerCase()}?`, danger: true,
+          html: `<p>These windows are hidden from SPA by default because they hold passwords, money or private browsing.</p><p>If you turn this off, SPA may see them when they are open in an allowed app.</p>`,
+          ack: "I understand SPA may see this sensitive content.", confirm: "Stop hiding",
+          onOk: () => { x.on = false; log("computer use", null, `exclusion turned off: ${x.name}`, "you", "setting"); render(); },
+        });
+      }
+      x.on = el.checked; return render();
+    }
+    case "mem-pause": S.memory.paused = !el.checked; toast(el.checked ? "Memory saving resumed." : "Memory paused: nothing new is saved."); return render();
+    case "mem-encrypt": S.memory.encrypt = el.checked; return render();
+    case "mem-sens": {
+      if (el.checked) {
+        el.checked = false;
+        const label = { health: "health", finance: "finances", others: "other people's private details" }[id];
+        return openModal({
+          title: `Remember things about ${label}?`, danger: true,
+          html: `<p>SPA would start saving memories on this topic. They stay on this device and you can delete them any time.</p>`,
+          ack: `Allow memories about ${label}.`, confirm: "Allow",
+          onOk: () => { S.memory.sensitive[id] = true; render(); },
+        });
+      }
+      S.memory.sensitive[id] = false; return render();
+    }
+    case "upd-auto": S.updateCheck = el.checked; return render();
+    case "comp-visible": S.companion.visible = el.checked; return render();
+    case "comp-reduced": S.companion.reduced = el.checked; return render();
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "m-ack" || e.target.id === "m-typed") syncModal();
+  if (e.target.id === "mem-q") {
+    S.memory.q = e.target.value;
+    const pos = e.target.selectionStart;
+    render();
+    const q = $("#mem-q"); q.focus(); q.setSelectionRange(pos, pos);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && modalState) closeModal(true);
+  if (e.key === "Enter" && e.target.matches("input[type=text]") && !modalState) {
+    const btn = e.target.parentElement.querySelector("[data-act]");
+    if (btn) btn.click();
+  }
+  if (e.key === "Tab" && modalState) {
+    const f = [...document.querySelectorAll("#modal-root button:not(:disabled), #modal-root input, #modal-root select, #modal-root textarea")];
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+});
+
+render();
+</script>
+</body>
+</html>
