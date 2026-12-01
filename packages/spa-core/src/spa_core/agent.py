@@ -9,6 +9,8 @@ comes from this loop (ADR-0013 §3, honest companion).
 from __future__ import annotations
 
 import itertools
+import json
+import re
 import threading
 import uuid
 from collections.abc import Callable
@@ -17,7 +19,15 @@ from datetime import datetime
 from typing import Any
 
 import jsonschema
-from spa_model import GenerationConfig, Message, ModelBackend, ToolCall
+from spa_model import (
+    BackendError,
+    GenerationConfig,
+    Message,
+    ModelBackend,
+    ModelResponse,
+    ToolCall,
+    ToolSpec,
+)
 
 from spa_core.audit import AuditLog
 from spa_core.config import Settings
@@ -27,6 +37,15 @@ from spa_core.tools import Tool, ToolFailed
 
 Emit = Callable[[str, dict[str, Any]], None]
 HISTORY_MESSAGES = 24
+# Context budget (tokens): room kept free on top of the answer's max_tokens, for the chat
+# template's own tokens.
+RESERVE_TOKENS = 384
+# Tool results kept in the conversation history are cut to this, so one large file read does
+# not crowd every later request.
+HISTORY_TOOL_CHARS = 600
+MIN_TOOL_CHARS = 400
+# Starting estimate of characters per token; corrected from the server's count on overflow.
+CHARS_PER_TOKEN = 3.0
 
 SYSTEM_PROMPT = """You are SPA, a small personal agent running locally on the user's computer.
 Work step by step: use the tools until the task is done, then give a short, friendly final \
@@ -76,6 +95,7 @@ class Agent:
         self._save_always = save_always
         self._lock = threading.Lock()
         self._history: list[Message] = []
+        self._chars_per_token = CHARS_PER_TOKEN
         self._task: dict[str, Any] | None = None
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
@@ -221,22 +241,24 @@ class Agent:
         if backend is None:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
-        user = Message("user", text)
-        messages = [Message("system", self._system_prompt(text)), *self._history, user]
-        turn: list[Message] = [user]
+        system = Message("system", self._system_prompt(text))
+        history = list(self._history)
+        turn: list[Message] = [Message("user", text)]
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
             if self._task is not None:
                 self._task["steps"] = step
             tools = {t.name: t for t in self._tools()}
+            specs = [t.spec for t in tools.values()]
             self._set_state("thinking")
             self._event("agent.thinking", {"step": step})
-            response = backend.generate(messages, [t.spec for t in tools.values()], config)
+            response = self._generate(backend, system, history, turn, specs, config)
             self._checkpoint()
             if not response.tool_calls:
                 answer = response.text.strip() or "(no answer)"
                 turn.append(Message("assistant", answer))
-                self._history = (self._history + turn)[-HISTORY_MESSAGES:]
+                kept = [_clip_message(m, HISTORY_TOOL_CHARS) for m in turn]
+                self._history = _whole_turns((history + kept)[-HISTORY_MESSAGES:])
                 return answer
             calls = tuple(
                 c
@@ -244,17 +266,51 @@ class Agent:
                 else ToolCall(c.name, c.arguments, c.raw_arguments, f"call_{uuid.uuid4().hex[:8]}")
                 for c in response.tool_calls
             )
-            assistant = Message("assistant", response.text, tool_calls=calls)
-            messages.append(assistant)
-            turn.append(assistant)
+            turn.append(Message("assistant", response.text, tool_calls=calls))
             if response.text.strip():
                 self._event("agent.message", {"text": response.text.strip()})
             for call in calls:
                 result = self._call(call, tools)
-                tool_message = Message("tool", result, tool_call_id=call.id)
-                messages.append(tool_message)
-                turn.append(tool_message)
+                turn.append(Message("tool", result, tool_call_id=call.id))
         raise RuntimeError(f"Stopped after {s.max_steps} steps without finishing (step budget).")
+
+    def _generate(
+        self,
+        backend: ModelBackend,
+        system: Message,
+        history: list[Message],
+        turn: list[Message],
+        specs: list[ToolSpec],
+        config: GenerationConfig,
+    ) -> ModelResponse:
+        """One model call that fits the context window. ``history`` and ``turn`` are trimmed in
+        place, so a cut stays cut for the rest of the task. On an overflow the size estimate is
+        corrected from the server's own token count and the call is retried once."""
+        s = self._settings()
+        n_ctx = s.model.context
+        for attempt in (1, 2):
+            budget = int((n_ctx - s.model.max_tokens - RESERVE_TOKENS) * self._chars_per_token)
+            if not _fit(system, history, turn, specs, budget):
+                raise RuntimeError(
+                    "That is more text than the model can hold at once. Try a smaller file or "
+                    "a shorter message, or raise Context in Settings > Model."
+                )
+            try:
+                return backend.generate([system, *history, *turn], specs, config)
+            except BackendError as exc:
+                over = _overflow(str(exc))
+                if over is None:
+                    raise
+                n_prompt, n_ctx = over
+                if attempt == 2:
+                    raise RuntimeError(
+                        f"The conversation grew past the model's context ({n_ctx} tokens). "
+                        "Start a new conversation, or raise Context in Settings > Model."
+                    ) from exc
+                sent = _size(system, history, turn, specs)
+                measured = sent / max(n_prompt, 1)
+                self._chars_per_token = max(1.0, min(self._chars_per_token, measured))
+        raise AssertionError("unreachable")
 
     def _call(self, call: ToolCall, tools: dict[str, Tool]) -> str:
         task_id = self._task["id"] if self._task else None
@@ -358,3 +414,72 @@ class Agent:
             elif pending.scope == "always":
                 self._save_always(tool.name)
         return pending.answer
+
+
+# ---- context budget ---------------------------------------------------------------------
+def _msg_size(m: Message) -> int:
+    calls = sum(
+        len(c.name) + len(c.raw_arguments or json.dumps(c.arguments or {})) for c in m.tool_calls
+    )
+    return len(m.content) + calls + 12
+
+
+def _size(
+    system: Message, history: list[Message], turn: list[Message], specs: list[ToolSpec]
+) -> int:
+    tools = len(json.dumps([t.to_mcp() for t in specs], ensure_ascii=False))
+    return tools + sum(_msg_size(m) for m in (system, *history, *turn))
+
+
+def _clip_message(m: Message, limit: int) -> Message:
+    if m.role != "tool" or len(m.content) <= limit:
+        return m
+    cut = len(m.content) - limit
+    text = f"{m.content[:limit]}\n... [{cut} more characters left out to fit the model's memory]"
+    return Message(m.role, text, m.tool_calls, m.tool_call_id)
+
+
+def _whole_turns(messages: list[Message]) -> list[Message]:
+    """Drop leading messages until the list starts at a user message, so no tool result is
+    left without the call that produced it."""
+    while messages and messages[0].role != "user":
+        messages = messages[1:]
+    return messages
+
+
+def _fit(
+    system: Message,
+    history: list[Message],
+    turn: list[Message],
+    specs: list[ToolSpec],
+    budget: int,
+) -> bool:
+    """Trim in place until the request fits ``budget`` characters: first the oldest history,
+    a whole turn at a time, then the largest tool results of this task. False if it cannot."""
+    while history and _size(system, history, turn, specs) > budget:
+        del history[0]
+        history[:] = _whole_turns(history)
+    while (over := _size(system, history, turn, specs) - budget) > 0:
+        big = [
+            i for i, m in enumerate(turn) if m.role == "tool" and len(m.content) > MIN_TOOL_CHARS
+        ]
+        if not big:
+            return False
+        i = max(big, key=lambda j: len(turn[j].content))
+        turn[i] = _clip_message(turn[i], max(MIN_TOOL_CHARS, len(turn[i].content) - over - 200))
+    return True
+
+
+def _overflow(error: str) -> tuple[int, int] | None:
+    """(prompt tokens, context size) from llama-server's context-overflow error, else None."""
+    if "exceed_context_size" not in error and "exceeds the available context" not in error:
+        return None
+    prompt = re.search(r'"n_prompt_tokens"\s*:\s*(\d+)', error) or re.search(
+        r"request \((\d+) tokens", error
+    )
+    ctx = re.search(r'"n_ctx"\s*:\s*(\d+)', error) or re.search(
+        r"context size \((\d+) tokens", error
+    )
+    if not prompt or not ctx:
+        return None
+    return int(prompt.group(1)), int(ctx.group(1))

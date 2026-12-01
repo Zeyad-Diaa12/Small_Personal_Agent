@@ -29,12 +29,24 @@ pnpm install
 pnpm tauri dev
 ```
 
-On first start, open Settings (⚙ or the tray icon) → Model and set the `.gguf` file and the
+On first start, open Settings (the gear in the chat, the right-click menu or the tray icon) → Model and set the `.gguf` file and the
 `llama-server.exe` path. Kill switch: **Ctrl+Alt+Shift+K**, the ■ button, or the tray menu.
 
-- Click the character to open or close the chat; drag it to move the window.
+- **Window:** when the chat is closed, the window is only as big as the character, so it never
+  blocks clicks on the desktop. The chat opens beside the character, on the side facing the
+  middle of the screen, and switches sides when you drag the character across.
+- **Mouse:** click (a poke or a giggle), double-click (open or close the chat), three quick clicks
+  (a pat), many clicks (dizzy), drag (picked up: it kicks and flails until you let go, then lands), right-click (menu: chat, sleep,
+  settings, quit). These answer only the user's input; everything else the character does comes
+  from the core's events.
+- **Sleep:** after the idle time set in Settings → Companion (default 5 minutes, or never), the
+  character walks to the chosen corner, climbs into its bed with a random goodnight word and dims
+  a little; in a bottom corner the bed stands on the taskbar. It never sleeps while a task runs or
+  an approval waits; an approval wakes it (it walks back) and opens the chat. Click it to wake it.
 - Approval cards show the tool, its exact arguments, the risk and whether data leaves the
   computer. Actions that cannot be undone offer only "Allow once".
+- Settings → Model shows the detected hardware and offers Light, Balanced (recommended) and
+  High setups for Qwen 3.5 or Gemma 4.
 - The core keeps its files in `%LOCALAPPDATA%\SPA` (settings, audit log, memory).
 
 Checks: `pnpm check` (svelte-check), `cargo fmt --check` and `cargo clippy` in `src-tauri/`.

@@ -6,7 +6,11 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Anim =
   | "idle" | "listening" | "thinking" | "planning" | "tool_use" | "waiting"
-  | "requesting_approval" | "error_recovery" | "success" | "sleeping";
+  | "requesting_approval" | "error_recovery" | "success" | "sleeping"
+  // the companion's own sleep scene (real idleness, ADR-0021 note), never agent work:
+  | "walk" | "bed";
+// Reactions answer the user's own mouse input (and waking from sleep), never agent work.
+export type Reaction = "poked" | "giggle" | "petted" | "dizzy" | "wave" | "held" | "land" | "yawn";
 export type Prop = "searching" | "computer_use" | "file_management" | "mcp_connection" | null;
 
 export interface Approval {
@@ -24,6 +28,26 @@ export interface ChatItem {
   kind: "user" | "agent" | "tool" | "error" | "info";
   text: string;
   detail?: string;
+  raw?: string; // technical text behind a "Details" fold
+  status?: "running" | "ok" | "failed";
+  time: number;
+}
+
+export interface CompanionPrefs {
+  sleep_after_minutes: number;
+  sleep_corner: "bottom-right" | "bottom-left" | "top-right" | "top-left" | "stay";
+  scale: 2 | 3;
+}
+
+/** A plain sentence for an error, and the raw text when it differs. */
+export function explain(error: string): { text: string; raw?: string } {
+  const e = String(error ?? "");
+  if (/exceed_context_size|context size|context \(/i.test(e) && /HTTP|"error"/.test(e))
+    return { text: "That was more text than the model can hold at once. Try a smaller file, or start a new chat.", raw: e };
+  if (/Cannot reach model server|Connection refused|timed out/i.test(e))
+    return { text: "The model is not answering. It may still be loading, or it stopped.", raw: e };
+  if (/^HTTP \d+ from model server/.test(e)) return { text: "The model returned an error.", raw: e };
+  return { text: e };
 }
 
 interface Pending {
@@ -171,23 +195,25 @@ class CoreClient {
         this.status = p.step > 1 ? `Thinking (step ${p.step})` : "Thinking";
         break;
       case "agent.message":
-        this.chat.push({ kind: "agent", text: p.text });
+        this.add({ kind: "agent", text: p.text });
         break;
       case "tool.started":
         this.anim = "tool_use";
         this.prop = PROPS.has(p.companion_state) ? p.companion_state : null;
         this.status = `Using ${p.tool}`;
-        this.chat.push({ kind: "tool", text: p.tool, detail: JSON.stringify(p.arguments) });
+        this.add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
         break;
       case "tool.finished":
+        this.#finishTool(p.tool, "ok", p.preview);
         break;
       case "tool.failed":
         this.anim = "error_recovery";
         this.status = `${p.tool} failed, recovering`;
-        this.chat.push({ kind: "error", text: `${p.tool} failed`, detail: p.preview });
+        if (!this.#finishTool(p.tool, "failed", p.preview))
+          this.add({ kind: "tool", text: p.tool, detail: p.preview, status: "failed" });
         break;
       case "tool.blocked":
-        this.chat.push({ kind: "error", text: `Blocked ${p.tool}`, detail: p.reason });
+        this.add({ kind: "error", text: `Blocked ${p.tool}`, detail: p.reason });
         break;
       case "approval.requested":
         this.approvals.push(p as Approval);
@@ -196,7 +222,7 @@ class CoreClient {
         break;
       case "approval.resolved":
         this.approvals = this.approvals.filter((a) => a.approval_id !== p.approval_id);
-        if (p.answer === "reject") this.chat.push({ kind: "info", text: "You rejected the action." });
+        if (p.answer === "reject") this.add({ kind: "info", text: "You rejected the action." });
         break;
       case "task.paused":
         this.paused = true;
@@ -212,7 +238,7 @@ class CoreClient {
         this.anim = "success";
         this.prop = null;
         this.status = "";
-        this.chat.push({ kind: "agent", text: p.answer });
+        this.add({ kind: "agent", text: p.answer });
         this.#after(2400);
         break;
       case "task.failed":
@@ -220,21 +246,24 @@ class CoreClient {
         this.anim = "error_recovery";
         this.prop = null;
         this.status = "";
-        this.chat.push({ kind: "error", text: "The task failed", detail: p.error });
+        {
+          const why = explain(p.error);
+          this.add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw });
+        }
         this.#after(2400);
         break;
       case "task.cancelled":
         this.busy = false;
         this.status = "";
         this.approvals = [];
-        this.chat.push({ kind: "info", text: "Cancelled." });
+        this.add({ kind: "info", text: "Cancelled." });
         this.#idleAnim();
         break;
       case "agent.stopped":
         this.stopped = true;
         this.anim = "sleeping";
         this.prop = null;
-        this.chat.push({ kind: "info", text: "SPA is stopped (kill switch). Resume to continue." });
+        this.add({ kind: "info", text: "SPA is stopped (kill switch). Resume to continue." });
         break;
       case "agent.resumed":
         this.stopped = false;
@@ -245,17 +274,33 @@ class CoreClient {
         if (!this.#settle) this.#idleAnim();
         break;
       case "mcp.error":
-        this.chat.push({ kind: "error", text: `MCP server ${p.server} failed`, detail: p.detail });
+        this.add({ kind: "error", text: `MCP server ${p.server} failed`, detail: p.detail });
         break;
     }
   }
 
+  add(item: Omit<ChatItem, "time">): void {
+    this.chat.push({ ...item, time: Date.now() });
+  }
+
+  #finishTool(tool: string, status: "ok" | "failed", preview: string): boolean {
+    for (let i = this.chat.length - 1; i >= 0; i--) {
+      const c = this.chat[i];
+      if (c.kind === "tool" && c.text === tool && c.status === "running") {
+        c.status = status;
+        if (status === "failed") c.detail = preview;
+        return true;
+      }
+    }
+    return false;
+  }
+
   async submit(text: string): Promise<void> {
-    this.chat.push({ kind: "user", text });
+    this.add({ kind: "user", text });
     try {
       await this.request("instruction.submit", { text });
     } catch (e) {
-      this.chat.push({ kind: "error", text: String((e as Error).message ?? e) });
+      this.add({ kind: "error", text: "Could not send that", detail: explain(String((e as Error).message ?? e)).text });
     }
   }
 
@@ -265,3 +310,9 @@ class CoreClient {
 }
 
 export const core = new CoreClient();
+
+function summarize(args: Record<string, unknown>): string {
+  const v = Object.values(args ?? {}).filter((x) => typeof x === "string") as string[];
+  const s = v[0] ?? JSON.stringify(args);
+  return s.length > 80 ? `${s.slice(0, 77)}…` : s;
+}
