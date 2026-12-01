@@ -78,8 +78,13 @@ class CoreClient {
   #listeners = new Set<(method: string, params: any) => void>();
   #settle: ReturnType<typeof setTimeout> | null = null;
   #retry = 500;
+  #starting = false;
 
+  /** Connect once. Safe to call again (a remounted component, a reconnect timer): while a
+   * connection is open or being set up, it does nothing, so events are never delivered twice. */
   async start(): Promise<void> {
+    if (this.#ws || this.#starting) return;
+    this.#starting = true;
     try {
       const conn = await invoke<{ port: number; token: string }>("core_connection");
       await this.#open(conn.port, conn.token);
@@ -90,6 +95,8 @@ class CoreClient {
       this.error = String(e);
       setTimeout(() => this.start(), this.#retry);
       this.#retry = Math.min(this.#retry * 2, 10_000);
+    } finally {
+      this.#starting = false;
     }
   }
 
