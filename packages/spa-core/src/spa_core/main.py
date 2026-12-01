@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from spa_core import __version__
+from spa_core import __version__, hardware
 from spa_core.agent import Agent
 from spa_core.audit import AuditLog
 from spa_core.config import Settings, data_dir, load_settings, save_settings
@@ -78,6 +78,13 @@ class Core:
         h("memory.delete", lambda p: {"deleted": self.memory.delete(int(p["id"]))})
         h("audit.tail", lambda p: {"entries": self.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: self.model.start(self.settings.model))
+        h("system.profiles", self._profiles)
+
+    def _profiles(self, params: dict[str, Any]) -> dict[str, Any]:
+        family = "gemma" if params.get("family") == "gemma" else "qwen"
+        gguf = self.settings.model.gguf_path
+        folder = Path(gguf).parent if gguf else None
+        return hardware.report(family, folder if folder and folder.is_dir() else None)
 
     def state(self) -> dict[str, Any]:
         return {

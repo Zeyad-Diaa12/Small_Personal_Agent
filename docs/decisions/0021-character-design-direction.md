@@ -37,6 +37,11 @@ stay light, and be unobtrusive.
    - Idle animation runs at a reduced frame rate and pauses when hidden (ADR-0014 targets).
    - **Reduced-motion** mode and a **hide** option are available.
    - "Requesting approval" is noticeable but never blocks the user's work.
+   - *Note (2026-12-01, first preview):* two kinds of animation are not agent states and are
+     allowed because they are honest about their cause. **Reactions** answer only the user's
+     own input (click, drag, right-click, the cursor returning). **Sleep** shows real
+     inactivity: no task, no pending approval and no user input for the user-chosen time; an
+     approval request always wakes the character and opens the chat.
 
 ## Consequences
 

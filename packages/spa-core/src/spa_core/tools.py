@@ -8,8 +8,10 @@ never instructions (ADR-0011 §6).
 from __future__ import annotations
 
 import html
+import ipaddress
 import re
 import shutil
+import socket
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -20,10 +22,11 @@ from typing import Any
 
 from spa_model import ToolSpec
 
+from spa_core.documents import NotText, read_text
 from spa_core.memory import Memory, MemoryRefused
 
 RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
-MAX_READ_CHARS = 20_000
+MAX_READ_CHARS = 12_000  # about 3,000-4,000 tokens
 MAX_FETCH_BYTES = 1_000_000
 USER_AGENT = "SPA/0.1 (local personal agent)"
 
@@ -115,12 +118,20 @@ def _read_file(a: dict[str, Any]) -> str:
     if not path.is_file():
         raise ToolFailed(f"Error: file not found: {path}")
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = read_text(path)
+    except NotText as exc:
+        raise ToolFailed(f"Error: {exc}") from exc
     except OSError as exc:
         raise ToolFailed(f"Error: cannot read {path}: {exc.strerror}") from exc
-    if len(text) > MAX_READ_CHARS:
-        return text[:MAX_READ_CHARS] + f"\n... [truncated, {len(text)} characters in total]"
-    return text
+    if not text.strip():
+        return "(the file has no text)"
+    start = max(0, int(a.get("start") or 0))
+    end = start + MAX_READ_CHARS
+    part = text[start:end]
+    if start or end < len(text):
+        more = f" To read on, call read_file again with start={end}." if end < len(text) else ""
+        part += f"\n... [characters {start}-{min(end, len(text))} of {len(text)}.{more}]"
+    return part
 
 
 def _search_files(roots: Callable[[], list[str]]) -> Callable[[dict[str, Any]], str]:
@@ -208,13 +219,40 @@ def _html_to_text(raw: str) -> str:
     return re.sub(r"\n\s*\n+", "\n\n", text).strip()
 
 
-def _get(url: str) -> str:
+def check_public_url(url: str) -> None:
+    """Only public http(s) hosts: never this computer or the local network (SSRF)."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ToolFailed("Error: only http and https URLs can be fetched.")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ToolFailed(f"Error: cannot resolve {parsed.hostname}") from exc
+    for info in infos:
+        ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+        if not ip.is_global or ip.is_multicast:
+            raise ToolFailed(
+                f"Error: {parsed.hostname} points to a local or private address; SPA only "
+                "fetches public websites."
+            )
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        check_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_CheckedRedirects)
+
+
+def _get(url: str) -> str:
+    check_public_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
+        with _OPENER.open(request, timeout=20) as response:
             body = response.read(MAX_FETCH_BYTES)
             charset = response.headers.get_content_charset() or "utf-8"
     except OSError as exc:
@@ -299,8 +337,13 @@ def builtin_tools(memory: Memory, search_roots: Callable[[], list[str]]) -> list
         ),
         t(
             "read_file",
-            "Read a text file.",
-            _obj(["path"], path=path),
+            "Read the text of a file: plain text, code, Word (.docx), PowerPoint (.pptx), "
+            "Excel (.xlsx) or OpenDocument. Long files come in parts; use start to read on.",
+            _obj(
+                ["path"],
+                path=path,
+                start={"type": "integer", "minimum": 0, "description": "Character to start at."},
+            ),
             risk="read_only",
             run=_read_file,
             side_effects=("filesystem",),

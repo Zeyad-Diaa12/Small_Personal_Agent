@@ -38,7 +38,7 @@ class ModelSettings:
     gguf_path: str = ""
     llama_server: str = ""
     gpu_layers: int = 99
-    context: int = 8192
+    context: int = 16384
     threads: int | None = None
     reasoning: bool = False
     max_tokens: int = 1024
@@ -55,9 +55,32 @@ class McpServerSettings:
     enabled: bool = True
 
 
+SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
+
+
+@dataclass
+class CompanionSettings:
+    """How the desktop companion behaves. Presentation only: none of this changes what the
+    agent may do."""
+
+    # Minutes without the user touching SPA (and no task running) before the character goes
+    # to sleep; 0 = never.
+    sleep_after_minutes: int = 5
+    # Where it goes to sleep: a corner of the screen's work area, or "stay" where it is.
+    sleep_corner: str = "bottom-right"
+    scale: int = 3  # x2 or x3 (ADR-0023)
+
+    def __post_init__(self) -> None:
+        self.sleep_after_minutes = max(0, min(int(self.sleep_after_minutes), 240))
+        if self.sleep_corner not in SLEEP_CORNERS:
+            self.sleep_corner = "bottom-right"
+        self.scale = 2 if int(self.scale) == 2 else 3
+
+
 @dataclass
 class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
+    companion: CompanionSettings = field(default_factory=CompanionSettings)
     # Folders where reversible changes run without asking (ADR-0012 §3).
     allowed_folders: list[str] = field(default_factory=list)
     # Built-in tools the user turned off.
@@ -76,13 +99,15 @@ class Settings:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Settings:
         model = ModelSettings(**_known(ModelSettings, data.get("model", {})))
+        companion = CompanionSettings(**_known(CompanionSettings, data.get("companion", {})))
         servers = [
             McpServerSettings(**_known(McpServerSettings, s)) for s in data.get("mcp_servers", [])
         ]
         rest = _known(cls, data)
         rest.pop("model", None)
         rest.pop("mcp_servers", None)
-        return cls(model=model, mcp_servers=servers, **rest)
+        rest.pop("companion", None)
+        return cls(model=model, companion=companion, mcp_servers=servers, **rest)
 
 
 def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:
