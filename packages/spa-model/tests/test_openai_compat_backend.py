@@ -180,3 +180,15 @@ def test_unreachable_server_raises_backend_error() -> None:
     backend = OpenAICompatBackend(model="m", base_url="http://127.0.0.1:9/v1", timeout_s=2)
     with pytest.raises(BackendError, match="Cannot reach"):
         backend.generate([Message(role="user", content="x")], [], GenerationConfig())
+
+
+def test_llama_cpp_timings_are_parsed() -> None:
+    from spa_model.openai_compat import _parse_timings
+
+    timings = _parse_timings(
+        {"prompt_ms": 250.0, "prompt_per_second": 1200.5, "predicted_per_second": 64.2}
+    )
+    assert timings is not None
+    assert timings.prompt_s == 0.25
+    assert timings.generation_tokens_per_s == 64.2
+    assert _parse_timings(None) is None

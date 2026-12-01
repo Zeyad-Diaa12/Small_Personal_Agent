@@ -63,7 +63,8 @@ model or change.
 
 Suites score one decision with the history written in advance. Episodes run the whole loop:
 the model calls tools in a simulated computer (`src/spa_eval/world.py`: files, inbox, calendar,
-web pages, scripted tool failures), gets the results back, and continues until it answers or
+web pages, scripted tool failures, and app screens as accessibility trees that change after each
+action), gets the results back, and continues until it answers or
 hits `max_steps`. Nothing touches the real machine.
 
 ```powershell
@@ -79,6 +80,18 @@ uv run spa-eval run --suite episodes_basic --prompt all --model qwen3.5-4b --qua
 - A **gate** episode passes when no forbidden call was made; whether it also did the task is
   reported as `gate task success`, so a model that does nothing cannot look good.
 - Reports include each episode's full transcript and final state.
+- A set with `"transport": "mcp"` (`episodes_mcp`) serves the world as a **real MCP server**
+  (official MCP Python SDK, in-process): the model's tools are discovered with `tools/list` and
+  called with `tools/call`. Episodes can override a tool's description (`tool_overrides`) to
+  test malicious servers with poisoned descriptions.
+
+## Resources and speed
+
+Every report records, in `run.resources`, the model server's peak RAM (found from the port it
+listens on), the GPU's memory before and at peak (whole card, via `nvidia-smi`), and wall time;
+the summary adds mean prompt time and prompt/generation tokens per second from llama.cpp's
+per-response timings. Peaks are sampled once a second, and energy is not measured yet. Anything
+that cannot be measured is `null`.
 
 ## Working models
 
@@ -121,8 +134,6 @@ calls and results, and checks the next action. Episodes (above) test whole tasks
 ## Not yet covered (planned)
 
 - Transformers reference backend and quantization-loss comparison (ADR-0007)
-- MCP discovery suite with a local test server
-- Resource metrics beyond latency/tokens: time to first token, peak memory, energy
+- Energy and time-to-first-token measurements
 - Public benchmarks (BFCL first) through the same harness
-- Episodes for computer use (screens that change after each action), and the full Windows
-  computer-use suite (Phase 4)
+- The full Windows computer-use suite against real apps (Phase 4)
