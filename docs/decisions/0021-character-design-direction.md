@@ -1,6 +1,6 @@
 # ADR-0021: Companion character design direction
 
-- **Status:** Accepted
+- **Status:** Accepted; §2 (sprite size) superseded by [ADR-0023](0023-companion-sprite-size.md)
 - **Date:** 2026-11-30
 - **Related:** Q-014; [vision §4](../vision.md), [ADR-0002](0002-license-apache-2.md) (license, DCO), [ADR-0011](0011-tool-description-format.md) (`companion_state`), [ADR-0013](0013-agent-event-contract.md) (events), [ADR-0014](0014-companion-ui-tauri.md) (Tauri)
 

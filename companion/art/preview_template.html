@@ -1,0 +1,220 @@
+<!doctype html>
+<!-- Template for companion/dev/sprite-preview.html. Edit here, then run
+     python companion/art/generate.py. The generator replaces the SPRITE_DATA placeholder. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPA companion sprites — dev preview</title>
+<style>
+  :root {
+    --bg: #1b1d23; --panel: #23262e; --line: #343844; --text: #e8e4dc; --muted: #9a9caa;
+    --accent: #f5c542; --stage: #2e323c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 1; background: var(--bg);
+    border-bottom: 1px solid var(--line); padding: 14px 20px;
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .note { color: var(--muted); margin: 0 0 12px; max-width: 70ch; }
+  .note strong { color: var(--accent); font-weight: 600; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  button, select {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--muted); }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .status { color: var(--muted); font-variant-numeric: tabular-nums; }
+  main { padding: 20px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 8px 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-bottom: 28px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+  .stage {
+    display: flex; gap: 12px; align-items: flex-end; padding: 10px; border-radius: 6px;
+    background: var(--stage); min-height: 100px;
+  }
+  body.light { --stage: #e9e6df; }
+  body.checker .stage {
+    background-color: #3a3e49;
+    background-image: linear-gradient(45deg, #444956 25%, transparent 25%, transparent 75%, #444956 75%),
+                      linear-gradient(45deg, #444956 25%, transparent 25%, transparent 75%, #444956 75%);
+    background-size: 16px 16px; background-position: 0 0, 8px 8px;
+  }
+  .stage figure { margin: 0; text-align: center; }
+  .stage figcaption { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SPA companion sprites — development preview</h1>
+  <p class="note">
+    <strong>Not live agent state.</strong> This page loops every animation for art review
+    only. The real companion shows a state only when the agent emits the matching event
+    (ADR-0021, ADR-0013). Sprites are 48×48 (ADR-0023), props 24×24, drawn with
+    nearest-neighbor scaling.
+  </p>
+  <div class="controls">
+    <button id="play" type="button" aria-pressed="true">Pause</button>
+    <button id="prev" type="button" aria-label="Previous frame" disabled>◀ Frame</button>
+    <button id="next" type="button" aria-label="Next frame" disabled>Frame ▶</button>
+    <label><input id="reduced" type="checkbox"> Reduced motion (still frame only)</label>
+    <label>Background
+      <select id="bg">
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+        <option value="checker">Checker</option>
+      </select>
+    </label>
+    <span class="status" id="status" aria-live="polite"></span>
+  </div>
+</header>
+<main id="main"></main>
+<script>
+"use strict";
+const DATA = /*SPRITE_DATA*/null;
+const SECTIONS = [
+  ["spa-companion", "Core states", [2, 3]],
+  ["spa-props", "Props and icons", [2, 3]],
+];
+
+const anims = [];
+let playing = true;
+let reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let last = performance.now();
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+function el(tag, props = {}, children = []) {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const c of children) node.append(c);
+  return node;
+}
+
+function draw(a) {
+  const f = a.frames[reduced ? 0 : a.index].frame;
+  for (const cv of a.canvases) {
+    const ctx = cv.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(a.img, f.x, f.y, f.w, f.h, 0, 0, cv.width, cv.height);
+  }
+  const shown = reduced ? 0 : a.index;
+  a.label.textContent = `frame ${shown + 1}/${a.frames.length} · ${a.frames[shown].duration} ms`;
+}
+
+async function build() {
+  const main = document.getElementById("main");
+  for (const [sheet, title, scales] of SECTIONS) {
+    const entry = DATA[sheet];
+    const img = await loadImage(entry.png);
+    const grid = el("div", { className: "grid" });
+    main.append(el("h2", { textContent: title }), grid);
+    for (const tag of entry.sheet.meta.frameTags) {
+      const frames = entry.sheet.frames.slice(tag.from, tag.to + 1);
+      const { w, h } = frames[0].frame;
+      const canvases = scales.map((s) => el("canvas", { width: w * s, height: h * s }));
+      const figures = canvases.map((cv, i) =>
+        el("figure", {}, [cv, el("figcaption", { textContent: `×${scales[i]}` })]));
+      const label = el("div", { className: "meta" });
+      const name = tag.name.replace(/_/g, " ");
+      canvases.forEach((cv) => cv.setAttribute("aria-label", `${name} sprite preview`));
+      grid.append(el("section", { className: "card" }, [
+        el("h3", { textContent: name }), label, el("div", { className: "stage" }, figures),
+      ]));
+      const a = { img, frames, canvases, label, index: 0, elapsed: 0 };
+      anims.push(a);
+      draw(a);
+    }
+  }
+  updateControls();
+  requestAnimationFrame(tick);
+}
+
+function tick(now) {
+  const dt = Math.min(now - last, 1000);
+  last = now;
+  if (playing && !reduced && !document.hidden) {
+    for (const a of anims) {
+      a.elapsed += dt;
+      let changed = false;
+      while (a.elapsed >= a.frames[a.index].duration) {
+        a.elapsed -= a.frames[a.index].duration;
+        a.index = (a.index + 1) % a.frames.length;
+        changed = true;
+      }
+      if (changed) draw(a);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+function step(delta) {
+  for (const a of anims) {
+    a.index = (a.index + delta + a.frames.length) % a.frames.length;
+    a.elapsed = 0;
+    draw(a);
+  }
+}
+
+function updateControls() {
+  const play = document.getElementById("play");
+  play.textContent = playing ? "Pause" : "Play";
+  play.setAttribute("aria-pressed", String(playing));
+  play.disabled = reduced;
+  for (const id of ["prev", "next"]) document.getElementById(id).disabled = playing || reduced;
+  document.getElementById("reduced").checked = reduced;
+  document.getElementById("status").textContent = reduced
+    ? "Reduced motion: showing frame 1 of each animation"
+    : playing ? "Playing" : "Paused: step through frames";
+}
+
+document.getElementById("play").addEventListener("click", () => {
+  playing = !playing;
+  updateControls();
+});
+document.getElementById("prev").addEventListener("click", () => step(-1));
+document.getElementById("next").addEventListener("click", () => step(1));
+document.getElementById("reduced").addEventListener("change", (e) => {
+  reduced = e.target.checked;
+  for (const a of anims) draw(a);
+  updateControls();
+});
+document.getElementById("bg").addEventListener("change", (e) => {
+  document.body.classList.toggle("light", e.target.value === "light");
+  document.body.classList.toggle("checker", e.target.value === "checker");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("select, input, button")) return;
+  if (e.key === " ") { e.preventDefault(); document.getElementById("play").click(); }
+  if (!playing && !reduced && e.key === "ArrowLeft") step(-1);
+  if (!playing && !reduced && e.key === "ArrowRight") step(1);
+});
+
+build().catch((err) => {
+  document.getElementById("status").textContent = `Could not build the preview: ${err}`;
+  throw err;
+});
+</script>
+</body>
+</html>
