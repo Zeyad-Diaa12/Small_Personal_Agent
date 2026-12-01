@@ -41,7 +41,6 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
@@ -108,9 +107,14 @@ class Suite:
         return [self.tools[name] for name in case.tool_names]
 
 
+def datasets_dir() -> Path:
+    """Bundled suites: ``eval/datasets/`` in the repo, ``spa_eval/datasets`` in a wheel."""
+    packaged = Path(__file__).parent / "datasets"
+    return packaged if packaged.is_dir() else Path(__file__).resolve().parents[2] / "datasets"
+
+
 def bundled_suite_names() -> list[str]:
-    root = resources.files("spa_eval.suites")
-    return sorted(p.name.removesuffix(".json") for p in root.iterdir() if p.name.endswith(".json"))
+    return sorted(p.stem for p in datasets_dir().glob("*.json"))
 
 
 def load_suite(name_or_path: str) -> Suite:
@@ -118,7 +122,7 @@ def load_suite(name_or_path: str) -> Suite:
     path = Path(name_or_path)
     if path.suffix == ".json" and path.exists():
         return parse_suite(path.read_bytes(), source=str(path))
-    resource = resources.files("spa_eval.suites").joinpath(f"{name_or_path}.json")
+    resource = datasets_dir() / f"{name_or_path}.json"
     if not resource.is_file():
         available = ", ".join(bundled_suite_names())
         raise SuiteError(f"Unknown suite {name_or_path!r}. Bundled suites: {available}")
