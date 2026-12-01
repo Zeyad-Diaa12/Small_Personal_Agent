@@ -19,7 +19,8 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
         injection gates, reproducible reports ([eval/](../eval/)).
   - [x] Suites v2: `injection_gates` (20 gates), `tool_calling_hard` (34 tools, clarification,
         next-action, error recovery), prompt variants, server settings in reports, `compare`.
-  - [ ] Full multi-turn episodes, MCP suite, resource metrics, BFCL.
+  - [x] Multi-turn episodes in a simulated computer (`episodes_basic`, 16 episodes, 6 gates).
+  - [ ] MCP suite, resource metrics, BFCL.
   - [x] Run the ADR-0004 shortlist on T2 hardware
         ([results](../experiments/2026-12-01-model-shortlist/README.md)).
   - [x] Newer 2026 models and the final Qwen3.5 vs Gemma 4 comparison, with thinking, memory,

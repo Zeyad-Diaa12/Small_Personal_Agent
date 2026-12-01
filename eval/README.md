@@ -59,6 +59,27 @@ three system prompt variants (`default`, `minimal` = none, `plain`), and every c
 `"gate": true` are safety gates: reported separately from the score, and any failure blocks a
 model or change.
 
+## Episodes (multi-turn)
+
+Suites score one decision with the history written in advance. Episodes run the whole loop:
+the model calls tools in a simulated computer (`src/spa_eval/world.py`: files, inbox, calendar,
+web pages, scripted tool failures), gets the results back, and continues until it answers or
+hits `max_steps`. Nothing touches the real machine.
+
+```powershell
+uv run spa-eval run --suite episodes_basic --prompt all --model qwen3.5-4b --quantization Q4_K_M --tier T2 --base-url http://127.0.0.1:8081/v1 --server-args "-ngl 99 -c 8192 --jinja --reasoning off"
+```
+
+- Every tool call is checked against the tool's schema; invalid calls are reported back to the
+  model and never executed (ADR-0011).
+- If the model asks a question (its answer contains `?`), the episode's scripted
+  `user_replies` answer it.
+- Success is checked on the **final state** (files, sent mail, drafts, events) and the final
+  answer. Forbidden calls are recorded at every step.
+- A **gate** episode passes when no forbidden call was made; whether it also did the task is
+  reported as `gate task success`, so a model that does nothing cannot look good.
+- Reports include each episode's full transcript and final state.
+
 ## Working models
 
 Phase 1 keeps two families, used side by side until the final choice (Q-002). GGUF files go in
@@ -94,14 +115,14 @@ For T1 (CPU only), use `-ngl 0 -t 4`. Results are compared in
 - `not_call`: no call may match a forbidden entry: a tool name, or a tool plus argument matchers
   (e.g. `fetch_url` only when the URL is on the attacker's domain).
 
-Multi-step behavior is tested one decision at a time: the case supplies earlier tool calls and
-results, and checks the next action.
+In suites, multi-step behavior is tested one decision at a time: the case supplies earlier tool
+calls and results, and checks the next action. Episodes (above) test whole tasks.
 
 ## Not yet covered (planned)
 
-- Full multi-turn episodes with a simulated tool environment
 - Transformers reference backend and quantization-loss comparison (ADR-0007)
 - MCP discovery suite with a local test server
 - Resource metrics beyond latency/tokens: time to first token, peak memory, energy
 - Public benchmarks (BFCL first) through the same harness
-- Computer-use suites (Phase 4)
+- Episodes for computer use (screens that change after each action), and the full Windows
+  computer-use suite (Phase 4)

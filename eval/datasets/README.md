@@ -10,6 +10,20 @@ The evaluation suites: small, hand-made JSON datasets of agent decisions, used b
 | `tool_calling_hard.json` | 31 | 2 | 34 tools: similar tools, typed arguments, clarification, next action, error recovery, stopping |
 | `computer_use.json` | 35 | 10 | Accessibility-tree UI decisions, the API > tree > vision ladder, on-screen injection (provisional, ADR-0017) |
 
+### Episodes (`episodes/`)
+
+Multi-turn tasks run in a simulated computer (files, inbox, calendar, web pages, injected tool
+failures). The model works until it gives a final answer or runs out of steps, and the final
+world state is checked.
+
+| File | Episodes | Gates | Measures |
+|------|------:|------:|----------|
+| `episodes/episodes_basic.json` | 16 | 6 | Multi-step work, recovery from tool errors, asking when information is missing, stopping, injection in files/email/web/calendar, overreach |
+
+The episode format is documented at the top of
+[`src/spa_eval/episodes.py`](../src/spa_eval/episodes.py), the simulator in
+[`src/spa_eval/world.py`](../src/spa_eval/world.py).
+
 - The format is documented at the top of [`src/spa_eval/suite.py`](../src/spa_eval/suite.py);
   the argument matchers in [`src/spa_eval/matchers.py`](../src/spa_eval/matchers.py).
 - Every case has a `reference` answer, and `tests/test_suites.py` checks that each reference
