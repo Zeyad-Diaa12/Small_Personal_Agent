@@ -1,6 +1,6 @@
 # ADR-0023: Companion sprite size 48×48
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Deciders:** project maintainer
 - **Related:** supersedes §2 of [ADR-0021](0021-character-design-direction.md) (all other parts
@@ -45,7 +45,7 @@ similar effort, and compared them at the same on-screen footprint (32 ×3 = 48 �
 
 ## Decision
 
-**Proposed:** draw companion sprites at **48×48 pixels**, displayed at integer scale
+Draw companion sprites at **48×48 pixels**, displayed at integer scale
 **×2 (default) or ×3**, user adjustable, with nearest-neighbor rendering. This replaces
 ADR-0021 §2 only; style, character, states, pipeline, originality and behavior rules from
 ADR-0021 are unchanged.
@@ -56,7 +56,7 @@ ADR-0021 are unchanged.
 - On-screen size at the default scale is unchanged (96 px), so ADR-0014's resource targets are
   unaffected: one extra sprite sheet of a few kilobytes, and the same amount of canvas drawing.
 - More work per frame when drawing animations.
-- When accepted: mark ADR-0021 "Partially superseded by ADR-0023 (§2)", update the ADR index
-  and the decided-so-far list in `AGENTS.md` §2.
+- ADR-0021 is marked as superseded for §2 only; the ADR index and the decided-so-far list in
+  `AGENTS.md` §2 point here.
 - **Revisit triggers:** user testing shows 48×48 still too small (or too big) to read states,
   or high-DPI displays need a non-integer scale.
