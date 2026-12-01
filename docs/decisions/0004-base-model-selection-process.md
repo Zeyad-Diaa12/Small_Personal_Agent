@@ -1,7 +1,7 @@
 # ADR-0004: Base model selection criteria and shortlist
 
 - **Status:** Accepted (process). The final model choice stays open as Q-002.
-- **Date:** 2026-11-30
+- **Date:** 2026-11-30 (shortlist updated 2026-12-01)
 - **Related:** Q-002, [ADR-0002](0002-license-apache-2.md) (license), [ADR-0003](0003-target-hardware-tiers.md) (tiers), Q-015 (training), Q-016 (evaluation)
 
 ## Context
@@ -44,6 +44,27 @@ must be re-checked when Phase 1 starts.
 
 Each model's license is checked **per model and per version**, since licenses differ even within
 a family.
+
+### 3a. Shortlist update (2026-12-01, after the first Phase 1 runs)
+
+Re-verified against the hard requirements and measured with the Phase 1 harness
+([shortlist run](../../experiments/2026-12-01-model-shortlist/README.md),
+[newer candidates](../../experiments/2026-12-01-newer-model-candidates/README.md)):
+
+| Family | Status | Reason |
+|--------|--------|--------|
+| **Qwen3.5** (0.8B, 2B, 4B, 9B) | **Added, leading** | Apache-2.0; sizes for every tier; best gates and tool use |
+| **Gemma 4** (E2B, E4B) | **Added, leading** | Gemma 4 is Apache-2.0 (earlier Gemma versions had custom terms and stay excluded) |
+| **Ministral 3** (3B, 8B, `-2512`) | Added | Apache-2.0; behind the leaders (older Ministral-8B-2410 uses a research license: excluded) |
+| Qwen3 | Kept as baseline | Superseded by Qwen3.5 in every measured category except similar-tool choice |
+| Granite 4.x | Kept | Strong on injection gates, weak at tool use |
+| SmolLM3 | Dropped | Its chat template in llama.cpp b12870 has no tool support |
+| Phi-3-mini / Phi-4-mini | Dropped | Phi-3 template has no tool support; no official Phi-4-mini GGUF |
+| LFM3 | Excluded | LFM Open License limits commercial use by revenue: not Apache-compatible |
+
+The final comparison for Q-002 is between Qwen3.5 and Gemma 4. Both are kept as working models
+(switchable behind the model interface) until a fine-tuning pilot decides, after the rest of
+the harness is built ([comparison](../../experiments/2026-12-01-final-model-comparison/README.md)).
 
 ### 4. How the final choice is made
 
