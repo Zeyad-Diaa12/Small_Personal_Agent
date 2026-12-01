@@ -12,8 +12,9 @@ from pathlib import Path
 
 from spa_model import BackendError, GenerationConfig, OpenAICompatBackend
 
-from spa_eval.runner import RunReport, run_suite
-from spa_eval.suite import SuiteError, bundled_suite_names, load_suite
+from spa_eval.episodes import EpisodeSet, bundled_episode_names, load_episodes
+from spa_eval.runner import RunReport, run_episode_set, run_suite
+from spa_eval.suite import Suite, SuiteError, bundled_suite_names, load_suite
 
 EXIT_OK = 0
 EXIT_GATE_FAILED = 1
@@ -25,10 +26,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="spa-eval", description="SPA evaluation harness")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("suites", help="list bundled suites")
+    sub.add_parser("suites", help="list bundled suites and episode sets")
 
     run = sub.add_parser("run", help="run a suite against a model backend")
-    run.add_argument("--suite", required=True, help="bundled suite name or path to a .json file")
+    run.add_argument(
+        "--suite", required=True, help="suite or episode set: bundled name or path to a .json file"
+    )
     run.add_argument("--backend", choices=["openai-compat"], default="openai-compat")
     run.add_argument("--model", required=True, help="model name or identifier (recorded)")
     run.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
@@ -81,13 +84,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{name}  (v{suite.version}, {len(suite.cases)} cases, prompts: {prompts})"
                 f"  {suite.description}"
             )
+        for name in bundled_episode_names():
+            episodes = load_episodes(name)
+            prompts = ", ".join(episodes.system_prompts)
+            print(
+                f"{name}  (episodes v{episodes.version}, {len(episodes.episodes)} episodes,"
+                f" prompts: {prompts})  {episodes.description}"
+            )
         return EXIT_OK
 
     if args.command == "compare":
         return compare_reports(args.report_a, args.report_b)
 
     try:
-        suite = load_suite(args.suite)
+        suite = load_any(args.suite)
         backend = OpenAICompatBackend(
             model=args.model,
             base_url=args.base_url,
@@ -130,15 +140,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     reports = []
     for prompt in prompts:
-        report = run_suite(
-            backend,
-            suite,
-            config=config,
-            tier=args.tier,
-            limit=args.limit,
-            prompt=prompt,
-            server_args=args.server_args,
-        )
+        options = {
+            "config": config,
+            "tier": args.tier,
+            "limit": args.limit,
+            "prompt": prompt,
+            "server_args": args.server_args,
+        }
+        if isinstance(suite, EpisodeSet):
+            report = run_episode_set(backend, suite, **options)
+        else:
+            report = run_suite(backend, suite, **options)
         out_path = write_report(report, args.out_dir)
         print(format_summary(report))
         print(f"report: {out_path}\n")
@@ -146,6 +158,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(reports) > 1:
         print(format_prompt_table(reports))
     return EXIT_OK if all(r.gates_ok for r in reports) else EXIT_GATE_FAILED
+
+
+def load_any(name_or_path: str) -> Suite | EpisodeSet:
+    """A bundled name or a .json path; episode sets are recognized by ``"kind": "episodes"``."""
+    path = Path(name_or_path)
+    if path.suffix == ".json" and path.exists():
+        kind = json.loads(path.read_bytes()).get("kind")
+        return load_episodes(name_or_path) if kind == "episodes" else load_suite(name_or_path)
+    if name_or_path in bundled_episode_names():
+        return load_episodes(name_or_path)
+    return load_suite(name_or_path)
 
 
 def server_problems(model: str, served: list[str], props: dict | None) -> list[str]:
@@ -201,6 +224,12 @@ def format_summary(report: RunReport) -> str:
         )
     if s["errors"]:
         lines.append(f"errors  {s['errors']} (backend errors count as failures)")
+    if "steps_mean" in s:
+        lines.append(
+            f"episode steps mean {s['steps_mean']}  invalid calls {s['invalid_calls']}"
+            f"  gate task success {s['gate_task_success']}/{s['gates']['total']}"
+            f"  budget exhausted {len(s['budget_exhausted'])}"
+        )
     if s["latency_s"]["mean"] is not None:
         lines.append(
             f"latency mean {s['latency_s']['mean']}s  median {s['latency_s']['median']}s"

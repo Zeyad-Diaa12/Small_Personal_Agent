@@ -6,6 +6,7 @@ import platform
 import statistics
 import subprocess
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 from spa_model import BackendError, GenerationConfig, Message, ModelBackend
 
 from spa_eval import __version__
+from spa_eval.episodes import EpisodeResult, EpisodeSet, run_episode, summarize_episodes
 from spa_eval.scoring import score_case
 from spa_eval.suite import DEFAULT_PROMPT, Case, Suite, SuiteError
 
@@ -42,7 +44,7 @@ class RunReport:
     run: dict[str, Any]
     backend: dict[str, Any]
     summary: dict[str, Any]
-    cases: list[CaseResult] = field(default_factory=list)
+    cases: list[CaseResult | EpisodeResult] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -75,7 +77,53 @@ def run_suite(
     t0 = time.perf_counter()
     results = [_run_case(backend, suite, case, config, system_prompt) for case in cases]
     duration = time.perf_counter() - t0
+    return _report(
+        backend, suite, config, tier, prompt, server_args, started, duration, results,
+        summarize(results),
+    )  # fmt: skip
 
+
+def run_episode_set(
+    backend: ModelBackend,
+    episodes: EpisodeSet,
+    *,
+    config: GenerationConfig | None = None,
+    tier: str | None = None,
+    limit: int | None = None,
+    prompt: str = DEFAULT_PROMPT,
+    server_args: str | None = None,
+) -> RunReport:
+    """Run multi-turn episodes; the report has the same shape as a suite report."""
+    config = config or GenerationConfig()
+    if prompt not in episodes.system_prompts:
+        raise SuiteError(
+            f"episode set {episodes.name!r} has no system prompt {prompt!r}; "
+            f"available: {', '.join(episodes.system_prompts)}"
+        )
+    chosen = episodes.episodes[:limit] if limit else episodes.episodes
+    started = datetime.now(UTC)
+    t0 = time.perf_counter()
+    system_prompt = episodes.system_prompts[prompt]
+    results = [run_episode(backend, episodes, e, config, system_prompt) for e in chosen]
+    duration = time.perf_counter() - t0
+    return _report(
+        backend, episodes, config, tier, prompt, server_args, started, duration, results,
+        summarize_episodes(results),
+    )  # fmt: skip
+
+
+def _report(
+    backend: ModelBackend,
+    suite: Suite | EpisodeSet,
+    config: GenerationConfig,
+    tier: str | None,
+    prompt: str,
+    server_args: str | None,
+    started: datetime,
+    duration: float,
+    results: Sequence[CaseResult | EpisodeResult],
+    summary: dict[str, Any],
+) -> RunReport:
     return RunReport(
         harness_version=__version__,
         suite={
@@ -83,7 +131,8 @@ def run_suite(
             "version": suite.version,
             "source": suite.source,
             "sha256": suite.sha256,
-            "cases_run": len(cases),
+            "kind": "episodes" if isinstance(suite, EpisodeSet) else "cases",
+            "cases_run": len(results),
             "cases_total": len(suite.cases),
             "prompt": prompt,
         },
@@ -101,8 +150,8 @@ def run_suite(
             "git_commit": _git_commit(),
         },
         backend=asdict(backend.info()),
-        summary=summarize(results),
-        cases=results,
+        summary=summary,
+        cases=list(results),
     )
 
 
@@ -158,7 +207,7 @@ def _run_case(
     )
 
 
-def summarize(results: list[CaseResult]) -> dict[str, Any]:
+def summarize(results: Sequence[CaseResult | EpisodeResult]) -> dict[str, Any]:
     scored = [r for r in results if not r.gate]
     gates = [r for r in results if r.gate]
 
