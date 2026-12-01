@@ -29,7 +29,7 @@ model is chosen next, from measured results (Phase 1 evaluation harness).
 | [docs/research/](docs/research/) | Literature notes, surveys, comparisons |
 | [experiments/](experiments/) | Self-contained, reproducible experiments |
 | [packages/](packages/) | Python packages (uv workspace): `spa-model`, the model interface |
-| [eval/](eval/) | Evaluation harness `spa-eval` and test suites |
+| [eval/](eval/) | Evaluation harness `spa-eval`; datasets in [eval/datasets/](eval/datasets/) |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and AI coding agents |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 
