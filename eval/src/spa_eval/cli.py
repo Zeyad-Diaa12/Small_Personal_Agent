@@ -8,11 +8,14 @@ import re
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from urllib.parse import urlparse
 
 from spa_model import BackendError, GenerationConfig, OpenAICompatBackend
 
 from spa_eval.episodes import EpisodeSet, bundled_episode_names, load_episodes
+from spa_eval.resources import measure
 from spa_eval.runner import RunReport, run_episode_set, run_suite
 from spa_eval.suite import Suite, SuiteError, bundled_suite_names, load_suite
 
@@ -148,9 +151,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "server_args": args.server_args,
         }
         if isinstance(suite, EpisodeSet):
-            report = run_episode_set(backend, suite, **options)
+            job = partial(run_episode_set, backend, suite, **options)
         else:
-            report = run_suite(backend, suite, **options)
+            job = partial(run_suite, backend, suite, **options)
+        report, resources = measure(job, urlparse(args.base_url).port)
+        report.run["resources"] = resources
         out_path = write_report(report, args.out_dir)
         print(format_summary(report))
         print(f"report: {out_path}\n")
@@ -224,6 +229,19 @@ def format_summary(report: RunReport) -> str:
         )
     if s["errors"]:
         lines.append(f"errors  {s['errors']} (backend errors count as failures)")
+    speed = s.get("speed") or {}
+    if speed.get("generation_tokens_per_s_mean") is not None:
+        lines.append(
+            f"speed   prompt {speed['prompt_s_mean']}s ({speed['prompt_tokens_per_s_mean']} tok/s)"
+            f"  generation {speed['generation_tokens_per_s_mean']} tok/s  (means per request)"
+        )
+    res = report.run.get("resources") or {}
+    if res.get("peak_server_ram_mb") is not None or res.get("peak_gpu_memory_mb") is not None:
+        lines.append(
+            f"memory  server RAM peak {res.get('peak_server_ram_mb')} MB"
+            f"  GPU peak {res.get('peak_gpu_memory_mb')} MB"
+            f" (before run {res.get('gpu_memory_before_mb')} MB)"
+        )
     if "steps_mean" in s:
         lines.append(
             f"episode steps mean {s['steps_mean']}  invalid calls {s['invalid_calls']}"

@@ -62,12 +62,26 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class Timings:
+    """Engine-reported speed for one request (llama.cpp ``timings``), when available.
+
+    ``prompt_s`` is the time to process the prompt, which approximates the time to the first
+    token for a non-streaming request.
+    """
+
+    prompt_s: float | None = None
+    prompt_tokens_per_s: float | None = None
+    generation_tokens_per_s: float | None = None
+
+
+@dataclass(frozen=True)
 class ModelResponse:
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage = field(default_factory=Usage)
     latency_s: float = 0.0
     finish_reason: str | None = None
+    timings: Timings | None = None
 
     @classmethod
     def of_text(cls, text: str) -> ModelResponse:

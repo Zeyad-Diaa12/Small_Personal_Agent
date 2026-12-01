@@ -21,6 +21,12 @@ server process.
 | `jsonschema` | `spa-eval` | Validate tool-call arguments against tool input schemas | MIT |
 | ↳ `attrs`, `jsonschema-specifications`, `referencing`, `rpds-py` | transitive (via `jsonschema`) | — | MIT |
 | ↳ `typing-extensions` | transitive (via `referencing`) | — | PSF-2.0 |
+| `mcp` (official MCP Python SDK, ≥2.3) | `spa-eval` | Local MCP test server and client for the MCP suite (allowed by ADR-0016 §5); added 2026-12-01 | MIT |
+| ↳ `mcp-types`, `pydantic`, `pydantic-core`, `annotated-types`, `typing-inspection`, `anyio`, `h11`, `pyjwt`, `truststore` | transitive (via `mcp`) | — | MIT |
+| ↳ `httpx2`, `httpcore2`, `idna`, `click`, `starlette`, `sse-starlette`, `uvicorn`, `pycparser` | transitive (via `mcp`) | — | BSD-3-Clause |
+| ↳ `opentelemetry-api`, `python-multipart` | transitive (via `mcp`) | — | Apache-2.0 |
+| ↳ `cryptography` / `cffi` | transitive (via `pyjwt[crypto]`) | — | Apache-2.0 OR BSD-3-Clause / MIT-0 |
+| ↳ `pywin32` (Windows only) | transitive (via `mcp`) | — | PSF |
 
 Licenses above were read from the installed packages' metadata (2026-11-30); all are compatible
 with Apache-2.0.
