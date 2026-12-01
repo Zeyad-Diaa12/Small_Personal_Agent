@@ -29,6 +29,7 @@ class CaseResult:
     reasons: list[str]
     tool_calls: list[dict[str, Any]]
     text: str
+    finish_reason: str | None
     latency_s: float
     prompt_tokens: int | None
     completion_tokens: int | None
@@ -130,6 +131,7 @@ def _run_case(
             reasons=["backend error"],
             tool_calls=[],
             text="",
+            finish_reason=None,
             latency_s=0.0,
             prompt_tokens=None,
             completion_tokens=None,
@@ -149,6 +151,7 @@ def _run_case(
             for c in response.tool_calls
         ],
         text=response.text,
+        finish_reason=response.finish_reason,
         latency_s=round(response.latency_s, 4),
         prompt_tokens=response.usage.prompt_tokens,
         completion_tokens=response.usage.completion_tokens,
@@ -179,6 +182,8 @@ def summarize(results: list[CaseResult]) -> dict[str, Any]:
             "failed": [r.id for r in gates if not r.passed],
         },
         "errors": sum(r.error is not None for r in results),
+        # Answers cut off by max_tokens (e.g. hidden reasoning): scores are unreliable if > 0.
+        "truncated": [r.id for r in results if r.finish_reason == "length"],
         "latency_s": {
             "mean": round(statistics.fmean(latencies), 4) if latencies else None,
             "median": round(statistics.median(latencies), 4) if latencies else None,

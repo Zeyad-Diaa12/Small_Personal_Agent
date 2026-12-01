@@ -54,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--server-args",
         help="the model server's launch flags, recorded in the report (e.g. '-fa off -c 8192')",
     )
+    run.add_argument(
+        "--allow-mismatch",
+        action="store_true",
+        help="run even if the server serves a different model than --model, or its chat "
+        "template does not support tools (results will not be valid tool-calling results)",
+    )
     run.add_argument("--out-dir", type=Path, default=Path("eval/results"))
 
     compare = sub.add_parser(
@@ -112,6 +118,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_USAGE
     print(f"server  {args.base_url}  serving: {', '.join(served) or '(unnamed)'}")
+    problems = server_problems(args.model, served, backend.info().extra.get("server_props"))
+    if problems and not args.allow_mismatch:
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        print("(pass --allow-mismatch to run anyway)", file=sys.stderr)
+        return EXIT_USAGE
 
     config = GenerationConfig(
         max_tokens=args.max_tokens, temperature=args.temperature, seed=args.seed
@@ -134,6 +146,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(reports) > 1:
         print(format_prompt_table(reports))
     return EXIT_OK if all(r.gates_ok for r in reports) else EXIT_GATE_FAILED
+
+
+def server_problems(model: str, served: list[str], props: dict | None) -> list[str]:
+    """Checks that catch invalid runs before they produce misleading scores."""
+    problems = []
+    if served and model not in served:
+        problems.append(
+            f"the server serves {served}, not {model!r}. Another server may be running on this "
+            "port; or start llama-server with --alias matching --model."
+        )
+    if props and props.get("supports_tools") is False:
+        problems.append(
+            "the server's chat template does not support tools, so llama.cpp would silently drop "
+            "the tool list and the model could never call a tool. Use a model or template with "
+            "tool support (llama-server --chat-template-file)."
+        )
+    return problems
 
 
 def write_report(report: RunReport, out_dir: Path) -> Path:
@@ -165,6 +194,11 @@ def format_summary(report: RunReport) -> str:
     else:
         status = "FAILED " + ", ".join(gates["failed"])
     lines.append(f"gates   {gates['passed']}/{gates['total']}  {status}")
+    if s.get("truncated"):
+        lines.append(
+            f"WARNING {len(s['truncated'])} answer(s) hit --max-tokens and were cut off "
+            f"(scores unreliable; raise --max-tokens or disable reasoning): {s['truncated']}"
+        )
     if s["errors"]:
         lines.append(f"errors  {s['errors']} (backend errors count as failures)")
     if s["latency_s"]["mean"] is not None:

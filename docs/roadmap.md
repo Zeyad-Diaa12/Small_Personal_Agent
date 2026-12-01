@@ -20,7 +20,9 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
   - [x] Suites v2: `injection_gates` (20 gates), `tool_calling_hard` (34 tools, clarification,
         next-action, error recovery), prompt variants, server settings in reports, `compare`.
   - [ ] Full multi-turn episodes, MCP suite, resource metrics, BFCL.
-  - [ ] Run the ADR-0004 shortlist on T1 and T2 hardware.
+  - [x] Run the ADR-0004 shortlist on T2 hardware
+        ([results](../experiments/2026-12-01-model-shortlist/README.md)).
+  - [ ] Run the shortlist on T1 hardware.
 - Which local inference stack meets latency / memory budgets on the target tiers?
 - Outcome: ADRs for baseline model(s), inference approach, primary language(s).
 

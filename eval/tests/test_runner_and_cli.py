@@ -11,6 +11,7 @@ from spa_eval.cli import (
     EXIT_USAGE,
     format_summary,
     main,
+    server_problems,
 )
 from spa_eval.runner import run_suite
 from spa_eval.suite import SuiteError, bundled_suite_names, load_suite
@@ -248,3 +249,29 @@ def test_compare_flags_differences(tmp_path, capsys) -> None:
     assert main(["compare", str(a), str(b)]) == EXIT_DIFFERENT
     out = capsys.readouterr().out
     assert "sel-001: A PASS ['list_files']  vs  B FAIL ['(text)']" in out
+
+
+def test_server_problems_detects_wrong_model_and_missing_tool_support() -> None:
+    assert server_problems("qwen", ["qwen"], {"supports_tools": True}) == []
+    assert server_problems("qwen", [], None) == []
+    wrong = server_problems("granite", ["models/gguf/SmolLM3.gguf"], None)
+    assert len(wrong) == 1
+    assert "not 'granite'" in wrong[0]
+    no_tools = server_problems("phi", ["phi"], {"supports_tools": False})
+    assert len(no_tools) == 1
+    assert "does not support tools" in no_tools[0]
+
+
+def test_cli_refuses_a_server_serving_another_model(no_call_server, capsys) -> None:
+    args = ["run", "--suite", "tool_calling_basic", "--model", "granite", "--base-url"]
+    assert main([*args, no_call_server]) == EXIT_USAGE
+    assert "not 'granite'" in capsys.readouterr().err
+
+
+def test_truncated_answers_are_reported() -> None:
+    def cut_off(messages, tools) -> ModelResponse:
+        return ModelResponse(text="", finish_reason="length")
+
+    report = run_suite(ScriptedBackend(cut_off), load_suite("tool_calling_basic"), limit=2)
+    assert report.summary["truncated"] == ["sel-001", "sel-002"]
+    assert "WARNING 2 answer(s) hit --max-tokens" in format_summary(report)
