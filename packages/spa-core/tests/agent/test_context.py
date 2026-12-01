@@ -25,8 +25,8 @@ class _Recorder:
             self.overflow = False
             raise BackendError(
                 'HTTP 400 from model server: {"error":{"code":400,"message":"request (9000 '
-                'tokens) exceeds the available context size (4096 tokens), try increasing it",'
-                f'"type":"exceed_context_size_error","n_prompt_tokens":{size // 2},"n_ctx":4096}}}}'
+                'tokens) exceeds the available context size (8192 tokens), try increasing it",'
+                f'"type":"exceed_context_size_error","n_prompt_tokens":{size // 2},"n_ctx":8192}}}}'
             )
         return self.replies.pop(0)
 
