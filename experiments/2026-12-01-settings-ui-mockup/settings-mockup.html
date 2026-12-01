@@ -611,7 +611,7 @@ function vTools() {
       <thead><tr><th>Tool</th><th>Risk</th><th>Data leaves device</th><th>Policy</th></tr></thead>
       <tbody>${S.tools.map(toolRow).join("")}</tbody>
     </table>
-    <p class="small muted">Striped buttons are locked by the permission policy. Hover them to see why. Allowing a sensitive tool always needs a scope (one folder, site or app).</p>
+    <p class="small muted">Striped buttons are locked by the permission policy. Hover them to see why. Allowing a sensitive tool always needs a scope (one folder, site or app). Mouse and keyboard tools can only be allowed for one app, for the current task.</p>
   </div>`;
 }
 
@@ -641,6 +641,28 @@ function onRiskChange(t, newRisk, sel) {
 
 function onPolicy(t, v) {
   if (v === "allow" && allowLock(t)) return;
+  if (v === "allow" && t.server === "computer") {
+    // ADR-0017 §4: input actions are granted per application, for the current task only.
+    openModal({
+      title: "Allow mouse and keyboard for this task?",
+      danger: true,
+      html: `<p><span class="mono">${esc(t.name)}</span> is ${riskBadge("sensitive")}. Input actions can only be allowed <b>for one app, for the current task</b>. There is no standing "always allow" for them.</p>
+        <div class="row"><span class="small">App:</span><select id="m-app" class="grow" aria-label="App">${S.apps.map((a) => `<option>${esc(a)}</option>`).join("")}</select></div>
+        <p class="small muted">The grant ends when task #418 ends. The companion shows its computer-use state while SPA controls the mouse or keyboard.</p>`,
+      ack: "Let SPA click and type in this app until the task ends.",
+      confirm: "Allow for this task",
+      onOk: () => {
+        const sel = $("#m-app");
+        if (!sel || !sel.value) { $("#m-err").textContent = "Add an allowed app first (Computer use)."; return false; }
+        const scope = `App: ${sel.value} · this task only`;
+        t.policy = "allow"; t.scope = scope;
+        S.grants.push({ id: nextId("g"), tool: t.name, toolId: t.id, kind: "For this task only", where: `App: ${sel.value} · task #418` });
+        log(t.name, t.risk, "task grant created", "you", scope);
+        render();
+      },
+    });
+    return;
+  }
   if (v === "allow" && t.risk === "sensitive") {
     openModal({
       title: "Always allow a sensitive tool?",
