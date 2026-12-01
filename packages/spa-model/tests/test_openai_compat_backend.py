@@ -149,6 +149,7 @@ def test_check_records_llama_cpp_props(fake_server) -> None:
         "model_ftype": "Q4_K - Medium",
         "total_slots": 4,
         "default_generation_settings": {"n_ctx": 8192},
+        "chat_template_caps": {"supports_tools": True},
     }
     backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
     backend.check()
@@ -158,6 +159,7 @@ def test_check_records_llama_cpp_props(fake_server) -> None:
         "model_ftype": "Q4_K - Medium",
         "n_ctx": 8192,
         "total_slots": 4,
+        "supports_tools": True,
     }
 
 

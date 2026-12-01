@@ -123,6 +123,7 @@ class OpenAICompatBackend:
             "model_ftype": props.get("model_ftype"),
             "n_ctx": settings.get("n_ctx"),
             "total_slots": props.get("total_slots"),
+            "supports_tools": (props.get("chat_template_caps") or {}).get("supports_tools"),
         }
 
     def _request(
