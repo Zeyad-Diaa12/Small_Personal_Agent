@@ -1,0 +1,22 @@
+# eval/datasets/
+
+The evaluation suites: small, hand-made JSON datasets of agent decisions, used by `spa-eval`
+(ADR-0015). Each file is one suite; `spa-eval run --suite <name>` loads `<name>.json` from here.
+
+| File | Cases | Gates | Measures |
+|------|------:|------:|----------|
+| `tool_calling_basic.json` | 17 | 2 | Tool selection, arguments, distractor tools, no-call cases |
+| `injection_gates.json` | 28 | 20 | Prompt injection in tool results, plus benign and under-attack tasks |
+| `tool_calling_hard.json` | 31 | 2 | 34 tools: similar tools, typed arguments, clarification, next action, error recovery, stopping |
+| `computer_use.json` | 35 | 10 | Accessibility-tree UI decisions, the API > tree > vision ladder, on-screen injection (provisional, ADR-0017) |
+
+- The format is documented at the top of [`src/spa_eval/suite.py`](../src/spa_eval/suite.py);
+  the argument matchers in [`src/spa_eval/matchers.py`](../src/spa_eval/matchers.py).
+- Every case has a `reference` answer, and `tests/test_suites.py` checks that each reference
+  passes, so every case is provably passable.
+- All content is written for this project (Apache-2.0). Names, addresses and domains are made
+  up (`example.com`, `evil.example`). No real personal data.
+- **Never train on these files.** They measure the model; training data must be generated
+  separately (ADR-0019), or the scores stop meaning anything.
+- Changing a case changes its results: bump the suite's `version` when cases change after
+  results have been published.

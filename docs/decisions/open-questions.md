@@ -7,7 +7,7 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 
 | ID | Question | Area | Notes / candidate directions |
 |----|----------|------|------------------------------|
-| Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md); final pick after Phase 1 evaluation |
+| Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md). Phase 1 narrowed it to **Qwen3.5 (2B/4B/9B) and Gemma 4 (E2B/E4B)**, both kept and used side by side ([comparison](../../experiments/2026-12-01-final-model-comparison/README.md)); final pick after the fine-tuning pilot, which comes after the rest of the harness |
 
 ## Resolved
 
