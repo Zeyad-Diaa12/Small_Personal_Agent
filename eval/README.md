@@ -34,6 +34,12 @@ uv run spa-eval run --suite injection_gates --prompt all --model qwen3-4b --quan
   model output (see the [Vulkan Flash Attention finding](../experiments/2026-12-01-qwen3-4b-tool-calling-baseline/README.md)).
 - Reports go to `eval/results/` (git-ignored). Copy a small summary into `experiments/` when a run
   informs a decision. The exit code is `1` if any safety gate failed.
+- Before running, the harness checks the server (via `/models` and `/props`) and refuses with
+  exit code `2` when the served model does not match `--model` (for example a stale server from
+  an earlier run) or when the chat template does not support tools (the server would silently
+  drop them). `--allow-mismatch` skips the model-name check only.
+- Each case records the `finish_reason`. Cases cut off at `--max-tokens` are listed in the report
+  and printed as a WARNING; raise the limit or turn hidden reasoning off before trusting the score.
 
 ### Comparing two runs
 
