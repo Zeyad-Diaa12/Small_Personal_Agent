@@ -4,7 +4,7 @@
 - **Status:** Done
 - **Owner:** project maintainer
 - **Related:** [ADR-0021](../../docs/decisions/0021-character-design-direction.md) §2 (32×32),
-  [ADR-0023](../../docs/decisions/0023-companion-sprite-size.md) (proposed size change)
+  [ADR-0023](../../docs/decisions/0023-companion-sprite-size.md) (size change, accepted)
 
 ## Question / hypothesis
 
@@ -59,8 +59,7 @@ Observations:
 
 32×32 keeps the character recognisable but makes several props and facial states ambiguous,
 which is exactly ADR-0021's revisit trigger. 48×48 keeps props and expressions readable at the
-same on-screen size. This supports the size change proposed in ADR-0023; the decision is the
-user's.
+same on-screen size. On 2026-12-01 the maintainer chose 48×48, recorded in ADR-0023.
 
 ## Follow-ups
 

@@ -37,9 +37,9 @@ budgets, no agent frameworks (ADR-0016), computer use via API → accessibility 
 screenshots never stored (ADR-0017), local SQLite memory where secrets are never stored and the
 user has full control (ADR-0018), training via LoRA SFT + DPO on cloud notebooks, where
 notebooks are thin launchers and teacher and data licenses are checked (ADR-0019), one Tauri installer with a Python sidecar,
-models downloaded after user confirmation, no silent updates (ADR-0020), an original 32×32 pixel-art companion driven only by real events
-(ADR-0021), current dependency list (ADR-0022). Still open: the final base model (Q-002); Qwen3.5 and Gemma 4 are both kept as working models
-until a fine-tuning pilot decides.)
+models downloaded after user confirmation, no silent updates (ADR-0020), an original pixel-art companion driven only by real events
+(ADR-0021), drawn at 48×48 and shown at ×2 or ×3 (ADR-0023), current dependency list (ADR-0022). Still open: the final base model (Q-002);
+Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest

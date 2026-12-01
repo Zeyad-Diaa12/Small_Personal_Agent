@@ -37,7 +37,8 @@ Every significant technical or design decision is recorded here as an
 | [0018](0018-memory-design.md) | Local memory design | Accepted |
 | [0019](0019-training-methodology.md) | Training methodology and cloud-notebook training | Accepted |
 | [0020](0020-packaging-distribution.md) | Packaging and distribution | Accepted |
-| [0021](0021-character-design-direction.md) | Companion character design direction | Accepted |
+| [0021](0021-character-design-direction.md) | Companion character design direction | Accepted (§2 superseded by 0023) |
 | [0022](0022-eval-harness-dependencies.md) | Dependencies and model connection for the evaluation harness | Accepted |
+| [0023](0023-companion-sprite-size.md) | Companion sprite size 48×48 | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
