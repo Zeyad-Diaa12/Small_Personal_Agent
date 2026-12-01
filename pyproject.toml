@@ -8,7 +8,7 @@ version = "0.0.0"
 description = "SPA — Small Personal Agent (workspace root)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["spa-model", "spa-eval"]
+dependencies = ["spa-model", "spa-eval", "spa-core"]
 
 [dependency-groups]
 dev = [
@@ -29,6 +29,7 @@ members = ["packages/*", "eval"]
 [tool.uv.sources]
 spa-model = { workspace = true }
 spa-eval = { workspace = true }
+spa-core = { workspace = true }
 
 # --- ruff -------------------------------------------------------------------
 [tool.ruff]

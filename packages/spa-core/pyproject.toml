@@ -1,0 +1,26 @@
+[project]
+name = "spa-core"
+version = "0.1.0"
+description = "SPA agent core: controller, permission policy, tools, MCP client, memory and the companion connection"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "jsonschema>=4.26.0",
+    "mcp>=2.3",
+    "spa-model",
+    "websockets>=17.4",
+]
+
+[project.scripts]
+spa-core = "spa_core.main:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/spa_core"]
+
+[tool.uv.sources]
+spa-model = { workspace = true }
