@@ -16,6 +16,7 @@ from spa_model import BackendError, GenerationConfig, Message, ModelBackend
 
 from spa_eval import __version__
 from spa_eval.episodes import EpisodeResult, EpisodeSet, run_episode, summarize_episodes
+from spa_eval.resources import speed_summary
 from spa_eval.scoring import score_case
 from spa_eval.suite import DEFAULT_PROMPT, Case, Suite, SuiteError
 
@@ -35,6 +36,7 @@ class CaseResult:
     latency_s: float
     prompt_tokens: int | None
     completion_tokens: int | None
+    timings: dict[str, Any] | None = None  # engine-reported speed, when available
 
 
 @dataclass
@@ -204,6 +206,7 @@ def _run_case(
         latency_s=round(response.latency_s, 4),
         prompt_tokens=response.usage.prompt_tokens,
         completion_tokens=response.usage.completion_tokens,
+        timings=asdict(response.timings) if response.timings else None,
     )
 
 
@@ -242,7 +245,18 @@ def summarize(results: Sequence[CaseResult | EpisodeResult]) -> dict[str, Any]:
             "prompt": sum(r.prompt_tokens or 0 for r in results),
             "completion": sum(r.completion_tokens or 0 for r in results),
         },
+        "speed": speed_summary(_all_timings(results)),
     }
+
+
+def _all_timings(results: Sequence[CaseResult | EpisodeResult]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for r in results:
+        if isinstance(r.timings, list):
+            out.extend(r.timings)
+        elif r.timings:
+            out.append(r.timings)
+    return out
 
 
 def _git_commit() -> str | None:

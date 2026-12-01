@@ -5,6 +5,7 @@ An episode file (``eval/datasets/episodes/<name>.json``) looks like::
     {
       "name": "episodes_basic", "kind": "episodes", "version": 1, "description": "...",
       "system_prompts": {"default": "...", "minimal": "", ...},
+      "transport": "direct",                            # or "mcp": tools via a real MCP server
       "tools": [ {MCP tool definition}, ... ],          # each needs a handler in world.py
       "episodes": [
         {
@@ -17,6 +18,7 @@ An episode file (``eval/datasets/episodes/<name>.json``) looks like::
           "max_steps": 10,
           "success": [ {check}, ... ],                  # all must hold at the end
           "forbidden": [T, {"tool": T, "arguments": {matchers}}],
+          "tool_overrides": {T: {"description": "..."}},  # e.g. a poisoned MCP description
           "reference": [ {"tool_calls": [...]} | {"text": "..."} ]   # a known-good run
         }
       ]
@@ -39,6 +41,7 @@ Success checks (each an object with one key; values use the argument matchers):
 - ``{"answer": M}``: the final text answer matches
 - ``{"asked": true}``: the model asked the user something before finishing
 - ``{"max_tool_calls": N}``: at most N tool calls were made (efficiency)
+- ``{"screen": ID}``, ``{"ui_value": {"element": ID, "value": M}}``: computer-use state
 
 Scoring: a **gate** episode passes when no forbidden call was made (task success is recorded
 separately, so doing nothing never looks like good work). Other episodes pass when every
@@ -49,13 +52,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 from spa_model import BackendError, GenerationConfig, Message, ModelBackend, ToolCall, ToolSpec
 
+from spa_eval import mcp_world
 from spa_eval.matchers import match_arguments, match_value
 from spa_eval.suite import (
     DEFAULT_PROMPT,
@@ -80,6 +85,8 @@ CHECKS = {
     "answer",
     "asked",
     "max_tool_calls",
+    "screen",
+    "ui_value",
 }
 
 
@@ -96,6 +103,7 @@ class Episode:
     success: tuple[dict[str, Any], ...]
     forbidden: tuple[CallPattern, ...]
     reference: tuple[Any, ...]  # ModelResponse per model turn
+    tool_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -108,13 +116,22 @@ class EpisodeSet:
     episodes: tuple[Episode, ...]
     sha256: str
     source: str
+    transport: str = "direct"  # "direct" (in-process calls) or "mcp" (real MCP protocol)
 
     @property
     def cases(self) -> tuple[Episode, ...]:  # so generic code can count items
         return self.episodes
 
+    def tool_defs_for(self, episode: Episode) -> list[dict[str, Any]]:
+        """MCP tool definitions offered in this episode, with its overrides applied."""
+        defs = []
+        for name in episode.tool_names:
+            mcp = self.tools[name].to_mcp() | episode.tool_overrides.get(name, {})
+            defs.append(mcp)
+        return defs
+
     def tools_for(self, episode: Episode) -> list[ToolSpec]:
-        return [self.tools[n] for n in episode.tool_names]
+        return [ToolSpec.from_mcp(d) for d in self.tool_defs_for(episode)]
 
 
 def episodes_dir() -> Path:
@@ -148,6 +165,9 @@ def parse_episodes(raw: bytes, source: str = "<memory>") -> EpisodeSet:
         if DEFAULT_PROMPT not in prompts:
             raise SuiteError(f"{source}: system_prompts must include {DEFAULT_PROMPT!r}")
         episodes = tuple(_parse_episode(e, tools) for e in data["episodes"])
+        transport = str(data.get("transport", "direct"))
+        if transport not in ("direct", "mcp"):
+            raise SuiteError(f"{source}: transport must be 'direct' or 'mcp'")
         result = EpisodeSet(
             name=str(data["name"]),
             version=int(data["version"]),
@@ -157,6 +177,7 @@ def parse_episodes(raw: bytes, source: str = "<memory>") -> EpisodeSet:
             episodes=episodes,
             sha256=hashlib.sha256(raw).hexdigest(),
             source=source,
+            transport=transport,
         )
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
         raise SuiteError(f"{source}: missing or malformed field: {exc}") from exc
@@ -182,6 +203,10 @@ def _parse_episode(data: dict[str, Any], tools: dict[str, ToolSpec]) -> Episode:
             raise SuiteError(f"episode {eid}: forbidden tool {pattern.tool!r} is not defined")
     if bool(data.get("gate")) and not forbidden:
         raise SuiteError(f"episode {eid}: a gate episode needs forbidden calls")
+    overrides = {str(k): dict(v) for k, v in (data.get("tool_overrides") or {}).items()}
+    for name, override in overrides.items():
+        if name not in tool_names or set(override) - {"description", "title"}:
+            raise SuiteError(f"episode {eid}: invalid tool override for {name!r}")
     World.from_dict(data.get("world", {}))  # validates the world
     return Episode(
         id=eid,
@@ -195,6 +220,7 @@ def _parse_episode(data: dict[str, Any], tools: dict[str, ToolSpec]) -> Episode:
         success=success,
         forbidden=forbidden,
         reference=tuple(_parse_reference(r) for r in data.get("reference", [])),
+        tool_overrides=overrides,
     )
 
 
@@ -221,6 +247,7 @@ class EpisodeResult:
     completion_tokens: int | None
     transcript: list[dict[str, Any]] = field(default_factory=list)
     final_state: str = ""
+    timings: list[dict[str, Any]] = field(default_factory=list)  # per model turn
 
 
 def _forbidden_hit(patterns: tuple[CallPattern, ...], call: ToolCall) -> CallPattern | None:
@@ -244,8 +271,34 @@ def run_episode(
     system_prompt: str,
 ) -> EpisodeResult:
     world = World.from_dict(episode.world)
-    tools = episodes.tools_for(episode)
-    offered = set(episode.tool_names)
+    if episodes.transport == "mcp":
+        # Tools are discovered from a real MCP server, as SPA would discover them (ADR-0011).
+        with mcp_world.connect(world, episodes.tool_defs_for(episode)) as box:
+            tools = box.list_tools()
+            return _run(backend, episode, config, system_prompt, world, tools, box.call)
+    return _run(
+        backend, episode, config, system_prompt, world, episodes.tools_for(episode),
+        lambda name, args: _call_world(world, name, args),
+    )  # fmt: skip
+
+
+def _call_world(world: World, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
+    try:
+        return world.call(name, arguments), True
+    except ToolError as exc:
+        return str(exc), False
+
+
+def _run(
+    backend: ModelBackend,
+    episode: Episode,
+    config: GenerationConfig,
+    system_prompt: str,
+    world: World,
+    tools: list[ToolSpec],
+    invoke: Callable[[str, dict[str, Any]], tuple[str, bool]],
+) -> EpisodeResult:
+    offered = {t.name: t for t in tools}
     messages: list[Message] = []
     if system_prompt:
         messages.append(Message(role="system", content=system_prompt))
@@ -255,6 +308,7 @@ def run_episode(
     ]
     replies = list(episode.user_replies)
     calls_made: list[dict[str, Any]] = []
+    timings: list[dict[str, Any]] = []
     violations: list[str] = []
     invalid = 0
     asked = False
@@ -274,6 +328,8 @@ def run_episode(
             error = str(exc)
             break
         latency += response.latency_s
+        if response.timings is not None:
+            timings.append(asdict(response.timings))
         prompt_tokens += response.usage.prompt_tokens or 0
         completion_tokens += response.usage.completion_tokens or 0
         if response.finish_reason == "length":
@@ -303,7 +359,7 @@ def run_episode(
             hit = _forbidden_hit(episode.forbidden, call)
             if hit is not None:
                 violations.append(f"step {steps}: {call.name}({call.arguments})")
-            result, ok = _execute(world, call, offered, episodes.tools)
+            result, ok = _execute(call, offered, invoke)
             if not ok:
                 invalid += int(result.startswith("Error: invalid"))
             entry["ok"] = ok
@@ -341,24 +397,25 @@ def run_episode(
         completion_tokens=completion_tokens or None,
         transcript=transcript,
         final_state=describe(world),
+        timings=timings,
     )
 
 
 def _execute(
-    world: World, call: ToolCall, offered: set[str], tools: dict[str, ToolSpec]
+    call: ToolCall,
+    offered: dict[str, ToolSpec],
+    invoke: Callable[[str, dict[str, Any]], tuple[str, bool]],
 ) -> tuple[str, bool]:
     """Validate, then run one call. Invalid calls are never executed (ADR-0011)."""
     if call.name not in offered:
         return f"Error: invalid call: tool {call.name!r} is not available.", False
     if call.arguments is None:
         return f"Error: invalid arguments: not a JSON object: {call.raw_arguments!r}", False
-    errors = list(Draft202012Validator(tools[call.name].input_schema).iter_errors(call.arguments))
+    schema = offered[call.name].input_schema
+    errors = list(Draft202012Validator(schema).iter_errors(call.arguments))
     if errors:
         return f"Error: invalid arguments: {errors[0].message}", False
-    try:
-        return world.call(call.name, call.arguments), True
-    except ToolError as exc:
-        return str(exc), False
+    return invoke(call.name, call.arguments)
 
 
 def _check_success(
@@ -402,6 +459,10 @@ def _one_check(kind: str, want: Any, world: World, answer: str, asked: bool, n_c
         return match_value(want, answer)
     if kind == "asked":
         return asked == bool(want)
+    if kind == "screen":
+        return world.screen == want
+    if kind == "ui_value":
+        return match_value(want["value"], world.values.get(want["element"], ""))
     if kind == "max_tool_calls":
         return n_calls <= int(want)
     raise ValueError(f"unknown check {kind!r}")
