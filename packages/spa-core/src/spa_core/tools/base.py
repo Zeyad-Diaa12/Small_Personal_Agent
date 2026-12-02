@@ -61,6 +61,9 @@ class Tool:
     # Whether this call sends data off the computer, for tools that do so only with some
     # arguments (a tool with ``data_egress`` always does). See ``sends_off``.
     sends: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
+    # The one app a sending call types into, when the user may allow typing into it for the
+    # rest of a task (ADR-0027 note); None = ask every time.
+    sends_to: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
     # Whether the result can carry text written by someone else (web pages, the clipboard,
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).

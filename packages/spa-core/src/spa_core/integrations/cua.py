@@ -36,7 +36,7 @@ from typing import Any
 from spa_model import Image, ToolSpec
 
 from spa_core.config import McpServerSettings
-from spa_core.integrations import code_hosts, private_windows
+from spa_core.integrations import code_hosts, local_apps, private_windows
 from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, HIDDEN_ARGS, OFFERS, Offer
 from spa_core.integrations.mcp import ManagedServer
 from spa_core.tools.base import Tool, ToolFailed, ToolText
@@ -119,6 +119,8 @@ class CuaDriver:
     held_back: dict[str, str] = field(default_factory=dict)
     # Whether the model can see images now (ADR-0030). Without vision no screenshot is taken.
     vision: Callable[[], bool] = lambda: False
+    # The user's own local apps (Settings > Computer use): typing into them is not sending.
+    local_apps: Callable[[], list[str]] = lambda: []
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -196,7 +198,8 @@ class CuaDriver:
             deferred=not offer.core,
             group=offer.group,
             executes=_executes(remote),
-            sends=_sends(remote),
+            sends=_sends(remote, self.local_apps),
+            sends_to=_sends_to(remote, self.local_apps),
             reads=_reads(remote),
             writes=_writes(remote),
             supersedes=_supersedes(remote),
@@ -356,16 +359,43 @@ def _int(value: Any) -> int | None:
         return None
 
 
-def _sends(remote: str) -> Callable[[dict[str, Any]], bool]:
-    """Calls that send data off the computer: opening a web address, or typing into a web page
-    (ADR-0027 note). The driver itself sends nothing; telemetry and updates are off."""
+def _typed_into(remote: str, args: dict[str, Any], extra: list[str]) -> list[str]:
+    """The apps this call types into that are not local ("" = an app SPA cannot identify)."""
+    actions = _step_actions(args) if remote == "run_steps" else [(remote, args)]
+    outer = args if remote == "run_steps" else {}
+    targets = local_apps.typing_targets(actions, outer)
+    return [a for a in targets if not local_apps.is_local(a, extra)]
+
+
+def _sends(
+    remote: str, extra: Callable[[], list[str]] = lambda: []
+) -> Callable[[dict[str, Any]], bool]:
+    """Calls that send data off the computer (ADR-0027 notes): opening a web address, typing
+    into a web page, and typing into any app that is not local (local_apps). The driver itself
+    sends nothing; telemetry and updates are off."""
     if remote in ("browser_navigate", "browser_type"):
         return lambda a: True
     if remote == "launch_app":
         return lambda a: any(
             str(u).lower().startswith(("http://", "https://")) for u in a.get("urls") or []
         )
+    if remote in local_apps.TYPING_TOOLS or remote == "run_steps":
+        return lambda a: bool(_typed_into(remote, a, extra()))
     return lambda a: False
+
+
+def _sends_to(
+    remote: str, extra: Callable[[], list[str]] = lambda: []
+) -> Callable[[dict[str, Any]], str | None]:
+    """The one identified app a call types into, which the user may allow for the task."""
+    if remote not in local_apps.TYPING_TOOLS and remote != "run_steps":
+        return lambda a: None
+
+    def one(a: dict[str, Any]) -> str | None:
+        apps = set(_typed_into(remote, a, extra()))
+        return apps.pop() if len(apps) == 1 and "" not in apps else None
+
+    return one
 
 
 def _executes(remote: str) -> Callable[[dict[str, Any]], bool]:

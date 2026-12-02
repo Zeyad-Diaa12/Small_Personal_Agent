@@ -39,6 +39,8 @@ class Decision:
     risk: str
     reason: str
     scopes: tuple[Scope, ...] = ()  # the grants the user may give when asked
+    # What a "task" grant covers, when not the whole tool: typing into one app.
+    grant: str | None = None
 
 
 def effective_risk(tool: Tool, args: dict[str, Any], overrides: dict[str, str]) -> str:
@@ -114,6 +116,16 @@ def decide(
             "ask", risk, "files there run on their own later, so it always asks", ("once",)
         )
     if tainted and tool.sends_off(args):
+        app = tool.sends_to(args)
+        if app:
+            key = f"typing:{app}"
+            if key in grants.task:
+                return Decision("allow", risk, f"you allowed typing into {app} for this task")
+            return Decision(
+                "ask", risk,
+                f"this chat read text from outside SPA, and {app} can send what is typed into it",
+                ("once", "task"), grant=key,
+            )  # fmt: skip
         return Decision(
             "ask", risk,
             "this chat read text from outside SPA, and this sends data off the computer",

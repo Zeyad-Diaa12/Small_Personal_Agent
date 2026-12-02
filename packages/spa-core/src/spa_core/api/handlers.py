@@ -10,7 +10,7 @@ from spa_core.agent.chats import ChatSession
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings
 from spa_core.config.settings import APPROVAL_MODES
-from spa_core.integrations import cua, cua_tools
+from spa_core.integrations import cua, cua_tools, local_apps
 from spa_core.integrations.mcp import McpManager
 from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime import profiles
@@ -126,6 +126,7 @@ class RpcHandlers:
             "offered": len(tools),
             "core": sorted(t.name.split("__", 1)[-1] for t in tools if not t.deferred),
             "held_back": cua_tools.HELD_BACK,
+            "local_apps": sorted(local_apps.LOCAL_APPS),
         }
 
     def system_profiles(self, params: dict[str, Any]) -> dict[str, Any]:

@@ -112,6 +112,24 @@ EXCLUSIVE_ACCESSORIES = (("hat", "crown", "bandana"),)
 # The single accessory colour of the first preview; moved onto each accessory when loaded.
 _OLD_ACCESSORY_DEFAULT = "#4660a0"
 _HEX = re.compile(r"#[0-9a-f]{6}")
+_APP_NAME = re.compile(r"[\w .+-]{1,64}")
+MAX_LOCAL_APPS = 50
+
+
+def app_key(name: str) -> str:
+    """An app as SPA compares it: lower case, without folders or ``.exe``."""
+    base = name.strip().lower().replace("/", "\\").rsplit("\\", 1)[-1]
+    return base.removesuffix(".exe").strip()
+
+
+def clean_app_names(names: Any) -> list[str]:
+    """The user's list of local apps, from a hand-edited file too: unique names, at most 50."""
+    out: list[str] = []
+    for n in names if isinstance(names, list | tuple) else []:
+        key = app_key(n) if isinstance(n, str) else ""
+        if key and _APP_NAME.fullmatch(key) and key not in out:
+            out.append(key)
+    return out[:MAX_LOCAL_APPS]
 
 
 def _hex(value: Any) -> str | None:
@@ -221,6 +239,9 @@ class Settings:
     mcp_servers: list[McpServerSettings] = field(default_factory=list)
     # Computer use through cua-driver (ADR-0026); off until the user turns it on.
     computer_use: bool = False
+    # Apps the user says keep what is typed into them on this computer, besides SPA's own
+    # list (ADR-0027 note): typing into them never counts as sending data off.
+    local_apps: list[str] = field(default_factory=list)
     # Manual or Auto approvals (ADR-0027); only the user changes it.
     approval_mode: str = "manual"
     max_steps: int = 12
@@ -228,6 +249,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         self.computer_use = self.computer_use is True
+        self.local_apps = clean_app_names(self.local_apps)
         if self.approval_mode not in APPROVAL_MODES:
             self.approval_mode = "manual"
 
