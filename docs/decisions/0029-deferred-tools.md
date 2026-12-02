@@ -73,8 +73,24 @@ conversation, so ten reads of a window cost ten trees, though only the newest is
    | `start_recording`, `stop_recording` | write screen captures to disk (ADR-0017) |
    | `replay_trajectory` | re-runs recorded actions |
 
-5. **Running code still asks** (ADR-0027): `run_script` always counts as running code, and so
-   does `launch_app` when it is given a shell, a path or a non-web URL.
+5. **Running code still asks** (ADR-0027). These count as running code
+   (`integrations/code_hosts.py`):
+   - `run_script`, always;
+   - `launch_app` given a shell, a terminal, an interpreter or script host (by name or by a
+     word of its name, such as "Python 3.13"), a path, or a non-web URL;
+   - keyboard input (`type_text`, `set_value`, `press_key`, `hotkey`) and double-clicks aimed
+     at a program that runs what it is given: shells and interpreters, the Run dialog, Start
+     search, File Explorer and Task Manager. Windows itself is asked which program owns the
+     window;
+   - the Windows key alone or with R, X, S or Q (Run, the power-user menu, search).
+
+   `run_steps` is checked step by step. Its steps may only use the driver's action tools
+   (click, typing, keys, scroll, drag, cursor) and the reads `get_window_state` and `zoom`.
+   SPA refuses any other step itself, whatever the driver accepts, and strips hidden
+   arguments (such as `screenshot_out_file`) from each step.
+
+   Apps can still reach code through their own menus; Auto mode trusts those GUI actions
+   (ADR-0027), and the activity log shows every one.
 6. **Privacy** (ADR-0017 §3):
    - List outputs pass through the private-window filter.
    - Targets named in `run_steps` steps (app or window) are checked like ids.

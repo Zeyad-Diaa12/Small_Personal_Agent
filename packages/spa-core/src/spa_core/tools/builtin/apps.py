@@ -20,6 +20,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from spa_core.integrations import code_hosts
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -73,8 +74,11 @@ SAFE_TYPES = frozenset(
         ".zip",
     ]
 )
-# Shells are for run_command, which always asks and shows the command.
-SHELLS = frozenset(["cmd", "powershell", "pwsh", "wt", "bash", "wsl", "sh", "windowsterminal"])
+# Shells, terminals and interpreters are for run_command, which always asks and shows the
+# command (code_hosts.INTERPRETERS).
+SHELL_REFUSAL = (
+    "Error: command shells and interpreters are not opened as apps; use run_command instead."
+)
 # Windows programs found on PATH, by friendly name.
 BUILTIN_APPS = {
     "notepad": "notepad", "calculator": "calc", "calc": "calc", "paint": "mspaint",
@@ -150,8 +154,8 @@ def _launch_app(a: dict[str, Any]) -> str:
     name = str(a["name"]).strip().lower().removesuffix(".exe")
     if not name or any(c in name for c in "\\/:"):
         raise ToolFailed("Error: give the app's name as shown in the Start menu, not a path.")
-    if name in SHELLS or name.endswith(" prompt"):
-        raise ToolFailed("Error: command shells are not opened as apps; use run_command instead.")
+    if code_hosts.is_interpreter(name) or name.endswith(" prompt"):
+        raise ToolFailed(SHELL_REFUSAL)
     if name in BUILTIN_APPS and (exe := shutil.which(BUILTIN_APPS[name])):
         subprocess.Popen([exe])  # noqa: S603 - a fixed Windows program
         return f"Started {name}."
@@ -165,6 +169,8 @@ def _launch_app(a: dict[str, Any]) -> str:
         close = [n for n in sorted(apps) if any(w in n for w in name.split())][:8]
         hint = f" Similar: {', '.join(close)}." if close else ""
         raise ToolFailed(f"Error: no app called {a['name']!r} in the Start menu.{hint}")
+    if code_hosts.is_interpreter(match.stem) or match.stem.lower().endswith(" prompt"):
+        raise ToolFailed(SHELL_REFUSAL)  # e.g. "power" would match "Windows PowerShell"
     open_with_default_app(str(match))
     return f"Started {match.stem}."
 
