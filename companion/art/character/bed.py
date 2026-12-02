@@ -5,7 +5,7 @@ from __future__ import annotations
 from pixelart import Canvas, Grid
 
 from character.palette import SIZE
-from character.pose import Pose, finish, stamp_face
+from character.pose import Pose, finish, stamp_face, stamp_hair_back
 
 
 # --- the bed (sleep scene) ----------------------------------------------------------------
@@ -72,6 +72,7 @@ def build_bed(p: Pose) -> Canvas:
     cv.stamp(POST, 41, 12)
     cv.stamp(_headboard(), 7, 14)
     cv.stamp(PILLOW, 9, 24)
+    stamp_hair_back(cv, p)
     stamp_face(cv, p)
     cv.stamp(QUILT, 3, 32 - p.breathe)
     if p.breathe:  # keep the quilt's bottom edge on the frame

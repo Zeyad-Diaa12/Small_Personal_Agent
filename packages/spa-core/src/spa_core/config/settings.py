@@ -99,20 +99,40 @@ SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
 
 # The character's looks (ADR-0021 note, 2026-12-02). These lists match the variant sheets the
 # art generator writes (``companion/assets/sprites/spa-appearance.json``; a test checks it).
-HAIRSTYLES = ("tousled", "neat", "bob")
+HAIRSTYLES = ("tousled", "neat", "bob", "spiky", "ponytail", "long", "buzz", "curly")
 OUTFIT_STYLES = ("hoodie", "tshirt", "cardigan", "jacket")
-ACCESSORIES = ("cape", "hat", "scarf", "glasses")
+EYE_SHAPES = ("round", "sleepy", "sparkle")
+BROWS = ("none", "soft", "bold")
+ACCESSORIES = (
+    "hat", "crown", "bandana", "bow", "headphones", "glasses", "earrings", "scarf", "cape",
+    "backpack",
+)  # fmt: skip
+# Worn on the same spot: only one of each group at a time.
+EXCLUSIVE_ACCESSORIES = (("hat", "crown", "bandana"),)
+# The single accessory colour of the first preview; moved onto each accessory when loaded.
+_OLD_ACCESSORY_DEFAULT = "#4660a0"
 _HEX = re.compile(r"#[0-9a-f]{6}")
+
+
+def _hex(value: Any) -> str | None:
+    value = str(value).strip().lower()
+    return value if _HEX.fullmatch(value) else None
 
 
 @dataclass
 class Appearance:
-    """What the character looks like. Colours are "#rrggbb"; anything invalid falls back to
-    the default, so a hand-edited file can never break the companion."""
+    """What the character looks like. Presentation only. Colours are "#rrggbb"; anything
+    invalid falls back to the default, so a hand-edited file can never break the companion."""
 
     hairstyle: str = "tousled"
     outfit_style: str = "hoodie"
     accessories: list[str] = field(default_factory=list)
+    # Face options: the shape of open eyes, brows, blush, freckles and a beard.
+    eye_shape: str = "round"
+    brows: str = "none"
+    blush: bool = True
+    freckles: bool = False
+    beard: bool = False
     skin: str = "#f6cfa8"
     hair: str = "#8b4a2b"
     eyes: str = "#2b1d1c"
@@ -120,9 +140,11 @@ class Appearance:
     trim: str = "#3d3a4a"
     pants: str = "#34313f"
     shoes: str = "#f5f3ee"
-    accessory: str = "#4660a0"
+    beard_color: str = ""  # "" = the hair's colour
+    # Accessory -> its colour; an accessory not listed keeps the art's default colour.
+    accessory_colors: dict[str, str] = field(default_factory=dict)
 
-    COLORS = ("skin", "hair", "eyes", "outfit", "trim", "pants", "shoes", "accessory")
+    COLORS = ("skin", "hair", "eyes", "outfit", "trim", "pants", "shoes")
 
     def __post_init__(self) -> None:
         defaults = Appearance.__dataclass_fields__
@@ -130,15 +152,36 @@ class Appearance:
             self.hairstyle = "tousled"
         if self.outfit_style not in OUTFIT_STYLES:
             self.outfit_style = "hoodie"
+        if self.eye_shape not in EYE_SHAPES:
+            self.eye_shape = "round"
+        if self.brows not in BROWS:
+            self.brows = "none"
+        for name in ("blush", "freckles", "beard"):
+            if not isinstance(getattr(self, name), bool):
+                setattr(self, name, defaults[name].default)
         chosen = set(self.accessories) if isinstance(self.accessories, list | tuple) else set()
+        for group in EXCLUSIVE_ACCESSORIES:  # keep the first of a group, in ACCESSORIES order
+            worn = [a for a in ACCESSORIES if a in chosen and a in group]
+            chosen -= set(worn[1:])
         self.accessories = [a for a in ACCESSORIES if a in chosen]
         for name in self.COLORS:
-            value = str(getattr(self, name)).strip().lower()
-            setattr(self, name, value if _HEX.fullmatch(value) else defaults[name].default)
+            setattr(self, name, _hex(getattr(self, name)) or defaults[name].default)
+        self.beard_color = _hex(self.beard_color) or ""
+        colors = self.accessory_colors if isinstance(self.accessory_colors, dict) else {}
+        self.accessory_colors = {
+            a: c for a in ACCESSORIES if a in colors and (c := _hex(colors[a])) is not None
+        }
 
     @classmethod
     def from_dict(cls, data: Any) -> Appearance:
-        return cls(**_known(cls, data)) if isinstance(data, dict) else cls()
+        if not isinstance(data, dict):
+            return cls()
+        known = _known(cls, data)
+        # The first preview had one colour for every accessory: give it to each of them.
+        old = _hex(data.get("accessory", ""))
+        if old and old != _OLD_ACCESSORY_DEFAULT and "accessory_colors" not in data:
+            known["accessory_colors"] = dict.fromkeys(ACCESSORIES, old)
+        return cls(**known)
 
 
 @dataclass

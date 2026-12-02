@@ -23,7 +23,7 @@ TOUSLED: Grid = [  # 28 wide, placed at x=10: messy hair with a cowlick
     "..KHHhSSSwKKSSSSwKKSSShHHK..",
     "..KHHhSSSKKKSSSSKKKSSShHHK..",
     "..KHHhSSSKKKSSSSKKKSSShHHK..",
-    "...KhSSBBBSSSSSSSSBBBSShK...",
+    "...KhSSSSSSSSSSSSSSSSSShK...",
     "...KhSSSSSSSKSSKSSSSSSShK...",
     "....KsSSSSSSSKKSSSSSSSsK....",
     ".....KsSSSSSSSSSSSSSSsK.....",
@@ -85,8 +85,7 @@ BOB: Grid = [
     _sides(TOUSLED[21], "..KKKK", "KKKK.."),
 ]
 
-HEADS: dict[str, Grid] = {"tousled": TOUSLED, "neat": NEAT, "bob": BOB}
-HEAD = TOUSLED
+HEAD = TOUSLED  # every hairstyle is in ``hair.HEADS``
 
 # Torsos by outfit style, 24 wide, placed at x=12, y=22. J/j is the outfit, d/z the trim, C/c
 # the shirt underneath with the robot logo R.
@@ -322,13 +321,13 @@ MOUTHS: dict[str, Grid] = {
     "wavy": ["SSSSSS", "KSKKSK", "SKSSKS"],
 }
 
-GLASSES: Grid = [  # head-local, placed at (8, 11)
-    "DDDDD..DDDDD",
-    "D...D..D...D",
-    "D...DDDD...D",
-    "D...D..D...D",
-    "D...D..D...D",
-    "DDDDD..DDDDD",
+GLASSES: Grid = [  # head-local, placed at (8, 11); "!" is the glasses' colour slot
+    "!!!!!..!!!!!",
+    "!...!..!...!",
+    "!...!!!!...!",
+    "!...!..!...!",
+    "!...!..!...!",
+    "!!!!!..!!!!!",
 ]
 
 # --- props and effects (absolute frame coordinates are given where used) ---------------

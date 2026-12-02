@@ -1,6 +1,6 @@
 // The character's look (ADR-0021 note): paints the indexed sprite sheets with the user's
-// colours and stacks the chosen accessories, once per look, into one sheet every Sprite draws
-// from. The frame layout is the same for every look (spa-companion.json).
+// colours and stacks the chosen face options and accessories, once per look, into one sheet
+// every Sprite draws from. The frame layout is the same for every look (spa-companion.json).
 
 import meta from "../../../assets/sprites/spa-appearance.json";
 import defaultSheetUrl from "../../../assets/sprites/spa-companion.png?url";
@@ -9,10 +9,17 @@ const FILES = import.meta.glob("../../../assets/sprites/look/*.png", {
   eager: true, query: "?url", import: "default",
 }) as Record<string, string>;
 
+export type Color = "skin" | "hair" | "eyes" | "outfit" | "trim" | "pants" | "shoes";
+
 export interface Appearance {
   hairstyle: string;
   outfit_style: string;
   accessories: string[];
+  eye_shape: string;
+  brows: string;
+  blush: boolean;
+  freckles: boolean;
+  beard: boolean;
   skin: string;
   hair: string;
   eyes: string;
@@ -20,25 +27,68 @@ export interface Appearance {
   trim: string;
   pants: string;
   shoes: string;
-  accessory: string;
+  beard_color: string; // "" = the hair's colour
+  accessory_colors: Record<string, string>; // missing = the accessory's default colour
 }
 
-export type Slot = keyof typeof meta.defaults;
-export const SLOTS = Object.keys(meta.defaults) as Slot[];
+type Defaults = Record<string, string>;
+const DEFAULTS = meta.defaults as Defaults;
+export const COLORS = meta.colors as Color[];
 export const HAIRSTYLES = meta.hairstyles;
 export const OUTFIT_STYLES = meta.outfit_styles;
+export const EYE_SHAPES = meta.eye_shapes;
+export const BROWS = meta.brows;
 export const ACCESSORIES = meta.accessories;
+export const EXCLUSIVE = meta.exclusive as string[][];
+/** Brow style -> hairstyles whose fringe hides it. */
+export const BROWS_HIDDEN = meta.brows_hidden as Record<string, string[]>;
+/** The art's default colour of a slot (a body colour, "beard" or an accessory). */
+export const defaultColor = (slot: string): string => DEFAULTS[slot];
 
 export const DEFAULT_LOOK: Appearance = {
   hairstyle: meta.hairstyles[0],
   outfit_style: meta.outfit_styles[0],
   accessories: [],
-  ...meta.defaults,
+  eye_shape: meta.eye_shapes[0],
+  brows: meta.brows[0],
+  blush: true,
+  freckles: false,
+  beard: false,
+  ...(Object.fromEntries(COLORS.map((c) => [c, DEFAULTS[c]])) as Record<Color, string>),
+  beard_color: "",
+  accessory_colors: {},
 };
 
 /** A look as saved by the core, with anything missing filled in from the default. */
 export function normalize(a: Partial<Appearance> | null | undefined): Appearance {
-  return { ...DEFAULT_LOOK, ...(a ?? {}), accessories: [...(a?.accessories ?? [])] };
+  const given = (a ?? {}) as Record<string, unknown>;
+  const out = Object.fromEntries(
+    Object.entries(DEFAULT_LOOK).map(([k, v]) => [k, given[k] ?? v]),
+  ) as unknown as Appearance;
+  out.accessories = ACCESSORIES.filter((x) => a?.accessories?.includes(x));
+  // Only colours that differ from the art's default count, so equal looks compare equal.
+  out.accessory_colors = Object.fromEntries(
+    Object.entries(a?.accessory_colors ?? {})
+      .map(([k, v]) => [k, v.toLowerCase()])
+      .filter(([k, v]) => ACCESSORIES.includes(k) && v !== DEFAULTS[k]),
+  );
+  return out;
+}
+
+/** The look with an accessory put on or taken off; one of an exclusive group at a time. */
+export function withAccessory(a: Appearance, item: string, on: boolean): Appearance {
+  const group = EXCLUSIVE.find((g) => g.includes(item)) ?? [];
+  const worn = new Set(a.accessories.filter((x) => !on || x === item || !group.includes(x)));
+  if (on) worn.add(item);
+  else worn.delete(item);
+  return { ...a, accessories: ACCESSORIES.filter((x) => worn.has(x)) };
+}
+
+/** The colour a slot is painted with in a look. */
+export function colorOf(a: Appearance, slot: string): string {
+  if (slot === "beard") return a.beard_color || a.hair;
+  if ((COLORS as string[]).includes(slot)) return a[slot as Color];
+  return a.accessory_colors[slot] ?? DEFAULTS[slot];
 }
 
 const keyOf = (a: Appearance) => JSON.stringify(normalize(a));
@@ -85,10 +135,10 @@ function shade(base: RGB, defaultBase: RGB, defaultRole: RGB): RGB {
 /** The colour of every palette key for a look: defaults, with the chosen slots repainted. */
 export function paletteFor(a: Appearance): RGB[] {
   const colours = new Map<string, RGB>(Object.entries(meta.palette).map(([k, hex]) => [k, rgb(hex)]));
-  for (const slot of SLOTS) {
-    const chosen = a[slot];
-    if (!chosen || chosen.toLowerCase() === meta.defaults[slot]) continue; // keep hand-tuned shades
-    const roles = meta.slots[slot] as Record<string, string>;
+  for (const slot of Object.keys(meta.slots)) {
+    const chosen = colorOf(a, slot);
+    if (!chosen || chosen.toLowerCase() === DEFAULTS[slot]) continue; // keep hand-tuned shades
+    const roles = (meta.slots as Record<string, Record<string, string>>)[slot];
     const defaultBase = rgb(meta.palette[roles.base[0] as keyof typeof meta.palette]);
     for (const [role, keys] of Object.entries(roles)) {
       for (const key of keys) {
@@ -104,7 +154,7 @@ export function paletteFor(a: Appearance): RGB[] {
 
 const indexCache = new Map<string, Promise<{ w: number; h: number; px: Uint8ClampedArray }>>();
 const sheetCache = new Map<string, Promise<CanvasImageSource>>();
-const MAX_LOOKS = 6;
+const MAX_LOOKS = 16; // the preview, the preset cards and the companion
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -133,12 +183,24 @@ function indexed(file: string) {
   return got;
 }
 
-/** The layers of a look, bottom to top: back accessories, the body, front accessories. */
+/** The face layers a look turns on. */
+function faceLayers(a: Appearance): string[] {
+  const out: string[] = [];
+  if (a.eye_shape !== EYE_SHAPES[0]) out.push(`eyes_${a.eye_shape}`);
+  if (a.brows !== BROWS[0] && !BROWS_HIDDEN[a.brows]?.includes(a.hairstyle)) out.push(`brows_${a.brows}`);
+  if (a.blush) out.push("blush");
+  if (a.freckles) out.push("freckles");
+  if (a.beard) out.push("beard");
+  return out;
+}
+
+/** The layers of a look, bottom to top: back accessories, the body, face options and front
+ * accessories. */
 export function layerFiles(a: Appearance): string[] {
-  const on = new Set(a.accessories);
   const of = meta.layers.of as Record<string, string[]>;
-  const enabled = (layer: string) => [...on].some((acc) => of[acc]?.includes(layer));
-  const file = (layer: string) => meta.layers.file.replace("{layer}", layer.replace("_", "-"));
+  const on = new Set([...a.accessories.flatMap((acc) => of[acc] ?? []), ...faceLayers(a)]);
+  const enabled = (layer: string) => on.has(layer);
+  const file = (layer: string) => meta.layers.file.replace("{layer}", layer.replaceAll("_", "-"));
   return [
     ...meta.layers.back.filter(enabled).map(file),
     meta.body.replace("{hairstyle}", a.hairstyle).replace("{outfit_style}", a.outfit_style),
