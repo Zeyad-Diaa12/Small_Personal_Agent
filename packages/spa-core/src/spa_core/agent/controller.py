@@ -39,6 +39,7 @@ from spa_core.agent.context import (
 )
 from spa_core.agent.events import Emit
 from spa_core.agent.prompt import system_prompt
+from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, decide
 from spa_core.policy.paths import is_inside, normalize
@@ -46,6 +47,7 @@ from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import Tool, ToolFailed
 
+SUPERSEDED = "[An older read of this window; a newer one follows below.]"
 # A safety cap only: long chats are summarized long before this (ADR-0028).
 HISTORY_MESSAGES = 200
 # Tool results kept in the conversation history are cut to this, so one large file read does
@@ -91,6 +93,8 @@ class Agent:
         self._task_grants: set[str] = set()
         # Whether the running task read text written by others (ADR-0027).
         self._tainted = False
+        # Deferred tools the model loaded for the running task (ADR-0029).
+        self._loaded: set[str] = set()
         self._ids = itertools.count(1)
         self.state = "idle"
 
@@ -110,6 +114,7 @@ class Agent:
             self._running.set()
             self._task_grants = set()
             self._tainted = False
+            self._loaded = set()
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
         return {"task_id": task_id}
@@ -218,12 +223,16 @@ class Agent:
         base = self._system_prompt(text)
         summary, history = compaction.split_summary(list(self._history))
         turn: list[Message] = [Message("user", text)]
+        latest: dict[str, int] = {}  # supersede key -> index in ``turn`` of the newest result
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
             if self._task is not None:
                 self._task["steps"] = step
             tools = {t.name: t for t in self._tools()}
-            specs = [t.spec for t in tools.values()]
+            if any(t.deferred for t in tools.values()):
+                finder = tool_finder(tools, self._loaded)
+                tools[finder.name] = finder
+            specs = [t.spec for t in tools.values() if not t.deferred or t.name in self._loaded]
             self._set_state("thinking")
             self._event("agent.thinking", {"step": step})
             summary = self._compact(backend, base, summary, history, turn, specs)
@@ -250,6 +259,7 @@ class Agent:
             for call in calls:
                 result = self._call(call, tools)
                 turn.append(Message("tool", result, tool_call_id=call.id))
+                self._supersede(turn, latest, tools.get(call.name), call, result)
         raise RuntimeError(f"Stopped after {s.max_steps} steps without finishing (step budget).")
 
     @staticmethod
@@ -405,6 +415,22 @@ class Agent:
             {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
         )
         return result
+
+    @staticmethod
+    def _supersede(
+        turn: list[Message], latest: dict[str, int], tool: Tool | None, call: ToolCall, result: str
+    ) -> None:
+        """A newer read of the same thing (a window) replaces the older one with a short note,
+        so a task that reads a window ten times holds one copy, not ten (ADR-0029)."""
+        if tool is None or call.arguments is None or result.startswith(("Error", "SPA does not")):
+            return
+        key = tool.supersedes(call.arguments)
+        if not key:
+            return
+        old = latest.get(key)
+        if old is not None:
+            turn[old] = Message("tool", SUPERSEDED, tool_call_id=turn[old].tool_call_id)
+        latest[key] = len(turn) - 1
 
     @staticmethod
     def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:

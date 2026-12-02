@@ -17,6 +17,9 @@
     error?: string;
     enabled: boolean;
     connection: { state: string; tools?: number; detail?: string };
+    offered?: number;
+    core?: string[];
+    held_back?: Record<string, string>;
   };
   let status = $state<Status | null>(null);
   let checking = $state(false);
@@ -41,6 +44,8 @@
 
   const conn = $derived(status?.connection);
   const telemetryOff = $derived(status?.telemetry === "disabled");
+  const held = $derived(Object.entries(status?.held_back ?? {}));
+  const pretty = (name: string) => name.replaceAll("_", " ");
 </script>
 
 <section class="panel">
@@ -67,7 +72,7 @@
       <span class="chip" class:ok={telemetryOff} class:bad={!telemetryOff}>{telemetryOff ? "off" : status.telemetry ?? "unknown"}</span>
     </div>
     <div class="field">
-      <div class="lbl"><b>Connection</b><small>{conn?.state === "connected" ? `${conn.tools} window tools offered to the model.` : conn?.state === "error" ? "Could not start:" : "Starts after you turn it on and save."}</small></div>
+      <div class="lbl"><b>Connection</b><small>{conn?.state === "connected" ? `${status.offered ?? conn.tools} tools offered to the model.` : conn?.state === "error" ? "Could not start:" : "Starts after you turn it on and save."}</small></div>
       <span class="chip" class:ok={conn?.state === "connected"} class:bad={conn?.state === "error"}>{conn?.state ?? "off"}</span>
     </div>
   {/if}
@@ -88,11 +93,37 @@
   </section>
 {/if}
 
-<p class="note">
-  What the model can do: list apps and windows, read a window's controls, click, type, scroll, press keys,
-  use menus, move windows, and force-quit an app (asks every time). It cannot take screenshots, record the
-  screen, or start command shells. Every action is in the activity log.
-</p>
+{#if conn?.state === "connected" && status?.core?.length}
+  <section class="panel">
+    <h2><Icon name="info" size={14} /> What the model gets</h2>
+    <p class="note top">
+      Sent on every step, so the model can start right away:
+    </p>
+    <ul class="tags">
+      {#each status.core as name (name)}<li>{pretty(name)}</li>{/each}
+    </ul>
+    <p class="note">
+      The other {Math.max(0, (status.offered ?? 0) - status.core.length)} (browser, screen, clipboard, menus,
+      windows, sessions and more) wait in a catalog. The model loads the ones it needs for a task with
+      <code>find_tools</code>, which keeps the context small. Running scripts or starting a shell asks you
+      every time, in Auto mode too.
+    </p>
+  </section>
+{/if}
+
+{#if held.length}
+  <section class="panel">
+    <h2><Icon name="info" size={14} /> Held back</h2>
+    <p class="note top">cua-driver has these too. SPA never offers them to the model:</p>
+    <dl class="held">
+      {#each held as [name, why] (name)}
+        <div><dt>{pretty(name)}</dt><dd>{why}</dd></div>
+      {/each}
+    </dl>
+  </section>
+{/if}
+
+<p class="note">Every action is in the activity log.</p>
 
 <style>
   .chip { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; background: var(--cream); color: var(--muted); white-space: nowrap; }
@@ -100,4 +131,14 @@
   .chip.warn { background: #fbf1d9; color: #8a5a00; }
   .chip.bad { background: #fbe9e5; color: var(--dest); }
   .note.err { color: var(--dest); }
+  .tags { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags li { font-size: 12px; padding: 3px 8px; background: var(--cream); color: var(--ink); white-space: nowrap; }
+  .held { margin: 8px 0 0; display: grid; gap: 6px; }
+  .held div { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 12px; align-items: baseline; }
+  .held dt { font-size: 12px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+  .held dd { margin: 0; font-size: 12px; color: var(--muted); min-width: 0; }
+  .held dd::first-letter { text-transform: uppercase; }
+  @container page (max-width: 600px) {
+    .held div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  }
 </style>

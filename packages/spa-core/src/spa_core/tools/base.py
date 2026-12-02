@@ -46,6 +46,13 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so
+    # large tool sets don't fill the context. ``group`` is its heading in that catalog.
+    deferred: bool = False
+    group: str = ""
+    # Results with the same key replace each other within a task: an older read of the same
+    # window becomes a short note (ADR-0029). None = keep every result.
+    supersedes: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
 
     @property
     def name(self) -> str:
