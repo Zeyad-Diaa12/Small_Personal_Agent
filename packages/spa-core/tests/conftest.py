@@ -14,7 +14,7 @@ from spa_core.policy import Grants, decide
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools import builtin_tools
-from spa_model import ModelResponse, ScriptedBackend
+from spa_model import ScriptedBackend
 
 
 @pytest.fixture
@@ -36,7 +36,8 @@ def _decide(tool, args, allowed=(), grants=None, overrides=None, **mode):
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, script: list[ModelResponse]) -> None:
+    def __init__(self, tmp_path: Path, script: Any) -> None:
+        """``script``: model replies in order, or a function of (messages, tools)."""
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.settings = Settings(allowed_folders=[str(tmp_path / "ok")])
         self.memory = Memory(tmp_path / "m.db")

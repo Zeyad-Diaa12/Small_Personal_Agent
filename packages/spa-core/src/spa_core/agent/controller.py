@@ -9,6 +9,7 @@ comes from this loop (ADR-0013 §3, honest companion).
 from __future__ import annotations
 
 import itertools
+import json
 import threading
 import uuid
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from spa_model import (
     ToolSpec,
 )
 
+from spa_core.agent import compaction
 from spa_core.agent.approvals import ApprovalBroker
 from spa_core.agent.context import (
     ContextBudget,
@@ -44,7 +46,8 @@ from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import Tool, ToolFailed
 
-HISTORY_MESSAGES = 24
+# A safety cap only: long chats are summarized long before this (ADR-0028).
+HISTORY_MESSAGES = 200
 # Tool results kept in the conversation history are cut to this, so one large file read does
 # not crowd every later request.
 HISTORY_TOOL_CHARS = 600
@@ -212,8 +215,8 @@ class Agent:
         if backend is None:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
-        system = Message("system", self._system_prompt(text))
-        history = list(self._history)
+        base = self._system_prompt(text)
+        summary, history = compaction.split_summary(list(self._history))
         turn: list[Message] = [Message("user", text)]
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
@@ -223,13 +226,16 @@ class Agent:
             specs = [t.spec for t in tools.values()]
             self._set_state("thinking")
             self._event("agent.thinking", {"step": step})
+            summary = self._compact(backend, base, summary, history, turn, specs)
+            system = self._system(base, summary)
             response = self._generate(backend, system, history, turn, specs, config)
             self._checkpoint()
             if not response.tool_calls:
                 answer = response.text.strip() or "(no answer)"
                 turn.append(Message("assistant", answer))
                 kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn]
-                self._history = whole_turns((history + kept)[-HISTORY_MESSAGES:])
+                recent = whole_turns((history + kept)[-HISTORY_MESSAGES:])
+                self._history = compaction.join_summary(summary, recent)
                 self._on_history(list(self._history))
                 return answer
             calls = tuple(
@@ -245,6 +251,56 @@ class Agent:
                 result = self._call(call, tools)
                 turn.append(Message("tool", result, tool_call_id=call.id))
         raise RuntimeError(f"Stopped after {s.max_steps} steps without finishing (step budget).")
+
+    @staticmethod
+    def _system(base: str, summary: str) -> Message:
+        if not summary:
+            return Message("system", base)
+        return Message("system", f"{base}\n\n{compaction.SUMMARY_HEAD}\n{summary}")
+
+    def _compact(
+        self,
+        backend: ModelBackend,
+        base: str,
+        summary: str,
+        history: list[Message],
+        turn: list[Message],
+        specs: list[ToolSpec],
+    ) -> str:
+        """Summarize the older turns once the request passes the chat's compaction point
+        (ADR-0028). ``history`` keeps only the recent turns afterwards. Returns the summary to
+        use; on any failure the old one, and ``fit`` drops old turns instead."""
+        s = self._settings()
+        budget = self._budget
+        tool_tokens = budget.tokens(len(json.dumps([t.to_mcp() for t in specs])))
+        limit = compaction.point(
+            s.model.compact_at, s.model.context, s.model.max_tokens, tool_tokens
+        )
+        # The conversation only: the point already leaves room for the tool definitions.
+        before = budget.tokens(request_size(self._system(base, summary), history, turn, []))
+        if before <= limit:
+            return summary
+        older, recent = compaction.split_turns(history, compaction.KEEP_TURNS)
+        if not older:
+            older, recent = compaction.split_turns(history, 0)
+        if not older:
+            return summary
+        self._set_state("planning")
+        try:
+            room = budget.chars(s.model.context, compaction.SUMMARY_TOKENS)
+            new = compaction.summarize(backend, summary, older, room)
+        except Exception as exc:
+            self._audit.write("compaction_failed", error=str(exc))
+            return summary
+        finally:
+            self._set_state("thinking")
+        history[:] = recent
+        after = budget.tokens(request_size(self._system(base, new), history, turn, []))
+        self._audit.write("compacted", tokens_before=before, tokens_after=after, point=limit)
+        self._event(
+            "agent.compacted", {"summary": new, "tokens_before": before, "tokens_after": after}
+        )
+        return new
 
     def _generate(
         self,
@@ -267,7 +323,7 @@ class Agent:
                     "a shorter message, or raise Context in Settings > Model."
                 )
             try:
-                return backend.generate([system, *history, *turn], specs, config)
+                response = backend.generate([system, *history, *turn], specs, config)
             except BackendError as exc:
                 over = parse_overflow(str(exc))
                 if over is None:
@@ -279,6 +335,12 @@ class Agent:
                         "Start a new conversation, or raise Context in Settings > Model."
                     ) from exc
                 self._budget.correct(request_size(system, history, turn, specs), n_prompt)
+                continue
+            if response.usage.prompt_tokens:
+                self._budget.observe(
+                    request_size(system, history, turn, specs), response.usage.prompt_tokens
+                )
+            return response
         raise AssertionError("unreachable")
 
     def _call(self, call: ToolCall, tools: dict[str, Tool]) -> str:
