@@ -48,11 +48,24 @@ class ToolCall:
 
 
 @dataclass(frozen=True)
+class Image:
+    """An image for a model that can see (ADR-0030). Kept in memory only, never stored."""
+
+    mime: str  # e.g. "image/png"
+    data: bytes
+
+    def __repr__(self) -> str:  # never dump image bytes into logs or test output
+        return f"Image({self.mime}, {len(self.data)} bytes)"
+
+
+@dataclass(frozen=True)
 class Message:
     role: Role
     content: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
+    # Only user messages carry images; a backend without vision rejects them.
+    images: tuple[Image, ...] = ()
 
 
 @dataclass(frozen=True)

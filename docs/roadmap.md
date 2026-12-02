@@ -37,6 +37,10 @@ with ADRs that unlock the next one. Phases may overlap; dates are added only onc
 - Outcome: ADRs for baseline model(s), inference approach, primary language(s).
 
 ## Phase 2 — Minimal agent loop
+
+**First preview (2026-12-01):** `packages/spa-core` + the Tauri companion (ADR-0024): chat
+through the character, file and web tools with approvals, audit log, kill switch, MCP servers,
+simple memory, settings window.
 - Smallest end-to-end loop: instruction → plan → tool call → observe → verify → report.
 - Approval gates, action log / trace, cancel/pause from day one (privacy & control principles).
 - First MCP client integration and dynamic tool discovery.

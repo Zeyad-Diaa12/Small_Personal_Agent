@@ -1,0 +1,146 @@
+"""The open chat: which one it is, recording it, and switching between chats.
+
+The agent's events pass through ``record`` on their way to the companion. Those the chat window
+shows are stored with the open chat, and a chat is created on its first message, so empty chats
+never appear in the list. After each task the agent's clipped history is saved too, so opening an
+old chat gives the model its context back. Switching is refused while a task runs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from spa_model import Message
+
+from spa_core.agent.events import Emit
+from spa_core.storage.chats import ChatStore
+
+# Agent events the chat window shows, and so the ones a chat keeps.
+RECORDED = frozenset(
+    {
+        "instruction.received",
+        "agent.message",
+        "agent.compacted",
+        "tool.started",
+        "tool.finished",
+        "tool.failed",
+        "tool.blocked",
+        "approval.resolved",
+        "task.completed",
+        "task.failed",
+        "task.cancelled",
+    }
+)
+
+
+class ChatBusy(RuntimeError):
+    """A chat cannot be switched or removed while a task runs in it."""
+
+
+class ChatSession:
+    def __init__(
+        self,
+        store: ChatStore,
+        *,
+        emit: Emit,
+        load_history: Callable[[list[Message], bool | None], None],
+        busy: Callable[[], bool],
+        tainted: Callable[[], bool] = lambda: False,
+    ) -> None:
+        self._store = store
+        self._emit = emit
+        self._load_history = load_history
+        self._busy = busy
+        self._tainted = tainted
+        self.active: str | None = None
+
+    def restore(self) -> None:
+        """Reopen the chat that was open when SPA last stopped."""
+        chat_id = self._store.active()
+        if chat_id and self._store.get(chat_id):
+            self.active = chat_id
+            self._load_history(self._store.history(chat_id), self._store.tainted(chat_id))
+
+    # ---- recording -----------------------------------------------------------------------------
+    def record(self, method: str, params: dict[str, Any]) -> None:
+        """Store one agent event with the open chat (starting a chat on its first message)."""
+        if method not in RECORDED or not params.get("task_id"):
+            return
+        chat_id = self.active
+        if chat_id is None:
+            if method != "instruction.received":
+                return
+            chat_id = self._store.create(str(params.get("text", "")))
+            self._set_active(chat_id, reload=False)
+        self._store.add_event(chat_id, method, params)
+
+    def save_history(self, messages: list[Message]) -> None:
+        if self.active is not None:
+            self._store.save_history(self.active, messages, tainted=self._tainted())
+
+    # ---- commands from the companion -----------------------------------------------------------
+    def current(self) -> dict[str, Any]:
+        chat = self._store.get(self.active) if self.active else None
+        if chat is None:
+            return {"id": None, "title": None, "events": []}
+        return {"id": chat["id"], "title": chat["title"], "events": self._store.events(chat["id"])}
+
+    def list(self) -> dict[str, Any]:
+        return {"chats": self._store.list(), "active": self.active}
+
+    def new(self) -> None:
+        """Start a fresh chat; the old one stays in the list."""
+        self._check_idle()
+        self._load_history([], False)
+        self._set_active(None, reload=True)
+
+    def open(self, chat_id: str) -> dict[str, Any]:
+        self._check_idle()
+        if self._store.get(chat_id) is None:
+            raise ValueError("That chat no longer exists.")
+        self._load_history(self._store.history(chat_id), self._store.tainted(chat_id))
+        self._set_active(chat_id, reload=True)
+        return self.current()
+
+    def rename(self, chat_id: str, title: str) -> None:
+        if not self._store.rename(chat_id, title):
+            raise ValueError("That chat no longer exists.")
+        self._changed(reload=False)
+
+    def delete(self, chat_id: str) -> None:
+        if chat_id == self.active:
+            self._check_idle()
+            self._load_history([], False)
+            self.active = None
+            self._store.set_active(None)
+        self._store.delete(chat_id)
+        self._changed(reload=self.active is None)
+
+    def delete_all(self) -> int:
+        self._check_idle()
+        removed = self._store.delete_all()
+        self._load_history([], False)
+        self._set_active(None, reload=True)
+        return removed
+
+    def count(self) -> int:
+        return self._store.count()
+
+    # ---- internals -----------------------------------------------------------------------------
+    def _check_idle(self) -> None:
+        if self._busy():
+            raise ChatBusy("Wait for the current task to finish, or cancel it, first.")
+
+    def _set_active(self, chat_id: str | None, *, reload: bool) -> None:
+        self.active = chat_id
+        self._store.set_active(chat_id)
+        self._changed(reload=reload)
+
+    def _changed(self, *, reload: bool) -> None:
+        """Tell the companion; ``reload`` means the open chat's transcript must be rebuilt."""
+        chat = self._store.get(self.active) if self.active else None
+        self._emit(
+            "chats.changed",
+            {"active": self.active, "title": chat["title"] if chat else None, "reload": reload},
+        )

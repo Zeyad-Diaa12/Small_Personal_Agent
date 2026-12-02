@@ -28,7 +28,7 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | Q-013 | Companion UI technology | Tauri (Rust shell, TypeScript + canvas for the character); PySide6 as fallback: [ADR-0014](0014-companion-ui-tauri.md) |
 | Q-016 | Evaluation framework | Own harness in `eval/` with a core suite (tools, multi-step, MCP, safety gates, resources) plus selected public benchmarks starting with BFCL: [ADR-0015](0015-evaluation-framework.md) |
 | Q-007 | Agent loop architecture | Code-driven controller: plan, per-step ReAct, verify, recover, hard budgets; no agent framework: [ADR-0016](0016-agent-loop-architecture.md) |
-| Q-009 | Computer-use perception | Ladder: direct API/tool → accessibility tree (UI Automation) → vision (T2/T3 only); screenshots never stored: [ADR-0017](0017-computer-use-perception.md) |
+| Q-009 | Computer-use perception | Ladder: direct API/tool → accessibility tree (UI Automation) → vision (T2/T3 only); screenshots never stored: [ADR-0017](0017-computer-use-perception.md); accessibility tree through cua-driver: [ADR-0026](0026-computer-use-cua-driver.md) |
 | Q-010 | Memory design | Working/episodic/semantic/procedural memory in local SQLite + sqlite-vec, budgeted retrieval, secrets never stored, full user control: [ADR-0018](0018-memory-design.md) |
 | Q-015 | Training methodology | LoRA SFT on distilled + verified data, then DPO; RL later; TRL/PEFT; trained on cloud notebooks with thin launchers and resumable checkpoints: [ADR-0019](0019-training-methodology.md) |
 | Q-018 | Packaging and distribution | Tauri installer with the Python core as a frozen sidecar, models downloaded on first run after confirmation, signed user-approved updates: [ADR-0020](0020-packaging-distribution.md) |

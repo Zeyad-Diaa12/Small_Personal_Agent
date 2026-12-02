@@ -52,3 +52,8 @@ cannot reason over hundreds of tool descriptions at once. The model must stay sw
   and may be extended without a new ADR, as long as it stays backward compatible.
 - Revisit triggers: the MCP specification adds equivalent standard fields (then adopt those), or
   tool selection proves unworkable at small model sizes.
+
+**Note (2026-12-02): remote MCP servers.** The user's MCP servers may now be remote
+(`https` only), with environment variables, headers or OAuth sign-in kept in an encrypted
+secret store. A remote server's tools name the host in `data_egress`. See
+[ADR-0031](0031-remote-mcp-servers-and-secrets.md).

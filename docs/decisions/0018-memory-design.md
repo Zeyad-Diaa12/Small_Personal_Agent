@@ -67,3 +67,24 @@ secret filter and "forget" work (safety gates, ADR-0015).
   budget.
 - Revisit triggers: retrieval quality is poor at small budgets, or `sqlite-vec` proves
   unsuitable.
+
+**Note (2026-12-02): chat history.** Besides saved notes, the core keeps past chats in a local
+SQLite file (`chats.db` in SPA's data folder), so the user can go back to a conversation.
+
+- **What a chat holds:**
+  - the events the chat window showed: the user's messages, SPA's answers, tool steps and
+    errors;
+  - the model's own clipped history of the chat, so reopening it gives the model its context
+    back.
+  - Approval cards are not kept.
+- **Size:** long strings in events are cut to 2,000 characters, and tool output in the model
+  history to 600.
+- **Secrets:** chats are a record of what was said, not memory that SPA searches or reuses in
+  other chats. Unlike notes, they are not filtered for secrets, so a password typed into a chat
+  stays in that chat until it is deleted.
+- **Control:**
+  - The user can rename or delete any chat from the chat's list.
+  - Settings → Memory & chats has "Delete all chats".
+  - Nothing is sent anywhere.
+- **Switching:** a chat starts with its first message, so empty chats never appear in the
+  list. Switching chats is refused while a task runs.

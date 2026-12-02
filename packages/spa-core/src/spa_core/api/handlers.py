@@ -1,0 +1,199 @@
+"""The companion's JSON-RPC methods (ADR-0013 §2): each one a thin call into a service."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Protocol
+
+from spa_core.agent import Agent
+from spa_core.agent.chats import ChatSession
+from spa_core.api.server import EventServer, RpcError
+from spa_core.config import Settings, mcp_url_problem
+from spa_core.config.settings import APPROVAL_MODES
+from spa_core.integrations import cua, cua_tools, local_apps
+from spa_core.integrations.mcp import McpManager
+from spa_core.policy import effective_risk, may_always_allow
+from spa_core.runtime import profiles
+from spa_core.runtime.llama import LlamaServer
+from spa_core.storage import AuditLog, Memory
+from spa_core.tools.base import RISKS
+from spa_core.tools.registry import ToolRegistry
+
+
+class Services(Protocol):
+    """What the handlers need from the application (it is passed in; never imported)."""
+
+    settings: Settings
+    agent: Agent
+    chats: ChatSession
+    tools: ToolRegistry
+    memory: Memory
+    audit: AuditLog
+    model: LlamaServer
+    mcp: McpManager
+
+    def state(self) -> dict[str, Any]: ...
+
+    def apply_settings(self, new: Settings) -> None: ...
+
+    def vision_status(self) -> dict[str, Any]: ...
+
+    def download_projector(self, alias: str) -> dict[str, Any]: ...
+
+    def mcp_secrets(self) -> dict[str, Any]: ...
+
+    def set_mcp_secret(self, server_id: str, kind: str, key: str, value: str) -> None: ...
+
+    def delete_mcp_secret(self, server_id: str, kind: str, key: str) -> None: ...
+
+    def mcp_sign_in(self, server_id: str) -> dict[str, Any]: ...
+
+    def mcp_sign_out(self, server_id: str) -> None: ...
+
+    def skills_list(self) -> dict[str, Any]: ...
+
+    def skill_get(self, name: str) -> dict[str, Any]: ...
+
+    def skill_save(self, text: str, old_name: str | None) -> dict[str, Any]: ...
+
+    def skill_delete(self, name: str) -> None: ...
+
+    def skill_import(self, path: str) -> dict[str, Any]: ...
+
+    def skill_set_enabled(self, name: str, on: bool) -> dict[str, Any]: ...
+
+
+class RpcHandlers:
+    """Maps method names to the application's services. No logic of its own beyond checking
+    the parameters the companion sent."""
+
+    def __init__(self, app: Services) -> None:
+        self._app = app
+
+    def register(self, server: EventServer) -> None:
+        app, agent, chats, h = self._app, self._app.agent, self._app.chats, server.handle
+        h("state.get", lambda p: app.state())
+        h("instruction.submit", lambda p: agent.submit(str(p["text"])))
+        h("approval.respond", lambda p: agent.respond(
+            str(p["approval_id"]), str(p["answer"]), str(p.get("scope", "once"))))  # fmt: skip
+        h("task.pause", lambda p: agent.pause())
+        h("task.resume", lambda p: agent.resume())
+        h("task.cancel", lambda p: agent.cancel())
+        h("agent.stop", lambda p: agent.stop())
+        h("agent.resume", lambda p: agent.unstop())
+        h("chat.clear", lambda p: chats.new())  # older companions: same as a new chat
+        h("chats.current", lambda p: chats.current())
+        h("chats.list", lambda p: chats.list())
+        h("chats.new", lambda p: chats.new())
+        h("chats.open", lambda p: chats.open(str(p["id"])))
+        h("chats.rename", lambda p: chats.rename(str(p["id"]), str(p["title"])))
+        h("chats.delete", lambda p: chats.delete(str(p["id"])))
+        h("chats.delete_all", lambda p: {"deleted": chats.delete_all()})
+        h("settings.get", lambda p: app.settings.to_dict())
+        h("settings.set", self.settings_set)
+        h("approvals.set_mode", self.set_approval_mode)
+        h("tools.list", lambda p: self.tools_list())
+        h("memory.list", lambda p: {"notes": app.memory.all()})
+        h("memory.delete", lambda p: {"deleted": app.memory.delete(int(p["id"]))})
+        h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
+        h("model.restart", lambda p: app.model.start(app.settings.model))
+        h("model.vision", lambda p: app.vision_status())
+        h("model.download_projector", lambda p: app.download_projector(str(p["alias"])))
+        h("system.profiles", self.system_profiles)
+        h("computer.status", lambda p: self.computer_status())
+        # MCP keys and sign-in (ADR-0031): values go in, and never come back out.
+        h("mcp.secrets", lambda p: app.mcp_secrets())
+        h("mcp.set_secret", lambda p: self._checked(lambda: app.set_mcp_secret(
+            str(p["server"]), str(p["kind"]), str(p["key"]), str(p["value"]))))  # fmt: skip
+        h("mcp.delete_secret", lambda p: self._checked(lambda: app.delete_mcp_secret(
+            str(p["server"]), str(p["kind"]), str(p["key"]))))  # fmt: skip
+        h("mcp.sign_in", lambda p: self._checked(lambda: app.mcp_sign_in(str(p["server"]))))
+        h("mcp.sign_out", lambda p: self._checked(lambda: app.mcp_sign_out(str(p["server"]))))
+        # Skills (ADR-0032): only the user changes them, from Settings.
+        h("skills.list", lambda p: app.skills_list())
+        h("skills.get", lambda p: self._checked(lambda: app.skill_get(str(p["name"]))))
+        h("skills.save", lambda p: self._checked(lambda: app.skill_save(
+            str(p["text"]), str(p["old_name"]) if p.get("old_name") else None)))  # fmt: skip
+        h("skills.delete", lambda p: self._checked(lambda: app.skill_delete(str(p["name"]))))
+        h("skills.import", lambda p: self._checked(lambda: app.skill_import(str(p["path"]))))
+        h("skills.set_enabled", lambda p: self._checked(lambda: app.skill_set_enabled(
+            str(p["name"]), p.get("enabled") is True)))  # fmt: skip
+
+    @staticmethod
+    def _checked(call: Any) -> Any:
+        """Runs ``call``; a refusal the user should read becomes an RPC error."""
+        from spa_core.storage.secrets import SecretsUnavailable
+
+        try:
+            result = call()
+        except (ValueError, OSError, SecretsUnavailable) as exc:
+            raise RpcError(-32602, str(exc)) from exc
+        return {} if result is None else result
+
+    def tools_list(self) -> dict[str, Any]:
+        settings = self._app.settings
+        off = set(settings.disabled_tools)
+        tools = []
+        for t in self._app.tools.all():
+            d = t.describe()
+            d["enabled"] = t.name not in off
+            d["effective_risk"] = effective_risk(t, {}, settings.risk_overrides)
+            d["always_allow"] = t.name in settings.always_allow
+            tools.append(d)
+        return {"tools": tools}
+
+    def settings_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        new = Settings.from_dict(params["settings"])
+        bad = [r for r in new.risk_overrides.values() if r not in RISKS]
+        if bad:
+            raise RpcError(-32602, f"unknown risk level {bad[0]!r}")
+        for server in new.mcp_servers:
+            problem = mcp_url_problem(server.url) if server.url and not server.command else None
+            if problem:
+                raise RpcError(-32602, f"MCP server '{server.name}': {problem}")
+        ids = [s.id for s in new.mcp_servers]
+        if len(set(ids)) != len(ids):
+            raise RpcError(-32602, "two MCP servers have the same id")
+        by_name = self._app.tools.by_name()
+        new.always_allow = [
+            n for n in new.always_allow
+            if n in by_name and may_always_allow(by_name[n], new.risk_overrides)
+        ]  # fmt: skip
+        self._app.apply_settings(new)
+        return new.to_dict()
+
+    def set_approval_mode(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Switch between Manual and Auto approvals (ADR-0027). Only the companion calls this,
+        when the user picks a mode; nothing the model says reaches it."""
+        mode = params.get("mode")
+        if mode not in APPROVAL_MODES:
+            raise RpcError(-32602, f"unknown approval mode {mode!r}")
+        new = Settings.from_dict({**self._app.settings.to_dict(), "approval_mode": mode})
+        self._app.apply_settings(new)
+        return {"mode": mode}
+
+    def computer_status(self) -> dict[str, Any]:
+        """Install state, version and telemetry of cua-driver, and whether SPA is using it."""
+        state = self._app.mcp.status.get(cua.SERVER, {"state": "off"})
+        tools = [t for t in self._app.tools.by_name().values() if t.source == cua.SERVER]
+        return {
+            **cua.status(),
+            "enabled": self._app.settings.computer_use,
+            "connection": state,
+            "offered": len(tools),
+            "core": sorted(t.name.split("__", 1)[-1] for t in tools if not t.deferred),
+            "held_back": cua_tools.HELD_BACK,
+            "local_apps": sorted(local_apps.LOCAL_APPS),
+        }
+
+    def system_profiles(self, params: dict[str, Any]) -> dict[str, Any]:
+        family = "gemma" if params.get("family") == "gemma" else "qwen"
+        gguf = self._app.settings.model.gguf_path
+        folder = Path(gguf).parent if gguf else None
+        vision = params.get("vision")  # the page's unsaved choices, so the setups update live
+        chosen = (
+            {str(k): v is True for k, v in vision.items()}
+            if isinstance(vision, dict)
+            else self._app.settings.model.vision
+        )
+        return profiles.report(family, folder if folder and folder.is_dir() else None, chosen)

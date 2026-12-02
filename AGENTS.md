@@ -38,7 +38,19 @@ screenshots never stored (ADR-0017), local SQLite memory where secrets are never
 user has full control (ADR-0018), training via LoRA SFT + DPO on cloud notebooks, where
 notebooks are thin launchers and teacher and data licenses are checked (ADR-0019), one Tauri installer with a Python sidecar,
 models downloaded after user confirmation, no silent updates (ADR-0020), an original pixel-art companion driven only by real events
-(ADR-0021), drawn at 48×48 and shown at ×2 or ×3 (ADR-0023), current dependency list (ADR-0022). Still open: the final base model (Q-002);
+(ADR-0021), drawn at 48×48 and shown at ×2 or ×3 (ADR-0023), current dependency list (ADR-0022), first-preview runtime: `packages/spa-core` supervising
+llama-server, `websockets`, files in local app data, companion on Tauri 2 + Svelte 5 (ADR-0024), layered packages with one
+composition root, see `docs/architecture.md` (ADR-0025), computer use through a managed cua-driver MCP
+server, off by default, with its telemetry and update checks forced off (ADR-0026), Manual and
+Auto approval modes, where Auto still asks for code execution and payments (ADR-0027), long chats
+summarized by the local model past a user-adjustable point (ADR-0028), every cua-driver tool
+offered but only a core set sent each step, the rest loaded through `find_tools` (ADR-0029),
+vision per model through the model's own projector, downloaded on request and never
+storing images (ADR-0030), MCP servers on this computer or remote (https only), with keys,
+headers and OAuth sign-in kept in a DPAPI-encrypted secret store and never in config.json
+(ADR-0031), skills in the Agent Skills format that only the user adds or changes, listed at the
+end of the prompt and loaded with `use_skill`, whose scripts always ask (ADR-0032).
+Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
 - **Every technical choice requires a decision record (ADR) first**, in
@@ -62,7 +74,10 @@ These come from the project vision and override convenience.
    explicit opt-in.
 3. **User control & approval gates.** Sensitive or destructive actions (deleting files,
    sending messages, spending money, changing system settings, granting access) require
-   user approval. The agent must be able to pause, resume, cancel.
+   user approval. The agent must be able to pause, resume, cancel. A user may opt in to
+   Auto mode (ADR-0027). It runs actions without asking, but it never skips approval for
+   running code or for payments. Once a chat has read text written by others, it asks again
+   before irreversible actions and before sending data off the device.
 4. **Transparency & traceability.** Every agent action is logged in a form the user can
    inspect. Local vs. external processing is always distinguishable.
 5. **Least privilege for tools.** Users decide which tools, MCP servers and services the

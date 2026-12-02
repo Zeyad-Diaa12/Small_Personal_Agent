@@ -1,0 +1,77 @@
+<script lang="ts">
+  // The chat: a pixel speech bubble beside the character, its tail pointing at the head from
+  // the side facing it. Composes the header, the conversation, the task bar and the composer.
+  import { core } from "../../core/client.svelte";
+  import ChatHeader from "./ChatHeader.svelte";
+  import ChatHistory from "./ChatHistory.svelte";
+  import Composer from "./Composer.svelte";
+  import MessageList from "./MessageList.svelte";
+  import TaskBar from "./TaskBar.svelte";
+
+  let {
+    left,
+    confirmQuit = $bindable(false),
+    onclose,
+  }: { left: boolean; confirmQuit?: boolean; onclose: () => void } = $props();
+
+  let composer: Composer | undefined = $state();
+  let showHistory = $state(false);
+
+  export function focus() {
+    composer?.focus();
+  }
+
+  async function newChat() {
+    showHistory = false;
+    await core.request("chats.new").catch(() => {});
+    composer?.focus();
+  }
+</script>
+
+<div class="bubble" class:left>
+  <section class="panel" aria-label="SPA chat">
+    <ChatHeader bind:confirmQuit onnew={newChat} onhistory={() => (showHistory = !showHistory)} historyOpen={showHistory} {onclose} />
+    {#if showHistory}
+      <ChatHistory onback={() => { showHistory = false; composer?.focus(); }} />
+    {:else}
+      <MessageList onsuggest={(s) => composer?.send(s)} />
+      <TaskBar />
+      {#if !core.stopped}
+        <Composer bind:this={composer} />
+      {/if}
+    {/if}
+  </section>
+  <span class="tail" aria-hidden="true"></span>
+</div>
+
+<style>
+  .bubble {
+    position: relative; flex: none; width: var(--chat-w); height: var(--chat-h);
+    padding: 6px 6px 26px 14px; filter: drop-shadow(3px 3px 0 rgba(18, 26, 44, 0.28));
+    animation: pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .bubble.left { padding: 6px 14px 26px 6px; }
+  @keyframes pop { from { opacity: 0; translate: 0 6px; } }
+  .panel {
+    --step: 4px;
+    width: 100%; height: 100%; display: flex; flex-direction: column; background: var(--paper);
+    clip-path: polygon(
+      0 var(--step), var(--step) var(--step), var(--step) 0, calc(100% - var(--step)) 0,
+      calc(100% - var(--step)) var(--step), 100% var(--step), 100% calc(100% - var(--step)),
+      calc(100% - var(--step)) calc(100% - var(--step)), calc(100% - var(--step)) 100%,
+      var(--step) 100%, var(--step) calc(100% - var(--step)), 0 calc(100% - var(--step))
+    );
+    box-shadow: inset 0 0 0 2px var(--navy);
+  }
+
+  /* the tail points at the character's head, from the side of the bubble facing it */
+  .tail {
+    position: absolute; bottom: calc(var(--stage-h) - var(--head-top) - 36px); width: 10px; height: 16px; background: var(--navy);
+    left: 5px; clip-path: polygon(100% 0, 0 50%, 100% 100%);
+  }
+  .bubble.left .tail { left: auto; right: 5px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bubble { animation: none !important; }
+  }
+</style>

@@ -5,8 +5,10 @@ edit by hand.
 
 | File | Contents |
 |------|----------|
-| `spa-companion.png` / `.json` | The 10 core states, 48×48 frames (ADR-0023) |
+| `spa-companion.png` / `.json` | Every state in the default look, 48×48 frames (ADR-0023); its JSON is the frame layout of every sheet |
 | `spa-props.png` / `.json` | 4 prop icons, 24×24 frames |
+| `spa-appearance.json` | The colour slots, the palette, and the hairstyle, outfit style and accessory names |
+| [`look/`](look/) | Indexed sheets for the user's look: one body sheet per hairstyle × outfit style, one per accessory layer |
 
 ## Format
 
@@ -22,17 +24,17 @@ edit by hand.
 
 ## Animations
 
-| Tag | Frames | Outfit, props | Meant for |
+| Tag | Frames | Pose, props | Meant for |
 |-----|--------|---------------|-----------|
 | `idle` | 6 | hoodie, breathing, blink | `session.idle` |
 | `listening` | 6 | sound waves, yellow accent | `instruction.received` |
-| `thinking` | 6 | cardigan, glasses, pen at chin, thought dots | `agent.thinking` |
+| `thinking` | 6 | hand at the chin, pen, thought dots | `agent.thinking` |
 | `planning` | 6 | notebook with ticks appearing, light bulb | `agent.planning` |
-| `tool_use` | 6 | work vest, wrench, meter | `tool.started` / `tool.progress` |
+| `tool_use` | 6 | wrench, meter | `tool.started` / `tool.progress` |
 | `waiting` | 6 | hourglass, foot tap | long-running steps with nothing to show |
 | `requesting_approval` | 4 | tablet with "?", raised hand | `approval.requested` |
 | `error_recovery` | 8 | alert, sweat drop, head scratch, recover arrow | `tool.failed`, `task.recovering` |
-| `success` | 6 | gold jacket, fist pump, tablet with check, sparkles | `task.completed` |
+| `success` | 6 | fist pump, tablet with check, sparkles | `task.completed` |
 | `sleeping` | 4 | closed eyes, rising "z" | `session.sleeping` |
 
 | Prop tag | Frames | Meant for (`companion_state`, ADR-0011) |
