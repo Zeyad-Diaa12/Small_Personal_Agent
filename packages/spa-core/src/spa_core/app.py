@@ -158,7 +158,11 @@ class Application:
         try:
             if exe is None:
                 raise cua.CuaUnavailable("cua-driver is not installed.")
-            driver = cua.CuaDriver(exe, vision=lambda: self.settings.model.sees_images())
+            driver = cua.CuaDriver(
+                exe,
+                vision=lambda: self.settings.model.sees_images(),
+                local_apps=lambda: self.settings.local_apps,
+            )
             driver.ensure_private()
         except (cua.CuaUnavailable, OSError, subprocess.SubprocessError) as exc:
             return [], str(exc)[:300]

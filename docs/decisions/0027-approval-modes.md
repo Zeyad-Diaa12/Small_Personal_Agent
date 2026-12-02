@@ -117,4 +117,28 @@ web address. It covers:
 - in computer use, `browser_navigate`, `browser_type`, and `launch_app` with a web address.
 
 A tool that does this only with some arguments says so with `Tool.sends`. Typing into other
-apps through computer use is not covered: SPA cannot tell where an app sends what is typed.
+apps through computer use is covered by the next note.
+
+**Note (2026-12-02): typing into other apps after outside text (the user's choice).**
+Typing is a way to send data too: into a browser, a mail or chat app, anything that can send
+what it is given. So keyboard input through computer use (`type_text`, `set_value`,
+`press_key`, `hotkey`, also inside `run_steps`) counts as sending, unless the target app is
+local. Once a chat has read text written by others, the previous note applies to it.
+
+- **Which app.** SPA asks Windows which process owns the target window (a Store app's window
+  belongs to its host, so its title names the app), else which program a `pid` is. Only when
+  neither is given does it use the app or window name the model wrote. Windows' answer wins
+  over the model's.
+- **Local apps never ask.** A short list is built in (`integrations/local_apps.py`):
+  Calculator, Notepad, Paint, WordPad, Character Map, Snipping Tool, and the Office apps
+  Word, Excel, PowerPoint, OneNote, Visio and Project. Office counts as local: a document that
+  syncs goes to the user's own storage, not to whoever wrote the text. The user can add apps
+  in Settings > Computer use (`Settings.local_apps`, cleaned like program names, at most 50).
+- **Per-app grant.** The first typing into another app in a task asks. The card names the app
+  and shows the text, and offers "Allow once" or "for the rest of the task". The task grant
+  covers that app only (`typing:<app>`), never the whole tool, and is never saved as "always".
+- **Unknown apps ask every time,** as does one call that types into two different apps.
+
+What remains: a local app could still be told to save a file somewhere that syncs, and an app
+on the local list could change what it does in a later version. The list is kept short for
+that reason.

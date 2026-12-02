@@ -20,6 +20,7 @@
     offered?: number;
     core?: string[];
     held_back?: Record<string, string>;
+    local_apps?: string[];
   };
   let status = $state<Status | null>(null);
   let checking = $state(false);
@@ -46,6 +47,24 @@
   const telemetryOff = $derived(status?.telemetry === "disabled");
   const held = $derived(Object.entries(status?.held_back ?? {}));
   const pretty = (name: string) => name.replaceAll("_", " ");
+
+  // Apps whose typing never counts as sending (ADR-0027 note). Names are kept the way the
+  // core compares them: lower case, without folders or ".exe".
+  const appKey = (name: string) =>
+    (name.trim().toLowerCase().replaceAll("/", "\\").split("\\").pop() ?? "").replace(/\.exe$/, "").trim();
+  let newApp = $state("");
+  const newKey = $derived(appKey(newApp));
+  const newOk = $derived(
+    /^[\p{L}\p{N}_ .+-]{1,64}$/u.test(newKey) &&
+      !(s.local_apps ?? []).includes(newKey) &&
+      !(status?.local_apps ?? []).includes(newKey),
+  );
+  function addApp(e: SubmitEvent): void {
+    e.preventDefault();
+    if (!newOk) return;
+    s.local_apps = [...(s.local_apps ?? []), newKey];
+    newApp = "";
+  }
 </script>
 
 <section class="panel">
@@ -111,6 +130,35 @@
   </section>
 {/if}
 
+<section class="panel">
+  <h2><Icon name="info" size={14} /> Typing into apps</h2>
+  <p class="note top">
+    Once a chat has read web pages, other apps or the clipboard, typing into an app that can send what it
+    is given (a browser, mail, chat) asks first, in Auto mode too. The card names the app and shows the
+    text, and you can allow that app for the rest of the task. If SPA can't tell which app it is, it asks
+    every time. Typing into the apps below never asks, because what you type there stays on this computer.
+  </p>
+  {#if status?.local_apps?.length}
+    <h3>Built in</h3>
+    <ul class="tags">
+      {#each status.local_apps as name (name)}<li>{name}</li>{/each}
+    </ul>
+  {/if}
+  <h3>Added by you</h3>
+  <ul class="tags">
+    {#each s.local_apps ?? [] as name, i (name)}
+      <li class="mine">{name}<button class="x" aria-label={`Remove ${name}`} title="Remove" onclick={() => s.local_apps.splice(i, 1)}><Icon name="close" size={10} /></button></li>
+    {:else}
+      <li class="none">None yet.</li>
+    {/each}
+  </ul>
+  <form class="add" onsubmit={addApp}>
+    <input bind:value={newApp} placeholder="obsidian.exe" aria-label="App to treat as local" maxlength="260" />
+    <button class="primary" disabled={!newOk}>Add app</button>
+  </form>
+  <p class="note">Add only apps that keep what you type on this computer. Use the program's file name, as Task Manager shows it.</p>
+</section>
+
 {#if held.length}
   <section class="panel">
     <h2><Icon name="info" size={14} /> Held back</h2>
@@ -133,6 +181,11 @@
   .note.err { color: var(--dest); }
   .tags { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .tags li { font-size: 12px; padding: 3px 8px; background: var(--cream); color: var(--ink); white-space: nowrap; }
+  h3 { margin: 12px 0 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .tags li.mine { display: inline-flex; align-items: center; gap: 4px; padding-right: 3px; }
+  .tags li.none { background: none; color: var(--muted); padding-left: 0; }
+  .x { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+  .x:hover, .x:focus-visible { color: var(--dest); }
   .held { margin: 8px 0 0; display: grid; gap: 6px; }
   .held div { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 12px; align-items: baseline; }
   .held dt { font-size: 12px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }

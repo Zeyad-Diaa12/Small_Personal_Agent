@@ -538,7 +538,7 @@ class Agent:
             raise Cancelled
         if pending.answer == "approve":
             if pending.scope == "task":
-                self._task_grants.add(tool.name)
+                self._task_grants.add(decision.grant or tool.name)
             elif pending.scope == "always":
                 self._save_always(tool.name)
         return pending.answer
