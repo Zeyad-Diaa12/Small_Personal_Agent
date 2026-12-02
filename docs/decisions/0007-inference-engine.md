@@ -47,3 +47,7 @@ running the model on a user's machine.
 - One model format across tiers and OSes simplifies packaging and model downloads (Q-017, Q-018).
 - Quantization quality loss becomes a standard part of evaluation (Q-016).
 - Revisit triggers: see Decision §5.
+
+**Note (2026-12-02, ADR-0030):** llama-server also loads the model's vision projector
+(`--mmproj`) when the user turns vision on for that model. `Message` in the model interface
+can carry images, sent as data URLs.

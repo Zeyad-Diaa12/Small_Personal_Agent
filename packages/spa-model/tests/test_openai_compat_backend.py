@@ -4,6 +4,7 @@ import pytest
 from spa_model import (
     BackendError,
     GenerationConfig,
+    Image,
     Message,
     ModelBackend,
     OpenAICompatBackend,
@@ -82,6 +83,16 @@ def test_sends_tools_messages_and_config(fake_server) -> None:
     assert payload["tools"][0]["function"]["parameters"] == TOOL.input_schema
     assert payload["messages"][2]["tool_calls"][0]["function"]["arguments"] == '{"path": "a.txt"}'
     assert payload["messages"][3] == {"role": "tool", "content": "file text", "tool_call_id": "c0"}
+
+
+def test_sends_images_as_data_urls(fake_server) -> None:
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    shot = Image("image/png", b"\x89PNG fake")
+    assert "fake" not in repr(shot)
+    backend.generate([Message("user", "what is this?", images=(shot,))], [], GenerationConfig())
+    content = fake_server.requests[0]["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "what is this?"}
+    assert content[1]["image_url"]["url"] == "data:image/png;base64,iVBORyBmYWtl"
 
 
 def test_omits_tools_when_none_offered(fake_server) -> None:

@@ -62,7 +62,7 @@ OFFERS: dict[str, Offer] = {
         "read_only",
         "Read a window's controls as a numbered tree. Use a number as element_index in click, "
         "type_text and the other actions. Read again after the window changes.",
-        "windows", (*W, "query", "max_elements"), core=True,
+        "windows", (*W, "query", "max_elements", "include_screenshot"), core=True,
     ),
     "run_steps": Offer(
         "sensitive",

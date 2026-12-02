@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 COMPACT_MIN = 2048  # the lowest compaction point (ADR-0028)
@@ -29,6 +30,10 @@ class ModelSettings:
     external_url: str = ""
     # Prompt size, in tokens, past which older turns are summarized (ADR-0028); 0 = automatic.
     compact_at: int = 0
+    # Per model, by alias (ADR-0030): whether it may see screenshots, and its vision projector
+    # (an mmproj file). Each model keeps its own choice when the user switches models.
+    vision: dict[str, bool] = field(default_factory=dict)
+    projectors: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         try:
@@ -37,6 +42,39 @@ class ModelSettings:
             at = 0
         top = max(COMPACT_MIN, int(self.context) - int(self.max_tokens) - 384)
         self.compact_at = 0 if at <= 0 else max(COMPACT_MIN, min(at, top))
+        vision = self.vision if isinstance(self.vision, dict) else {}
+        self.vision = {str(k): True for k, v in vision.items() if v is True}
+        paths = self.projectors if isinstance(self.projectors, dict) else {}
+        self.projectors = {str(k): v for k, v in paths.items() if isinstance(v, str) and v}
+
+    def vision_on(self) -> bool:
+        """The user turned vision on for the model in use."""
+        return self.vision.get(self.alias) is True
+
+    def projector(self) -> str:
+        return self.projectors.get(self.alias, "")
+
+    def model_folder(self) -> Path | None:
+        """The folder of the model file, where its projector goes too."""
+        folder = Path(self.gguf_path).parent if self.gguf_path else None
+        return folder if folder and folder.is_dir() else None
+
+    def sees_images(self) -> bool:
+        """Vision is on and the model can use it: its projector is on disk (or the user runs
+        their own server, which SPA cannot check)."""
+        if not self.vision_on():
+            return False
+        return bool(self.external_url) or bool(
+            self.projector() and Path(self.projector()).is_file()
+        )
+
+    def server_config(self) -> dict[str, Any]:
+        """What llama-server is started with: a change here needs a restart, other changes
+        (another model's vision, the summarizing point) do not."""
+        data = asdict(self)
+        for key in ("vision", "projectors", "compact_at"):
+            data.pop(key)
+        return data | {"mmproj": self.projector() if self.sees_images() else ""}
 
 
 @dataclass

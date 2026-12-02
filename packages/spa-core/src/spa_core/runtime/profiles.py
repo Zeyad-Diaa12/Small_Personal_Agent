@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from spa_core.config.settings import ModelSettings
+from spa_core.runtime.downloads import FileSpec
 from spa_core.runtime.hardware import Hardware, detect
 
 
@@ -26,6 +29,36 @@ CATALOG = (
     Model("gemma-4-e4b", "gemma-4-E4B-it-Q4_0.gguf", "gemma", 4.6, 2),
 )
 
+# Each model's vision projector (ADR-0030): what lets it see screenshots. Sizes and SHA-256 as
+# published by the repositories the models come from (checked 2026-12-02).
+PROJECTORS = {
+    "qwen3.5-2b": FileSpec(
+        "unsloth/Qwen3.5-2B-GGUF", "mmproj-F16.gguf", 668_227_264,
+        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+        "Qwen3.5-2B-mmproj-F16.gguf",
+    ),
+    "qwen3.5-4b": FileSpec(
+        "unsloth/Qwen3.5-4B-GGUF", "mmproj-F16.gguf", 672_423_616,
+        "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+        "Qwen3.5-4B-mmproj-F16.gguf",
+    ),
+    "qwen3.5-9b": FileSpec(
+        "unsloth/Qwen3.5-9B-GGUF", "mmproj-F16.gguf", 918_166_080,
+        "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+        "Qwen3.5-9B-mmproj-F16.gguf",
+    ),
+    "gemma-4-e2b": FileSpec(
+        "ggml-org/gemma-4-E2B-it-GGUF", "mmproj-gemma-4-E2B-it-Q8_0.gguf", 557_368_096,
+        "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429",
+        "mmproj-gemma-4-E2B-it-Q8_0.gguf",
+    ),
+    "gemma-4-e4b": FileSpec(
+        "ggml-org/gemma-4-E4B-it-GGUF", "mmproj-gemma-4-E4B-it-Q8_0.gguf", 559_874_848,
+        "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34",
+        "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+    ),
+}  # fmt: skip
+
 
 # ---- the three setups ---------------------------------------------------------------------
 @dataclass(frozen=True)
@@ -42,21 +75,36 @@ class Profile:
     summary: str
     recommended: bool = False
     available: bool = False  # the model file is already on this computer
+    memory_gb: float = 0.0  # what the setup takes, vision included when it is on
+    vision: bool = False  # vision is on for this model
+    vision_gb: float = 0.0  # of memory_gb, what vision takes (or would take, when off)
 
 
-def _need(m: Model, context: int) -> float:
-    """GB a model takes: weights, about 0.05 GB per 1k tokens of context (KV cache), and
-    0.8 GB of buffers."""
-    return m.size_gb + context / 1024 * 0.05 + 0.8
+# A vision projector takes about its file size plus this, in GB. Measured on 2026-12-02 with
+# Qwen 3.5 4B at 16k context: the 0.67 GB F16 projector added 0.87 GB on loading and 0.06 GB
+# more after encoding images (ADR-0030).
+VISION_OVERHEAD_GB = 0.25
 
 
-def _gpu_ok(m: Model, hw: Hardware, context: int, share: float = 1.0) -> bool:
-    return hw.vram_gb > 0 and _need(m, context) <= hw.vram_gb * share
+def vision_gb(alias: str) -> float:
+    """Extra GB a model needs while it can see screenshots (0 if SPA knows no projector)."""
+    spec = PROJECTORS.get(alias)
+    return round(spec.size / 1e9 + VISION_OVERHEAD_GB, 2) if spec else 0.0
 
 
-def _cpu_ok(m: Model, hw: Hardware, context: int) -> bool:
+def _need(m: Model, context: int, vision: bool = False) -> float:
+    """GB a model takes: weights, about 0.05 GB per 1k tokens of context (KV cache), 0.8 GB of
+    buffers, and its vision projector when vision is on."""
+    return m.size_gb + context / 1024 * 0.05 + 0.8 + (vision_gb(m.alias) if vision else 0.0)
+
+
+def _gpu_ok(m: Model, hw: Hardware, context: int, share: float = 1.0, vision: bool = False) -> bool:
+    return hw.vram_gb > 0 and _need(m, context, vision) <= hw.vram_gb * share
+
+
+def _cpu_ok(m: Model, hw: Hardware, context: int, vision: bool = False) -> bool:
     # On the CPU the model shares memory with everything else: keep half the RAM free.
-    return _need(m, context) <= hw.ram_gb * 0.5
+    return _need(m, context, vision) <= hw.ram_gb * 0.5
 
 
 LABELS = {
@@ -66,39 +114,57 @@ LABELS = {
 }
 
 
-def _pick(pid: str, models: list[Model], hw: Hardware) -> tuple[Model, int, int]:
+def _pick(
+    pid: str, models: list[Model], hw: Hardware, vision: Mapping[str, bool]
+) -> tuple[Model, int, int]:
     """(model, gpu layers, context) for one setup. Prefers the GPU: a model that only fits on
-    the CPU is chosen only when no GPU can hold any model."""
+    the CPU is chosen only when no GPU can hold any model. A model with vision on needs room
+    for its projector too."""
     big_first = sorted(models, key=lambda m: -m.rank)
+
+    def gpu(m: Model, context: int, share: float = 1.0) -> bool:
+        return _gpu_ok(m, hw, context, share, vision.get(m.alias, False))
+
+    def cpu(m: Model, context: int) -> bool:
+        return _cpu_ok(m, hw, context, vision.get(m.alias, False))
+
     if pid == "light":
         m = min(models, key=lambda m: m.rank)
-        return m, (99 if _gpu_ok(m, hw, 8192) else 0), 8192
+        return m, (99 if gpu(m, 8192) else 0), 8192
     if pid == "balanced":
         for m in big_first:  # leave room on the GPU, so the computer stays responsive
-            if _gpu_ok(m, hw, 16384, share=0.6) or (m.rank == 1 and _gpu_ok(m, hw, 16384)):
+            if gpu(m, 16384, share=0.6) or (m.rank == 1 and gpu(m, 16384)):
                 return m, 99, 16384
         cap = 2 if hw.ram_gb >= 15 else 1
         for m in big_first:
-            if m.rank <= cap and _cpu_ok(m, hw, 8192):
+            if m.rank <= cap and cpu(m, 8192):
                 return m, 0, 8192
         return models[0], 0, 4096
     for m in big_first:  # high: the biggest model first, then the longest context
         for context in (32768, 16384):
-            if _gpu_ok(m, hw, context):
+            if gpu(m, context):
                 return m, 99, context
     for m in big_first:
-        if _cpu_ok(m, hw, 16384):
+        if cpu(m, 16384):
             return m, 0, 16384
     return models[0], 0, 8192
 
 
-def profiles(hw: Hardware, family: str = "qwen", models_dir: Path | None = None) -> list[Profile]:
+def profiles(
+    hw: Hardware,
+    family: str = "qwen",
+    models_dir: Path | None = None,
+    vision: Mapping[str, bool] | None = None,
+) -> list[Profile]:
+    """The three setups for this computer; ``vision`` is the user's choice per model."""
+    vision = vision or {}
     models = [m for m in CATALOG if m.family == family]
     have = {p.name.lower() for p in models_dir.glob("*.gguf")} if models_dir else set()
     out = []
     for pid, (label, summary) in LABELS.items():
-        m, layers, context = _pick(pid, models, hw)
+        m, layers, context = _pick(pid, models, hw, vision)
         where = "on the GPU" if layers else "on the CPU"
+        sees = vision.get(m.alias, False)
         out.append(
             Profile(
                 id=pid,
@@ -113,15 +179,55 @@ def profiles(hw: Hardware, family: str = "qwen", models_dir: Path | None = None)
                 summary=f"{summary} Runs {m.alias} {where}.",
                 recommended=pid == "balanced",
                 available=m.file.lower() in have,
+                memory_gb=round(_need(m, context, sees), 1),
+                vision=sees,
+                vision_gb=vision_gb(m.alias),
             )
         )
     return out
 
 
-def report(family: str, models_dir: Path | None) -> dict[str, Any]:
+def report(
+    family: str, models_dir: Path | None, vision: Mapping[str, bool] | None = None
+) -> dict[str, Any]:
     hw = detect()
     return {
         "hardware": {**asdict(hw), "tier": hw.tier},
         "family": family,
-        "profiles": [asdict(p) for p in profiles(hw, family, models_dir)],
+        "profiles": [asdict(p) for p in profiles(hw, family, models_dir, vision)],
     }
+
+
+def vision_report(m: ModelSettings, hw: Hardware | None) -> list[dict[str, Any]]:
+    """Each model's vision, for the Model page: on or off, its projector (found, or to
+    download), what it costs in memory, and whether this computer can hold it."""
+    folder = m.model_folder()
+    aliases = [c.alias for c in CATALOG]
+    if m.alias not in aliases:
+        aliases.append(m.alias)
+    rows = []
+    for alias in aliases:
+        spec = PROJECTORS.get(alias)
+        model = next((c for c in CATALOG if c.alias == alias), None)
+        found = folder / spec.local if spec and folder else None
+        path = m.projectors.get(alias) or (str(found) if found and found.is_file() else "")
+        context = m.context if alias == m.alias else 16384
+        fits = None
+        if hw is not None and model is not None:
+            fits = _gpu_ok(model, hw, context, vision=True) or _cpu_ok(model, hw, context, True)
+        rows.append(
+            {
+                "alias": alias,
+                "family": model.family if model else "",
+                "current": alias == m.alias,
+                "on": m.vision.get(alias) is True,
+                "file": spec.local if spec else "",
+                "size": spec.size if spec else 0,
+                "extra_gb": vision_gb(alias),
+                "path": path,
+                "have": bool(path and Path(path).is_file()),
+                "can_download": bool(spec and folder),
+                "fits": fits,
+            }
+        )
+    return rows
