@@ -20,6 +20,7 @@ runs it as an MCP server it manages itself, named ``computer``. Its rules:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -34,7 +35,7 @@ from typing import Any
 from spa_model import ToolSpec
 
 from spa_core.config import McpServerSettings
-from spa_core.integrations import private_windows
+from spa_core.integrations import code_hosts, private_windows
 from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, HIDDEN_ARGS, OFFERS, Offer
 from spa_core.integrations.mcp import ManagedServer
 from spa_core.tools.base import Tool, ToolFailed
@@ -44,7 +45,15 @@ MAX_RESULT_CHARS = 6_000
 MAX_ELEMENTS, MAX_DEPTH = 400, 16
 # Environment for every cua-driver process: no telemetry, no update check (checked 0.28, 0.71).
 PRIVATE_ENV = {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "0"}
-SHELLS = ("cmd", "powershell", "pwsh", "wt", "bash", "wsl", "sh", "windowsterminal", "conhost")
+# What a run_steps step may be: the driver's own action tools, plus the reads it allows as the
+# last step. Anything else is refused by SPA, whatever the driver would accept.
+STEP_TOOLS = frozenset(
+    {
+        "click", "double_click", "right_click", "set_value", "type_text", "press_key", "hotkey",
+        "scroll", "drag", "move_cursor", "get_window_state", "zoom",
+    }
+)  # fmt: skip
+STEP_KEYS = frozenset({"tool", "args", "wait_for", "expect", "timeout_ms"})
 NO_VISION = "(An image came back, but this model cannot see images. Use get_window_state.)"
 
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
@@ -148,7 +157,7 @@ class CuaDriver:
                 self._address(args, uses_token)
             if remote == "run_steps":
                 # Steps may name a control by its number too; run_steps came with tokens.
-                for target in _step_targets(args):
+                for _, target in _step_actions(args):
                     if "element_index" in target:
                         self._address(target, True, args)
             raw = json.loads(inner(args))  # structured=True, see server()
@@ -245,7 +254,7 @@ def _private_target(remote: str, args: dict[str, Any]) -> str | None:
     for step in args.get("steps") or []:
         if isinstance(step, dict):
             targets.append(step)
-    targets += _step_targets(args)
+    targets += [t for _, t in _step_actions(args)]
     for t in targets:
         reason = private_windows.private_reason(_int(t.get("pid")), _int(t.get("window_id")))
         if reason:
@@ -285,16 +294,39 @@ def _windows_named(name: str, listing: str) -> str | None:
     )
 
 
-def _step_targets(args: dict[str, Any]) -> list[dict[str, Any]]:
-    """The argument dicts inside run_steps steps: ``{"click": {...}}`` or
-    ``{"tool": "click", "args": {...}}``."""
-    found: list[dict[str, Any]] = []
+def _step_actions(args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """(tool, its arguments) for each run_steps step, in the driver's three forms:
+    ``{"tool": t, "args": {...}}``, ``{"tool": t, <arguments beside it>}`` and ``{t: {...}}``.
+    The arguments are the step's own dict, so changes reach the driver. A step that is only a
+    check has tool ``""``; a step naming several actions gets them joined with ``+``."""
+    found: list[tuple[str, dict[str, Any]]] = []
     for step in args.get("steps") or []:
-        if isinstance(step, dict):
-            inner = step.get("args") if "tool" in step else next(iter(step.values()), None)
-            if isinstance(inner, dict):
-                found.append(inner)
+        if not isinstance(step, dict):
+            found.append(("?", {}))
+            continue
+        if "tool" in step:
+            inner = step.get("args")
+            found.append((str(step["tool"]), inner if isinstance(inner, dict) else step))
+            continue
+        actions = [k for k in step if k not in STEP_KEYS]
+        inner = step.get(actions[0]) if len(actions) == 1 else None
+        found.append(("+".join(actions), inner if isinstance(inner, dict) else {}))
     return found
+
+
+def _runs_code(tool: str, t: dict[str, Any], outer: dict[str, Any]) -> bool:
+    """Whether keyboard input or a double-click goes to a program that runs it (code_hosts)."""
+    if tool not in code_hosts.INPUT_TOOLS:
+        return False
+    if tool in ("hotkey", "press_key") and code_hosts.launcher_chord(t.get("keys", t.get("key"))):
+        return True
+    if code_hosts.names_code_host(
+        t.get("app"), t.get("window"), outer.get("app"), outer.get("window")
+    ):
+        return True
+    pid = _int(t.get("pid", outer.get("pid")))
+    window = _int(t.get("window_id", outer.get("window_id")))
+    return code_hosts.window_runs_code(pid, window)
 
 
 def _int(value: Any) -> int | None:
@@ -305,18 +337,27 @@ def _int(value: Any) -> int | None:
 
 
 def _executes(remote: str) -> Callable[[dict[str, Any]], bool]:
-    """Calls that run code (ADR-0027): scripts, and starting shells or programs by path."""
+    """Calls that run code (ADR-0027): scripts; starting a shell, an interpreter or a program
+    by path; and typing or double-clicking into a program that runs what it is given."""
     if remote == "run_script":
         return lambda a: True
     if remote == "launch_app":
 
         def launches_code(a: dict[str, Any]) -> bool:
-            name = str(a.get("name") or "").strip().lower().removesuffix(".exe")
+            name = str(a.get("name") or "")
             urls = [str(u) for u in a.get("urls") or []]
-            shell = name in SHELLS or name.endswith(" prompt") or any(c in name for c in "\\/:")
-            return shell or any(not u.lower().startswith(("http://", "https://")) for u in urls)
+            by_path = any(c in name for c in "\\/:")
+            return (
+                by_path
+                or code_hosts.is_interpreter(name)
+                or any(not u.lower().startswith(("http://", "https://")) for u in urls)
+            )
 
         return launches_code
+    if remote in code_hosts.INPUT_TOOLS:
+        return lambda a: _runs_code(remote, a, {})
+    if remote == "run_steps":
+        return lambda a: any(_runs_code(tool, t, a) for tool, t in _step_actions(a))
     return lambda a: False
 
 
@@ -375,6 +416,19 @@ def prepare(
             "max_depth": MAX_DEPTH,
         }
     if remote == "run_steps":
+        # A copy: SPA fills in element tokens, and the model's own call stays as it was.
+        args["steps"] = copy.deepcopy(args.get("steps") or [])
+        for tool, target in _step_actions(args):
+            if tool and tool not in STEP_TOOLS:
+                raise ToolFailed(
+                    f"run_steps cannot run {tool!r}; steps may only use "
+                    + ", ".join(sorted(STEP_TOOLS))
+                    + ". Call other tools directly."
+                )
+            for key in [k for k in target if k in HIDDEN_ARGS and k != "element_token"]:
+                del target[key]
+            if tool in ("get_window_state", "zoom"):
+                target["include_screenshot"] = False
         observe = args.get("observe")
         if isinstance(observe, dict):
             args["observe"] = {k: v for k, v in observe.items() if k not in HIDDEN_ARGS}

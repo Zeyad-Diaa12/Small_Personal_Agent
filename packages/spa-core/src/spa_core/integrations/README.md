@@ -8,4 +8,5 @@ the policy can check.
 | `mcp.py` | `McpManager`: the user's MCP servers, plus `ManagedServer`s that SPA runs itself |
 | `cua.py` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots |
 | `cua_tools.py` | The catalog of cua-driver tools (ADR-0029): risk, short description, arguments, group, core or deferred, and the held-back list |
+| `code_hosts.py` | Programs that run what they are given (shells, interpreters, Run, Start search, File Explorer): typing into them counts as running code (ADR-0027, ADR-0029) |
 | `private_windows.py` | Windows SPA never reads or controls: password managers, sign-in prompts, private browsing (ADR-0017 §3) |

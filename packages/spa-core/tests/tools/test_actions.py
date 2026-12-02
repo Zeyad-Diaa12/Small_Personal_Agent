@@ -54,9 +54,26 @@ def test_open_url_and_launch_app_refuse_what_they_should(tools, check) -> None:
     with pytest.raises(ToolFailed):
         tools["open_url"].run({"url": "javascript:alert(1)"})
     assert check(tools["open_url"], {"url": "https://example.com"}).action == "ask"
-    for shell in ("cmd", "PowerShell", "wt.exe", "C:\\Windows\\notepad.exe"):
+    for shell in ("cmd", "PowerShell", "wt.exe", "C:\\Windows\\notepad.exe", "python", "mshta"):
         with pytest.raises(ToolFailed):
             tools["launch_app"].run({"name": shell})
+
+
+def test_launch_app_refuses_a_shell_matched_by_part_of_its_name(
+    tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    shortcuts = {
+        "windows powershell": Path("Windows PowerShell.lnk"),
+        "python 3.13 (64-bit)": Path("Python 3.13 (64-bit).lnk"),
+        "snipping tool": Path("Snipping Tool.lnk"),
+    }
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: shortcuts)
+    monkeypatch.setattr(sys, "platform", "win32")
+    for partial in ("power", "python 3"):
+        with pytest.raises(ToolFailed, match="use run_command"):
+            tools["launch_app"].run({"name": partial})
+    assert tools["launch_app"].run({"name": "snipping"}) == "Started Snipping Tool."
+    assert opened == ["Snipping Tool.lnk"]
 
 
 def test_run_command_always_asks_once_and_stays_in_allowed_folders(tmp_path: Path) -> None:
