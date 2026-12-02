@@ -129,3 +129,10 @@ default** and the user turns it on in Settings → Computer use.
   - Its tool surface changes enough that the allowlist stops working.
   - A user-chosen app allowlist is designed.
   - SPA's own UI Automation layer becomes worth its cost.
+
+**Note (2026-12-02, ADR-0029):** cua-driver is now 0.71.1, with 63 tools. SPA offers all of
+them except seven it holds back (installers, update checks, recordings, `set_config`). A core
+set of about 10 is sent every step; the rest are loaded through `find_tools`. The allowlist in
+§4 above became the catalog in `integrations/cua_tools.py`. Actions in 0.71 take an
+`element_token`, which SPA builds from the newest snapshot, so the model still passes an
+element number. Telemetry and update checks are still forced off.

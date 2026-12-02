@@ -36,8 +36,9 @@ def _decide(tool, args, allowed=(), grants=None, overrides=None, **mode):
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, script: Any) -> None:
-        """``script``: model replies in order, or a function of (messages, tools)."""
+    def __init__(self, tmp_path: Path, script: Any, extra: Any = ()) -> None:
+        """``script``: model replies in order, or a function of (messages, tools).
+        ``extra``: more tools next to the built-in ones."""
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.settings = Settings(allowed_folders=[str(tmp_path / "ok")])
         self.memory = Memory(tmp_path / "m.db")
@@ -45,7 +46,7 @@ class Harness:
         self.agent = Agent(
             settings=lambda: self.settings,
             backend=lambda: ScriptedBackend(script),
-            tools=lambda: builtin_tools(self.memory, lambda: []),
+            tools=lambda: [*builtin_tools(self.memory, lambda: []), *extra],
             audit=self.audit,
             memory=self.memory,
             emit=lambda m, p: self.events.append((m, p)),

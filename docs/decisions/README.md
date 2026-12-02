@@ -45,5 +45,6 @@ Every significant technical or design decision is recorded here as an
 | [0026](0026-computer-use-cua-driver.md) | Computer use through cua-driver | Accepted |
 | [0027](0027-approval-modes.md) | Manual and Auto approval modes | Accepted |
 | [0028](0028-chat-compaction.md) | Summarizing long chats | Accepted |
+| [0029](0029-deferred-tools.md) | Large tool sets, loaded on demand | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

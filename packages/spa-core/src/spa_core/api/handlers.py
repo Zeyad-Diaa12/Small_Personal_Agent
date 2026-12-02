@@ -10,7 +10,7 @@ from spa_core.agent.chats import ChatSession
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings
 from spa_core.config.settings import APPROVAL_MODES
-from spa_core.integrations import cua
+from spa_core.integrations import cua, cua_tools
 from spa_core.integrations.mcp import McpManager
 from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime import profiles
@@ -112,7 +112,15 @@ class RpcHandlers:
     def computer_status(self) -> dict[str, Any]:
         """Install state, version and telemetry of cua-driver, and whether SPA is using it."""
         state = self._app.mcp.status.get(cua.SERVER, {"state": "off"})
-        return {**cua.status(), "enabled": self._app.settings.computer_use, "connection": state}
+        tools = [t for t in self._app.tools.by_name().values() if t.source == cua.SERVER]
+        return {
+            **cua.status(),
+            "enabled": self._app.settings.computer_use,
+            "connection": state,
+            "offered": len(tools),
+            "core": sorted(t.name.split("__", 1)[-1] for t in tools if not t.deferred),
+            "held_back": cua_tools.HELD_BACK,
+        }
 
     def system_profiles(self, params: dict[str, Any]) -> dict[str, Any]:
         family = "gemma" if params.get("family") == "gemma" else "qwen"

@@ -1,21 +1,21 @@
-"""Computer use through cua-driver (ADR-0026, implements ADR-0017).
+"""Computer use through cua-driver (ADR-0026, ADR-0029; implements ADR-0017).
 
 cua-driver (MIT, trycua/cua) drives Windows apps through UI Automation in the background. SPA
 runs it as an MCP server it manages itself, named ``computer``. Its rules:
 
-- **Install:** the user installs it with its own installer; SPA never downloads anything.
+- **Install:** the user installs and updates it with its own installer; SPA never downloads it.
 - **Privacy:** every cua-driver process SPA starts gets ``PRIVATE_ENV`` (no telemetry, no update
   check). Before each start SPA also turns telemetry off in cua-driver's saved settings and
   confirms it is off; if that cannot be confirmed, computer use does not start.
-- **Tools:** only the tools in ``EXPOSED`` reach the model, each with a risk set here and only
-  the arguments listed for it. Recording, configuration, updates, sessions, screenshots,
-  browser control and app launching never do (apps start through the built-in ``launch_app``,
-  which refuses shells). The risk map applies to this managed server only, never to a
-  user-configured server.
+- **Tools:** every tool is offered (``cua_tools.OFFERS``) with a risk, a short description and
+  the arguments that matter, except those in ``HELD_BACK`` (settings, updates, installs,
+  recording). Only the core ones are sent each step; the model loads others with
+  ``find_tools``. The risk map applies to this managed server only, never to a user's server.
 - **Private windows:** password managers, sign-in and elevation prompts and private browsing
-  windows are left out of lists and refused as targets (``private_windows``, ADR-0017 §3).
-- **Screenshots:** off. Window snapshots are accessibility trees only, size-capped and clipped
-  before the model, the history or the audit log see them (screenshots are never stored).
+  windows are left out of lists and refused as targets, by id or by name (``private_windows``,
+  ADR-0017 §3); a full-screen capture is refused while one is on screen.
+- **Screenshots:** never saved. Window reads are accessibility trees, size-capped and clipped;
+  images go only to a model that can see them, and never into the history or the logs.
 """
 
 from __future__ import annotations
@@ -35,77 +35,32 @@ from spa_model import ToolSpec
 
 from spa_core.config import McpServerSettings
 from spa_core.integrations import private_windows
+from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, HIDDEN_ARGS, OFFERS, Offer
 from spa_core.integrations.mcp import ManagedServer
 from spa_core.tools.base import Tool, ToolFailed
 
 SERVER = "computer"
 MAX_RESULT_CHARS = 6_000
 MAX_ELEMENTS, MAX_DEPTH = 400, 16
-# Environment for every cua-driver process: no telemetry, no update check (checked 0.28.2).
+# Environment for every cua-driver process: no telemetry, no update check (checked 0.28, 0.71).
 PRIVATE_ENV = {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "0"}
+SHELLS = ("cmd", "powershell", "pwsh", "wt", "bash", "wsl", "sh", "windowsterminal", "conhost")
+NO_VISION = "(An image came back, but this model cannot see images. Use get_window_state.)"
 
-_WINDOW = ("pid", "window_id")
-
-
-@dataclass(frozen=True)
-class Exposed:
-    risk: str
-    description: str
-    args: tuple[str, ...]
-
-
-EXPOSED: dict[str, Exposed] = {
-    "list_apps": Exposed("read_only", "List running and installed apps with their pid.", ()),
-    "list_windows": Exposed(
-        "read_only",
-        "List open windows: pid, window_id and title. Start here to find a window.",
-        ("pid", "on_screen_only"),
-    ),
-    "get_window_state": Exposed(
-        "read_only",
-        "Read a window's controls as a numbered tree. Use a control's number as element_index "
-        "in click, type_text and the other actions. Read it again after each change.",
-        (*_WINDOW, "query"),
-    ),
-    "bring_to_front": Exposed("sensitive", "Bring a window to the front.", _WINDOW),
-    "click": Exposed(
-        "sensitive",
-        "Click a control. count 2 double-clicks; button right opens its menu.",
-        (*_WINDOW, "element_index", "button", "count"),
-    ),
-    "scroll": Exposed(
-        "sensitive",
-        "Scroll a window or a control.",
-        (*_WINDOW, "element_index", "direction", "amount", "by"),
-    ),
-    "type_text": Exposed(
-        "sensitive", "Type text into a control.", (*_WINDOW, "element_index", "text")
-    ),
-    "set_value": Exposed(
-        "sensitive", "Set a text field's whole value.", (*_WINDOW, "element_index", "value")
-    ),
-    "press_key": Exposed(
-        "sensitive",
-        "Press one key, e.g. return or tab, optionally with modifiers.",
-        (*_WINDOW, "element_index", "key", "modifiers"),
-    ),
-    "hotkey": Exposed("sensitive", "Press a key combination, e.g. ctrl+s.", (*_WINDOW, "keys")),
-    "invoke_menu": Exposed(
-        "sensitive", "Choose a menu item by its path, e.g. File, Save As.", (*_WINDOW, "path")
-    ),
-    "set_window_frame": Exposed(
-        "sensitive", "Move or resize a window.", (*_WINDOW, "x", "y", "width", "height")
-    ),
-    "kill_app": Exposed("destructive", "Force-quit an app; unsaved work is lost.", ("pid",)),
-}
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
 ARG_DOCS = {
     "pid": "Process id, from list_windows.",
     "window_id": "Window id, from list_windows.",
-    "element_index": "Control number, from get_window_state.",
+    "element_index": "Control number [N], from get_window_state.",
     "path": "Menu item names from the top menu down.",
+    "steps": (
+        'Actions in order, e.g. {"click": {"app": "Notepad", "role": "button", "name": "Save"}} '
+        'or {"click": {"pid": 1, "window_id": 2, "element_index": 5}}.'
+    ),
+    "observe": "Pass {} to read what changed after the steps.",
 }
 MAX_ARG_DOC = 100
+MAX_FALLBACK_DOC = 160
 
 
 class CuaUnavailable(Exception):
@@ -142,9 +97,11 @@ class CuaDriver:
 
     exe: Path
     run: Runner = _run
-    # The latest snapshot of each window, (pid, window_id) -> snapshot_id. cua-driver needs it
-    # with every element_index; SPA adds it so the model only handles element numbers.
+    # The latest snapshot of each window, (pid, window_id) -> snapshot_id. Element actions need
+    # it; SPA adds it so the model only handles control numbers.
     snapshots: dict[tuple[int, int], str] = field(default_factory=dict)
+    # Tools this driver has that SPA keeps from the model, with the reason (for Settings).
+    held_back: dict[str, str] = field(default_factory=dict)
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -173,37 +130,60 @@ class CuaDriver:
     def adapt(self, tool: Tool) -> Tool | None:
         """SPA's version of one cua-driver tool, or None to keep it from the model."""
         remote = tool.name.split("__", 1)[-1]
-        exposed = EXPOSED.get(remote)
-        if exposed is None:
+        if remote in HELD_BACK:
+            self.held_back[remote] = HELD_BACK[remote]
             return None
+        offer = OFFERS.get(remote) or _unknown(tool.spec.description)
+        schema = tool.spec.input_schema
+        driver_props = set(schema.get("properties") or {})
+        uses_token = "element_token" in driver_props
         inner = tool.run
 
         def run(args: dict[str, Any]) -> str:
-            args = prepare(remote, args)
-            reason = private_windows.private_reason(args.get("pid"), args.get("window_id"))
+            args = prepare(remote, args, offer, driver_props)
+            reason = _private_target(remote, args)
             if reason:
-                raise ToolFailed(f"SPA does not read or control this window: {reason}.")
-            if "element_index" in args:
-                args["snapshot_id"] = self._snapshot(args)
+                raise ToolFailed(f"SPA does not read or control this: {reason}.")
+            if "element_index" in args and remote in ELEMENT_TOOLS:
+                self._address(args, uses_token)
+            if remote == "run_steps":
+                # Steps may name a control by its number too; run_steps came with tokens.
+                for target in _step_targets(args):
+                    if "element_index" in target:
+                        self._address(target, True, args)
             raw = json.loads(inner(args))  # structured=True, see server()
             out = str(raw.get("text") or "(no result)")
             if remote == "get_window_state":
                 self._remember(args, raw.get("structured") or {})
-            if remote in ("list_windows", "list_apps"):
+            if remote == "list_windows" and isinstance(args.get("app"), str) and NONE_FOUND in out:
+                out = _windows_named(args["app"], json.loads(inner({})).get("text") or "") or out
+            if remote in ("list_windows", "list_apps", "get_accessibility_tree"):
                 out = private_windows.hide_private_lines(out)
+            if raw.get("images"):
+                out = f"{out}\n{NO_VISION}"
             return clip(out)
 
+        keep = _model_args(remote, offer, driver_props)
+        spec_schema = slim_schema(schema, keep)
+        if remote in ELEMENT_TOOLS and "element_index" in keep:
+            spec_schema["properties"]["element_index"] = {
+                "type": "integer", "description": ARG_DOCS["element_index"],
+            }  # fmt: skip
         return replace(
             tool,
-            spec=ToolSpec(
-                tool.name, exposed.description, slim_schema(tool.spec.input_schema, exposed.args)
-            ),
-            risk=exposed.risk,
+            spec=ToolSpec(tool.name, offer.description, spec_schema),
+            risk=offer.risk,
             run=run,
             side_effects=("computer",),
             companion_state="computer_use",
             data_egress=None,  # the driver runs on this computer; telemetry and updates are off
             source=SERVER,
+            deferred=not offer.core,
+            group=offer.group,
+            executes=_executes(remote),
+            reads=_reads(remote),
+            writes=_writes(remote),
+            supersedes=_supersedes(remote),
         )
 
     def _remember(self, args: dict[str, Any], structured: dict[str, Any]) -> None:
@@ -213,6 +193,20 @@ class CuaDriver:
         if isinstance(snapshot, str) and pid is not None and window is not None:
             self.snapshots.pop((int(pid), int(window)), None)  # keep the newest last
             self.snapshots[(int(pid), int(window))] = snapshot
+
+    def _address(
+        self, target: dict[str, Any], uses_token: bool, outer: dict[str, Any] | None = None
+    ) -> None:
+        """Turn the model's ``element_index`` into what the driver takes: an element token
+        (0.71+) or the index plus the window's newest snapshot id. ``outer`` gives the window
+        when a run_steps step names none."""
+        where = {k: target.get(k, (outer or {}).get(k)) for k in ("pid", "window_id")}
+        snapshot = self._snapshot(where)
+        index = target.pop("element_index")
+        if uses_token:
+            target["element_token"] = f"{snapshot}:{index}"
+        else:
+            target |= {"element_index": index, "snapshot_id": snapshot}
 
     def _snapshot(self, args: dict[str, Any]) -> str:
         pid, window = args.get("pid"), args.get("window_id")
@@ -227,6 +221,127 @@ class CuaDriver:
                 "element_index it shows."
             )
         return found[-1]
+
+
+def _unknown(description: str) -> Offer:
+    """A tool SPA has no entry for (a newer driver): deferred, risk unknown, its own words."""
+    first = re.split(r"(?<=[.!?])\s", description.strip(), maxsplit=1)[0][:MAX_FALLBACK_DOC]
+    return Offer("unknown", first or "A cua-driver tool.", "other")
+
+
+def _model_args(remote: str, offer: Offer, driver_props: set[str]) -> tuple[str, ...]:
+    """The arguments the model sees: the offer's list (or all the driver's, minus hidden ones),
+    with ``element_index`` standing in for the driver's element token."""
+    wanted = offer.args if offer.args is not None else tuple(sorted(driver_props - HIDDEN_ARGS))
+    present = driver_props | ({"element_index"} if remote in ELEMENT_TOOLS else set())
+    return tuple(a for a in wanted if a in present)
+
+
+def _private_target(remote: str, args: dict[str, Any]) -> str | None:
+    """Why the call would touch a private window or app (by id or by name), or None."""
+    if remote == "get_desktop_state":
+        return private_windows.private_on_screen()
+    targets: list[dict[str, Any]] = [args]
+    for step in args.get("steps") or []:
+        if isinstance(step, dict):
+            targets.append(step)
+    targets += _step_targets(args)
+    for t in targets:
+        reason = private_windows.private_reason(_int(t.get("pid")), _int(t.get("window_id")))
+        if reason:
+            return reason
+        # ``name`` is a window or app, except for launch_app and for a control selector (with
+        # ``role``), where it names a program to start or a button ("Sign in" is fine to click).
+        named = remote != "launch_app" and "role" not in t
+        for key in ("app", "window", "name") if named else ("app", "window"):
+            value = t.get(key)
+            if isinstance(value, str) and private_windows.is_private_target(value):
+                return f"'{value}' is a password manager, a sign-in prompt or a private window"
+    return None
+
+
+NONE_FOUND = "Found 0 window(s)"
+_WINDOW_LINE = re.compile(r'^- (?P<exe>.+?) \(pid \d+\) "(?P<title>.*)" \[window_id: \d+\]')
+
+
+def _windows_named(name: str, listing: str) -> str | None:
+    """Windows whose app or title matches ``name``, from an unfiltered list_windows. Store apps
+    such as Calculator show their window under ApplicationFrameHost, so an app filter by the
+    name the user knows finds nothing."""
+    wanted = name.strip().lower().removesuffix(".exe")
+    hits = []
+    for line in listing.splitlines():
+        m = _WINDOW_LINE.match(line.strip())
+        if not m or not wanted:
+            continue
+        exe, title = m["exe"].lower(), m["title"].lower()
+        if wanted in exe or wanted in title or (len(title) > 2 and title in wanted):
+            hits.append(line)
+    if not hits:
+        return None
+    return (
+        f"No app is named '{name}', but these windows match it by title (some apps show their "
+        "window under another program):\n" + "\n".join(hits)
+    )
+
+
+def _step_targets(args: dict[str, Any]) -> list[dict[str, Any]]:
+    """The argument dicts inside run_steps steps: ``{"click": {...}}`` or
+    ``{"tool": "click", "args": {...}}``."""
+    found: list[dict[str, Any]] = []
+    for step in args.get("steps") or []:
+        if isinstance(step, dict):
+            inner = step.get("args") if "tool" in step else next(iter(step.values()), None)
+            if isinstance(inner, dict):
+                found.append(inner)
+    return found
+
+
+def _int(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _executes(remote: str) -> Callable[[dict[str, Any]], bool]:
+    """Calls that run code (ADR-0027): scripts, and starting shells or programs by path."""
+    if remote == "run_script":
+        return lambda a: True
+    if remote == "launch_app":
+
+        def launches_code(a: dict[str, Any]) -> bool:
+            name = str(a.get("name") or "").strip().lower().removesuffix(".exe")
+            urls = [str(u) for u in a.get("urls") or []]
+            shell = name in SHELLS or name.endswith(" prompt") or any(c in name for c in "\\/:")
+            return shell or any(not u.lower().startswith(("http://", "https://")) for u in urls)
+
+        return launches_code
+    return lambda a: False
+
+
+def _reads(remote: str) -> Callable[[dict[str, Any]], list[str]]:
+    """Local files a call reads (checked against secrets and protected folders)."""
+    if remote == "browser_set_input_files":
+        return lambda a: [str(f) for f in a.get("files") or []]
+    if remote == "clipboard_write":
+        return lambda a: [str(a[k]) for k in ("image_path", "file_path") if a.get(k)]
+    return lambda a: []
+
+
+def _writes(remote: str) -> Callable[[dict[str, Any]], list[str]]:
+    if remote == "browser_download":
+        return lambda a: [str(a["destination_root"])] if a.get("destination_root") else []
+    return lambda a: []
+
+
+def _supersedes(remote: str) -> Callable[[dict[str, Any]], str | None]:
+    """A newer read of the same window replaces older ones in the running task (ADR-0029)."""
+    if remote == "get_window_state":
+        return lambda a: f"window {a.get('pid')}:{a.get('window_id')}"
+    if remote == "get_browser_state":
+        return lambda a: f"browser {a.get('pid')}:{a.get('window_id')}:{a.get('tab_id')}"
+    return lambda a: None
 
 
 def status() -> dict[str, Any]:
@@ -246,17 +361,24 @@ def status() -> dict[str, Any]:
         return {"installed": True, "path": str(exe), "error": str(exc)[:200]}
 
 
-def prepare(remote: str, args: dict[str, Any]) -> dict[str, Any]:
-    """Arguments as SPA sends them: only the listed ones, never screenshots, bounded trees."""
-    allowed = EXPOSED[remote].args
+def prepare(
+    remote: str, args: dict[str, Any], offer: Offer, driver_props: set[str]
+) -> dict[str, Any]:
+    """Arguments as SPA sends them: only offered ones, never screenshots, bounded trees."""
+    allowed = set(_model_args(remote, offer, driver_props))
     args = {k: v for k, v in args.items() if k in allowed}
     if remote == "get_window_state":
         args |= {
             "include_screenshot": False,
             "include_accessibility_tree": True,
-            "max_elements": MAX_ELEMENTS,
+            "max_elements": min(int(args.get("max_elements") or MAX_ELEMENTS), MAX_ELEMENTS),
             "max_depth": MAX_DEPTH,
         }
+    if remote == "run_steps":
+        observe = args.get("observe")
+        if isinstance(observe, dict):
+            args["observe"] = {k: v for k, v in observe.items() if k not in HIDDEN_ARGS}
+            args["observe"]["include_screenshot"] = False
     return args
 
 
