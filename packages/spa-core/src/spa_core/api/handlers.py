@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from spa_core.agent import Agent
+from spa_core.agent.chats import ChatSession
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings
 from spa_core.integrations import cua
@@ -23,6 +24,7 @@ class Services(Protocol):
 
     settings: Settings
     agent: Agent
+    chats: ChatSession
     tools: ToolRegistry
     memory: Memory
     audit: AuditLog
@@ -42,7 +44,7 @@ class RpcHandlers:
         self._app = app
 
     def register(self, server: EventServer) -> None:
-        app, agent, h = self._app, self._app.agent, server.handle
+        app, agent, chats, h = self._app, self._app.agent, self._app.chats, server.handle
         h("state.get", lambda p: app.state())
         h("instruction.submit", lambda p: agent.submit(str(p["text"])))
         h("approval.respond", lambda p: agent.respond(
@@ -52,7 +54,14 @@ class RpcHandlers:
         h("task.cancel", lambda p: agent.cancel())
         h("agent.stop", lambda p: agent.stop())
         h("agent.resume", lambda p: agent.unstop())
-        h("chat.clear", lambda p: agent.clear_history())
+        h("chat.clear", lambda p: chats.new())  # older companions: same as a new chat
+        h("chats.current", lambda p: chats.current())
+        h("chats.list", lambda p: chats.list())
+        h("chats.new", lambda p: chats.new())
+        h("chats.open", lambda p: chats.open(str(p["id"])))
+        h("chats.rename", lambda p: chats.rename(str(p["id"]), str(p["title"])))
+        h("chats.delete", lambda p: chats.delete(str(p["id"])))
+        h("chats.delete_all", lambda p: {"deleted": chats.delete_all()})
         h("settings.get", lambda p: app.settings.to_dict())
         h("settings.set", self.settings_set)
         h("tools.list", lambda p: self.tools_list())

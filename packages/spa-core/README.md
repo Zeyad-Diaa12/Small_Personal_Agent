@@ -17,7 +17,7 @@ service once (`Application`). Packages, top layer first; each imports only from 
 | `integrations/` | MCP servers: the user's own (their tools start as `risk: unknown`) and computer use through cua-driver, which SPA manages (ADR-0026) |
 | `policy/` | Permission policy (ADR-0012): per-risk defaults, allowed folders, grants, off-limits and secret paths |
 | `runtime/` | Starts and supervises `llama-server` (ADR-0024 §2); detects RAM, CPU and GPU and suggests Light / Balanced / High model setups per ADR-0003 tier |
-| `storage/` | Audit log; notes in SQLite the user can see and delete, secrets refused (ADR-0018) |
+| `storage/` | Audit log; notes in SQLite the user can see and delete, secrets refused; past chats (ADR-0018) |
 | `config/` | Settings and the data folder |
 
 Files live in `%LOCALAPPDATA%\SPA` (`SPA_DATA_DIR` overrides): `config.json`,

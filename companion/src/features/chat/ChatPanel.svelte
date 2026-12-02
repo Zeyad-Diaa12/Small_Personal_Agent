@@ -3,6 +3,7 @@
   // the side facing it. Composes the header, the conversation, the task bar and the composer.
   import { core } from "../../core/client.svelte";
   import ChatHeader from "./ChatHeader.svelte";
+  import ChatHistory from "./ChatHistory.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
   import TaskBar from "./TaskBar.svelte";
@@ -14,25 +15,30 @@
   }: { left: boolean; confirmQuit?: boolean; onclose: () => void } = $props();
 
   let composer: Composer | undefined = $state();
+  let showHistory = $state(false);
 
   export function focus() {
     composer?.focus();
   }
 
   async function newChat() {
-    await core.request("chat.clear").catch(() => {});
-    core.chat = [];
+    showHistory = false;
+    await core.request("chats.new").catch(() => {});
     composer?.focus();
   }
 </script>
 
 <div class="bubble" class:left>
   <section class="panel" aria-label="SPA chat">
-    <ChatHeader bind:confirmQuit onnew={newChat} {onclose} />
-    <MessageList onsuggest={(s) => composer?.send(s)} />
-    <TaskBar />
-    {#if !core.stopped}
-      <Composer bind:this={composer} />
+    <ChatHeader bind:confirmQuit onnew={newChat} onhistory={() => (showHistory = !showHistory)} historyOpen={showHistory} {onclose} />
+    {#if showHistory}
+      <ChatHistory onback={() => { showHistory = false; composer?.focus(); }} />
+    {:else}
+      <MessageList onsuggest={(s) => composer?.send(s)} />
+      <TaskBar />
+      {#if !core.stopped}
+        <Composer bind:this={composer} />
+      {/if}
     {/if}
   </section>
   <span class="tail" aria-hidden="true"></span>

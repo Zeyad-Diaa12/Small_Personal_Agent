@@ -1,0 +1,48 @@
+"""Past chats on disk: events, the model's history, titles, deletion and the open chat."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from spa_core.storage.chats import MAX_STRING, ChatStore, title_from
+from spa_model import Message, ToolCall
+
+
+def test_events_and_history_round_trip(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chats.db")
+    chat = store.create("Open   the rec_sys\nPowerPoint")
+    assert store.get(chat)["title"] == "Open the rec_sys PowerPoint"  # type: ignore[index]
+    store.add_event(chat, "instruction.received", {"task_id": "t1", "text": "hi"})
+    store.add_event(chat, "tool.started", {"task_id": "t1", "arguments": {"c": "x" * 9_000}})
+    events = store.events(chat)
+    assert [e["method"] for e in events] == ["instruction.received", "tool.started"]
+    assert len(events[1]["params"]["arguments"]["c"]) == MAX_STRING + 1
+    assert all(isinstance(e["time"], int) for e in events)
+
+    history = [
+        Message("user", "hi"),
+        Message("assistant", "", (ToolCall("clock", {}, None, "call_1"),)),
+        Message("tool", "12:00", tool_call_id="call_1"),
+        Message("assistant", "It is noon."),
+    ]
+    store.save_history(chat, history[:2])
+    store.save_history(chat, history)  # replaced, not appended
+    assert store.history(chat) == history
+
+
+def test_list_rename_delete_and_active(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chats.db")
+    a, b = store.create("first"), store.create("second")
+    store.add_event(a, "instruction.received", {"text": "again"})  # a is now the newest
+    listed = store.list()
+    assert [c["id"] for c in listed] == [a, b] and listed[0]["messages"] == 1
+    assert store.rename(b, "  renamed  ") and store.get(b)["title"] == "renamed"  # type: ignore[index]
+    store.set_active(a)
+    assert ChatStore(tmp_path / "chats.db").active() == a  # survives a restart
+    assert store.delete(a) and store.events(a) == [] and store.count() == 1
+    assert store.delete_all() == 1 and store.list() == []
+
+
+def test_titles_are_one_short_line() -> None:
+    assert title_from("a\n b\tc") == "a b c"
+    assert len(title_from("x" * 500)) == 80
