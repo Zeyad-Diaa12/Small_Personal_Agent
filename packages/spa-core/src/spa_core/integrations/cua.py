@@ -196,6 +196,7 @@ class CuaDriver:
             deferred=not offer.core,
             group=offer.group,
             executes=_executes(remote),
+            sends=_sends(remote),
             reads=_reads(remote),
             writes=_writes(remote),
             supersedes=_supersedes(remote),
@@ -353,6 +354,18 @@ def _int(value: Any) -> int | None:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def _sends(remote: str) -> Callable[[dict[str, Any]], bool]:
+    """Calls that send data off the computer: opening a web address, or typing into a web page
+    (ADR-0027 note). The driver itself sends nothing; telemetry and updates are off."""
+    if remote in ("browser_navigate", "browser_type"):
+        return lambda a: True
+    if remote == "launch_app":
+        return lambda a: any(
+            str(u).lower().startswith(("http://", "https://")) for u in a.get("urls") or []
+        )
+    return lambda a: False
 
 
 def _executes(remote: str) -> Callable[[dict[str, Any]], bool]:

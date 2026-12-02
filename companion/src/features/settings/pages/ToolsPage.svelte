@@ -41,7 +41,7 @@
       <b>Approvals</b>
       <small>
         {s.approval_mode === "auto"
-          ? "Auto: SPA works without asking. It still asks before running programs or commands, before payments, and before anything that can't be undone once a task has read web pages, other apps or the clipboard. Protected folders stay blocked."
+          ? "Auto: SPA works without asking. It still asks before running programs or commands and before payments. Once a chat has read web pages, other apps or the clipboard, it also asks before anything that can't be undone or that sends data off this computer. Protected folders stay blocked."
           : "Manual: SPA asks before anything risky, according to the rules below."}
       </small>
     </div>

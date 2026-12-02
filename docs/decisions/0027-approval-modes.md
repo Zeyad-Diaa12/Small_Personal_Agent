@@ -105,3 +105,16 @@ the model sees in later tasks, so an instruction hidden in it could act a task l
   modes. The user sees all of it in Settings.
 - A saved "always allow" counts only for tools where it may be offered. A hand-edited
   config.json can no longer grant it for computer use or for always-ask tools.
+
+**Note (2026-12-02): sending data off the computer after outside text (the user's choice).**
+Once a chat has read text written by others, every call that sends data off the computer asks,
+"Allow once" only. This holds in Auto mode and in Manual mode, even if the tool has a task or
+"always" grant. Hidden text in a page could otherwise have the model put what it read into a
+web address. It covers:
+
+- `fetch_url`, `web_search`, `download_file` and `open_url`;
+- every tool of an MCP server the user added, trusted or not;
+- in computer use, `browser_navigate`, `browser_type`, and `launch_app` with a web address.
+
+A tool that does this only with some arguments says so with `Tool.sends`. Typing into other
+apps through computer use is not covered: SPA cannot tell where an app sends what is typed.

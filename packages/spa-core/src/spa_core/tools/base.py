@@ -58,6 +58,9 @@ class Tool:
     # Whether the call can run arbitrary code (a shell command, an executable or script).
     # Such calls ask every time, in Manual and in Auto mode (ADR-0027).
     executes: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
+    # Whether this call sends data off the computer, for tools that do so only with some
+    # arguments (a tool with ``data_egress`` always does). See ``sends_off``.
+    sends: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the result can carry text written by someone else (web pages, the clipboard,
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
@@ -73,6 +76,10 @@ class Tool:
     @property
     def name(self) -> str:
         return self.spec.name
+
+    def sends_off(self, args: dict[str, Any]) -> bool:
+        """Whether the call sends data off this computer (a web request, an MCP server)."""
+        return bool(self.data_egress) or self.sends(args)
 
     def describe(self) -> dict[str, Any]:
         return {

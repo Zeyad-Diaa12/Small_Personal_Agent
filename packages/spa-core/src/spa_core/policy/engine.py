@@ -76,9 +76,11 @@ def decide(
 
     1. deny: protected folders (system, other users), SPA's own data (read or written) and
        secrets;
-    2. ask, once only: payments, and anything that can run code (both modes);
+    2. ask, once only: payments, anything that can run code, and, once the chat has read
+       text written by others, anything that sends data off the computer (both modes, even
+       with a grant: such text could have the model send what it read elsewhere);
     3. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
-       things that cannot be undone (or always-ask tools) after the task read text written
+       things that cannot be undone (or always-ask tools) after the chat read text written
        by others;
     4. Manual mode: by risk, folders and the user's grants (ADR-0012).
     """
@@ -111,6 +113,12 @@ def decide(
         return Decision(
             "ask", risk, "files there run on their own later, so it always asks", ("once",)
         )
+    if tainted and tool.sends_off(args):
+        return Decision(
+            "ask", risk,
+            "this chat read text from outside SPA, and this sends data off the computer",
+            ("once",),
+        )  # fmt: skip
     if mode == "auto":
         untrusted_unknown = (
             risk == "unknown" and tool.source != "builtin" and tool.source not in trusted_sources
@@ -119,7 +127,7 @@ def decide(
         outside = [p for p in writes if not any(is_inside(p, f) for f in allowed)]
         if tainted and (risk == "destructive" or tool.always_ask or outside):
             return Decision(
-                "ask", risk, "this task read text from outside SPA (web, apps or clipboard)",
+                "ask", risk, "this chat read text from outside SPA (web, apps or clipboard)",
                 ("once",),
             )  # fmt: skip
         if not untrusted_unknown:

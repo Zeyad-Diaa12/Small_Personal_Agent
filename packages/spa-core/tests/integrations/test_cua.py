@@ -378,3 +378,13 @@ def test_window_screenshots_only_when_asked_and_the_model_can_see() -> None:
     assert seen["include_screenshot"] is True and seen["max_image_dimension"] == cua.MAX_IMAGE_SIDE
     quiet = cua.prepare("get_window_state", {"pid": 1, "window_id": 2}, offer, props, look=True)
     assert quiet["include_screenshot"] is False
+
+
+def test_opening_a_web_address_or_typing_into_a_page_sends_data_off() -> None:
+    from spa_core.integrations.cua import _sends
+
+    assert _sends("browser_navigate")({"url": "https://example.org"})
+    assert _sends("browser_type")({"ref": "e1", "text": "hello"})
+    assert _sends("launch_app")({"name": "msedge", "urls": ["https://example.org/?q=x"]})
+    assert not _sends("launch_app")({"name": "Calculator"})
+    assert not _sends("click")({"pid": 1, "window_id": 2, "element_index": 3})
