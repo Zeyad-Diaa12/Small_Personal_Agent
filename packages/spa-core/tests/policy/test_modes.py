@@ -122,3 +122,26 @@ def test_spa_data_folder_is_protected_from_every_writing_tool(
 def _props(t: Tool) -> list[str]:
     props = t.spec.input_schema.get("properties", {})
     return [k for k, v in props.items() if v.get("type") == "string"]
+
+
+def test_spa_own_data_cannot_be_read_by_any_tool(tools, tmp_path: Path, check) -> None:
+    """Settings (MCP keys), chats and memory never reach the model, in either mode."""
+    own = tmp_path / "SPA"
+    (own / "config.json").parent.mkdir()
+    (own / "config.json").write_text("{}")
+    for mode in ("manual", "auto"):
+        d = check(tools["read_file"], {"path": str(own / "config.json")}, mode=mode, own_data=own)
+        assert d.action == "deny" and "SPA's own" in d.reason
+
+
+def test_always_allow_counts_only_where_it_may_be_offered(tools, check) -> None:
+    from spa_core.policy import Grants
+    from spa_core.tools.base import Tool
+    from spa_model import ToolSpec
+
+    spec = ToolSpec("computer__click", "Click.", {"type": "object", "properties": {}})
+    click = Tool(spec=spec, risk="sensitive", run=lambda a: "", side_effects=("computer",))
+    hand_edited = Grants(always={"computer__click", "web_search"})
+    assert check(click, {}, grants=hand_edited).action == "ask"
+    assert check(tools["web_search"], {"query": "x"}, grants=hand_edited).action == "allow"
+    assert check(click, {}, grants=Grants(task={"computer__click"})).action == "allow"
