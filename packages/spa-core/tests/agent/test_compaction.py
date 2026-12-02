@@ -104,3 +104,30 @@ def test_a_failed_summary_falls_back_to_dropping_old_turns(harness) -> None:
     assert h.wait_for("task.completed")["answer"] == "Done."
     assert "agent.compacted" not in h.methods()
     assert any(e["kind"] == "compaction_failed" for e in h.audit.tail())
+
+
+def test_a_chat_with_many_messages_is_summarized_and_capped_in_one_go(harness) -> None:
+    from spa_core.agent import controller
+    from spa_core.agent.controller import COMPACT_MESSAGES, HISTORY_KEEP, HISTORY_MESSAGES
+
+    assert HISTORY_KEEP < HISTORY_MESSAGES and COMPACT_MESSAGES <= HISTORY_KEEP
+    calls: list[int] = []
+
+    def script(messages, specs) -> ModelResponse:
+        calls.append(len(messages))
+        if messages[0].content.startswith(compaction.SUMMARIZER[:30]):
+            raise RuntimeError("summarizer down")  # falls back to the cap
+        return ModelResponse.of_text("ok")
+
+    h = harness(script)
+    short = []
+    for i in range(HISTORY_MESSAGES // 2):
+        short += [Message("user", f"q{i}"), Message("assistant", f"a{i}")]
+    h.agent.load_history(short)
+    h.agent.submit("one more")
+    h.wait_for("task.completed")
+    kept = h.agent._history
+    assert len(kept) <= HISTORY_KEEP and kept[0].role == "user"
+    assert kept[-1].content == "ok"
+    assert any(e["kind"] == "compaction_failed" for e in h.audit.tail())
+    assert controller.HISTORY_MESSAGES == HISTORY_MESSAGES
