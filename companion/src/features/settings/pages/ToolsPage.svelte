@@ -35,7 +35,24 @@
   });
 </script>
 
-<p class="note top">Read-only tools run on their own. Others ask according to their risk. “Always allow” is never offered for actions that cannot be undone, or for window actions (those can be allowed for one task).</p>
+<section class="panel">
+  <div class="field">
+    <div class="lbl">
+      <b>Approvals</b>
+      <small>
+        {s.approval_mode === "auto"
+          ? "Auto: SPA works without asking. It still asks before running programs or commands, before payments, and before anything that can't be undone once a task has read web pages, other apps or the clipboard. Protected folders stay blocked."
+          : "Manual: SPA asks before anything risky, according to the rules below."}
+      </small>
+    </div>
+    <div class="seg" role="radiogroup" aria-label="Approvals">
+      <button role="radio" aria-checked={s.approval_mode === "manual"} class:on={s.approval_mode === "manual"} onclick={() => (s.approval_mode = "manual")}>Manual</button>
+      <button role="radio" aria-checked={s.approval_mode === "auto"} class:on={s.approval_mode === "auto"} onclick={() => (s.approval_mode = "auto")}>Auto</button>
+    </div>
+  </div>
+</section>
+
+<p class="note top">{s.approval_mode === "auto" ? "In Manual mode, these rules apply. " : ""}Read-only tools run on their own. Others ask according to their risk. “Always allow” is never offered for actions that cannot be undone, or for window actions (those can be allowed for one task).</p>
 {#each groups as [name, list]}
   <section class="panel flush">
     <h2 class="pad">{name}</h2>

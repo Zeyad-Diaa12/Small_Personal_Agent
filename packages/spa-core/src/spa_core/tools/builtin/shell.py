@@ -106,5 +106,6 @@ def shell_tools(allowed: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("system",),
             companion_state="tool_use",
             writes=arg_paths("folder"),
+            executes=lambda a: True,
         ),
     ]

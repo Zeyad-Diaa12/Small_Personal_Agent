@@ -34,7 +34,16 @@ class McpServerSettings:
     args: list[str] = field(default_factory=list)
     url: str = ""  # or a streamable-HTTP server on loopback
     enabled: bool = True
+    # Whether Auto mode may run this server's tools whose risk is not set (ADR-0027).
+    trusted_for_auto: bool = False
 
+    def __post_init__(self) -> None:
+        self.trusted_for_auto = self.trusted_for_auto is True
+
+
+# How approvals work (ADR-0027): "manual" asks according to risk; "auto" runs everything
+# except code execution and payments without asking.
+APPROVAL_MODES = ("manual", "auto")
 
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
 
@@ -119,11 +128,15 @@ class Settings:
     mcp_servers: list[McpServerSettings] = field(default_factory=list)
     # Computer use through cua-driver (ADR-0026); off until the user turns it on.
     computer_use: bool = False
+    # Manual or Auto approvals (ADR-0027); only the user changes it.
+    approval_mode: str = "manual"
     max_steps: int = 12
     user_name: str = ""
 
     def __post_init__(self) -> None:
         self.computer_use = self.computer_use is True
+        if self.approval_mode not in APPROVAL_MODES:
+            self.approval_mode = "manual"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

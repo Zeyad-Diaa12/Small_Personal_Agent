@@ -101,3 +101,13 @@ instead of only reading or writing files. Each rule follows from what the tool c
 - Web requests made by tools resolve the host once, check every address, and connect to that
   checked address on every redirect hop. A changing DNS answer (DNS rebinding) therefore
   cannot reach this computer or the local network.
+
+**Note (2026-12-02, ADR-0027):**
+
+- These rules are now the **Manual** mode.
+- In **Auto** mode, which the user opts into, everything is allowed without asking, except:
+  - running code and payments, which always ask;
+  - irreversible actions after the task read text from outside SPA, which ask again;
+  - unknown-risk tools from MCP servers the user did not trust.
+- SPA's own data folder (settings, chats, memory, audit log) is now protected from every tool
+  that writes, in both modes.

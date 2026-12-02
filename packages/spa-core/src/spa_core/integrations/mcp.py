@@ -146,6 +146,7 @@ class McpManager:
             companion_state="mcp_connection",
             data_egress=f"arguments go to the MCP server '{server}'",
             source=server,
+            untrusted=True,
         )
 
     def stop(self) -> None:

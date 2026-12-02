@@ -60,7 +60,19 @@ def decide(
     overrides: dict[str, str],
     grants: Grants,
     forbidden: list[Path] | None = None,
+    mode: str = "manual",
+    tainted: bool = False,
+    trusted_sources: frozenset[str] = frozenset(),
 ) -> Decision:
+    """Allow, ask or deny one call. In this order (ADR-0027):
+
+    1. deny: protected folders (system, other users, SPA's own data) and secrets;
+    2. ask, once only: payments, and anything that can run code (both modes);
+    3. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
+       things that cannot be undone (or always-ask tools) after the task read text written
+       by others;
+    4. Manual mode: by risk, folders and the user's grants (ADR-0012).
+    """
     forbidden = off_limits_folders() if forbidden is None else forbidden
     risk = effective_risk(tool, args, overrides)
     writes = [normalize(p) for p in tool.writes(args)]
@@ -73,11 +85,23 @@ def decide(
         if is_secret(p):
             return Decision("deny", risk, f"{p} holds keys or credentials and is off-limits")
 
+    if "money" in tool.side_effects:
+        return Decision("ask", risk, "payments always need approval", ("once",))
+    if tool.executes(args):
+        return Decision("ask", risk, "it can run programs or code, so it always asks", ("once",))
+    if mode == "auto":
+        untrusted_unknown = (
+            risk == "unknown" and tool.source != "builtin" and tool.source not in trusted_sources
+        )
+        if tainted and (risk == "destructive" or tool.always_ask):
+            return Decision(
+                "ask", risk, "this task read text from outside SPA (web, apps or clipboard)",
+                ("once",),
+            )  # fmt: skip
+        if not untrusted_unknown:
+            return Decision("allow", risk, "auto mode")
     if tool.always_ask:
         return Decision("ask", risk, "this tool always asks", ("once",))
-    money = "money" in tool.side_effects
-    if money:
-        return Decision("ask", risk, "payments always need approval", ("once",))
     if risk == "read_only":
         return Decision("allow", risk, "read-only")
     if risk == "reversible":

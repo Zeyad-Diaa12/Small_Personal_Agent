@@ -6,6 +6,8 @@ import os
 import sys
 from pathlib import Path
 
+from spa_core.config.store import data_dir
+
 
 def off_limits_folders() -> list[Path]:
     """System folders and other users' data, always off-limits for changes (§3)."""
@@ -20,6 +22,9 @@ def off_limits_folders() -> list[Path]:
     else:
         roots = ["/bin", "/boot", "/etc", "/lib", "/sbin", "/usr", "/var", "/System", "/Library"]
     paths = [Path(r) for r in roots]
+    # SPA's own settings, chats, memory and audit log: no tool may change them, so nothing
+    # the model reads can grant itself permissions or erase its trail (ADR-0027).
+    paths.append(data_dir())
     users = Path.home().parent
     paths += (
         [p for p in users.iterdir() if p.is_dir() and p != Path.home()] if users.is_dir() else []

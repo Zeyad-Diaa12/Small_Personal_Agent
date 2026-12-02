@@ -12,6 +12,7 @@ import itertools
 import threading
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import jsonschema
@@ -38,6 +39,7 @@ from spa_core.agent.events import Emit
 from spa_core.agent.prompt import system_prompt
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, decide
+from spa_core.policy.paths import is_inside, normalize
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import Tool, ToolFailed
@@ -84,6 +86,8 @@ class Agent:
         self.stopped = False  # kill switch (ADR-0012 §6)
         self._approvals = ApprovalBroker()
         self._task_grants: set[str] = set()
+        # Whether the running task read text written by others (ADR-0027).
+        self._tainted = False
         self._ids = itertools.count(1)
         self.state = "idle"
 
@@ -102,6 +106,7 @@ class Agent:
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
+            self._tainted = False
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
         return {"task_id": task_id}
@@ -296,6 +301,9 @@ class Agent:
             allowed_folders=s.allowed_folders,
             overrides=s.risk_overrides,
             grants=grants,
+            mode=s.approval_mode,
+            tainted=self._tainted,
+            trusted_sources=frozenset(m.name for m in s.mcp_servers if m.trusted_for_auto),
         )
         self._audit.write(
             "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
@@ -304,7 +312,7 @@ class Agent:
         if decision.action == "deny":
             self._event("tool.blocked", {"tool": tool.name, "reason": decision.reason})
             return f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry."
-        approved_by = "policy"
+        approved_by = "auto" if decision.reason == "auto mode" else "policy"
         if decision.action == "ask":
             answer = self._ask(tool, call.arguments, decision)
             if answer != "approve":
@@ -317,6 +325,8 @@ class Agent:
             {"tool": tool.name, "arguments": call.arguments, "risk": decision.risk,
              "companion_state": tool.companion_state, "source": tool.source},
         )  # fmt: skip
+        if tool.untrusted or self._reads_outside(tool, call.arguments, s.allowed_folders):
+            self._tainted = True
         try:
             result = tool.run(call.arguments)
             ok = True
@@ -333,6 +343,12 @@ class Agent:
             {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
         )
         return result
+
+    @staticmethod
+    def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
+        """Whether the call reads a file outside the allowed folders (it may come from anyone)."""
+        folders = [Path(f) for f in allowed]
+        return any(not any(is_inside(normalize(p), f) for f in folders) for p in tool.reads(args))
 
     def _invalid(self, call: ToolCall, message: str) -> str:
         self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)

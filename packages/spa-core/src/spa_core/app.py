@@ -84,7 +84,7 @@ class Application:
         old = self.settings
         self.settings = new
         save_settings(new)
-        self.audit.write("settings_changed", by="user")
+        self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
         if new.model != old.model:
             self.model.start(new.model)
         if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:

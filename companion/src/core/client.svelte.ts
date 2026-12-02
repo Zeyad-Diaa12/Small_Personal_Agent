@@ -25,6 +25,8 @@ class CoreClient {
   busy = $state(false);
   paused = $state(false);
   stopped = $state(false);
+  /** Manual or Auto approvals (ADR-0027), as saved in the settings. */
+  approvalMode = $state<"manual" | "auto">("manual");
   model = $state<{ state: string; alias: string | null; detail: string }>({
     state: "unknown", alias: null, detail: "",
   });
@@ -247,6 +249,12 @@ class CoreClient {
 
   /** Send an instruction. The core echoes it as `instruction.received`, which puts it in the
    * transcript (and in the chat's history); only a message that never arrived is added here. */
+  /** The user picked an approval mode; the core saves it and reports settings.changed. */
+  async setApprovalMode(mode: "manual" | "auto"): Promise<void> {
+    await this.request("approvals.set_mode", { mode });
+    this.approvalMode = mode;
+  }
+
   async submit(text: string): Promise<void> {
     try {
       await this.request("instruction.submit", { text });
