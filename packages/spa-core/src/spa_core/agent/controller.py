@@ -59,6 +59,14 @@ NO_VISION = (
 )
 # A safety cap only: long chats are summarized long before this (ADR-0028).
 HISTORY_MESSAGES = 200
+
+
+def may_hold_untrusted(messages: list[Message]) -> bool:
+    """Whether a history of unknown origin may hold text written by others: any tool result
+    or summary of earlier turns might."""
+    return any(m.role == "tool" or m.role == "system" for m in messages)
+
+
 # Tool results kept in the conversation history are cut to this, so one large file read does
 # not crowd every later request.
 HISTORY_TOOL_CHARS = 600
@@ -109,7 +117,9 @@ class Agent:
         self.stopped = False  # kill switch (ADR-0012 §6)
         self._approvals = ApprovalBroker()
         self._task_grants: set[str] = set()
-        # Whether the running task read text written by others (ADR-0027).
+        # Whether this chat has read text written by others (ADR-0027). It stays set for the
+        # whole chat: that text stays in the history (or its summary) the model sees in later
+        # tasks. Only another chat (``load_history``) changes it.
         self._tainted = False
         # Deferred tools the model loaded for the running task (ADR-0029).
         self._loaded: set[str] = set()
@@ -131,7 +141,6 @@ class Agent:
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
-            self._tainted = False
             self._loaded = set()
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
@@ -175,12 +184,19 @@ class Agent:
     def busy(self) -> bool:
         return self._task is not None
 
-    def load_history(self, messages: list[Message]) -> None:
-        """Replace the conversation the model remembers (a new or another chat)."""
+    def load_history(self, messages: list[Message], tainted: bool | None = None) -> None:
+        """Replace the conversation the model remembers (a new or another chat). ``tainted``
+        says whether that chat read text written by others; unknown (None) counts any tool
+        result or summary as such, so an old chat fails safe."""
         with self._lock:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with a task.")
             self._history = list(messages)
+            self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
+
+    @property
+    def tainted(self) -> bool:
+        return self._tainted
 
     def clear_history(self) -> None:
         self.load_history([])
@@ -293,7 +309,13 @@ class Agent:
     def _system(base: str, summary: str) -> Message:
         if not summary:
             return Message("system", base)
-        return Message("system", f"{base}\n\n{compaction.SUMMARY_HEAD}\n{summary}")
+        # The summary was written from earlier messages, which can hold text written by
+        # others: it is shown as notes to read, never as instructions to follow.
+        return Message(
+            "system",
+            f"{base}\n\n{compaction.SUMMARY_HEAD} {compaction.SUMMARY_IS_DATA}\n"
+            f"<earlier_chat>\n{summary}\n</earlier_chat>",
+        )
 
     def _compact(
         self,

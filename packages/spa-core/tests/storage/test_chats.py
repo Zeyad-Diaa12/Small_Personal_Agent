@@ -46,3 +46,25 @@ def test_list_rename_delete_and_active(tmp_path: Path) -> None:
 def test_titles_are_one_short_line() -> None:
     assert title_from("a\n b\tc") == "a b c"
     assert len(title_from("x" * 500)) == 80
+
+
+def test_the_chat_remembers_whether_it_read_outside_text(tmp_path: Path) -> None:
+    from spa_core.agent.chats import ChatSession
+
+    store = ChatStore(tmp_path / "chats.db")
+    chat = store.create("hello")
+    assert store.tainted(chat) is None  # saved before SPA recorded it: unknown
+    store.save_history(chat, [Message("user", "hi")], tainted=True)
+    assert store.tainted(chat) is True
+    store.save_history(chat, [Message("user", "hi")])
+    assert store.tainted(chat) is False
+
+    store.save_history(chat, [Message("user", "hi")], tainted=True)
+    loaded: list[tuple[int, bool | None]] = []
+    session = ChatSession(
+        store, emit=lambda m, p: None, load_history=lambda h, t: loaded.append((len(h), t)),
+        busy=lambda: False,
+    )  # fmt: skip
+    session.open(chat)
+    session.new()
+    assert loaded == [(1, True), (0, False)]

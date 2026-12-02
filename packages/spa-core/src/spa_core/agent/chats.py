@@ -44,13 +44,15 @@ class ChatSession:
         store: ChatStore,
         *,
         emit: Emit,
-        load_history: Callable[[list[Message]], None],
+        load_history: Callable[[list[Message], bool | None], None],
         busy: Callable[[], bool],
+        tainted: Callable[[], bool] = lambda: False,
     ) -> None:
         self._store = store
         self._emit = emit
         self._load_history = load_history
         self._busy = busy
+        self._tainted = tainted
         self.active: str | None = None
 
     def restore(self) -> None:
@@ -58,7 +60,7 @@ class ChatSession:
         chat_id = self._store.active()
         if chat_id and self._store.get(chat_id):
             self.active = chat_id
-            self._load_history(self._store.history(chat_id))
+            self._load_history(self._store.history(chat_id), self._store.tainted(chat_id))
 
     # ---- recording -----------------------------------------------------------------------------
     def record(self, method: str, params: dict[str, Any]) -> None:
@@ -75,7 +77,7 @@ class ChatSession:
 
     def save_history(self, messages: list[Message]) -> None:
         if self.active is not None:
-            self._store.save_history(self.active, messages)
+            self._store.save_history(self.active, messages, tainted=self._tainted())
 
     # ---- commands from the companion -----------------------------------------------------------
     def current(self) -> dict[str, Any]:
@@ -90,14 +92,14 @@ class ChatSession:
     def new(self) -> None:
         """Start a fresh chat; the old one stays in the list."""
         self._check_idle()
-        self._load_history([])
+        self._load_history([], False)
         self._set_active(None, reload=True)
 
     def open(self, chat_id: str) -> dict[str, Any]:
         self._check_idle()
         if self._store.get(chat_id) is None:
             raise ValueError("That chat no longer exists.")
-        self._load_history(self._store.history(chat_id))
+        self._load_history(self._store.history(chat_id), self._store.tainted(chat_id))
         self._set_active(chat_id, reload=True)
         return self.current()
 
@@ -109,7 +111,7 @@ class ChatSession:
     def delete(self, chat_id: str) -> None:
         if chat_id == self.active:
             self._check_idle()
-            self._load_history([])
+            self._load_history([], False)
             self.active = None
             self._store.set_active(None)
         self._store.delete(chat_id)
@@ -118,7 +120,7 @@ class ChatSession:
     def delete_all(self) -> int:
         self._check_idle()
         removed = self._store.delete_all()
-        self._load_history([])
+        self._load_history([], False)
         self._set_active(None, reload=True)
         return removed
 

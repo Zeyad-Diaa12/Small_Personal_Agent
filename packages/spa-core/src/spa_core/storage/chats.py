@@ -7,6 +7,7 @@ Each chat keeps two kinds of items:
   ``tool.finished`` and so on), with long strings clipped. Replaying them rebuilds the
   transcript.
 - ``history``: the model's own clipped history of the chat (one item, replaced after each task).
+- ``taint``: whether that history read text written by others (ADR-0027), saved with it.
 
 Nothing leaves this computer. The user can rename or delete one chat, or delete them all.
 """
@@ -165,15 +166,34 @@ class ChatStore:
             ).fetchall()
         return [json.loads(r[0]) for r in rows]
 
-    def save_history(self, chat_id: str, messages: list[Message]) -> None:
+    def save_history(self, chat_id: str, messages: list[Message], tainted: bool = False) -> None:
+        """Replace the chat's history; ``tainted`` records that it read text written by
+        others (ADR-0027), so Auto mode keeps asking when the chat is reopened."""
         payload = json.dumps([message_to_dict(m) for m in messages], ensure_ascii=False)
         with self._lock:
-            self._db.execute("DELETE FROM items WHERE chat_id = ? AND kind = 'history'", (chat_id,))
+            self._db.execute(
+                "DELETE FROM items WHERE chat_id = ? AND kind IN ('history', 'taint')", (chat_id,)
+            )
             self._db.execute(
                 "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'history', ?)",
                 (chat_id, payload),
             )
+            self._db.execute(
+                "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'taint', ?)",
+                (chat_id, json.dumps(bool(tainted))),
+            )
             self._db.commit()
+
+    def tainted(self, chat_id: str) -> bool | None:
+        """Whether the chat read text written by others; None for a chat saved before SPA
+        recorded it."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT payload FROM items WHERE chat_id = ? AND kind = 'taint'"
+                " ORDER BY seq DESC LIMIT 1",
+                (chat_id,),
+            ).fetchone()
+        return bool(json.loads(row[0])) if row else None
 
     def history(self, chat_id: str) -> list[Message]:
         with self._lock:

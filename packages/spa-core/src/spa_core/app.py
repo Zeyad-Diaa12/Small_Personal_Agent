@@ -55,8 +55,9 @@ class Application:
         self.chats = ChatSession(
             ChatStore(folder / "chats.db"),
             emit=self.server.emit,
-            load_history=lambda history: self.agent.load_history(history),
+            load_history=lambda history, tainted: self.agent.load_history(history, tainted),
             busy=lambda: self.agent.busy,
+            tainted=lambda: self.agent.tainted,
         )
         self.agent = Agent(
             settings=lambda: self.settings,
