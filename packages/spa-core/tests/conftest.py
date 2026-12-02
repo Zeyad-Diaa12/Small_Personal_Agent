@@ -36,9 +36,9 @@ def _decide(tool, args, allowed=(), grants=None, overrides=None, **mode):
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, script: Any, extra: Any = ()) -> None:
+    def __init__(self, tmp_path: Path, script: Any, extra: Any = (), skills: Any = None) -> None:
         """``script``: model replies in order, or a function of (messages, tools).
-        ``extra``: more tools next to the built-in ones."""
+        ``extra``: more tools next to the built-in ones; ``skills``: a ``SkillBook``."""
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.settings = Settings(allowed_folders=[str(tmp_path / "ok")])
         self.memory = Memory(tmp_path / "m.db")
@@ -51,6 +51,7 @@ class Harness:
             memory=self.memory,
             emit=lambda m, p: self.events.append((m, p)),
             save_always=self.settings.always_allow.append,
+            skills=skills,
         )
 
     def wait_for(self, method: str, timeout: float = 5.0) -> dict[str, Any]:

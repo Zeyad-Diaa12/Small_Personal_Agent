@@ -19,6 +19,7 @@ from typing import Any
 from spa_core import __version__
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
+from spa_core.agent.skills import SkillBook
 from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
@@ -32,7 +33,9 @@ from spa_core.runtime.llama import LlamaServer
 from spa_core.runtime.profiles import PROJECTORS, vision_report
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
+from spa_core.storage.skills import Skill, SkillError, SkillStore
 from spa_core.tools import builtin_tools
+from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
 
@@ -51,9 +54,13 @@ class Application:
         self.downloads = Downloads()
         self.secrets = self._open_secrets(folder)
         self.mcp = McpManager(self.server.emit, self.secrets)
+        self.skills = SkillStore(folder / "skills")
+        on = lambda: list(self.settings.enabled_skills)  # noqa: E731
+        self._skill_tools = skill_tools(self.skills, on)
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
-            external=lambda: self.mcp.tools,
+            # The skill tools only while a skill is on (ADR-0032).
+            external=lambda: self.mcp.tools + (self._skill_tools if on() else []),
             settings=lambda: self.settings,
         )
         self.chats = ChatSession(
@@ -72,6 +79,7 @@ class Application:
             emit=self._agent_event,
             save_always=self._save_always,
             on_history=self.chats.save_history,
+            skills=SkillBook(self.skills, on),
         )
         self.chats.restore()
         RpcHandlers(self).register(self.server)
@@ -185,6 +193,50 @@ class Application:
             )
             if not listed:
                 self.secrets.delete(f"mcp/{name}")
+
+    # ---- skills (ADR-0032): changed only here, by the user ---------------------------------------
+    def skills_list(self) -> dict[str, Any]:
+        on = set(self.settings.enabled_skills)
+        return {"skills": [{**k.describe(), "enabled": k.name in on} for k in self.skills.list()]}
+
+    def skill_get(self, name: str) -> dict[str, Any]:
+        skill = self.skills.get(name)
+        if skill is None:
+            raise SkillError(f"there is no skill named '{name[:70]}'")
+        return {**skill.describe(), "text": skill.text,
+                "enabled": name in self.settings.enabled_skills}  # fmt: skip
+
+    def skill_save(self, text: str, old_name: str | None) -> dict[str, Any]:
+        skill = self.skills.save(text, old_name or None)
+        on = [n for n in self.settings.enabled_skills if n != old_name]
+        was_on = not old_name or old_name in self.settings.enabled_skills
+        self.audit.write("skill_saved", skill=skill.name, renamed_from=old_name, by="user")
+        self._set_skills([*on, skill.name] if was_on else on)
+        return self.skill_get(skill.name)
+
+    def skill_delete(self, name: str) -> None:
+        self.skills.delete(name)
+        self.audit.write("skill_deleted", skill=name, by="user")
+        self._set_skills([n for n in self.settings.enabled_skills if n != name])
+
+    def skill_import(self, path: str) -> dict[str, Any]:
+        skill: Skill = self.skills.import_path(Path(path.strip().strip('"')))
+        self.audit.write("skill_imported", skill=skill.name, files=len(skill.files), by="user")
+        self.server.emit("skills.changed", {})
+        return self.skill_get(skill.name)  # imported skills start off
+
+    def skill_set_enabled(self, name: str, on: bool) -> dict[str, Any]:
+        if self.skills.get(name) is None:
+            raise SkillError(f"there is no skill named '{name[:70]}'")
+        rest = [n for n in self.settings.enabled_skills if n != name]
+        self.audit.write("skill_turned_on" if on else "skill_turned_off", skill=name, by="user")
+        self._set_skills([*rest, name] if on else rest)
+        return {"enabled_skills": list(self.settings.enabled_skills)}
+
+    def _set_skills(self, names: list[str]) -> None:
+        data = {**self.settings.to_dict(), "enabled_skills": names}
+        self.apply_settings(Settings.from_dict(data))
+        self.server.emit("skills.changed", {})
 
     # ---- vision (ADR-0030) -------------------------------------------------------------------
     def vision_status(self) -> dict[str, Any]:

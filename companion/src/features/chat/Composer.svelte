@@ -1,12 +1,38 @@
 <script lang="ts">
-  // The message box. Enter sends, Shift+Enter adds a line; it grows up to 120px.
-  import { tick } from "svelte";
+  // The message box. Enter sends, Shift+Enter adds a line; it grows up to 120px. Typing "/"
+  // suggests the skills that are turned on (ADR-0032); Tab or a click picks one.
+  import { onMount, tick } from "svelte";
   import { core } from "../../core/client.svelte";
   import Icon from "../../ui/Icon.svelte";
 
   let text = $state("");
   let input: HTMLTextAreaElement | undefined = $state();
   let modeOpen = $state(false);
+  let skills = $state<{ name: string; description: string }[]>([]);
+  let skillsLoaded = false;
+
+  async function loadSkills(): Promise<void> {
+    skillsLoaded = true;
+    try {
+      const got = (await core.request("skills.list")).skills as any[];
+      skills = got.filter((k) => k.enabled).map((k) => ({ name: k.name, description: k.description }));
+    } catch {
+      skills = [];
+    }
+  }
+  onMount(() => core.onEvent((m) => { if (m === "skills.changed" || m === "settings.changed") skillsLoaded = false; }));
+
+  // "/" and the start of a name, nothing after it yet.
+  const slash = $derived(/^\/([a-z0-9-]*)$/.exec(text));
+  const matches = $derived(slash ? skills.filter((k) => k.name.startsWith(slash[1])).slice(0, 6) : []);
+  $effect(() => {
+    if (slash && !skillsLoaded && core.connected) loadSkills();
+  });
+
+  function pickSkill(name: string) {
+    text = `/${name} `;
+    input?.focus();
+  }
 
   async function pickMode(mode: "manual" | "auto") {
     modeOpen = false;
@@ -38,6 +64,11 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.key === "Tab" && matches.length) {
+      e.preventDefault();
+      pickSkill(matches[0].name);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
@@ -52,6 +83,16 @@
 </script>
 
 <div class="foot">
+  {#if matches.length}
+    <div class="skills" role="listbox" aria-label="Skills">
+      {#each matches as k (k.name)}
+        <button role="option" aria-selected="false" onclick={() => pickSkill(k.name)}>
+          <b>/{k.name}</b><span>{k.description}</span>
+        </button>
+      {/each}
+      <p class="hint"><kbd>Tab</kbd> picks the first</p>
+    </div>
+  {/if}
   <form class="composer" class:disabled={!ready || core.busy} onsubmit={(e) => { e.preventDefault(); send(); }}>
     <textarea
       bind:this={input}
@@ -118,6 +159,16 @@
   .modes button.on { background: var(--gold-soft); box-shadow: inset 4px 0 0 var(--gold); }
   .modes button:hover:not(.on) { background: var(--paper); }
   .modes b { font-size: 12.5px; color: var(--navy); }
+  .skills {
+    position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); z-index: 4; display: flex; flex-direction: column;
+    background: #fff; border: 2px solid var(--navy); box-shadow: 4px 4px 0 var(--line); max-height: 220px; overflow-y: auto;
+  }
+  .skills button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 6px 10px; border: 0; background: none; min-width: 0; }
+  .skills button + button { border-top: 2px solid var(--cream); }
+  .skills button:hover, .skills button:focus-visible { background: var(--gold-soft); }
+  .skills b { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--navy); }
+  .skills span { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .skills .hint { margin: 0; padding: 4px 10px; font-size: 10.5px; color: var(--muted); border-top: 2px solid var(--cream); }
   .modes span { font-size: 11.5px; color: var(--muted); line-height: 1.4; font-weight: 400; }
   .keys { margin: 0; font-size: 10.5px; color: #9a927f; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; min-width: 0; }
   .keys kbd { font: inherit; font-weight: 700; color: var(--muted); padding: 0 4px; background: var(--cream); }

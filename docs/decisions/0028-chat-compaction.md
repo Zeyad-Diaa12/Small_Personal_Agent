@@ -93,3 +93,9 @@ So SPA keeps the start of every request fixed:
 
 In a five-task test chat, the tokens read again at the start of each new task fell from 176–831
 to 119–222. They now depend on the last task only, not on the length of the chat.
+
+**Note (2026-12-02): the skill list.** The list of turned-on skills
+([ADR-0032](0032-skills.md)) sits at the very end of the system prompt, after the computer-use
+text, so turning a skill on or off makes the server read again only what follows it. The skill
+tools are one fixed set offered while any skill is on, never one tool per skill. A summary ends
+with the names of the skills the chat used.

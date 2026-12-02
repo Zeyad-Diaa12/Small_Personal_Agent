@@ -50,6 +50,18 @@ class Services(Protocol):
 
     def mcp_sign_out(self, server_id: str) -> None: ...
 
+    def skills_list(self) -> dict[str, Any]: ...
+
+    def skill_get(self, name: str) -> dict[str, Any]: ...
+
+    def skill_save(self, text: str, old_name: str | None) -> dict[str, Any]: ...
+
+    def skill_delete(self, name: str) -> None: ...
+
+    def skill_import(self, path: str) -> dict[str, Any]: ...
+
+    def skill_set_enabled(self, name: str, on: bool) -> dict[str, Any]: ...
+
 
 class RpcHandlers:
     """Maps method names to the application's services. No logic of its own beyond checking
@@ -97,6 +109,15 @@ class RpcHandlers:
             str(p["server"]), str(p["kind"]), str(p["key"]))))  # fmt: skip
         h("mcp.sign_in", lambda p: self._checked(lambda: app.mcp_sign_in(str(p["server"]))))
         h("mcp.sign_out", lambda p: self._checked(lambda: app.mcp_sign_out(str(p["server"]))))
+        # Skills (ADR-0032): only the user changes them, from Settings.
+        h("skills.list", lambda p: app.skills_list())
+        h("skills.get", lambda p: self._checked(lambda: app.skill_get(str(p["name"]))))
+        h("skills.save", lambda p: self._checked(lambda: app.skill_save(
+            str(p["text"]), str(p["old_name"]) if p.get("old_name") else None)))  # fmt: skip
+        h("skills.delete", lambda p: self._checked(lambda: app.skill_delete(str(p["name"]))))
+        h("skills.import", lambda p: self._checked(lambda: app.skill_import(str(p["path"]))))
+        h("skills.set_enabled", lambda p: self._checked(lambda: app.skill_set_enabled(
+            str(p["name"]), p.get("enabled") is True)))  # fmt: skip
 
     @staticmethod
     def _checked(call: Any) -> Any:
@@ -105,7 +126,7 @@ class RpcHandlers:
 
         try:
             result = call()
-        except (ValueError, SecretsUnavailable) as exc:
+        except (ValueError, OSError, SecretsUnavailable) as exc:
             raise RpcError(-32602, str(exc)) from exc
         return {} if result is None else result
 

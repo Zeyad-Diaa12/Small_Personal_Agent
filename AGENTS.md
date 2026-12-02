@@ -48,7 +48,8 @@ offered but only a core set sent each step, the rest loaded through `find_tools`
 vision per model through the model's own projector, downloaded on request and never
 storing images (ADR-0030), MCP servers on this computer or remote (https only), with keys,
 headers and OAuth sign-in kept in a DPAPI-encrypted secret store and never in config.json
-(ADR-0031).
+(ADR-0031), skills in the Agent Skills format that only the user adds or changes, listed at the
+end of the prompt and loaded with `use_skill`, whose scripts always ask (ADR-0032).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
