@@ -82,7 +82,7 @@
         <b>Manual</b><span>Asks before anything risky, by risk level.</span>
       </button>
       <button role="menuitemradio" aria-checked={core.approvalMode === "auto"} class:on={core.approvalMode === "auto"} onclick={() => pickMode("auto")}>
-        <b>Auto</b><span>Works without asking. Still asks before running programs or commands, before payments, and before anything that can't be undone once a task has read web pages, other apps or the clipboard.</span>
+        <b>Auto</b><span>Works without asking. Still asks before running programs or commands and before payments. Once a chat has read web pages, other apps or the clipboard, it also asks before anything that can't be undone or that sends data off this computer.</span>
       </button>
     </div>
   {/if}

@@ -145,3 +145,26 @@ def test_always_allow_counts_only_where_it_may_be_offered(tools, check) -> None:
     assert check(click, {}, grants=hand_edited).action == "ask"
     assert check(tools["web_search"], {"query": "x"}, grants=hand_edited).action == "allow"
     assert check(click, {}, grants=Grants(task={"computer__click"})).action == "allow"
+
+
+def test_after_outside_text_sending_data_off_the_computer_asks(tools, check) -> None:
+    """A page could hide an instruction to put what the model read into a web address."""
+    from spa_core.policy import Grants
+
+    fetch, search = tools["fetch_url"], tools["web_search"]
+    assert check(fetch, {"url": "https://example.org"}, mode="auto").action == "allow"
+    d = check(fetch, {"url": "https://example.org/?q=secret"}, mode="auto", tainted=True)
+    assert d.action == "ask" and d.scopes == ("once",) and "off the computer" in d.reason
+    # Manual mode too, even with "always" granted for the tool.
+    always = Grants(always={"web_search"})
+    assert check(search, {"query": "x"}, grants=always).action == "allow"
+    assert check(search, {"query": "x"}, grants=always, tainted=True).action == "ask"
+    # An MCP server's tools send their arguments to it: trusted or not, they ask then too.
+    trusted = frozenset({"notes"})
+    from dataclasses import replace
+
+    ext = replace(_external(risk="reversible"), data_egress="arguments go to the server")
+    assert check(ext, {}, mode="auto", trusted_sources=trusted).action == "allow"
+    assert check(ext, {}, mode="auto", tainted=True, trusted_sources=trusted).action == "ask"
+    # Things that stay on the computer are unaffected.
+    assert check(tools["get_time"], {}, mode="auto", tainted=True).action == "allow"
