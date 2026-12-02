@@ -73,7 +73,7 @@ These come from the project vision and override convenience.
    sending messages, spending money, changing system settings, granting access) require
    user approval. The agent must be able to pause, resume, cancel. A user may opt in to
    Auto mode (ADR-0027). It runs actions without asking, but it never skips approval for
-   running code or for payments, and it asks again before irreversible actions once a task
+   running code or for payments, and it asks again before irreversible actions once a chat
    has read text written by others.
 4. **Transparency & traceability.** Every agent action is logged in a form the user can
    inspect. Local vs. external processing is always distinguishable.

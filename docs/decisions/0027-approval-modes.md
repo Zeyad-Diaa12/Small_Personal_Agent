@@ -62,7 +62,7 @@ reads or says can change it (ADR-0012 §7). Every check runs in this order:
 3. **Auto mode allows everything else, with two exceptions:**
    - Tools from an MCP server the user added, whose risk is not set, still follow the Manual
      rules unless the user marked that server "Trusted in Auto mode".
-   - Once a task has read text written by someone else, actions that cannot be undone,
+   - Once a chat has read text written by someone else, actions that cannot be undone,
      always-ask tools (memory writes) and changes outside the allowed folders ask again,
      "Allow once" only. Such text comes from web
      pages, the clipboard, other apps' windows, MCP servers, or files outside the allowed
@@ -86,3 +86,13 @@ change.
   - users report that the injection guard asks too often;
   - a tool appears that runs code without saying so through `executes`;
   - evaluation shows the model acting on injected text in Auto mode despite the guard.
+
+**Note (2026-12-02): the check covers the whole chat.** It first covered only the task that
+read the text. But that text stays in the chat's history, or in its summary (ADR-0028), which
+the model sees in later tasks, so an instruction hidden in it could act a task later. Now:
+
+- A chat stays marked from the moment it reads such text until the user starts or opens another
+  chat. The mark is saved with the chat's history, so it survives a restart.
+- A chat saved before the mark existed counts as marked if it has any tool result or summary.
+- The summary of earlier turns is shown to the model as notes inside `<earlier_chat>` tags,
+  with a line saying they are not instructions.
