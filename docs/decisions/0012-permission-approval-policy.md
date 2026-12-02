@@ -82,9 +82,12 @@ instead of only reading or writing files. Each rule follows from what the tool c
 - `open_path` opens a file or folder with its usual program. It is *reversible* and is treated
   like a change to that path, so outside the allowed folders it asks first.
   - Only folders and well-known document and media types open without asking.
-  - Any other type is raised to *sensitive*.
-  - Executables, scripts, shortcuts and macro-enabled Office files can run code. They are
-    raised to *destructive*: asked every time, "Allow once" only.
+  - Every other type is raised to *destructive*: asked every time, "Allow once" only.
+    Executables, scripts, shortcuts and macro-enabled Office files can run code, and so can
+    types whose handler SPA doesn't know, so this is an allowlist, not a list of bad types.
+  - Names that Windows opens as another file are *destructive* whatever their suffix: a
+    trailing dot or space (`setup.exe.` opens `setup.exe`) or a `:` stream name. `open_path`
+    refuses to open them.
 - `open_url` is *sensitive*, because the browser sends the address to a website. A
   prompt-injected page could otherwise leak data through a URL.
 - `launch_app` is *sensitive*. It never starts command shells; those belong to `run_command`.

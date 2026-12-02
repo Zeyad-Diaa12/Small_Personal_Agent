@@ -26,11 +26,12 @@ def test_open_path_risk_follows_what_the_file_can_do(tools, check, tmp_path: Pat
     assert (d.action, d.risk) == ("allow", "reversible")
     d = check(tools["open_path"], {"path": str(deck)}, allowed=[tmp_path / "other"])
     assert d.action == "ask" and d.scopes == ("once", "task")
-    for name in ("setup.exe", "run.ps1", "budget.xlsm", "link.lnk"):
+    names = ("setup.exe", "run.ps1", "budget.xlsm", "link.lnk", "notes.weird", "README")
+    # Windows opens these as setup.exe, so their suffix must not count.
+    names += ("setup.exe.", "setup.exe ", "setup.exe...", "notes.pdf:setup.exe")
+    for name in names:
         d = check(tools["open_path"], {"path": str(tmp_path / name)}, allowed=[tmp_path])
         assert (d.action, d.risk, d.scopes) == ("ask", "destructive", ("once",)), name
-    d = check(tools["open_path"], {"path": str(tmp_path / "notes.weird")}, allowed=[tmp_path])
-    assert (d.action, d.risk) == ("ask", "sensitive")
     assert check(tools["open_path"], {"path": str(tmp_path)}, allowed=[tmp_path]).action == "allow"
 
 
@@ -41,6 +42,10 @@ def test_open_path_opens_and_never_reads(tools, tmp_path: Path, opened: list[str
     assert opened == [str(deck)] and "secret" not in result
     with pytest.raises(ToolFailed):
         tools["open_path"].run({"path": str(tmp_path / "missing.pptx")})
+    for name in ("rec_sys.pptx.", "rec_sys.pptx ", "rec_sys.pptx:x.exe"):
+        with pytest.raises(ToolFailed):
+            tools["open_path"].run({"path": str(tmp_path / name)})
+    assert opened == [str(deck)]
 
 
 def test_open_url_and_launch_app_refuse_what_they_should(tools, check) -> None:

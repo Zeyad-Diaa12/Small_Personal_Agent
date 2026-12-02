@@ -30,7 +30,8 @@ from spa_core.tools.base import (
     tool,
 )
 
-# Opened like a double-click, without asking inside the allowed folders.
+# Opened like a double-click, without asking inside the allowed folders. Any other type may
+# run code (executables, scripts, shortcuts, macro documents, handlers SPA doesn't know).
 SAFE_TYPES = frozenset(
     [
         ".txt",
@@ -72,52 +73,6 @@ SAFE_TYPES = frozenset(
         ".zip",
     ]
 )
-# Can run code when opened: asked every time.
-CODE_TYPES = frozenset(
-    [
-        ".exe",
-        ".com",
-        ".bat",
-        ".cmd",
-        ".ps1",
-        ".psm1",
-        ".vbs",
-        ".vbe",
-        ".js",
-        ".jse",
-        ".wsf",
-        ".wsh",
-        ".hta",
-        ".scr",
-        ".cpl",
-        ".msc",
-        ".msi",
-        ".msp",
-        ".lnk",
-        ".url",
-        ".pif",
-        ".reg",
-        ".jar",
-        ".py",
-        ".pyw",
-        ".sh",
-        ".appref-ms",
-        ".application",
-        ".gadget",
-        ".inf",
-        ".sys",
-        ".dll",
-        ".docm",
-        ".dotm",
-        ".xlsm",
-        ".xltm",
-        ".xlam",
-        ".pptm",
-        ".potm",
-        ".ppam",
-        ".sldm",
-    ]
-)
 # Shells are for run_command, which always asks and shows the command.
 SHELLS = frozenset(["cmd", "powershell", "pwsh", "wt", "bash", "wsl", "sh", "windowsterminal"])
 # Windows programs found on PATH, by friendly name.
@@ -137,21 +92,28 @@ def open_with_default_app(target: str) -> None:
         subprocess.Popen(["xdg-open", target])  # noqa: S603, S607
 
 
+def _rewritten_by_windows(name: str) -> bool:
+    """Names Windows opens as another file: ``run.exe.`` and ``run.exe `` open ``run.exe``,
+    and ``a.pdf:x.exe`` names a hidden stream. Their suffix would hide what really runs."""
+    return name != name.rstrip(". ") or ":" in name
+
+
 def path_risk(a: dict[str, Any]) -> str | None:
-    """A higher risk for what may run code (destructive) or is of an unknown type (sensitive)."""
+    """Destructive (asked every time, once only) unless it is a folder or a known-safe type."""
     if "path" not in a:
         return None
     p = Path(str(a["path"])).expanduser()
+    if _rewritten_by_windows(p.name):
+        return "destructive"
     if p.is_dir():
         return None
-    ext = p.suffix.lower()
-    if ext in CODE_TYPES:
-        return "destructive"
-    return None if ext in SAFE_TYPES else "sensitive"
+    return None if p.suffix.lower() in SAFE_TYPES else "destructive"
 
 
 def _open_path(a: dict[str, Any]) -> str:
     path = absolute_path(str(a["path"]))
+    if _rewritten_by_windows(path.name):
+        raise ToolFailed(f"Error: {path.name!r} ends in a dot or space or names a stream.")
     if not path.exists():
         raise ToolFailed(f"Error: {path} does not exist.")
     open_with_default_app(str(path))
