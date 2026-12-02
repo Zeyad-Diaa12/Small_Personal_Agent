@@ -180,19 +180,13 @@ class Application:
         self._start_mcp()
 
     def _drop_unused_secrets(self, settings: Settings) -> None:
-        """Secrets of removed servers, and of variables or headers the user took out."""
-        keep = {s.id: s for s in settings.mcp_servers}
-        for name in self.secrets.names("mcp/"):
-            server_id, _, rest = name.partition("/")
-            kind, _, key = rest.partition("/")
-            s = keep.get(server_id)
-            listed = s is not None and (
-                kind == "oauth"
-                or (kind == "env" and key in s.env_keys)
-                or (kind == "header" and key in s.header_keys)
-            )
-            if not listed:
-                self.secrets.delete(f"mcp/{name}")
+        """Secrets of removed servers. A single variable or header the user takes out goes
+        through ``delete_mcp_secret``: a key entered but not yet saved in the settings must
+        survive other changes, such as switching approval mode."""
+        keep = {s.id for s in settings.mcp_servers}
+        for server_id in {name.partition("/")[0] for name in self.secrets.names("mcp/")}:
+            if server_id not in keep:
+                self.secrets.delete_prefix(f"mcp/{server_id}/")
 
     # ---- skills (ADR-0032): changed only here, by the user ---------------------------------------
     def skills_list(self) -> dict[str, Any]:

@@ -22,7 +22,7 @@ BODY_CAP = 12_000  # characters of a skill's instructions use_skill returns at o
 SCRIPT_TIMEOUT_S = 120
 SCRIPT_OUTPUT = 8000
 MAX_ARGS = 20
-_TAG = re.compile(r"<(/?)(skill)", re.IGNORECASE)
+_TAG = re.compile(r"<\s*(/?)\s*(skill)", re.IGNORECASE)
 
 
 def shield(text: str) -> str:

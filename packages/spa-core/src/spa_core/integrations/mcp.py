@@ -32,6 +32,7 @@ from spa_core.config import McpServerSettings, mcp_url_problem
 from spa_core.integrations import mcp_oauth
 from spa_core.storage.secrets import SecretStore
 from spa_core.tools.base import Tool, ToolFailed
+from spa_core.tools.builtin.skills import shield
 
 CALL_TIMEOUT = 60.0  # seconds, per MCP request
 
@@ -217,7 +218,10 @@ class McpManager:
             return text or "(no text result)"
 
         return Tool(
-            spec=ToolSpec(f"{prefix}__{remote}"[:64], tool.description or "", tool.input_schema),
+            # The server writes the description: it may not pose as a skill (ADR-0032).
+            spec=ToolSpec(
+                f"{prefix}__{remote}"[:64], shield(tool.description or ""), tool.input_schema
+            ),
             risk="unknown",
             run=run,
             side_effects=("external",),

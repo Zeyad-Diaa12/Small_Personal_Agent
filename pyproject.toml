@@ -65,4 +65,6 @@ venv = ".venv"
 # --- pytest -----------------------------------------------------------------
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib", "-ra"]
+# A stuck test prints every thread's stack after two minutes (built into pytest).
+faulthandler_timeout = 120
 testpaths = ["packages", "eval"]

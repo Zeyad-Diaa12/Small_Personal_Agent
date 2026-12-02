@@ -43,15 +43,16 @@ def test_values_go_in_and_only_their_names_come_back(app, tmp_path: Path) -> Non
         app.set_mcp_secret(sid, "header", "Bad Header", "x")
 
 
-def test_secrets_of_removed_servers_and_keys_are_deleted(app) -> None:
+def test_secrets_go_with_their_server_or_one_by_one(app) -> None:
     server = app.settings.mcp_servers[0]
     app.set_mcp_secret(server.id, "header", "Authorization", "Bearer sk-very-secret")
-    app.secrets.set(f"mcp/{server.id}/oauth/tokens", "{}")
-    kept = Settings.from_dict(app.settings.to_dict())
-    kept.mcp_servers[0].header_keys = []
-    app.apply_settings(kept)
-    assert app.secrets.names(f"mcp/{server.id}/") == ["oauth/tokens"]
-    app.apply_settings(Settings())
+    # A key entered but not saved in the settings yet survives other changes.
+    app.set_mcp_secret(server.id, "header", "X-New", "value-1234")
+    app.apply_settings(Settings.from_dict({**app.settings.to_dict(), "approval_mode": "auto"}))
+    assert app.secrets.names(f"mcp/{server.id}/") == ["header/Authorization", "header/X-New"]
+    app.delete_mcp_secret(server.id, "header", "X-New")
+    assert app.secrets.names(f"mcp/{server.id}/") == ["header/Authorization"]
+    app.apply_settings(Settings())  # the server is gone
     assert app.secrets.names("mcp/") == []
 
 

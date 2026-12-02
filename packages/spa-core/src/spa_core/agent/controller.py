@@ -208,6 +208,12 @@ class Agent:
             self._history = list(messages)
             self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
             self._loaded = {}
+            self._skills_used = {
+                str((c.arguments or {}).get("name")): None
+                for m in messages
+                for c in m.tool_calls or ()
+                if c.name == "use_skill"
+            }
 
     @property
     def tainted(self) -> bool:
