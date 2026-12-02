@@ -46,7 +46,9 @@ Auto approval modes, where Auto still asks for code execution and payments (ADR-
 summarized by the local model past a user-adjustable point (ADR-0028), every cua-driver tool
 offered but only a core set sent each step, the rest loaded through `find_tools` (ADR-0029),
 vision per model through the model's own projector, downloaded on request and never
-storing images (ADR-0030).
+storing images (ADR-0030), MCP servers on this computer or remote (https only), with keys,
+headers and OAuth sign-in kept in a DPAPI-encrypted secret store and never in config.json
+(ADR-0031).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

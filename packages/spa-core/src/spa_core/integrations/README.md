@@ -5,7 +5,8 @@ the policy can check.
 
 | File | What it does |
 |---|---|
-| `mcp.py` | `McpManager`: the user's MCP servers, plus `ManagedServer`s that SPA runs itself |
+| `mcp.py` | `McpManager`: the user's MCP servers (programs, URLs on this computer, remote `https` URLs, with their keys and headers), plus `ManagedServer`s that SPA runs itself (ADR-0031) |
+| `mcp_oauth.py` | Signing in to an MCP server through the browser (OAuth), started only by the user; tokens kept in the secret store (ADR-0031) |
 | `cua.py` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots |
 | `cua_tools.py` | The catalog of cua-driver tools (ADR-0029): risk, short description, arguments, group, core or deferred, and the held-back list |
 | `code_hosts.py` | Programs that run what they are given (shells, interpreters, Run, Start search, File Explorer): typing into them counts as running code (ADR-0027, ADR-0029) |

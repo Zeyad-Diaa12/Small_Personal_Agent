@@ -47,5 +47,6 @@ Every significant technical or design decision is recorded here as an
 | [0028](0028-chat-compaction.md) | Summarizing long chats | Accepted |
 | [0029](0029-deferred-tools.md) | Large tool sets, loaded on demand | Accepted |
 | [0030](0030-vision.md) | Letting the model see screenshots | Accepted |
+| [0031](0031-remote-mcp-servers-and-secrets.md) | Remote MCP servers, their keys, and signing in | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

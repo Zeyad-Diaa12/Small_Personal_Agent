@@ -6,10 +6,13 @@ Settings are only changed by the user, through the companion's settings screen o
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 COMPACT_MIN = 2048  # the lowest compaction point (ADR-0028)
 
@@ -77,18 +80,110 @@ class ModelSettings:
         return data | {"mmproj": self.projector() if self.sees_images() else ""}
 
 
+MCP_AUTH = ("none", "oauth")
+_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
+_SERVER_ID = re.compile(r"[A-Za-z0-9-]{1,40}")
+MAX_SECRET_KEYS = 20
+
+
 @dataclass
 class McpServerSettings:
+    """One of the user's MCP servers (ADR-0011, ADR-0031): a program SPA starts (stdio) or a
+    streamable-HTTP URL, on this computer or remote. Secret values (environment variables,
+    headers, sign-in tokens) are never kept here, only their names: the values live in the
+    secret store under the server's ``id``, which stays the same when the server is renamed."""
+
     name: str
     command: str = ""  # stdio server: the program to run
     args: list[str] = field(default_factory=list)
-    url: str = ""  # or a streamable-HTTP server on loopback
+    url: str = ""  # or a streamable-HTTP server: loopback may use http, remote needs https
     enabled: bool = True
     # Whether Auto mode may run this server's tools whose risk is not set (ADR-0027).
     trusted_for_auto: bool = False
+    id: str = ""
+    # Names of the environment variables (stdio) and headers (HTTP) the server gets.
+    env_keys: list[str] = field(default_factory=list)
+    header_keys: list[str] = field(default_factory=list)
+    auth: str = "none"  # or "oauth": the user signs in through the browser
 
     def __post_init__(self) -> None:
         self.trusted_for_auto = self.trusted_for_auto is True
+        self.enabled = self.enabled is not False
+        if not (isinstance(self.id, str) and _SERVER_ID.fullmatch(self.id)):
+            # A server from an older config: an id that stays the same from its name.
+            self.id = "s-" + hashlib.sha256(str(self.name).encode()).hexdigest()[:12]
+        self.env_keys = _names(self.env_keys, _ENV_KEY)
+        self.header_keys = _names(self.header_keys, _HEADER_NAME, fold=True)
+        if self.auth not in MCP_AUTH:
+            self.auth = "none"
+
+    def is_remote(self) -> bool:
+        return bool(self.url) and not self.command and not is_loopback_url(self.url)
+
+    def host(self) -> str:
+        return url_host(self.url) if self.url and not self.command else ""
+
+
+MAX_SECRET = 8192
+
+
+def secret_key_problem(kind: str, key: str, value: str) -> str | None:
+    """Why this environment variable or header can't be saved, or None."""
+    if kind not in ("env", "header"):
+        return "unknown kind of secret"
+    if not (_ENV_KEY if kind == "env" else _HEADER_NAME).fullmatch(key):
+        return f"'{key[:40]}' is not a valid {'variable' if kind == 'env' else 'header'} name"
+    if not value or len(value) > MAX_SECRET or any(c in value for c in "\r\n\0"):
+        return "the value must be one line of at most 8192 characters"
+    return None
+
+
+def _names(values: Any, pattern: re.Pattern[str], *, fold: bool = False) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for v in values if isinstance(values, list | tuple) else []:
+        if isinstance(v, str) and pattern.fullmatch(v.strip()):
+            key = v.strip()
+            if (key.lower() if fold else key) not in seen:
+                seen.add(key.lower() if fold else key)
+                out.append(key)
+    return out[:MAX_SECRET_KEYS]
+
+
+def url_host(url: str) -> str:
+    try:
+        return (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def is_loopback_url(url: str) -> bool:
+    """Whether the URL points at this computer (localhost, 127.0.0.0/8, ::1)."""
+    host = url_host(url)
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def mcp_url_problem(url: str) -> str | None:
+    """Why SPA won't connect to this MCP server URL, or None (ADR-0031). This computer may use
+    http; any other host, a home network too, must use https. A user name or password in the
+    URL is refused: secrets go to the secret store, not to config.json."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return "this is not a valid URL"
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "use an http:// or https:// address"
+    if parts.username is not None or parts.password is not None:
+        return "don't put a user name or password in the URL; add them as headers instead"
+    if parts.scheme == "http" and not is_loopback_url(url):
+        return f"{parts.hostname} is not this computer, so its address must start with https://"
+    return None
 
 
 # How approvals work (ADR-0027): "manual" asks according to risk; "auto" runs everything

@@ -6,6 +6,7 @@ from spa_core.config.settings import (
     McpServerSettings,
     ModelSettings,
     Settings,
+    mcp_url_problem,
 )
 from spa_core.config.store import data_dir, default_settings, load_settings, save_settings
 
@@ -18,5 +19,6 @@ __all__ = [
     "data_dir",
     "default_settings",
     "load_settings",
+    "mcp_url_problem",
     "save_settings",
 ]

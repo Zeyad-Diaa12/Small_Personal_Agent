@@ -17,7 +17,7 @@ export const TITLES: Record<Tab, [string, string]> = {
   folders: ["Allowed folders", "SPA may create, move and write files here without asking. Anywhere else it asks first."],
   tools: ["Tools", "What SPA can use, and when it has to ask you first."],
   computer: ["Computer use", "Let SPA read and use the windows of your apps, through cua-driver on this computer."],
-  mcp: ["MCP servers", "Extra tools from MCP servers. They always start as unknown risk, so SPA asks before each use."],
+  mcp: ["MCP servers", "Extra tools from MCP servers on this computer or remote. Each tool starts at unknown risk, so SPA asks before using it."],
   memory: ["Memory & chats", "Past chats, and notes SPA saved because you asked it to remember something. Stored only on this computer."],
   activity: ["Activity log", "Every action, check and approval, newest first."],
   about: ["About", "SPA, your small personal agent."],

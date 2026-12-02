@@ -1,0 +1,140 @@
+"""Secrets the user gives SPA: MCP server keys, headers and sign-in tokens (ADR-0031).
+
+They never go into ``config.json``, the audit log, events or error texts. On Windows they are
+kept in one file encrypted with DPAPI, which only the same Windows user can decrypt; the file
+sits in SPA's data folder, which no tool may read (ADR-0027 note). Other systems get a store
+that refuses to keep secrets until they have one of their own (ADR-0005).
+
+Keys are paths such as ``mcp/<server id>/env/API_KEY``.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from pathlib import Path
+
+MASK = "•••"
+MIN_MASKED = 4  # shorter values would hide ordinary words in error texts
+
+
+class SecretsUnavailable(RuntimeError):
+    """This system has no secret store SPA can use yet."""
+
+
+class SecretStore:
+    """Secrets in memory: the base for the stores below, and used as is in tests."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._values: dict[str, str] = {}
+
+    def get(self, key: str) -> str | None:
+        with self._lock:
+            return self._values.get(key)
+
+    def set(self, key: str, value: str) -> None:
+        with self._lock:
+            self._values[key] = value
+            self._save()
+
+    def delete(self, key: str) -> None:
+        with self._lock:
+            if self._values.pop(key, None) is not None:
+                self._save()
+
+    def delete_prefix(self, prefix: str) -> None:
+        with self._lock:
+            gone = [k for k in self._values if k.startswith(prefix)]
+            for k in gone:
+                del self._values[k]
+            if gone:
+                self._save()
+
+    def names(self, prefix: str) -> list[str]:
+        """The keys under ``prefix``, without it: what is set, never the values."""
+        with self._lock:
+            return sorted(k[len(prefix) :] for k in self._values if k.startswith(prefix))
+
+    def mask(self, text: str) -> str:
+        """``text`` with every secret value in it replaced, for errors and logs."""
+        with self._lock:
+            values = sorted((v for v in self._values.values() if len(v) >= MIN_MASKED), key=len)
+        for v in reversed(values):
+            text = text.replace(v, MASK)
+        return text
+
+    def _save(self) -> None:
+        """Keeps the values (called with the lock held); memory only here."""
+
+
+class DpapiSecretStore(SecretStore):
+    """Secrets in a file encrypted for the current Windows user (CryptProtectData)."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self._path = path
+        if path.exists():
+            data = json.loads(_unprotect(path.read_bytes()).decode("utf-8"))
+            self._values = {str(k): str(v) for k, v in data.items()}
+
+    def _save(self) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        blob = _protect(json.dumps(self._values).encode("utf-8"))
+        tmp = self._path.with_suffix(".tmp")
+        tmp.write_bytes(blob)
+        tmp.replace(self._path)
+
+
+class NoSecretStore(SecretStore):
+    """Systems without a secret store yet: nothing is kept, and setting a secret says why."""
+
+    def set(self, key: str, value: str) -> None:
+        raise SecretsUnavailable("SPA can keep keys and sign-ins only on Windows for now.")
+
+
+def open_secret_store(folder: Path) -> SecretStore:
+    return DpapiSecretStore(folder / "secrets.bin") if sys.platform == "win32" else NoSecretStore()
+
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    _crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _ENTROPY = b"SPA secrets v1"
+    _UI_FORBIDDEN = 0x1
+
+    def _call(fn: str, data: bytes) -> bytes:
+        source = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)),
+                                              ctypes.POINTER(ctypes.c_char)))  # fmt: skip
+        entropy = _Blob(len(_ENTROPY), ctypes.cast(ctypes.create_string_buffer(_ENTROPY),
+                                                   ctypes.POINTER(ctypes.c_char)))  # fmt: skip
+        out = _Blob()
+        args = (ctypes.byref(source), None, ctypes.byref(entropy), None, None, _UI_FORBIDDEN)
+        ok = getattr(_crypt32, fn)(*args, ctypes.byref(out))
+        if not ok:
+            raise OSError(ctypes.get_last_error(), f"{fn} failed")
+        try:
+            return ctypes.string_at(out.pbData, out.cbData)
+        finally:
+            _kernel32.LocalFree(out.pbData)
+
+    def _protect(data: bytes) -> bytes:
+        return _call("CryptProtectData", data)
+
+    def _unprotect(data: bytes) -> bytes:
+        return _call("CryptUnprotectData", data)
+
+else:
+
+    def _protect(data: bytes) -> bytes:
+        raise SecretsUnavailable("no secret store on this system")
+
+    def _unprotect(data: bytes) -> bytes:
+        raise SecretsUnavailable("no secret store on this system")
