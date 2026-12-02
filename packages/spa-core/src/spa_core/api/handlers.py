@@ -8,7 +8,9 @@ from typing import Any, Protocol
 from spa_core.agent import Agent
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings
-from spa_core.policy import effective_risk
+from spa_core.integrations import cua
+from spa_core.integrations.mcp import McpManager
+from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime import profiles
 from spa_core.runtime.llama import LlamaServer
 from spa_core.storage import AuditLog, Memory
@@ -25,6 +27,7 @@ class Services(Protocol):
     memory: Memory
     audit: AuditLog
     model: LlamaServer
+    mcp: McpManager
 
     def state(self) -> dict[str, Any]: ...
 
@@ -58,6 +61,7 @@ class RpcHandlers:
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: app.model.start(app.settings.model))
         h("system.profiles", self.system_profiles)
+        h("computer.status", lambda p: self.computer_status())
 
     def tools_list(self) -> dict[str, Any]:
         settings = self._app.settings
@@ -79,10 +83,15 @@ class RpcHandlers:
         by_name = self._app.tools.by_name()
         new.always_allow = [
             n for n in new.always_allow
-            if n in by_name and effective_risk(by_name[n], {}, new.risk_overrides) != "destructive"
+            if n in by_name and may_always_allow(by_name[n], new.risk_overrides)
         ]  # fmt: skip
         self._app.apply_settings(new)
         return new.to_dict()
+
+    def computer_status(self) -> dict[str, Any]:
+        """Install state, version and telemetry of cua-driver, and whether SPA is using it."""
+        state = self._app.mcp.status.get(cua.SERVER, {"state": "off"})
+        return {**cua.status(), "enabled": self._app.settings.computer_use, "connection": state}
 
     def system_profiles(self, params: dict[str, Any]) -> dict[str, Any]:
         family = "gemma" if params.get("family") == "gemma" else "qwen"

@@ -24,18 +24,18 @@
     const rest = s.always_allow.filter((n: string) => n !== name);
     s.always_allow = on ? [...rest, name] : rest;
   }
-  // Built-in tools first, then one group per MCP server.
+  // Built-in tools first, then computer use and one group per MCP server.
   const groups = $derived.by(() => {
     const out = new Map<string, any[]>();
     for (const t of store.tools) {
-      const key = t.spa.source === "builtin" ? "Built in" : `MCP · ${t.spa.source}`;
+      const key = t.spa.source === "builtin" ? "Built in" : t.spa.source === "computer" ? "Computer use" : `MCP · ${t.spa.source}`;
       out.set(key, [...(out.get(key) ?? []), t]);
     }
     return [...out.entries()];
   });
 </script>
 
-<p class="note top">Read-only tools run on their own. Others ask according to their risk. “Always allow” is never offered for actions that cannot be undone.</p>
+<p class="note top">Read-only tools run on their own. Others ask according to their risk. “Always allow” is never offered for actions that cannot be undone, or for window actions (those can be allowed for one task).</p>
 {#each groups as [name, list]}
   <section class="panel flush">
     <h2 class="pad">{name}</h2>
@@ -43,14 +43,15 @@
       {#each list as t (t.name)}
         {@const risk = s.risk_overrides[t.name] ?? t.spa.risk}
         {@const on = !s.disabled_tools.includes(t.name)}
+        {@const taskOnly = t.spa.side_effects.includes("computer")}
         <li class:off={!on}>
           <Switch {on} set={(v) => toggleTool(t.name, v)} label={`Use ${t.name}`} />
           <div class="tinfo"><b>{t.name.replace(/^[^_]+__/, "").replaceAll("_", " ")}</b><small>{t.description}</small></div>
           <select class="risk r-{risk}" value={risk} onchange={(e) => setRisk(t.name, e.currentTarget.value)} aria-label="Risk of {t.name}">
-            {#each RISKS as [r, label]}<option value={r}>{label}</option>{/each}
+            {#each RISKS as [r, label]}<option value={r}>{r === "sensitive" && taskOnly ? "Acts on apps" : label}</option>{/each}
           </select>
-          <div class="always" title={risk === "destructive" ? "Never for actions that cannot be undone" : risk === "read_only" ? "Read-only tools never ask" : "Don't ask again"}>
-            <Switch on={s.always_allow.includes(t.name)} set={(v) => toggleAlways(t.name, v)} label={`Always allow ${t.name}`} disabled={risk === "read_only" || risk === "destructive"} />
+          <div class="always" title={risk === "destructive" ? "Never for actions that cannot be undone" : taskOnly ? "Window actions can be allowed for one task at most" : risk === "read_only" ? "Read-only tools never ask" : "Don't ask again"}>
+            <Switch on={s.always_allow.includes(t.name)} set={(v) => toggleAlways(t.name, v)} label={`Always allow ${t.name}`} disabled={risk === "read_only" || risk === "destructive" || taskOnly} />
             <small>Always</small>
           </div>
         </li>

@@ -31,7 +31,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
 | behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `prompt.py`, `events.py` |
 | capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `builtin/` (one module per tool family) |
-| | `integrations/` | `mcp.py`: tools from the user's MCP servers |
+| | `integrations/` | `mcp.py`: tools from MCP servers; `cua.py`: computer use through cua-driver (ADR-0026); `private_windows.py`: windows that are off-limits |
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |
 | infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `hardware.py` (probes), `profiles.py` (Light/Balanced/High) |
 | | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes) |

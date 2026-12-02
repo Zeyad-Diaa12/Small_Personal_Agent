@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import signal
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,8 @@ from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
 from spa_core.config import Settings, load_settings, save_settings
-from spa_core.integrations.mcp import McpManager
+from spa_core.integrations import cua
+from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime.llama import LlamaServer
 from spa_core.storage import AuditLog, Memory
 from spa_core.tools import builtin_tools
@@ -76,7 +78,7 @@ class Application:
         self.audit.write("settings_changed", by="user")
         if new.model != old.model:
             self.model.start(new.model)
-        if new.mcp_servers != old.mcp_servers:
+        if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
             self._start_mcp()
         self.server.emit("settings.changed", {})
 
@@ -85,10 +87,30 @@ class Application:
             self.settings.always_allow.append(tool)
             save_settings(self.settings)
 
+    def _managed_servers(self) -> tuple[list[ManagedServer], str | None]:
+        """SPA's own MCP servers (computer use, when the user turned it on), or why not."""
+        if not self.settings.computer_use:
+            return [], None
+        exe = cua.find_driver()
+        try:
+            if exe is None:
+                raise cua.CuaUnavailable("cua-driver is not installed.")
+            driver = cua.CuaDriver(exe)
+            driver.ensure_private()
+        except (cua.CuaUnavailable, OSError, subprocess.SubprocessError) as exc:
+            return [], str(exc)[:300]
+        self.audit.write("computer_use_started", driver=str(exe), telemetry="disabled")
+        return [driver.server()], None
+
     def _start_mcp(self) -> None:
-        threading.Thread(
-            target=self.mcp.start, args=(self.settings.mcp_servers,), daemon=True
-        ).start()
+        def start() -> None:
+            managed, error = self._managed_servers()
+            self.mcp.start(self.settings.mcp_servers, managed)
+            if error:  # after start(), which clears the old status
+                self.mcp.status[cua.SERVER] = {"state": "error", "detail": error}
+                self.server.emit("mcp.error", {"server": cua.SERVER, "detail": error})
+
+        threading.Thread(target=start, daemon=True).start()
 
     # ---- life cycle ------------------------------------------------------------------------
     async def run(self, port: int = 0) -> None:

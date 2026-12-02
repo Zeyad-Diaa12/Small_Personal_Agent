@@ -70,8 +70,13 @@ class Settings:
     # Tools the user chose "always allow" for (never destructive ones, ADR-0012 §2).
     always_allow: list[str] = field(default_factory=list)
     mcp_servers: list[McpServerSettings] = field(default_factory=list)
+    # Computer use through cua-driver (ADR-0026); off until the user turns it on.
+    computer_use: bool = False
     max_steps: int = 12
     user_name: str = ""
+
+    def __post_init__(self) -> None:
+        self.computer_use = self.computer_use is True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

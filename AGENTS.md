@@ -40,7 +40,8 @@ notebooks are thin launchers and teacher and data licenses are checked (ADR-0019
 models downloaded after user confirmation, no silent updates (ADR-0020), an original pixel-art companion driven only by real events
 (ADR-0021), drawn at 48×48 and shown at ×2 or ×3 (ADR-0023), current dependency list (ADR-0022), first-preview runtime: `packages/spa-core` supervising
 llama-server, `websockets`, files in local app data, companion on Tauri 2 + Svelte 5 (ADR-0024), layered packages with one
-composition root, see `docs/architecture.md` (ADR-0025). Still open: the final base model (Q-002);
+composition root, see `docs/architecture.md` (ADR-0025), computer use through a managed cua-driver MCP
+server, off by default, with its telemetry and update checks forced off (ADR-0026). Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
 - **Every technical choice requires a decision record (ADR) first**, in
