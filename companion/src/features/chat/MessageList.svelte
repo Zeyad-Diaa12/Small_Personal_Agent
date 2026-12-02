@@ -82,6 +82,11 @@
           <details><summary>Details</summary><code>{row.item.raw}</code></details>
         {/if}
       </div>
+    {:else if row.item.kind === "summary"}
+      <details class="summary">
+        <summary><Icon name="list" size={11} /> {row.item.text}</summary>
+        <p>{row.item.detail}</p>
+      </details>
     {:else}
       <div class="info"><span>{row.item.text}</span></div>
     {/if}
@@ -144,4 +149,8 @@
   @media (prefers-reduced-motion: reduce) {
     .log > :global(*) { animation: none !important; }
   }
+  .summary { align-self: stretch; font-size: 11.5px; color: var(--muted); border-top: 2px dashed var(--line); border-bottom: 2px dashed var(--line); padding: 6px 4px; }
+  .summary summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; list-style: none; }
+  .summary summary::-webkit-details-marker { display: none; }
+  .summary p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
 </style>

@@ -42,7 +42,8 @@ models downloaded after user confirmation, no silent updates (ADR-0020), an orig
 llama-server, `websockets`, files in local app data, companion on Tauri 2 + Svelte 5 (ADR-0024), layered packages with one
 composition root, see `docs/architecture.md` (ADR-0025), computer use through a managed cua-driver MCP
 server, off by default, with its telemetry and update checks forced off (ADR-0026), Manual and
-Auto approval modes, where Auto still asks for code execution and payments (ADR-0027). Still open: the final base model (Q-002);
+Auto approval modes, where Auto still asks for code execution and payments (ADR-0027), long chats
+summarized by the local model past a user-adjustable point (ADR-0028). Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
 - **Every technical choice requires a decision record (ADR) first**, in

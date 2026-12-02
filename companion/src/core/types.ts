@@ -21,7 +21,7 @@ export interface Approval {
 }
 
 export interface ChatItem {
-  kind: "user" | "agent" | "tool" | "error" | "info";
+  kind: "user" | "agent" | "tool" | "error" | "info" | "summary";
   text: string;
   detail?: string;
   raw?: string; // technical text behind a "Details" fold

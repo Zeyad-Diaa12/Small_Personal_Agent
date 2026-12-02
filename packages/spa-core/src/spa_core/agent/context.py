@@ -31,9 +31,18 @@ class ContextBudget:
         return int((n_ctx - max_tokens - RESERVE_TOKENS) * self.chars_per_token)
 
     def correct(self, sent_chars: int, n_prompt: int) -> None:
-        """Learn from the server's count: ``sent_chars`` were ``n_prompt`` tokens."""
+        """Learn from an overflow: ``sent_chars`` were ``n_prompt`` tokens. Only ever lowers
+        the estimate, so the retry is sure to fit."""
         measured = sent_chars / max(n_prompt, 1)
         self.chars_per_token = max(1.0, min(self.chars_per_token, measured))
+
+    def observe(self, sent_chars: int, n_prompt: int) -> None:
+        """Learn from a normal reply's token count, so sizes in tokens stay close to exact."""
+        if n_prompt > 0:
+            self.chars_per_token = max(1.0, sent_chars / n_prompt)
+
+    def tokens(self, chars: int) -> int:
+        return int(chars / self.chars_per_token)
 
 
 def message_size(m: Message) -> int:

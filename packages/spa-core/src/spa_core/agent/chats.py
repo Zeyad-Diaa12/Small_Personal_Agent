@@ -21,6 +21,7 @@ RECORDED = frozenset(
     {
         "instruction.received",
         "agent.message",
+        "agent.compacted",
         "tool.started",
         "tool.finished",
         "tool.failed",

@@ -29,7 +29,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | entry | `cli.py`, `__main__.py` | `spa-core` command: parses arguments, runs `Application` |
 | composition root | `app.py` | `Application`: builds every service once and wires them together |
 | transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
-| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
+| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `compaction.py` (summarizing long chats), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
 | capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `builtin/` (one module per tool family) |
 | | `integrations/` | `mcp.py`: tools from MCP servers; `cua.py`: computer use through cua-driver (ADR-0026); `private_windows.py`: windows that are off-limits |
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |

@@ -25,6 +25,16 @@
   const isCurrent = (p: any) =>
     s && s.model.alias === p.alias && s.model.context === p.context && s.model.gpu_layers === p.gpu_layers;
   const matched = $derived(hw?.profiles?.some(isCurrent) ?? false);
+
+  // Long chats (ADR-0028): past this many tokens, older turns are summarized. The core clamps
+  // it again, leaving room for the tool definitions too.
+  const COMPACT_MIN = 2048;
+  const compactTop = $derived(Math.max(COMPACT_MIN, s.model.context - s.model.max_tokens - 384));
+  const compactAuto = $derived(Math.round(compactTop * 0.6));
+  const compactOn = $derived(s.model.compact_at > 0);
+  function setCompact(v: number) {
+    s.model.compact_at = Math.max(COMPACT_MIN, Math.min(compactTop, Math.round(v / 256) * 256));
+  }
 </script>
 
 <section class="panel">
@@ -72,6 +82,28 @@
 </section>
 
 <section class="panel">
+  <h2><Icon name="list" size={14} /> Long chats</h2>
+  <p class="note top">When a chat grows past this size, SPA summarizes its older messages with the local model and keeps the last two exchanges word for word, so it never runs out of memory.</p>
+  <div class="field">
+    <div class="lbl">
+      <b>Summarize at {(compactOn ? s.model.compact_at : compactAuto).toLocaleString()} tokens</b>
+      <small>{compactOn ? `Your choice, between ${COMPACT_MIN.toLocaleString()} and ${compactTop.toLocaleString()} for this context size.` : `Automatic: 60% of what fits next to the answer (${compactTop.toLocaleString()} tokens).`}</small>
+    </div>
+    <div class="seg small" role="radiogroup" aria-label="Summarize long chats">
+      <button role="radio" aria-checked={!compactOn} class:on={!compactOn} onclick={() => (s.model.compact_at = 0)}>Automatic</button>
+      <button role="radio" aria-checked={compactOn} class:on={compactOn} onclick={() => setCompact(compactAuto)}>Custom</button>
+    </div>
+  </div>
+  {#if compactOn}
+    <div class="slider">
+      <input type="range" min={COMPACT_MIN} max={compactTop} step="256" value={s.model.compact_at}
+        oninput={(e) => setCompact(Number(e.currentTarget.value))} aria-label="Summarize at, in tokens" />
+      <span class="ticks"><small>{COMPACT_MIN.toLocaleString()}</small><small>{compactTop.toLocaleString()}</small></span>
+    </div>
+  {/if}
+</section>
+
+<section class="panel">
   <div class="status-row">
     <span class="led" class:ok={core.model.state === "ready"} class:wait={core.model.state === "starting"}></span>
     <div class="lbl"><b>Model {core.model.state}</b><small>{core.model.detail || s.model.alias}</small></div>
@@ -93,6 +125,9 @@
 </section>
 
 <style>
+  .slider { padding: 2px 0 4px; }
+  .slider input { width: 100%; accent-color: var(--navy); }
+  .ticks { display: flex; justify-content: space-between; color: var(--muted); }
   /* hardware */
   .specs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
   .specs > div { background: var(--paper); border: 2px solid var(--cream); padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }

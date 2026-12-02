@@ -10,6 +10,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+COMPACT_MIN = 2048  # the lowest compaction point (ADR-0028)
+
 
 @dataclass
 class ModelSettings:
@@ -25,6 +27,16 @@ class ModelSettings:
     max_tokens: int = 1024
     # Use an already running OpenAI-compatible server on loopback instead of starting one.
     external_url: str = ""
+    # Prompt size, in tokens, past which older turns are summarized (ADR-0028); 0 = automatic.
+    compact_at: int = 0
+
+    def __post_init__(self) -> None:
+        try:
+            at = int(self.compact_at)
+        except (TypeError, ValueError):
+            at = 0
+        top = max(COMPACT_MIN, int(self.context) - int(self.max_tokens) - 384)
+        self.compact_at = 0 if at <= 0 else max(COMPACT_MIN, min(at, top))
 
 
 @dataclass

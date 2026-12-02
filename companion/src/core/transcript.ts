@@ -43,6 +43,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
     case "agent.stopped":
       add({ kind: "info", text: "SPA is stopped (kill switch). Resume to continue." });
       break;
+    case "agent.compacted":
+      add({ kind: "summary", text: "Earlier messages summarized to save memory", detail: p.summary });
+      break;
     case "mcp.error":
       add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail });
       break;
