@@ -100,7 +100,7 @@
 
 <style>
   .log {
-    flex: 1; overflow-y: auto; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 12px;
+    flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 12px;
     background-image: radial-gradient(rgba(31, 42, 68, 0.06) 1px, transparent 1px); background-size: 12px 12px;
   }
   /* children include other components' elements (tool steps, approval cards) */
@@ -124,7 +124,7 @@
   /* messages: pixel-cornered cards */
   .msg {
     --c: 3px;
-    font-size: 13px; line-height: 1.55; max-width: 88%; overflow-wrap: anywhere; padding: 9px 12px;
+    font-size: 13px; line-height: 1.55; max-width: 88%; min-width: 0; overflow-wrap: anywhere; padding: 9px 12px;
     clip-path: polygon(0 var(--c), var(--c) var(--c), var(--c) 0, calc(100% - var(--c)) 0, calc(100% - var(--c)) var(--c), 100% var(--c),
       100% calc(100% - var(--c)), calc(100% - var(--c)) calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%,
       var(--c) calc(100% - var(--c)), 0 calc(100% - var(--c)));

@@ -29,13 +29,15 @@
 
 <section class="panel">
   <h2><Icon name="cpu" size={14} /> This computer</h2>
-  {#if hw}
+  {#if hw?.hardware}
     <div class="specs">
       <div><small>Memory</small><b>{hw.hardware.ram_gb} GB</b></div>
       <div><small>CPU threads</small><b>{hw.hardware.cpu_threads}</b></div>
       <div class="wide"><small>Graphics</small><b>{hw.hardware.gpu_name ?? "No dedicated GPU found"}{hw.hardware.vram_gb ? ` · ${hw.hardware.vram_gb} GB` : ""}</b></div>
-      <div><small>Class</small><b>{TIER[hw.hardware.tier]}</b></div>
+      <div><small>Class</small><b>{TIER[hw.hardware.tier] ?? "Unknown"}</b></div>
     </div>
+  {:else if hw}
+    <p class="muted">SPA could not read this computer's hardware. The setups below assume a light machine.</p>
   {:else}
     <p class="muted">Checking the hardware…</p>
   {/if}
@@ -121,7 +123,7 @@
   .advanced summary { display: flex; gap: 6px; align-items: center; cursor: pointer; font-weight: 700; font-size: 13px; color: var(--navy); width: max-content; list-style: none; }
   .advanced summary::-webkit-details-marker { display: none; }
   .advanced[open] summary :global(svg) { rotate: 180deg; }
-  @media (max-width: 860px) {
+  @container page (max-width: 600px) {
     .profiles { grid-template-columns: 1fr; }
     .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }

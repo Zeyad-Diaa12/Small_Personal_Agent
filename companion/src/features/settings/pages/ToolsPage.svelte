@@ -62,7 +62,7 @@
 
 <style>
   .tools { list-style: none; margin: 0; padding: 0; }
-  .tools li { display: grid; grid-template-columns: auto 1fr 150px 72px; gap: 14px; align-items: center; padding: 12px 18px; border-top: 2px solid var(--cream); }
+  .tools li { display: grid; grid-template-columns: auto minmax(0, 1fr) 150px 72px; gap: 14px; align-items: center; padding: 12px 18px; border-top: 2px solid var(--cream); }
   .tools li:first-child { border-top: 0; }
   .tools li.off .tinfo { opacity: 0.5; }
   .tinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -76,8 +76,10 @@
   .r-unknown { border-color: var(--unk); color: var(--unk); }
   .always { display: flex; flex-direction: column; align-items: center; gap: 3px; }
   .always small { font-size: 10.5px; color: var(--muted); }
-  @media (max-width: 860px) {
-    .tools li { grid-template-columns: auto 1fr; }
-    .tools li select, .tools li .always { grid-column: 2; justify-self: start; }
+  @container page (max-width: 600px) {
+    .tools li { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 8px; }
+    .tools li .tinfo { grid-column: 2 / 4; }
+    .tools li select { grid-column: 2; justify-self: start; }
+    .tools li .always { grid-column: 3; flex-direction: row; gap: 6px; }
   }
 </style>
