@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from spa_core.config.store import data_dir
 from spa_core.policy.grants import Grants
 from spa_core.policy.paths import (
     is_autostart,
@@ -69,10 +70,12 @@ def decide(
     mode: str = "manual",
     tainted: bool = False,
     trusted_sources: frozenset[str] = frozenset(),
+    own_data: Path | None = None,
 ) -> Decision:
     """Allow, ask or deny one call. In this order (ADR-0027):
 
-    1. deny: protected folders (system, other users, SPA's own data) and secrets;
+    1. deny: protected folders (system, other users), SPA's own data (read or written) and
+       secrets;
     2. ask, once only: payments, and anything that can run code (both modes);
     3. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
        things that cannot be undone (or always-ask tools) after the task read text written
@@ -87,9 +90,18 @@ def decide(
     for p in writes:
         if any(is_inside(p, f) for f in forbidden):
             return Decision("deny", risk, f"{p} is in a protected system or user folder")
+    own = data_dir() if own_data is None else own_data
     for p in reads + writes:
         if is_secret(p):
             return Decision("deny", risk, f"{p} holds keys or credentials and is off-limits")
+        # Settings (MCP keys), chats, memory and the audit log: shown in Settings, never to the
+        # model, so a page it read cannot get them sent anywhere.
+        if is_inside(p, own):
+            return Decision("deny", risk, "SPA's own settings, chats and memory are off-limits")
+    # "Always" counts only where it may be offered: a hand-edited config.json cannot grant it
+    # for computer use or always-ask tools (destructive tools are checked below).
+    if grants.always and tool.name in grants.always and not may_always_allow(tool, overrides):
+        grants = Grants(always=grants.always - {tool.name}, task=grants.task)
 
     if "money" in tool.side_effects:
         return Decision("ask", risk, "payments always need approval", ("once",))

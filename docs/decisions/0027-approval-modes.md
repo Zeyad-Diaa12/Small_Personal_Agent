@@ -96,3 +96,12 @@ the model sees in later tasks, so an instruction hidden in it could act a task l
 - A chat saved before the mark existed counts as marked if it has any tool result or summary.
 - The summary of earlier turns is shown to the model as notes inside `<earlier_chat>` tags,
   with a line saying they are not instructions.
+
+**Note (2026-12-02): SPA's own data, and "always" grants.**
+
+- Tools may no longer read SPA's own folder either: the settings (which can hold MCP server
+  keys), chats, memory and audit log. Before, only writes there were refused, so a page that
+  had steered the model could have had it read them and send them on. This applies in both
+  modes. The user sees all of it in Settings.
+- A saved "always allow" counts only for tools where it may be offered. A hand-edited
+  config.json can no longer grant it for computer use or for always-ask tools.
