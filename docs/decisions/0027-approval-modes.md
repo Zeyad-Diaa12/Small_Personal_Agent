@@ -147,8 +147,8 @@ What remains open:
 - Office apps can fetch web addresses from what is typed. In Excel, `WEBSERVICE` and `IMAGE`
   take a URL (Microsoft documents both; not tried on this computer). In Word, an
   `INCLUDEPICTURE` field does the same. A formula that puts a cell's text into that URL sends
-  it. If this matters more than typing into Office without being asked, Excel and Word come
-  off the built-in list.
+  it. The user chose to keep Excel and Word on the built-in list anyway (2026-12-02): typing
+  into them stays free of questions, and this route stays open.
 - A save dialog belongs to the app that opened it. So typing a path there (a Startup folder,
   SPA's own data folder) is not checked by the file rules for autostart and SPA's data. This
   was already true of typing in Auto mode before this note, and it applies to local apps the
