@@ -1,9 +1,13 @@
 """The palette, and the colour slots the user can change (ADR-0021 note, 2026-12-02).
 
 Every pixel is a key. Fixed keys keep their colour. Slot keys belong to a part the user can
-recolour (hair, skin, eyes, outfit, trim, pants, shoes, accessories). Each slot names its keys
-by role (base, shadow, highlight, outline). The companion derives the other roles from the
-colour the user picks, keeping the hand-tuned offsets between the default shades.
+recolour (hair, skin, eyes, outfit, trim, pants, shoes, the beard, and each accessory). Each
+slot names its keys by role (base, shadow, highlight, outline). The companion derives the other
+roles from the colour the user picks, keeping the hand-tuned offsets between the default shades.
+
+Accessory art is drawn with the roles ``!`` (base), ``@`` (shadow), ``#`` (highlight) and ``$``
+(outline); ``ACCESSORY_KEYS`` translates them to each accessory's own keys, so every accessory
+has its own colour. Keys are single characters and at most 256 (one byte per indexed pixel).
 """
 
 from __future__ import annotations
@@ -55,11 +59,10 @@ PALETTE: dict[str, RGB] = {
     "W": (245, 243, 238),
     "G": (154, 151, 163),
     "7": (72, 64, 78),
-    # accessories (slot): cape, hat, scarf
-    "!": (70, 96, 160),
-    "@": (48, 66, 118),
-    "#": (112, 140, 200),
-    "$": (30, 38, 70),
+    # beard (slot): its default is the hair's
+    "2": (139, 74, 43),
+    "3": (95, 48, 29),
+    "4": (84, 42, 27),
     # fixed colours for props, effects and the bed
     "D": (61, 58, 74),  # dark details, glasses frames
     "Y": (245, 197, 66),  # accent yellow
@@ -95,5 +98,37 @@ SLOTS: dict[str, dict[str, str]] = {
     "trim": {"base": "d", "shadow": "z", "outline": "8"},
     "pants": {"base": "P", "shadow": "p", "highlight": "n", "outline": "9"},
     "shoes": {"base": "W", "shadow": "G", "outline": "7"},
-    "accessory": {"base": "!", "shadow": "@", "highlight": "#", "outline": "$"},
+    "beard": {"base": "2", "shadow": "3", "outline": "4"},
 }
+
+ROLES = {"!": "base", "@": "shadow", "#": "highlight", "$": "outline"}
+
+# Each accessory's default colour (base, shadow, highlight, outline).
+ACCESSORY_COLOURS: dict[str, tuple[RGB, RGB, RGB, RGB]] = {
+    "cape": ((70, 96, 160), (48, 66, 118), (112, 140, 200), (30, 38, 70)),
+    "hat": ((196, 72, 64), (146, 46, 44), (232, 122, 104), (78, 28, 30)),
+    "scarf": ((227, 168, 50), (184, 122, 30), (247, 210, 120), (96, 60, 22)),
+    "glasses": ((61, 58, 74), (40, 38, 50), (110, 106, 130), (30, 28, 38)),
+    "headphones": ((86, 96, 128), (58, 64, 90), (140, 150, 184), (32, 34, 52)),
+    "backpack": ((112, 132, 72), (80, 98, 48), (156, 176, 110), (40, 50, 24)),
+    "bow": ((232, 96, 130), (186, 62, 98), (250, 160, 186), (96, 30, 50)),
+    "crown": ((245, 197, 66), (211, 154, 42), (255, 236, 150), (122, 80, 20)),
+    "bandana": ((64, 140, 112), (40, 102, 80), (118, 190, 160), (22, 56, 44)),
+    "earrings": ((245, 197, 66), (211, 154, 42), (255, 240, 170), (122, 80, 20)),
+}
+
+# Accessory -> role key -> its own palette key (Latin Extended-A letters, from U+0100).
+ACCESSORY_KEYS: dict[str, dict[str, str]] = {
+    name: {role: chr(0x100 + 4 * i + j) for j, role in enumerate(ROLES)}
+    for i, name in enumerate(ACCESSORY_COLOURS)
+}
+for _name, _keys in ACCESSORY_KEYS.items():
+    for _role, _rgb in zip(ROLES, ACCESSORY_COLOURS[_name], strict=True):
+        PALETTE[_keys[_role]] = _rgb
+    SLOTS[_name] = {ROLES[r]: k for r, k in _keys.items()}
+
+
+def for_accessory(name: str, art: list[str]) -> list[str]:
+    """Accessory art drawn with the ``!@#$`` roles, in that accessory's own keys."""
+    table = str.maketrans(ACCESSORY_KEYS[name])
+    return [row.translate(table) for row in art]

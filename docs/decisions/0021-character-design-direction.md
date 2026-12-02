@@ -77,3 +77,24 @@ Presets and Randomize are offered, and a live preview shows the unsaved look.
   - Hands and props stay in front of accessories. In bed only the beanie shows.
 - **Where it is saved:** the choice lives in `companion.appearance` in the settings, validated
   by the core. It is presentation only and never changes what the agent may do.
+
+**Note (2026-12-02): more looks.** The Appearance panel now has tabs (Body, Hair, Face, Outfit,
+Accessories), presets shown as small sprites, Randomize with "keep shape" and "keep colours",
+Undo, and a few preview backgrounds. The user can now also choose:
+
+- five more hairstyles: spiky, ponytail, long, buzz and curly;
+- face options: the shape of open eyes (round, sleepy, sparkle), brows, blush, freckles and a
+  beard with its own colour (the hair's colour unless changed);
+- six more accessories: a crown, a bandana, a bow, headphones, earrings and a backpack;
+- a colour for each accessory, instead of one for all. A saved single accessory colour is given
+  to every accessory when the settings are loaded.
+
+- **Honest companion:** eye shapes change only open eyes. Blinking, sleeping, happy, dizzy and
+  the other expression eyes stay the same in every look, so a look never hides what SPA is
+  doing.
+- **How it is drawn (a change from the plan):** the plan was to make hair a layer too. Hair
+  stays in the body sheets, one per hairstyle × outfit style (32 sheets), because the
+  finishing pass colours outlines from the pixels around them, and a separate hair layer
+  would lose that. Face options and accessories are layers like before: 17 front layers and 2
+  back layers, cut where hands and props are. The look sheets take about 0.7 MB in total.
+- Hat, crown and bandana sit on the same spot, so only one of them can be worn at a time.

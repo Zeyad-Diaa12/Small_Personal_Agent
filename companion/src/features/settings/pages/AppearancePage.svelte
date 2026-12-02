@@ -1,11 +1,15 @@
 <script lang="ts">
-  // What the character looks like: hairstyle, outfit style, colours and accessories, with a
-  // live preview of the unsaved look. Only looks; the agent's states keep their own cues.
+  // What the character looks like: hairstyle, face, outfit, colours and accessories, with a live
+  // preview of the unsaved look. Only looks; the agent's states keep their own cues.
   import { onDestroy, untrack } from "svelte";
   import Icon from "../../../ui/Icon.svelte";
   import type { Anim } from "../../../core/types";
-  import { ACCESSORIES, DEFAULT_LOOK, HAIRSTYLES, normalize, OUTFIT_STYLES, type Appearance, type Slot } from "../../character/appearance";
+  import {
+    ACCESSORIES, BROWS, BROWS_HIDDEN, colorOf, COLORS, DEFAULT_LOOK, defaultColor, EYE_SHAPES,
+    HAIRSTYLES, normalize, OUTFIT_STYLES, withAccessory, type Appearance, type Color,
+  } from "../../character/appearance";
   import Sprite from "../../character/Sprite.svelte";
+  import Switch from "../controls/Switch.svelte";
   import type { SettingsStore } from "../store.svelte";
 
   let { store }: { store: SettingsStore } = $props();
@@ -13,28 +17,44 @@
   const look = $derived(s.companion.appearance as Appearance);
 
   const NAMES: Record<string, string> = {
-    tousled: "Tousled", neat: "Neat", bob: "Bob",
+    tousled: "Tousled", neat: "Neat", bob: "Bob", spiky: "Spiky", ponytail: "Ponytail", long: "Long", buzz: "Buzz", curly: "Curly",
     hoodie: "Hoodie", tshirt: "T-shirt", cardigan: "Cardigan", jacket: "Jacket",
-    cape: "Cape", hat: "Beanie", scarf: "Scarf", glasses: "Glasses",
+    round: "Round", sleepy: "Sleepy", sparkle: "Sparkle", none: "None", soft: "Soft", bold: "Bold",
+    hat: "Beanie", crown: "Crown", bandana: "Bandana", bow: "Bow", headphones: "Headphones", glasses: "Glasses",
+    earrings: "Earrings", scarf: "Scarf", cape: "Cape", backpack: "Backpack",
   };
-  const COLOURS: [Slot, string, string[]][] = [
-    ["skin", "Skin", ["#f6cfa8", "#ffe0c4", "#e8b48a", "#c68b5e", "#9c6440", "#6b4329"]],
-    ["hair", "Hair", ["#8b4a2b", "#2b2321", "#e8c070", "#b8452a", "#d8d4cc", "#6a4fa0", "#2f7f86"]],
-    ["eyes", "Eyes", ["#2b1d1c", "#3d6fb4", "#3f8a4f", "#8a5a2b", "#6b5aa8", "#e3a832"]],
-    ["outfit", "Outfit", ["#f1e8d6", "#1f2a44", "#c8443c", "#3f7a4a", "#e3a832", "#6a5c80", "#2f6f7d"]],
-    ["trim", "Trim", ["#3d3a4a", "#e3a832", "#f4ecd8", "#a63d2d", "#2f6f7d"]],
-    ["pants", "Pants", ["#34313f", "#2c3e66", "#6b5a46", "#c9b48a", "#2f4a3a", "#1c1c22"]],
-    ["shoes", "Shoes", ["#f5f3ee", "#2b2b30", "#c8443c", "#e3a832", "#4a6aa8"]],
-  ];
-  const ACCENT: string[] = ["#4660a0", "#a63d2d", "#3f7a4a", "#e3a832", "#6a5c80", "#1f2a44", "#f4ecd8"];
+  const name = (k: string) => NAMES[k] ?? k;
+
+  const SWATCHES: Record<Color, string[]> = {
+    skin: ["#f6cfa8", "#ffe0c4", "#e8b48a", "#c68b5e", "#9c6440", "#6b4329"],
+    hair: ["#8b4a2b", "#2b2321", "#e8c070", "#b8452a", "#d8d4cc", "#6a4fa0", "#2f7f86", "#d8607a"],
+    eyes: ["#2b1d1c", "#3d6fb4", "#3f8a4f", "#8a5a2b", "#6b5aa8", "#e3a832"],
+    outfit: ["#f1e8d6", "#1f2a44", "#c8443c", "#3f7a4a", "#e3a832", "#6a5c80", "#2f6f7d"],
+    trim: ["#3d3a4a", "#e3a832", "#f4ecd8", "#a63d2d", "#2f6f7d"],
+    pants: ["#34313f", "#2c3e66", "#6b5a46", "#c9b48a", "#2f4a3a", "#1c1c22"],
+    shoes: ["#f5f3ee", "#2b2b30", "#c8443c", "#e3a832", "#4a6aa8"],
+  };
+  const ACCENT = ["#4660a0", "#a63d2d", "#3f7a4a", "#e3a832", "#6a5c80", "#1f2a44", "#f4ecd8", "#d8607a"];
+  const LABEL: Record<string, string> = { skin: "Skin", hair: "Hair", eyes: "Eyes", outfit: "Outfit", trim: "Trim", pants: "Pants", shoes: "Shoes" };
+
+  type Tab = "body" | "hair" | "face" | "outfit" | "accessories";
+  const TABS: [Tab, string][] = [["body", "Body"], ["hair", "Hair"], ["face", "Face"], ["outfit", "Outfit"], ["accessories", "Accessories"]];
+  let tab = $state<Tab>("body");
 
   const PRESETS: [string, Partial<Appearance>][] = [
     ["Classic", {}],
-    ["Night owl", { hairstyle: "neat", outfit_style: "jacket", hair: "#2b2321", eyes: "#e3a832", outfit: "#1f2a44", trim: "#e3a832", pants: "#1c1c22", shoes: "#2b2b30", accessories: ["glasses"] }],
-    ["Explorer", { hairstyle: "tousled", outfit_style: "jacket", hair: "#b8452a", outfit: "#3f7a4a", trim: "#e3a832", pants: "#6b5a46", shoes: "#2b2b30", accessories: ["hat", "scarf"], accessory: "#a63d2d" }],
-    ["Hero", { hairstyle: "tousled", outfit_style: "tshirt", outfit: "#2c3e66", trim: "#e3a832", pants: "#1c1c22", shoes: "#c8443c", accessories: ["cape"], accessory: "#a63d2d" }],
-    ["Cozy", { hairstyle: "bob", outfit_style: "cardigan", hair: "#e8c070", eyes: "#3f8a4f", outfit: "#c8443c", trim: "#f4ecd8", pants: "#2c3e66", accessories: ["scarf"], accessory: "#f4ecd8" }],
+    ["Night owl", { hairstyle: "neat", outfit_style: "jacket", hair: "#2b2321", eyes: "#e3a832", outfit: "#1f2a44", trim: "#e3a832", pants: "#1c1c22", shoes: "#2b2b30", brows: "soft", accessories: ["glasses"] }],
+    ["Explorer", { hairstyle: "tousled", outfit_style: "jacket", hair: "#b8452a", outfit: "#3f7a4a", trim: "#e3a832", pants: "#6b5a46", shoes: "#2b2b30", freckles: true, accessories: ["hat", "backpack"], accessory_colors: { hat: "#a63d2d" } }],
+    ["Hero", { hairstyle: "spiky", outfit_style: "tshirt", outfit: "#2c3e66", trim: "#e3a832", pants: "#1c1c22", shoes: "#c8443c", eye_shape: "sparkle", brows: "bold", accessories: ["cape"], accessory_colors: { cape: "#a63d2d" } }],
+    ["Cozy", { hairstyle: "bob", outfit_style: "cardigan", hair: "#e8c070", eyes: "#3f8a4f", outfit: "#c8443c", trim: "#f4ecd8", pants: "#2c3e66", eye_shape: "sleepy", accessories: ["scarf"], accessory_colors: { scarf: "#f4ecd8" } }],
+    ["Royal", { hairstyle: "long", outfit_style: "cardigan", hair: "#e8c070", outfit: "#6a5c80", trim: "#e3a832", pants: "#1f2a44", eye_shape: "sparkle", accessories: ["crown", "earrings", "cape"], accessory_colors: { cape: "#6a5c80" } }],
+    ["DJ", { hairstyle: "ponytail", outfit_style: "tshirt", hair: "#d8607a", outfit: "#1f2a44", trim: "#d8607a", pants: "#34313f", shoes: "#2b2b30", accessories: ["headphones"], accessory_colors: { headphones: "#d8607a" } }],
+    ["Gardener", { hairstyle: "curly", outfit_style: "hoodie", skin: "#9c6440", hair: "#2b2321", outfit: "#3f7a4a", pants: "#6b5a46", beard: true, brows: "bold", accessories: ["bandana"], accessory_colors: { bandana: "#e3a832" } }],
   ];
+  const full = (p: Partial<Appearance>) => normalize({ ...DEFAULT_LOOK, ...p });
+  const PRESET_LOOKS = PRESETS.map(([n, p]) => [n, full(p)] as const);
+  const key = (a: Appearance) => JSON.stringify(normalize(a));
+  const current = $derived(key($state.snapshot(look)));
 
   // The preview shows the draft, a moment after the last change (composing a look takes a frame).
   let preview = $state<Appearance>(untrack(() => normalize($state.snapshot(store.s.companion.appearance))));
@@ -45,44 +65,138 @@
     timer = setTimeout(() => (preview = draft), 120);
   });
 
-  const SHOW: [Anim, string][] = [["idle", "Idle"], ["walk", "Walk"], ["thinking", "Thinking"], ["success", "Done"], ["bed", "Asleep"]];
+  const SHOW: [Anim, string][] = [["idle", "Idle"], ["walk", "Walk"], ["thinking", "Think"], ["success", "Done"], ["bed", "Sleep"]];
   let shown = $state(0);
   let cycling = $state(true);
   const cycle = setInterval(() => { if (cycling) shown = (shown + 1) % SHOW.length; }, 2600);
   onDestroy(() => { clearInterval(cycle); clearTimeout(timer); });
 
-  function apply(p: Partial<Appearance>) {
-    s.companion.appearance = normalize({ ...DEFAULT_LOOK, ...p });
+  const BACKDROPS: [string, string][] = [["room", "Room"], ["night", "Night"], ["park", "Park"], ["desktop", "Desktop"]];
+  let backdrop = $state("room");
+
+  // Undo: every change goes through `change`, which keeps the look before it. Quick changes in a
+  // row (dragging a colour picker) count as one step.
+  let history = $state<Appearance[]>([]);
+  let lastChange = 0;
+  function change(next: Appearance): void {
+    const now = Date.now();
+    if (now - lastChange > 600 || !history.length) history = [...history.slice(-39), normalize($state.snapshot(look))];
+    lastChange = now;
+    s.companion.appearance = normalize(next);
   }
-  function toggle(acc: string) {
-    const on = new Set(look.accessories);
-    if (on.has(acc)) on.delete(acc);
-    else on.add(acc);
-    look.accessories = ACCESSORIES.filter((a) => on.has(a));
+  const edit = (patch: Partial<Appearance>) => change({ ...normalize($state.snapshot(look)), ...patch });
+  function undo(): void {
+    const prev = history.at(-1);
+    if (!prev) return;
+    history = history.slice(0, -1);
+    lastChange = 0;
+    s.companion.appearance = prev;
   }
-  const pick = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)];
-  function randomize() {
-    const next: Partial<Appearance> = { hairstyle: pick(HAIRSTYLES), outfit_style: pick(OUTFIT_STYLES), accessory: pick(ACCENT) };
-    for (const [slot, , swatches] of COLOURS) next[slot] = pick(swatches);
-    next.accessories = ACCESSORIES.filter(() => Math.random() < 0.3);
-    apply(next);
+
+  function wear(item: string, on: boolean): void {
+    change(withAccessory(normalize($state.snapshot(look)), item, on));
   }
-  const same = (p: Partial<Appearance>) => JSON.stringify(normalize({ ...DEFAULT_LOOK, ...p })) === JSON.stringify(normalize($state.snapshot(look)));
+  function setAccessoryColor(item: string, c: string): void {
+    edit({ accessory_colors: { ...look.accessory_colors, [item]: c } });
+  }
+
+  // Randomize, keeping what the user locked.
+  let keepColours = $state(false);
+  let keepShape = $state(false);
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(Math.random() * xs.length)];
+  const chance = (p: number) => Math.random() < p;
+  function randomize(): void {
+    let next = normalize($state.snapshot(look));
+    if (!keepShape) {
+      next = {
+        ...next, hairstyle: pick(HAIRSTYLES), outfit_style: pick(OUTFIT_STYLES), eye_shape: pick(EYE_SHAPES),
+        brows: pick(BROWS), blush: chance(0.7), freckles: chance(0.25), beard: chance(0.15), accessories: [],
+      };
+      for (let i = 0, n = Math.floor(Math.random() * 3); i < n; i++) next = withAccessory(next, pick(ACCESSORIES), true);
+    }
+    if (!keepColours) {
+      for (const c of COLORS) next[c] = pick(SWATCHES[c]);
+      next.beard_color = "";
+      next.accessory_colors = Object.fromEntries(ACCESSORIES.map((a) => [a, pick(ACCENT)]));
+    }
+    change(next);
+  }
+
+  const hiddenBrows = $derived(look.brows !== "none" && (BROWS_HIDDEN[look.brows] ?? []).includes(look.hairstyle));
+  const worn = $derived(ACCESSORIES.filter((a) => look.accessories.includes(a)));
+  let colourFor = $state<string | null>(null);
+  const colourItem = $derived(colourFor && worn.includes(colourFor) ? colourFor : worn[0] ?? null);
+
+  function onTabKey(e: KeyboardEvent, i: number): void {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = TABS[(i + step + TABS.length) % TABS.length][0];
+    tab = next;
+    document.getElementById(`tab-${next}`)?.focus();
+  }
 </script>
+
+{#snippet swatchRow(label: string, value: string, swatches: string[], set: (c: string) => void, extra?: { label: string; on: boolean; pick: () => void })}
+  <div class="colour">
+    <b>{label}</b>
+    <div class="swatches" role="radiogroup" aria-label="{label} colour">
+      {#if extra}
+        <button class="sw same" role="radio" aria-checked={extra.on} class:on={extra.on} title={extra.label} aria-label={extra.label} onclick={extra.pick}><span>=</span></button>
+      {/if}
+      {#each swatches as c}
+        {@const on = !extra?.on && value === c}
+        <button class="sw" role="radio" aria-checked={on} aria-label="{label} {c}" title={c} class:on style="--c:{c}" onclick={() => set(c)}></button>
+      {/each}
+      <label class="pick" title="Any colour" class:on={!extra?.on && !swatches.includes(value)}>
+        <input type="color" {value} oninput={(e) => set(e.currentTarget.value)} aria-label="Custom {label.toLowerCase()} colour" />
+        <span style="--c:{value}"></span>
+      </label>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet choice(label: string, options: readonly string[], value: string, set: (v: string) => void)}
+  <div class="choice">
+    <b>{label}</b>
+    <div class="seg" role="radiogroup" aria-label={label}>
+      {#each options as o}
+        <button role="radio" aria-checked={value === o} class:on={value === o} onclick={() => set(o)}>{name(o)}</button>
+      {/each}
+    </div>
+  </div>
+{/snippet}
 
 <div class="layout">
   <section class="panel stage" aria-label="Preview">
-    <div class="floor">
+    <div class="floor {backdrop}">
       <Sprite anim={SHOW[shown][0]} scale={4} look={preview} />
     </div>
-    <div class="seg small" role="radiogroup" aria-label="Preview animation">
-      {#each SHOW as [, label], i}
-        <button role="radio" aria-checked={shown === i} class:on={shown === i} onclick={() => { shown = i; cycling = false; }}>{label}</button>
-      {/each}
+    <div class="stage-bar">
+      <div class="seg small" role="radiogroup" aria-label="Preview animation">
+        {#each SHOW as [, label], i}
+          <button role="radio" aria-checked={shown === i} class:on={shown === i} onclick={() => { shown = i; cycling = false; }}>{label}</button>
+        {/each}
+      </div>
     </div>
-    <div class="row">
-      <button class="ghost" onclick={randomize}><Icon name="refresh" size={12} /> Randomize</button>
-      <button class="ghost" onclick={() => apply({})} disabled={same({})}>Reset</button>
+    <div class="stage-row">
+      <div class="backdrops" role="radiogroup" aria-label="Preview background (this preview only)">
+        {#each BACKDROPS as [id, label]}
+          <button class="bd {id}" role="radio" aria-checked={backdrop === id} class:on={backdrop === id} title="{label} background, for this preview only" aria-label="{label} background" onclick={() => (backdrop = id)}></button>
+        {/each}
+      </div>
+      <button class="icon-btn" class:on={cycling} aria-pressed={cycling} title={cycling ? "Stop cycling animations" : "Cycle animations"} aria-label="Cycle animations" onclick={() => (cycling = !cycling)}>
+        <Icon name={cycling ? "pause" : "play"} size={12} />
+      </button>
+    </div>
+    <div class="actions">
+      <button class="primary" onclick={randomize}><Icon name="refresh" size={12} /> Randomize</button>
+      <button class="ghost" onclick={undo} disabled={!history.length} title="Undo the last change">Undo</button>
+      <button class="ghost" onclick={() => change(full({}))} disabled={current === key(full({}))}>Reset</button>
+    </div>
+    <div class="locks" role="group" aria-label="Keep when randomizing">
+      <label class="lock"><input type="checkbox" bind:checked={keepShape} /> Keep shape</label>
+      <label class="lock"><input type="checkbox" bind:checked={keepColours} /> Keep colours</label>
     </div>
     <p class="note">The look never changes what SPA does. Its states keep their own signs, such as the wrench or the thought bubble.</p>
   </section>
@@ -91,117 +205,195 @@
     <section class="panel">
       <h2><Icon name="face" size={14} /> Looks</h2>
       <div class="presets">
-        {#each PRESETS as [name, p]}
-          {@const full = normalize({ ...DEFAULT_LOOK, ...p })}
-          <button class="preset" class:on={same(p)} aria-pressed={same(p)} onclick={() => apply(p)}>
-            <span class="dots" aria-hidden="true">
-              {#each [full.hair, full.outfit, full.trim, full.pants] as c}<i style="background:{c}"></i>{/each}
-            </span>
-            {name}
+        {#each PRESET_LOOKS as [label, p]}
+          {@const on = current === key(p)}
+          <button class="preset" class:on aria-pressed={on} onclick={() => change(p)}>
+            <span class="mini" aria-hidden="true"><Sprite anim="idle" scale={2} look={p} /></span>
+            <span class="pname">{label}</span>
           </button>
         {/each}
       </div>
-      <div class="field stack">
-        <div class="lbl"><b>Hairstyle</b></div>
-        <div class="seg" role="radiogroup" aria-label="Hairstyle">
-          {#each HAIRSTYLES as h}
-            <button role="radio" aria-checked={look.hairstyle === h} class:on={look.hairstyle === h} onclick={() => (look.hairstyle = h)}>{NAMES[h] ?? h}</button>
-          {/each}
-        </div>
-      </div>
-      <div class="field stack">
-        <div class="lbl"><b>Outfit</b></div>
-        <div class="seg" role="radiogroup" aria-label="Outfit style">
-          {#each OUTFIT_STYLES as o}
-            <button role="radio" aria-checked={look.outfit_style === o} class:on={look.outfit_style === o} onclick={() => (look.outfit_style = o)}>{NAMES[o] ?? o}</button>
-          {/each}
-        </div>
-      </div>
     </section>
 
-    <section class="panel">
-      <h2><Icon name="shirt" size={14} /> Colours</h2>
-      {#each COLOURS as [slot, label, swatches]}
-        <div class="colour">
-          <b>{label}</b>
-          <div class="swatches" role="radiogroup" aria-label="{label} colour">
-            {#each swatches as c}
-              <button class="sw" role="radio" aria-checked={look[slot] === c} aria-label="{label} {c}" title={c} class:on={look[slot] === c}
-                style="--c:{c}" onclick={() => (look[slot] = c)}></button>
-            {/each}
-            <label class="pick" title="Any colour" class:on={!swatches.includes(look[slot])}>
-              <input type="color" value={look[slot]} oninput={(e) => (look[slot] = e.currentTarget.value)} aria-label="Custom {label.toLowerCase()} colour" />
-              <span style="--c:{look[slot]}"></span>
-            </label>
+    <section class="panel editor">
+      <div class="tabs" role="tablist" aria-label="Parts of the look">
+        {#each TABS as [id, label], i}
+          <button id="tab-{id}" role="tab" aria-selected={tab === id} aria-controls="pane-{id}" tabindex={tab === id ? 0 : -1} class:on={tab === id}
+            onclick={() => (tab = id)} onkeydown={(e) => onTabKey(e, i)}>{label}</button>
+        {/each}
+      </div>
+
+      <div class="pane" id="pane-{tab}" role="tabpanel" aria-labelledby="tab-{tab}">
+        {#if tab === "body"}
+          {@render swatchRow("Skin", look.skin, SWATCHES.skin, (c) => edit({ skin: c }))}
+          {@render swatchRow("Eyes", look.eyes, SWATCHES.eyes, (c) => edit({ eyes: c }))}
+        {:else if tab === "hair"}
+          <div class="choice">
+            <b>Style</b>
+            <div class="tiles" role="radiogroup" aria-label="Hairstyle">
+              {#each HAIRSTYLES as h}
+                <button class="tile" role="radio" aria-checked={look.hairstyle === h} class:on={look.hairstyle === h} onclick={() => edit({ hairstyle: h })}>{name(h)}</button>
+              {/each}
+            </div>
           </div>
-        </div>
-      {/each}
-    </section>
-
-    <section class="panel">
-      <h2><Icon name="plus" size={14} /> Accessories</h2>
-      <div class="chips" role="group" aria-label="Accessories">
-        {#each ACCESSORIES as acc}
-          <button class="chip" aria-pressed={look.accessories.includes(acc)} class:on={look.accessories.includes(acc)} onclick={() => toggle(acc)}>
-            {#if look.accessories.includes(acc)}<Icon name="check" size={11} />{/if}{NAMES[acc] ?? acc}
-          </button>
-        {/each}
-      </div>
-      <div class="colour">
-        <b>Colour</b>
-        <div class="swatches" role="radiogroup" aria-label="Accessory colour">
-          {#each ACCENT as c}
-            <button class="sw" role="radio" aria-checked={look.accessory === c} aria-label="Accessory {c}" title={c} class:on={look.accessory === c}
-              style="--c:{c}" onclick={() => (look.accessory = c)}></button>
+          {@render swatchRow("Colour", look.hair, SWATCHES.hair, (c) => edit({ hair: c }))}
+        {:else if tab === "face"}
+          {@render choice("Eyes", EYE_SHAPES, look.eye_shape, (v) => edit({ eye_shape: v }))}
+          {@render choice("Brows", BROWS, look.brows, (v) => edit({ brows: v }))}
+          {#if hiddenBrows}<p class="note hint">The {name(look.hairstyle).toLowerCase()} fringe covers the brows.</p>{/if}
+          <div class="toggles">
+            <div class="toggle"><b>Blush</b><Switch on={look.blush} set={(v) => edit({ blush: v })} label="Blush" /></div>
+            <div class="toggle"><b>Freckles</b><Switch on={look.freckles} set={(v) => edit({ freckles: v })} label="Freckles" /></div>
+            <div class="toggle"><b>Beard</b><Switch on={look.beard} set={(v) => edit({ beard: v })} label="Beard" /></div>
+          </div>
+          {#if look.beard}
+            {@render swatchRow("Beard", colorOf(look, "beard"), SWATCHES.hair, (c) => edit({ beard_color: c }),
+              { label: "Same as the hair", on: !look.beard_color, pick: () => edit({ beard_color: "" }) })}
+          {/if}
+          <p class="note">Eye shapes change the open eyes. Blinking, sleeping and other expressions stay the same, so you can always tell what SPA is doing.</p>
+        {:else if tab === "outfit"}
+          {@render choice("Style", OUTFIT_STYLES, look.outfit_style, (v) => edit({ outfit_style: v }))}
+          {#each ["outfit", "trim", "pants", "shoes"] as const as c}
+            {@render swatchRow(LABEL[c], look[c], SWATCHES[c], (v) => edit({ [c]: v }))}
           {/each}
-          <label class="pick" title="Any colour" class:on={!ACCENT.includes(look.accessory)}>
-            <input type="color" value={look.accessory} oninput={(e) => (look.accessory = e.currentTarget.value)} aria-label="Custom accessory colour" />
-            <span style="--c:{look.accessory}"></span>
-          </label>
-        </div>
+        {:else}
+          <div class="items" role="group" aria-label="Accessories">
+            {#each ACCESSORIES as acc}
+              {@const on = look.accessories.includes(acc)}
+              <button class="item" class:on aria-pressed={on} onclick={() => wear(acc, !on)}>
+                <i class="dot" style="--c:{colorOf(look, acc)}" aria-hidden="true"></i>
+                <span>{name(acc)}</span>
+                {#if on}<Icon name="check" size={11} />{/if}
+              </button>
+            {/each}
+          </div>
+          <p class="note">Beanie, crown and bandana sit on the same spot, so one at a time.</p>
+          {#if colourItem}
+            <div class="item-colour">
+              {#if worn.length > 1}
+                <div class="seg small" role="radiogroup" aria-label="Accessory to colour">
+                  {#each worn as w}
+                    <button role="radio" aria-checked={colourItem === w} class:on={colourItem === w} onclick={() => (colourFor = w)}>{name(w)}</button>
+                  {/each}
+                </div>
+              {/if}
+              {@render swatchRow(name(colourItem), colorOf(look, colourItem), [defaultColor(colourItem), ...ACCENT.filter((c) => c !== defaultColor(colourItem))], (c) => setAccessoryColor(colourItem, c))}
+            </div>
+          {:else}
+            <p class="note">Put something on to choose its colour.</p>
+          {/if}
+        {/if}
       </div>
-      <p class="note">The colour is for the cape, the beanie and the scarf. Glasses keep dark frames.</p>
     </section>
   </div>
 </div>
 
 <style>
-  .layout { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 16px; align-items: start; }
-  .stage { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .stage { position: sticky; top: 0; display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+
+  /* The stage: a pixel floor under the character, with a few backgrounds to try the look on. */
   .floor {
+    --wall: var(--paper); --ground: var(--cream); --edge: var(--line);
     width: 100%; display: grid; place-items: center; padding: 8px 0 0; overflow: hidden;
-    background: linear-gradient(to bottom, var(--paper) 0 78%, var(--cream) 78% 100%);
+    background:
+      repeating-linear-gradient(90deg, transparent 0 22px, rgba(0, 0, 0, 0.045) 22px 24px) bottom / 100% 22% no-repeat,
+      linear-gradient(to bottom, var(--wall) 0 78%, var(--edge) 78% 79.5%, var(--ground) 79.5% 100%);
     box-shadow: inset 0 0 0 2px var(--line);
   }
+  .floor.night {
+    --wall: #1f2a44; --ground: #2c3654; --edge: #e3a832;
+    background:
+      radial-gradient(circle, #f4ecd8 0 1px, transparent 1.5px) 0 0 / 34px 30px,
+      radial-gradient(circle, #e3a832 0 1px, transparent 1.5px) 17px 15px / 34px 30px,
+      linear-gradient(to bottom, var(--wall) 0 78%, var(--edge) 78% 79.5%, var(--ground) 79.5% 100%);
+  }
+  .floor.park {
+    background:
+      repeating-linear-gradient(90deg, #5d9a52 0 3px, #6cad5f 3px 7px) bottom / 100% 21% no-repeat,
+      linear-gradient(to bottom, #a9d4ec 0 55%, #c8e5f2 55% 79%, #4f8746 79% 80%, #6cad5f 80% 100%);
+  }
+  .floor.desktop {
+    background: repeating-conic-gradient(#e9e6df 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  }
   .floor :global(canvas) { margin-top: -40px; }
-  .row { display: flex; gap: 8px; }
+  .stage-bar { display: flex; }
+  .stage-bar .seg { flex: 1; min-width: 0; flex-wrap: nowrap; }
+  .stage-bar .seg button { flex: 1; min-width: 0; padding: 5px 2px; font-size: 11.5px; }
+  .stage-bar .seg button:last-child { border-right: 0; }
+  .stage-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .icon-btn { display: grid; place-items: center; width: 30px; height: 24px; padding: 0; border: 2px solid var(--navy); background: var(--paper); }
+  .icon-btn.on { background: var(--gold-soft); }
+  .backdrops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .bd { width: 26px; height: 20px; padding: 0; border: 2px solid var(--navy); }
+  .bd.room { background: linear-gradient(to bottom, var(--paper) 0 60%, var(--cream) 60%); }
+  .bd.night { background: linear-gradient(to bottom, #1f2a44 0 60%, #2c3654 60%); }
+  .bd.park { background: linear-gradient(to bottom, #a9d4ec 0 60%, #6cad5f 60%); }
+  .bd.desktop { background: repeating-conic-gradient(#e9e6df 0 25%, #fff 0 50%) 0 0 / 8px 8px; }
+  .bd.on { outline: 3px solid var(--gold); outline-offset: 1px; }
+  .actions { display: flex; gap: 6px; }
+  .actions button { min-width: 0; padding-left: 8px; padding-right: 8px; }
+  .actions .primary { flex: 1; justify-content: center; }
+  .locks { display: flex; gap: 12px; flex-wrap: wrap; }
+  .lock { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: 12px !important; font-weight: 600; }
+  .lock input { width: 14px; height: 14px; margin: 0; accent-color: var(--navy); }
   .stage .note { text-align: center; font-size: 11.5px; }
   .controls { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
-  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
-  .preset { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); }
+  /* Presets as cards with the look itself on them. */
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin-top: 6px; }
+  .preset { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 2px 6px; border: 2px solid var(--line); background: var(--paper); min-width: 0; overflow: hidden; }
   .preset:hover { border-color: var(--navy); }
-  .preset.on { border-color: var(--navy); background: var(--gold-soft); }
-  .dots { display: inline-flex; }
-  .dots i { width: 9px; height: 9px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
+  .preset.on { border-color: var(--navy); background: var(--gold-soft); box-shadow: 3px 3px 0 var(--navy); }
+  .mini { display: flex; justify-content: center; width: 100%; height: 52px; overflow: hidden; }
+  .mini :global(canvas) { flex: none; margin-top: -2px; }
+  .pname { font-size: 12px; font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
-  .colour { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; padding: 7px 0; border-top: 2px solid var(--cream); }
-  .panel h2 + .colour { border-top: 0; }
-  .colour b { font-size: 13px; }
+  /* The editor: tabs over the parts of the look. */
+  .editor { padding-top: 0; }
+  .tabs { display: flex; gap: 0; margin: 0 -18px; padding: 0 12px; border-bottom: 2px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  .tabs button { position: relative; padding: 12px 10px 10px; border: 0; background: transparent; font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+  .tabs button:hover { color: var(--navy); }
+  .tabs button.on { color: var(--navy); }
+  .tabs button.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -2px; height: 4px; background: var(--gold); }
+  .tabs button:focus-visible { outline: 3px solid var(--navy); outline-offset: -3px; }
+  .pane { padding-top: 6px; }
+
+  .choice { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
+  .pane > :first-child { border-top: 0; }
+  .choice b, .colour b, .toggle b { font-size: 13px; }
+  .choice .seg { justify-self: start; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+  .tile { padding: 7px 6px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); }
+  .tile:hover:not(.on) { border-color: var(--navy); }
+  .tile.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
+  .hint { margin: -4px 0 4px 74px; font-size: 12px; }
+
+  .toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; padding: 10px 0; border-top: 2px solid var(--cream); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; background: var(--paper); border: 2px solid var(--cream); }
+
+  .colour { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
+  .colour b { overflow-wrap: anywhere; }
   .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .sw, .pick span { width: 24px; height: 24px; padding: 0; border: 2px solid var(--navy); background: var(--c); box-shadow: inset 0 0 0 2px #fff; }
   .sw:hover { translate: 0 -1px; }
   .sw.on, .pick.on span { outline: 3px solid var(--gold); outline-offset: 1px; }
+  .sw.same { display: grid; place-items: center; background: var(--paper); font-weight: 800; font-size: 13px; color: var(--navy); }
   .pick { position: relative; display: inline-grid; cursor: pointer; }
   .pick span { display: block; background: conic-gradient(from 0deg, #e0605a, #e3a832, #6cc070, #6aa8e8, #b9b4e8, #e0605a); }
   .pick.on span { background: var(--c); }
   .pick input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-width: 0; padding: 0; border: 0; cursor: pointer; }
   .pick:focus-within span { outline: 3px solid var(--navy); outline-offset: 1px; }
 
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
-  .chip { display: inline-flex; gap: 6px; align-items: center; padding: 6px 12px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); }
-  .chip.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
-  .chip:hover:not(.on) { border-color: var(--navy); }
+  .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin-top: 4px; }
+  .item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); text-align: left; min-width: 0; }
+  .item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item:hover:not(.on) { border-color: var(--navy); }
+  .item.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
+  .dot { flex: none; width: 12px; height: 12px; background: var(--c); box-shadow: 0 0 0 2px currentColor; }
+  .item-colour { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 2px solid var(--cream); }
+  .item-colour .colour { border-top: 0; padding-top: 2px; }
+  .item-colour .seg { align-self: flex-start; }
 
   @container page (max-width: 600px) {
     .layout { grid-template-columns: minmax(0, 1fr); }

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from pixelart import Canvas, Grid
 
+from character.hair import BACK, HEADS
 from character.palette import SIZE
 from character.parts import (
     ARMS,
@@ -15,7 +16,6 @@ from character.parts import (
     EYES,
     HEAD_X,
     HEAD_Y,
-    HEADS,
     LEGS,
     LEGS_X,
     LEGS_Y,
@@ -70,6 +70,29 @@ class Pose:
         return out
 
 
+def stamp_hair_back(cv: Canvas, p: Pose) -> None:
+    """Hair that falls behind the head and body (long hair, a ponytail); stamped first."""
+    back = BACK.get(p.hair)
+    if back:
+        cv.stamp(back, *p.head_at())
+
+
+def in_front(p: Pose) -> list[bool]:
+    """Pixels where this frame's arms or props are: they stay in front of every layer."""
+    cv = Canvas(SIZE, SIZE)
+    for art, x, y, flip in [] if p.bed else p.arms():
+        cv.stamp(art, x, y, flip=flip)
+    for art, x, y in p.extras:
+        cv.stamp(art, x, y)
+    return [k is not None for k in cv.keys]
+
+
+def cut_in_front(cv: Canvas, p: Pose) -> None:
+    """Clear a layer's pixels wherever this frame's arms or props are."""
+    mask = in_front(p)
+    cv.keys = [None if mask[i] else k for i, k in enumerate(cv.keys)]
+
+
 def stamp_face(cv: Canvas, p: Pose) -> None:
     """The head in the chosen hairstyle, with this frame's eyes and mouth."""
     hx, hy = p.head_at()
@@ -82,6 +105,7 @@ def stamp_face(cv: Canvas, p: Pose) -> None:
 def build_body(p: Pose) -> Canvas:
     """Compose one 48x48 frame of the standing character."""
     cv = Canvas(SIZE, SIZE)
+    stamp_hair_back(cv, p)
     cv.stamp(LEGS, LEGS_X, LEGS_Y)
     if p.tap:
         cv.shift_region(LEGS_X + 13, LEGS_Y + 8, LEGS_X + 23, LEGS_Y + 11, -1)
@@ -105,7 +129,7 @@ def build_body(p: Pose) -> Canvas:
 # its own outline and highlight keys, so changing one colour never changes another part.
 OUTLINE_FOR = {
     "H": "O", "h": "O", "L": "O",
-    "S": "m", "s": "m", "B": "m",
+    "S": "m", "s": "m",
     "J": "Z", "j": "Z", "A": "Z", "a": "Z",
     "C": "6", "c": "6",
     "d": "8", "z": "8",

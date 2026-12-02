@@ -11,7 +11,7 @@ Outputs:
     companion/assets/sprites/spa-appearance.json         colour slots, palette, variant names
     companion/assets/sprites/look/spa-body-*.png         indexed body sheets, one per
                                                          hairstyle x outfit style
-    companion/assets/sprites/look/spa-acc-*.png          indexed accessory layers
+    companion/assets/sprites/look/spa-layer-*.png        indexed face and accessory layers
     companion/dev/sprite-preview.html                    self-contained preview page
 
 Indexed sheets store a palette key per pixel (red channel = position in the appearance's
@@ -30,7 +30,8 @@ from pathlib import Path
 
 import character
 import props
-from character import accessories, parts
+from character import accessories, face, parts
+from character.hair import HEADS
 from pixelart import (
     Canvas,
     Tag,
@@ -104,13 +105,19 @@ KEYS = list(character.PALETTE)  # an indexed pixel's red channel is its key's po
 INDEX = {k: (i, 0, 0) for i, k in enumerate(KEYS)}
 
 
+def _over(canvas: Canvas, layer: Canvas) -> Canvas:
+    canvas.keys = [k if k is not None else b for k, b in zip(layer.keys, canvas.keys, strict=True)]
+    return canvas
+
+
 def character_sheet() -> Sheet:
-    """Every state in the default look (the preview, and the companion's fast path)."""
+    """Every state in the default look (the preview, and the companion's fast path): the
+    default body with the default face layer (blush)."""
     rows = []
     for state, make in character.STATES.items():
         cells = []
         for i, (pose, duration) in enumerate(make()):
-            canvas = character.build(pose)
+            canvas = _over(character.build(pose), face.layers(pose)["blush"])
             _check(canvas, character.PALETTE, f"{state} {i}")
             cells.append((to_rgba(canvas, character.PALETTE), duration))
         rows.append((state, cells))
@@ -138,20 +145,21 @@ def body_sheets() -> list[Sheet]:
     return sheets
 
 
-def accessory_sheets() -> list[Sheet]:
-    """One indexed sheet per accessory layer, frame for frame with the body sheets."""
-    names = accessories.BACK + accessories.FRONT
+def layer_sheets() -> list[Sheet]:
+    """One indexed sheet per face and accessory layer, frame for frame with the body sheets."""
+    names = [*accessories.BACK, *accessories.FRONT, *face.LAYERS]
     rows: dict[str, list[tuple[str, list[tuple[bytes, int]]]]] = {n: [] for n in names}
     for state, make in character.STATES.items():
         cells: dict[str, list[tuple[bytes, int]]] = {n: [] for n in names}
         for i, (pose, duration) in enumerate(make()):
-            for name, canvas in accessories.layers(pose).items():
-                _check(canvas, character.PALETTE, f"{name} {state} {i}")
-                cells[name].append((to_rgba(canvas, INDEX), duration))
+            drawn = accessories.layers(pose) | face.layers(pose)
+            for n in names:
+                _check(drawn[n], character.PALETTE, f"{n} {state} {i}")
+                cells[n].append((to_rgba(drawn[n], INDEX), duration))
         for n in names:
             rows[n].append((state, cells[n]))
     return [
-        Sheet(f"spa-acc-{n.replace('_', '-')}", character.SIZE, rows[n], folder=LOOK,
+        Sheet(f"spa-layer-{n.replace('_', '-')}", character.SIZE, rows[n], folder=LOOK,
               with_json=False)
         for n in names
     ]  # fmt: skip
@@ -164,7 +172,7 @@ def _hex(rgb: tuple[int, int, int]) -> str:
 def appearance_json() -> bytes:
     """What the companion needs to paint the indexed sheets and offer the choices."""
     data = {
-        "version": 1,
+        "version": 2,
         "frames": "spa-companion.json",
         "keys": "".join(KEYS),
         "palette": {k: _hex(rgb) for k, rgb in character.PALETTE.items()},
@@ -173,15 +181,24 @@ def appearance_json() -> bytes:
             slot: _hex(character.PALETTE[roles["base"][0]])
             for slot, roles in character.SLOTS.items()
         },
+        "colors": ["skin", "hair", "eyes", "outfit", "trim", "pants", "shoes"],
         "hairstyles": character.HAIRSTYLES,
         "outfit_styles": character.OUTFIT_STYLES,
+        "eye_shapes": face.EYE_SHAPES,
+        "brows": face.BROWS,
+        # brow style -> the hairstyles whose fringe hides it
+        "brows_hidden": {
+            style: [h for h in character.HAIRSTYLES if not face.brow_shows(h, style)]
+            for style in face.BROWS[1:]
+        },
         "accessories": accessories.ACCESSORIES,
+        "exclusive": accessories.EXCLUSIVE,
         "body": "look/spa-body-{hairstyle}-{outfit_style}.png",
         "layers": {
             "back": accessories.BACK,
-            "front": accessories.FRONT,
+            "front": [*face.LAYERS, *accessories.FRONT],
             "of": accessories.LAYERS,
-            "file": "look/spa-acc-{layer}.png",
+            "file": "look/spa-layer-{layer}.png",
         },
     }
     return (json.dumps(data, indent=2) + "\n").encode()
@@ -192,9 +209,11 @@ def validate_looks() -> None:
     most 256 palette keys (one byte per indexed pixel)."""
     if len(KEYS) > 256:
         raise ValueError(f"{len(KEYS)} palette keys; indexed sheets hold at most 256")
-    base = parts.HEADS["tousled"]
+    base = parts.HEAD
     crown = range(0, accessories.HAT_ROWS - 2)  # above the brim
-    for name, head in parts.HEADS.items():
+    for name, head in HEADS.items():
+        if len(head) != len(base) or any(len(r) != len(base[0]) for r in head):
+            raise ValueError(f"hairstyle {name}: the head must be {len(base[0])}x{len(base)}")
         for y in parts.FACE_ROWS:
             if (
                 head[y][parts.FACE_COLS.start : parts.FACE_COLS.stop]
@@ -242,9 +261,15 @@ def preview_html(sheets: list[Sheet], pngs: dict[str, bytes]) -> bytes:
     return template.replace("/*SPRITE_DATA*/null", payload).encode()
 
 
+def _stale(looks: list[Sheet]) -> list[Path]:
+    """Look sheets on disk that the generator no longer writes."""
+    wanted = {s.png_path.name for s in looks}
+    return sorted(p for p in LOOK.glob("*.png") if p.name not in wanted)
+
+
 def check(preview: list[Sheet], looks: list[Sheet]) -> list[str]:
     """Compare generated output with the files on disk. Returns a list of problems."""
-    problems = []
+    problems = [f"unused {p.name}" for p in _stale(looks)]
     pngs = {}
     for s in preview + looks:
         if not s.png_path.exists():
@@ -288,7 +313,7 @@ def main() -> int:
 
     validate_looks()
     preview = [character_sheet(), props_sheet()]
-    looks = body_sheets() + accessory_sheets()
+    looks = body_sheets() + layer_sheets()
     if args.check:
         problems = check(preview, looks)
         for p in problems:
@@ -297,6 +322,8 @@ def main() -> int:
 
     PREVIEW.parent.mkdir(parents=True, exist_ok=True)
     pngs: dict[str, bytes] = {}
+    for old in _stale(looks):
+        old.unlink()
     for s in preview + looks:
         write(s, pngs)
     write_if_changed(APPEARANCE, appearance_json())

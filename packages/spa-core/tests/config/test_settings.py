@@ -51,5 +51,44 @@ def test_appearance_choices_match_the_art() -> None:
     assert list(settings.HAIRSTYLES) == meta["hairstyles"]
     assert list(settings.OUTFIT_STYLES) == meta["outfit_styles"]
     assert list(settings.ACCESSORIES) == meta["accessories"]
+    assert list(settings.EYE_SHAPES) == meta["eye_shapes"]
+    assert list(settings.BROWS) == meta["brows"]
+    assert [list(g) for g in settings.EXCLUSIVE_ACCESSORIES] == meta["exclusive"]
     defaults = settings.Appearance()
-    assert {c: getattr(defaults, c) for c in defaults.COLORS} == meta["defaults"]
+    assert list(defaults.COLORS) == meta["colors"]
+    assert {c: getattr(defaults, c) for c in defaults.COLORS} == {
+        c: meta["defaults"][c] for c in meta["colors"]
+    }
+    # The beard follows the hair until the user picks its own colour.
+    assert defaults.beard_color == "" and meta["defaults"]["beard"] == defaults.hair
+    assert set(meta["defaults"]) == {*meta["colors"], "beard", *meta["accessories"]}
+
+
+def test_face_options_and_accessory_colours_are_validated() -> None:
+    from spa_core.config.settings import Appearance
+
+    a = Appearance.from_dict({
+        "eye_shape": "starry", "brows": "bold", "blush": "yes", "freckles": True, "beard": 1,
+        "beard_color": "#AA5500", "accessories": ["crown", "bandana", "bow", "hat"],
+        "accessory_colors": {"bow": "#FF0088", "crown": "gold", "wings": "#000000"},
+    })  # fmt: skip
+    assert (a.eye_shape, a.brows, a.blush, a.freckles, a.beard) == (
+        "round", "bold", True, True, False,
+    )  # fmt: skip
+    assert a.beard_color == "#aa5500"
+    # One of the hat, crown and bandana at a time: the first in the art's order stays.
+    assert a.accessories == ["hat", "bow"]
+    assert a.accessory_colors == {"bow": "#ff0088"}
+
+
+def test_the_old_single_accessory_colour_moves_onto_each_accessory() -> None:
+    from spa_core.config.settings import ACCESSORIES, Appearance
+
+    a = Appearance.from_dict({"accessories": ["cape"], "accessory": "#A63D2D"})
+    assert a.accessory_colors == dict.fromkeys(ACCESSORIES, "#a63d2d")
+    assert "accessory" not in a.__dataclass_fields__
+    # The old default colour is not a choice the user made: the new defaults apply.
+    assert Appearance.from_dict({"accessory": "#4660a0"}).accessory_colors == {}
+    # A file that already has per-item colours keeps them.
+    kept = Appearance.from_dict({"accessory": "#a63d2d", "accessory_colors": {"hat": "#123456"}})
+    assert kept.accessory_colors == {"hat": "#123456"}

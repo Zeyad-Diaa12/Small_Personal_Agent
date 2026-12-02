@@ -7,10 +7,12 @@ and accessories) comes from variant sheets and colour slots, never from the agen
 | Module | What it holds |
 |---|---|
 | ``palette`` | ``SIZE``, ``PALETTE`` and the colour ``SLOTS`` |
-| ``parts`` | heads by hairstyle, torsos by outfit style, arms, faces, props, effects |
+| ``parts`` | the default head, torsos by outfit style, arms, faces, props, effects |
+| ``hair`` | every hairstyle's head, and the hair behind long styles |
+| ``face`` | face option layers: eye shapes, brows, blush, freckles, beard |
 | ``pose`` | ``Pose`` and ``build_body`` (layers the parts), ``finish`` (outlines) |
 | ``bed`` | the bed for the sleep scene and ``build_bed`` |
-| ``accessories`` | the cape, hat, scarf and glasses layers of each frame |
+| ``accessories`` | the accessory layers of each frame, each with its own colour slot |
 | ``states`` | every animation, listed in ``STATES`` |
 """
 
@@ -19,8 +21,9 @@ from __future__ import annotations
 from pixelart import Canvas
 
 from character.bed import build_bed
+from character.hair import HEADS
 from character.palette import PALETTE, SIZE, SLOTS
-from character.parts import HEADS, TORSOS
+from character.parts import TORSOS
 from character.pose import Pose, build_body
 from character.states import STATES
 

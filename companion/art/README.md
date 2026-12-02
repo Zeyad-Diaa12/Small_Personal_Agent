@@ -42,16 +42,18 @@ through the outfit, so they read the same in every look.
 
 | Choice | Where it is drawn |
 |--------|-------------------|
-| Hairstyle: `tousled`, `neat`, `bob` | `parts.HEADS`; every head shares the face (checked by the generator) |
+| Hairstyle: `tousled`, `neat`, `bob`, `spiky`, `ponytail`, `long`, `buzz`, `curly` | `hair.HEADS`; every head shares the face (checked by the generator). Long hair and the ponytail also have hair behind the body (`hair.BACK`), stamped first |
 | Outfit style: `hoodie`, `tshirt`, `cardigan`, `jacket` | `parts.TORSOS`, and `parts.arm_for` (cuff colour; bare forearms in a T-shirt) |
-| Accessories: `cape`, `hat`, `scarf`, `glasses` | `character/accessories.py`: one layer each, drawn per frame from the pose |
-| Colours | `palette.SLOTS`: each slot (hair, skin, eyes, outfit, trim, pants, shoes, accessory) has its own base, shadow, highlight and outline keys |
+| Face: eye shape (`round`, `sleepy`, `sparkle`), brows (`none`, `soft`, `bold`), blush, freckles, beard | `character/face.py`: one layer each. Eye shapes replace only open eyes; expressions stay shared. A fringe can hide the brows (`brows_hidden` in the JSON) |
+| Accessories: `hat`, `crown`, `bandana`, `bow`, `headphones`, `glasses`, `earrings`, `scarf`, `cape`, `backpack` | `character/accessories.py`: one or two layers each (the cape and backpack have a back layer), drawn per frame from the pose. Hat, crown and bandana are worn one at a time |
+| Colours | `palette.SLOTS`: each slot (hair, skin, eyes, outfit, trim, pants, shoes, beard, and every accessory) has its own base, shadow, highlight and outline keys. Accessory art uses the roles `!@#$`, translated to each accessory's keys |
 
-The generator writes one indexed body sheet per hairstyle × outfit style and one per accessory
-layer, plus `spa-appearance.json`. The companion paints them with the user's colours. It
-derives the shadow, highlight and outline from the chosen colour with the same offsets the
-default shades have, and keeps the hand-tuned defaults when a colour is not changed. The
-generator also checks that the beanie covers every hairstyle's crown.
+The generator writes one indexed body sheet per hairstyle × outfit style and one per face or
+accessory layer (`look/spa-layer-*.png`), plus `spa-appearance.json`, and removes look sheets it
+no longer writes. The companion paints them with the user's colours. It derives the shadow,
+highlight and outline from the chosen colour with the same offsets the default shades have, and
+keeps the hand-tuned defaults when a colour is not changed. The generator also checks that the
+beanie covers every hairstyle's crown and that the palette stays within 256 keys.
 
 Arms are drawn for the left side of the screen; `flip=True` mirrors them to the right.
 
