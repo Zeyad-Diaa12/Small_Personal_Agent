@@ -75,3 +75,39 @@ raise a grant's scope, or change a tool's risk level.
   suite and must pass on every supported OS (ADR-0005).
 - Revisit triggers: users report approval fatigue, or new action types (e.g. payments through a
   dedicated provider) need finer rules.
+
+**Note (2026-12-01): risk rules for the action tools.** These tools act on the computer
+instead of only reading or writing files. Each rule follows from what the tool can cause.
+
+- `open_path` opens a file or folder with its usual program. It is *reversible* and is treated
+  like a change to that path, so outside the allowed folders it asks first.
+  - Only folders and well-known document and media types open without asking.
+  - Every other type is raised to *destructive*: asked every time, "Allow once" only.
+    Executables, scripts, shortcuts and macro-enabled Office files can run code, and so can
+    types whose handler SPA doesn't know, so this is an allowlist, not a list of bad types.
+  - Names that Windows opens as another file are *destructive* whatever their suffix: a
+    trailing dot or space (`setup.exe.` opens `setup.exe`) or a `:` stream name. `open_path`
+    refuses to open them.
+- `open_url` is *sensitive*, because the browser sends the address to a website. A
+  prompt-injected page could otherwise leak data through a URL.
+- `launch_app` is *sensitive*. It never starts command shells; those belong to `run_command`.
+- `clipboard_read` is *sensitive*, because clipboards often hold passwords and codes.
+  `clipboard_write` is *reversible*.
+- `download_file` is *sensitive* and only saves the file, never opens or runs it.
+- `unzip` never overwrites a file and never writes outside its folder.
+- `run_command` is *destructive* and `always_ask`. It asks every time with "Allow once", even
+  if the user lowers its risk.
+  - It runs only inside an allowed folder, never elevated, and is stopped after 60 seconds.
+- Web requests made by tools resolve the host once, check every address, and connect to that
+  checked address on every redirect hop. A changing DNS answer (DNS rebinding) therefore
+  cannot reach this computer or the local network.
+
+**Note (2026-12-02, ADR-0027):**
+
+- These rules are now the **Manual** mode.
+- In **Auto** mode, which the user opts into, everything is allowed without asking, except:
+  - running code and payments, which always ask;
+  - irreversible actions after the task read text from outside SPA, which ask again;
+  - unknown-risk tools from MCP servers the user did not trust.
+- SPA's own data folder (settings, chats, memory, audit log) is now protected from every tool
+  that writes, in both modes.

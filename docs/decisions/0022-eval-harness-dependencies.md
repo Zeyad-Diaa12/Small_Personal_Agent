@@ -58,3 +58,8 @@ with Apache-2.0.
 - Running an evaluation requires a separately installed `llama-server`; the docs say how.
 - Adding any further dependency still needs an ADR (or an update to this table in the same PR,
   for development tools).
+
+**Note (2026-12-02): `httpx2` in `spa-core`.** `httpx2` (BSD-3-Clause), already installed as a
+dependency of `mcp`, becomes a direct dependency of `spa-core`: SPA builds the HTTP client that
+carries an MCP server's headers and OAuth sign-in ([ADR-0031](0031-remote-mcp-servers-and-secrets.md)).
+No new package is installed.

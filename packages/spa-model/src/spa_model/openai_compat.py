@@ -5,6 +5,7 @@ Standard library only. Connects to loopback addresses unless ``allow_remote=True
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 import urllib.error
@@ -172,7 +173,18 @@ def _tool_to_wire(tool: ToolSpec) -> dict[str, Any]:
 
 
 def _message_to_wire(message: Message) -> dict[str, Any]:
-    wire: dict[str, Any] = {"role": message.role, "content": message.content}
+    content: str | list[dict[str, Any]] = message.content
+    if message.images:
+        content = [{"type": "text", "text": message.content}] + [
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{im.mime};base64,{base64.b64encode(im.data).decode('ascii')}"
+                },
+            }
+            for im in message.images
+        ]
+    wire: dict[str, Any] = {"role": message.role, "content": content}
     if message.tool_calls:
         wire["tool_calls"] = [
             {

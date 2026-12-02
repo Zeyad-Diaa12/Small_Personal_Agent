@@ -1,0 +1,277 @@
+"""Built-in file tools: list, read, search, write, copy, move and delete files."""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from spa_core.tools.base import (
+    Tool,
+    ToolFailed,
+    absolute_path,
+    arg_paths,
+    object_schema,
+    riskier_if_exists,
+    text_param,
+    tool,
+)
+from spa_core.tools.builtin.documents import NotText, read_text
+
+MAX_READ_CHARS = 12_000  # about 3,000-4,000 tokens
+
+
+# ---- files ----------------------------------------------------------------------------------
+def _list_files(a: dict[str, Any]) -> str:
+    folder = absolute_path(a["path"])
+    if not folder.is_dir():
+        raise ToolFailed(f"Error: folder not found: {folder}")
+    entries = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
+    lines = [f"{p.name}{'/' if p.is_dir() else ''}" for p in entries[:500]]
+    if len(entries) > 500:
+        lines.append(f"... and {len(entries) - 500} more")
+    return "\n".join(lines) or "(empty folder)"
+
+
+def _read_file(a: dict[str, Any]) -> str:
+    path = absolute_path(a["path"])
+    if not path.is_file():
+        raise ToolFailed(f"Error: file not found: {path}")
+    try:
+        text = read_text(path)
+    except NotText as exc:
+        raise ToolFailed(f"Error: {exc}") from exc
+    except OSError as exc:
+        raise ToolFailed(f"Error: cannot read {path}: {exc.strerror}") from exc
+    if not text.strip():
+        return "(the file has no text)"
+    start = max(0, int(a.get("start") or 0))
+    end = start + MAX_READ_CHARS
+    part = text[start:end]
+    if start or end < len(text):
+        more = f" To read on, call read_file again with start={end}." if end < len(text) else ""
+        part += f"\n... [characters {start}-{min(end, len(text))} of {len(text)}.{more}]"
+    return part
+
+
+def _search_files(roots: Callable[[], list[str]]) -> Callable[[dict[str, Any]], str]:
+    def run(a: dict[str, Any]) -> str:
+        words = a["query"].casefold().split()
+        bases = [absolute_path(a["folder"])] if a.get("folder") else [Path(r) for r in roots()]
+        hits: list[str] = []
+        for base in bases:
+            if not base.is_dir():
+                continue
+            for p in base.rglob("*"):
+                if all(w in p.name.casefold() for w in words):
+                    hits.append(str(p))
+                    if len(hits) >= 100:
+                        return "\n".join(hits) + "\n... (first 100 matches)"
+        return "\n".join(hits) or "No matching files."
+
+    return run
+
+
+def _write_file(a: dict[str, Any]) -> str:
+    path = absolute_path(a["path"])
+    if not path.parent.is_dir():
+        raise ToolFailed(f"Error: folder not found: {path.parent}. Create it first.")
+    path.write_text(a["content"], encoding="utf-8")
+    return f"Wrote {len(a['content'])} characters to {path}."
+
+
+def _append_to_file(a: dict[str, Any]) -> str:
+    path = absolute_path(a["path"])
+    if not path.is_file():
+        raise ToolFailed(f"Error: file not found: {path}")
+    with path.open("a", encoding="utf-8") as f:
+        f.write(a["text"])
+    return f"Appended to {path}."
+
+
+def _create_folder(a: dict[str, Any]) -> str:
+    path = absolute_path(a["path"])
+    path.mkdir(parents=True, exist_ok=True)
+    return f"Folder ready: {path}"
+
+
+def _target(a: dict[str, Any]) -> tuple[Path, Path]:
+    source, dest = absolute_path(a["source"]), absolute_path(a["destination"])
+    if not source.exists():
+        raise ToolFailed(f"Error: not found: {source}")
+    if dest.is_dir():
+        dest = dest / source.name
+    if not dest.parent.is_dir():
+        raise ToolFailed(f"Error: folder not found: {dest.parent}")
+    return source, dest
+
+
+def _copy_file(a: dict[str, Any]) -> str:
+    source, dest = _target(a)
+    if source.is_dir():
+        raise ToolFailed("Error: copy_file copies files, not folders.")
+    shutil.copy2(source, dest)
+    return f"Copied to {dest}."
+
+
+def _move_file(a: dict[str, Any]) -> str:
+    source, dest = _target(a)
+    shutil.move(source, dest)
+    return f"Moved to {dest}."
+
+
+def _delete_file(a: dict[str, Any]) -> str:
+    path = absolute_path(a["path"])
+    if path.is_dir():
+        raise ToolFailed("Error: delete_file deletes single files only, not folders.")
+    if not path.is_file():
+        raise ToolFailed(f"Error: file not found: {path}")
+    path.unlink()
+    return f"Deleted {path}."
+
+
+def _file_info(a: dict[str, Any]) -> str:
+    path = absolute_path(str(a["path"]))
+    if not path.exists():
+        raise ToolFailed(f"Error: {path} does not exist.")
+    st = path.stat()
+
+    def when(t: float) -> str:
+        return datetime.fromtimestamp(t).astimezone().strftime("%Y-%m-%d %H:%M")
+
+    lines = [f"Path: {path}", f"Modified: {when(st.st_mtime)}", f"Created: {when(st.st_ctime)}"]
+    if path.is_dir():
+        items = list(path.iterdir())
+        files = sum(1 for i in items if i.is_file())
+        lines.insert(1, f"Folder with {files} files and {len(items) - files} folders")
+    else:
+        size = st.st_size
+        human = f"{size / 1024**2:.1f} MB" if size >= 1024**2 else f"{size / 1024:.1f} KB"
+        lines.insert(1, f"File, {human} ({size} bytes), type {path.suffix or 'none'}")
+    return "\n".join(lines)
+
+
+def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
+    """The file tools; ``search_roots`` gives the folders ``search_files`` looks in."""
+    path = text_param("Absolute path.")
+    return [
+        tool(
+            "list_files",
+            "List the files and folders in one folder.",
+            object_schema(["path"], path=path),
+            risk="read_only",
+            run=_list_files,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            reads=arg_paths("path"),
+        ),
+        tool(
+            "read_file",
+            "Read the text of a file: plain text, code, Word (.docx), PowerPoint (.pptx), "
+            "Excel (.xlsx) or OpenDocument. Long files come in parts; use start to read on.",
+            object_schema(
+                ["path"],
+                path=path,
+                start={"type": "integer", "minimum": 0, "description": "Character to start at."},
+            ),
+            risk="read_only",
+            run=_read_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            reads=arg_paths("path"),
+        ),
+        tool(
+            "file_info",
+            "Size, type and dates of a file, or what a folder holds.",
+            object_schema(["path"], path=path),
+            risk="read_only",
+            run=_file_info,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            reads=arg_paths("path"),
+        ),
+        tool(
+            "search_files",
+            "Find files by name in the user's allowed folders, or in one folder.",
+            object_schema(
+                ["query"],
+                query=text_param("Words in the file name."),
+                folder=text_param("Optional folder to search in."),
+            ),
+            risk="read_only",
+            run=_search_files(search_roots),
+            side_effects=("filesystem",),
+            companion_state="searching",
+            reads=arg_paths("folder"),
+        ),
+        tool(
+            "write_file",
+            "Create or overwrite a text file. The folder must exist.",
+            object_schema(["path", "content"], path=path, content=text_param("The full text.")),
+            risk="reversible",
+            run=_write_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            writes=arg_paths("path"),
+            risk_for=riskier_if_exists("destructive", "path"),
+        ),
+        tool(
+            "append_to_file",
+            "Add text to the end of an existing text file.",
+            object_schema(["path", "text"], path=path, text=text_param("Text to add.")),
+            risk="reversible",
+            run=_append_to_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            writes=arg_paths("path"),
+        ),
+        tool(
+            "create_folder",
+            "Create a folder (and missing parent folders).",
+            object_schema(["path"], path=path),
+            risk="reversible",
+            run=_create_folder,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            writes=arg_paths("path"),
+        ),
+        tool(
+            "copy_file",
+            "Copy a file into a folder or to a new path; the original stays.",
+            object_schema(
+                ["source", "destination"], source=path, destination=text_param("Folder or path.")
+            ),
+            risk="reversible",
+            run=_copy_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            writes=arg_paths("destination"),
+            reads=arg_paths("source"),
+            risk_for=riskier_if_exists("destructive", "destination"),
+        ),
+        tool(
+            "move_file",
+            "Move or rename a file or folder.",
+            object_schema(
+                ["source", "destination"], source=path, destination=text_param("Folder or path.")
+            ),
+            risk="reversible",
+            run=_move_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            writes=arg_paths("source", "destination"),
+            risk_for=riskier_if_exists("destructive", "destination"),
+        ),
+        tool(
+            "delete_file",
+            "Delete one file permanently.",
+            object_schema(["path"], path=path),
+            risk="destructive",
+            run=_delete_file,
+            side_effects=("filesystem",),
+            companion_state="file_management",
+            writes=arg_paths("path"),
+        ),
+    ]

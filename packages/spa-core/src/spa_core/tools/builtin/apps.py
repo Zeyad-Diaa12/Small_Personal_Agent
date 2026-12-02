@@ -1,0 +1,214 @@
+"""Built-in tools that open things for the user: files and folders, web pages, apps.
+
+Opening is not reading: these hand the item to the program the user would use, and the result
+is only a confirmation. What may run without asking:
+- Folders, and documents and media of well-known types, open like a double-click. Outside
+  the allowed folders this asks first.
+- Anything else asks first.
+- Executables, scripts, shortcuts and macro-enabled documents can run code, so they count as
+  destructive: asked every time, "Allow once" only (ADR-0012).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import urllib.parse
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+from spa_core.integrations import code_hosts
+from spa_core.tools.base import (
+    Tool,
+    ToolFailed,
+    absolute_path,
+    arg_paths,
+    object_schema,
+    text_param,
+    tool,
+)
+
+# Opened like a double-click, without asking inside the allowed folders. Any other type may
+# run code (executables, scripts, shortcuts, macro documents, handlers SPA doesn't know).
+SAFE_TYPES = frozenset(
+    [
+        ".txt",
+        ".md",
+        ".csv",
+        ".log",
+        ".json",
+        ".xml",
+        ".pdf",
+        ".docx",
+        ".pptx",
+        ".xlsx",
+        ".odt",
+        ".ods",
+        ".odp",
+        ".rtf",
+        ".epub",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".bmp",
+        ".webp",
+        ".tif",
+        ".tiff",
+        ".svg",
+        ".ico",
+        ".heic",
+        ".mp3",
+        ".wav",
+        ".flac",
+        ".ogg",
+        ".m4a",
+        ".mp4",
+        ".mkv",
+        ".mov",
+        ".avi",
+        ".webm",
+        ".zip",
+    ]
+)
+# Shells, terminals and interpreters are for run_command, which always asks and shows the
+# command (code_hosts.INTERPRETERS).
+SHELL_REFUSAL = (
+    "Error: command shells and interpreters are not opened as apps; use run_command instead."
+)
+# Windows programs found on PATH, by friendly name.
+BUILTIN_APPS = {
+    "notepad": "notepad", "calculator": "calc", "calc": "calc", "paint": "mspaint",
+    "file explorer": "explorer", "explorer": "explorer", "snipping tool": "snippingtool",
+}  # fmt: skip
+
+
+def open_with_default_app(target: str) -> None:
+    """Hand ``target`` (a path or URL) to the program registered for it."""
+    if sys.platform == "win32":
+        os.startfile(target)  # noqa: S606 - the policy checked the target first
+    elif sys.platform == "darwin":
+        subprocess.Popen(["/usr/bin/open", target])  # noqa: S603
+    else:
+        subprocess.Popen(["xdg-open", target])  # noqa: S603, S607
+
+
+def _rewritten_by_windows(name: str) -> bool:
+    """Names Windows opens as another file: ``run.exe.`` and ``run.exe `` open ``run.exe``,
+    and ``a.pdf:x.exe`` names a hidden stream. Their suffix would hide what really runs."""
+    return name != name.rstrip(". ") or ":" in name
+
+
+def path_risk(a: dict[str, Any]) -> str | None:
+    """Destructive (asked every time, once only) unless it is a folder or a known-safe type."""
+    if "path" not in a:
+        return None
+    p = Path(str(a["path"])).expanduser()
+    if _rewritten_by_windows(p.name):
+        return "destructive"
+    if p.is_dir():
+        return None
+    return None if p.suffix.lower() in SAFE_TYPES else "destructive"
+
+
+def _open_path(a: dict[str, Any]) -> str:
+    path = absolute_path(str(a["path"]))
+    if _rewritten_by_windows(path.name):
+        raise ToolFailed(f"Error: {path.name!r} ends in a dot or space or names a stream.")
+    if not path.exists():
+        raise ToolFailed(f"Error: {path} does not exist.")
+    open_with_default_app(str(path))
+    kind = "folder" if path.is_dir() else "file"
+    return f"Opened the {kind} {path} for the user."
+
+
+def _open_url(a: dict[str, Any]) -> str:
+    url = str(a["url"]).strip()
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ToolFailed("Error: only http and https web addresses can be opened.")
+    if not webbrowser.open(url):
+        raise ToolFailed("Error: no web browser could be started.")
+    return f"Opened {url} in the user's web browser."
+
+
+def _start_menu_apps() -> dict[str, Path]:
+    """Start-menu shortcuts by lower-case name (Windows)."""
+    roots = [
+        Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
+        / "Microsoft/Windows/Start Menu/Programs",
+        Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+    ]
+    found: dict[str, Path] = {}
+    for root in roots:
+        if root.is_dir():
+            for lnk in root.rglob("*.lnk"):
+                found.setdefault(lnk.stem.lower(), lnk)
+    return found
+
+
+def _launch_app(a: dict[str, Any]) -> str:
+    name = str(a["name"]).strip().lower().removesuffix(".exe")
+    if not name or any(c in name for c in "\\/:"):
+        raise ToolFailed("Error: give the app's name as shown in the Start menu, not a path.")
+    if code_hosts.is_interpreter(name) or name.endswith(" prompt"):
+        raise ToolFailed(SHELL_REFUSAL)
+    if name in BUILTIN_APPS and (exe := shutil.which(BUILTIN_APPS[name])):
+        subprocess.Popen([exe])  # noqa: S603 - a fixed Windows program
+        return f"Started {name}."
+    if sys.platform != "win32":
+        raise ToolFailed("Error: launching apps by name works on Windows only for now.")
+    apps = _start_menu_apps()
+    match = apps.get(name) or next(
+        (p for n, p in sorted(apps.items()) if name in n and "uninstall" not in n), None
+    )
+    if match is None:
+        close = [n for n in sorted(apps) if any(w in n for w in name.split())][:8]
+        hint = f" Similar: {', '.join(close)}." if close else ""
+        raise ToolFailed(f"Error: no app called {a['name']!r} in the Start menu.{hint}")
+    if code_hosts.is_interpreter(match.stem) or match.stem.lower().endswith(" prompt"):
+        raise ToolFailed(SHELL_REFUSAL)  # e.g. "power" would match "Windows PowerShell"
+    open_with_default_app(str(match))
+    return f"Started {match.stem}."
+
+
+def app_tools() -> list[Tool]:
+    return [
+        tool(
+            "open_path",
+            "Open a file or folder for the user in its usual program (like a double-click), "
+            "e.g. a PowerPoint in PowerPoint. Use this when the user asks to open something; "
+            "read_file only reads the text.",
+            object_schema(["path"], path=text_param("Absolute path of the file or folder.")),
+            risk="reversible",
+            run=_open_path,
+            side_effects=("apps",),
+            companion_state="file_management",
+            # Treated like a change for the policy: opening hands the file to a program.
+            writes=arg_paths("path"),
+            risk_for=path_risk,
+            executes=lambda a: path_risk(a) == "destructive",
+        ),
+        tool(
+            "open_url",
+            "Open a web page in the user's web browser.",
+            object_schema(["url"], url=text_param("http or https address.")),
+            risk="sensitive",
+            run=_open_url,
+            side_effects=("apps", "network"),
+            companion_state="tool_use",
+            data_egress="the browser sends the address to its website",
+        ),
+        tool(
+            "launch_app",
+            "Start an installed app by its Start-menu name, e.g. 'Spotify' or 'Notepad'.",
+            object_schema(["name"], name=text_param("The app's name.")),
+            risk="sensitive",
+            run=_launch_app,
+            side_effects=("apps",),
+            companion_state="tool_use",
+        ),
+    ]

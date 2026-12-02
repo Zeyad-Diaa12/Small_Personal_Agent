@@ -47,3 +47,16 @@ developer.
 - Windows CI uses minutes faster while the repository is private. Mitigated by path-aware jobs
   and by running the full OS matrix only on `main` if needed.
 - Revisit triggers: ty becomes stable and clearly better, or CI cost or time becomes a burden.
+
+**Note (2026-12-01, ADR-0025):** CI also checks the companion. A `companion` job on
+`windows-latest` runs:
+
+- `pnpm install --frozen-lockfile`
+- `pnpm check` (svelte-check)
+- `vite build`, which must come first because Tauri's `generate_context!` needs `dist/`
+- `cargo fmt --check` and `cargo clippy -- -D warnings`
+
+The job runs when `companion/**` changes.
+
+**Note (2026-12-02):** the lint job also runs `python companion/art/generate.py --check`, which
+fails when a committed sprite sheet differs from what the art generator draws.

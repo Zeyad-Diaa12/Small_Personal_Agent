@@ -6,6 +6,7 @@ from spa_model.scripted import ScriptedBackend
 from spa_model.types import (
     BackendInfo,
     GenerationConfig,
+    Image,
     Message,
     ModelResponse,
     Timings,
@@ -18,6 +19,7 @@ __all__ = [
     "BackendError",
     "BackendInfo",
     "GenerationConfig",
+    "Image",
     "Message",
     "ModelBackend",
     "ModelResponse",

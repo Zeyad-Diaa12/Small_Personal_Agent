@@ -1,0 +1,97 @@
+# Architecture
+
+How SPA's code is organised and how a request flows through it. The rules behind this layout
+are in [ADR-0025](decisions/0025-code-structure-and-layering.md).
+
+## Processes
+
+```
+┌──────────────────────────┐   JSON-RPC 2.0 over ws://127.0.0.1   ┌───────────────────────────┐
+│ companion (Tauri)        │ ◄──────────────────────────────────► │ spa-core (Python)         │
+│ Rust shell + Svelte UI   │   token, origin check (ADR-0013)     │ agent, tools, policy      │
+│ starts and stops core    │                                      │ starts llama-server       │
+└──────────────────────────┘                                      └─────────────┬─────────────┘
+                                                                                │ HTTP (localhost)
+                                                                  ┌─────────────▼─────────────┐
+                                                                  │ llama-server (llama.cpp)  │
+                                                                  └───────────────────────────┘
+```
+
+The companion only shows what the core reports and sends the user's commands (honest
+companion, ADR-0021). The core is the single source of truth.
+
+## Core: `packages/spa-core/src/spa_core/`
+
+Layers from top to bottom. A module imports only from its own layer or the layers below.
+
+| Layer | Package | What lives there |
+|---|---|---|
+| entry | `cli.py`, `__main__.py` | `spa-core` command: parses arguments, runs `Application` |
+| composition root | `app.py` | `Application`: builds every service once and wires them together |
+| transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
+| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `compaction.py` (summarizing long chats), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (the skill list and `/skill-name`, ADR-0032), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
+| capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `builtin/` (one module per tool family) |
+| | `integrations/` | `mcp.py`: tools from MCP servers, on this computer or remote; `mcp_oauth.py`: signing in to them (ADR-0031); `cua.py` and `cua_tools.py`: computer use through cua-driver and its tool catalog (ADR-0026, ADR-0029); `private_windows.py`: windows that are off-limits |
+| | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |
+| infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `hardware.py` (probes), `profiles.py` (Light/Balanced/High, vision projectors and their memory cost), `downloads.py` (checked downloads the user asked for, ADR-0030) |
+| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes), `chats.py` (`ChatStore`: past chats), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031), `skills.py` (`SkillStore`: the user's skills, ADR-0032) |
+| foundation | `config/` | `settings.py` (typed settings), `store.py` (data folder, `config.json`) |
+
+### A request, end to end
+
+1. The companion sends `instruction.submit`. `api/server.py` authenticates the connection and
+   calls the handler in `api/handlers.py`, which calls `Agent.submit`.
+2. `agent/controller.py` starts a task thread:
+   - It builds the system prompt (`agent/prompt.py`).
+   - It fits the request into the context window (`agent/context.py`).
+   - It asks the model (`spa_model` backend served by `runtime/llama.py`).
+3. For each tool call the model proposes, the controller:
+   - checks the arguments against the tool's schema;
+   - asks `policy.decide` whether to allow, ask or deny;
+   - when the answer is "ask", opens an approval card (`agent/approvals.py`) and waits for
+     the user;
+   - runs the tool and writes every step to the audit log (`storage/audit.py`).
+4. Every step is emitted as an event (`tool.started`, `approval.requested`,
+   `task.completed`, …). The companion turns these events into what the character does.
+5. On the way out, `agent/chats.py` stores the events the chat shows with the open chat
+   (`storage/chats.py`), and the agent's clipped history after each task. The companion builds
+   its transcript with one reducer (`core/transcript.ts`) for live events and for a reopened
+   chat's stored events alike.
+
+## Companion: `companion/`
+
+| Folder | What lives there |
+|---|---|
+| `src/main.ts` | Mounts the companion window, or the settings window for `#settings` |
+| `src/windows/` | `CompanionWindow.svelte`, `SettingsWindow.svelte`: composition only |
+| `src/core/` | `client.svelte.ts` (WebSocket + JSON-RPC), `types.ts`, `errors.ts` |
+| `src/platform/` | `window.ts`: typed wrappers for the Rust commands |
+| `src/features/character/` | sprite, speech bubble, chat badge, menu, gestures, sleep |
+| `src/features/chat/` | chat panel, messages, tool steps, approval card, composer, past chats (`ChatHistory`) |
+| `src/features/settings/` | settings shell, one component per page, form controls |
+| `src/ui/` | shared widgets: `Icon`, `RichText` |
+| `src/styles/` | design tokens and base CSS |
+| `src-tauri/src/` | `lib.rs` (builds the app), `core_process.rs`, `placement.rs`, `input.rs`, `windows.rs`, `tray.rs` |
+| `art/` | the sprite generator: `character/` package, props, `generate.py` |
+
+## How to add…
+
+- **A built-in tool:**
+  1. Add a function and a `tool(...)` entry to the right module in `tools/builtin/`, or create
+     a new module and add it to `builtin_tools()`.
+  2. Give it an honest `risk`. For paths, fill `reads`/`writes` so the policy can check them.
+  3. Add a test for its risk and its result.
+- **An RPC method:**
+  1. Add the service method where the behaviour lives.
+  2. Register a thin handler in `api/handlers.py`.
+  3. Add a call in the companion's `core/` (or the feature that uses it).
+- **A settings field:**
+  1. Add it to `config/settings.py`, with validation in `from_dict` / `__post_init__`.
+  2. Add the control to the matching page in `features/settings/pages/`.
+- **A settings page:** add a component in `features/settings/pages/` and an entry in the
+  settings shell's page list.
+- **A character animation:**
+  1. Add a state function to `art/character/states.py` and list it in `STATES`.
+  2. Run `python generate.py`.
+  3. Use the new animation name in `features/character/`. It must be driven by a real event or
+     by the user's own input (ADR-0021).

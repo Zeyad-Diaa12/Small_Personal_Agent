@@ -53,3 +53,12 @@ contents are often private.
 - Applications with poor accessibility support need vision (T2/T3) or are unsupported on T1.
 - Revisit triggers: small vision models become cheap enough for T1, or accessibility coverage
   proves too poor in common applications.
+
+**Note (2026-12-02):** step 2 of the ladder (the accessibility tree) is implemented through
+cua-driver, as decided in [ADR-0026](0026-computer-use-cua-driver.md). Screenshots stay off, and
+password managers, sign-in prompts and private browsing windows are excluded. Window actions are
+granted for one task at most. A per-application allowlist chosen by the user is still to do.
+
+**Note (2026-12-02, ADR-0030):** the vision rung now exists. Screenshots are taken only while
+vision is on for the model in use, reach the model for one step, and are never stored: not in
+chat history, the audit log or events.

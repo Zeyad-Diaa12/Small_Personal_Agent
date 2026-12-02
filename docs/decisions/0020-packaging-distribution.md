@@ -47,3 +47,7 @@ offline-capable, and stay in control of updates and downloads.
   signing before public release.
 - Revisit triggers: freezing proves unreliable, or installer size or startup time misses the
   ADR-0003 budgets.
+
+**Note (2026-12-02, ADR-0030):** the first download inside SPA is a model's vision projector:
+only after the user presses its button, only from huggingface.co, checked against a SHA-256
+in SPA's catalog, and written to the audit log.

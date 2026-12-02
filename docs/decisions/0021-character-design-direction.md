@@ -37,6 +37,11 @@ stay light, and be unobtrusive.
    - Idle animation runs at a reduced frame rate and pauses when hidden (ADR-0014 targets).
    - **Reduced-motion** mode and a **hide** option are available.
    - "Requesting approval" is noticeable but never blocks the user's work.
+   - *Note (2026-12-01, first preview):* two kinds of animation are not agent states and are
+     allowed because they are honest about their cause. **Reactions** answer only the user's
+     own input (click, drag, right-click, the cursor returning). **Sleep** shows real
+     inactivity: no task, no pending approval and no user input for the user-chosen time; an
+     approval request always wakes the character and opens the chat.
 
 ## Consequences
 
@@ -45,3 +50,51 @@ stay light, and be unobtrusive.
   as long as these rules hold.
 - Revisit triggers: user testing shows 32×32 is too small to read states, or a different style
   serves the identity better.
+
+**Note (2026-12-02): the user chooses the look.** The character can be customized in Settings →
+Appearance. The user can choose:
+
+- a hairstyle: tousled, neat or bob;
+- an outfit style: hoodie, T-shirt, cardigan or jacket;
+- the colours of skin, hair, eyes, outfit, trim, pants and shoes;
+- accessories: a cape, a beanie, a scarf, glasses, and one colour for the cape, beanie and
+  scarf.
+
+Presets and Randomize are offered, and a live preview shows the unsaved look.
+
+- **Honest companion:** agent states no longer change the outfit. Before, thinking and planning
+  wore a cardigan and glasses, tool use a work vest, and success a gold jacket. A
+  user-chosen look would have hidden those cues, or contradicted them when glasses are an
+  accessory. Each state is now told apart only by its pose, props and effects:
+  - thinking: hand at the chin, thought dots;
+  - planning: notebook and bulb;
+  - tool use: wrench and meter;
+  - success: fist pump and sparkles.
+- **How it is drawn:**
+  - The art generator writes indexed sheets: one per hairstyle × outfit style, and one per
+    accessory layer.
+  - The companion paints them with the chosen colours and composes them once per look.
+  - Hands and props stay in front of accessories. In bed only the beanie shows.
+- **Where it is saved:** the choice lives in `companion.appearance` in the settings, validated
+  by the core. It is presentation only and never changes what the agent may do.
+
+**Note (2026-12-02): more looks.** The Appearance panel now has tabs (Body, Hair, Face, Outfit,
+Accessories), presets shown as small sprites, Randomize with "keep shape" and "keep colours",
+Undo, and a few preview backgrounds. The user can now also choose:
+
+- five more hairstyles: spiky, ponytail, long, buzz and curly;
+- face options: the shape of open eyes (round, sleepy, sparkle), brows, blush, freckles and a
+  beard with its own colour (the hair's colour unless changed);
+- six more accessories: a crown, a bandana, a bow, headphones, earrings and a backpack;
+- a colour for each accessory, instead of one for all. A saved single accessory colour is given
+  to every accessory when the settings are loaded.
+
+- **Honest companion:** eye shapes change only open eyes. Blinking, sleeping, happy, dizzy and
+  the other expression eyes stay the same in every look, so a look never hides what SPA is
+  doing.
+- **How it is drawn (a change from the plan):** the plan was to make hair a layer too. Hair
+  stays in the body sheets, one per hairstyle × outfit style (32 sheets), because the
+  finishing pass colours outlines from the pixels around them, and a separate hair layer
+  would lose that. Face options and accessories are layers like before: 17 front layers and 2
+  back layers, cut where hands and props are. The look sheets take about 0.7 MB in total.
+- Hat, crown and bandana sit on the same spot, so only one of them can be worn at a time.

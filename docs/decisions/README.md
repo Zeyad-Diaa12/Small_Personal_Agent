@@ -40,5 +40,14 @@ Every significant technical or design decision is recorded here as an
 | [0021](0021-character-design-direction.md) | Companion character design direction | Accepted (§2 superseded by 0023) |
 | [0022](0022-eval-harness-dependencies.md) | Dependencies and model connection for the evaluation harness | Accepted |
 | [0023](0023-companion-sprite-size.md) | Companion sprite size 48×48 | Accepted |
+| [0024](0024-first-preview-runtime.md) | Runtime choices for the first preview (core + companion) | Accepted |
+| [0025](0025-code-structure-and-layering.md) | Code structure and layering | Accepted |
+| [0026](0026-computer-use-cua-driver.md) | Computer use through cua-driver | Accepted |
+| [0027](0027-approval-modes.md) | Manual and Auto approval modes | Accepted |
+| [0028](0028-chat-compaction.md) | Summarizing long chats | Accepted |
+| [0029](0029-deferred-tools.md) | Large tool sets, loaded on demand | Accepted |
+| [0030](0030-vision.md) | Letting the model see screenshots | Accepted |
+| [0031](0031-remote-mcp-servers-and-secrets.md) | Remote MCP servers, their keys, and signing in | Accepted |
+| [0032](0032-skills.md) | Skills the user installs | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

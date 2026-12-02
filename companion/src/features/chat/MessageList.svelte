@@ -1,0 +1,157 @@
+<script lang="ts">
+  // The conversation: model notices, the welcome, messages, tool timelines, approval cards
+  // and the "working" line. It scrolls to the newest entry.
+  import { tick } from "svelte";
+  import { core } from "../../core/client.svelte";
+  import type { ChatItem } from "../../core/types";
+  import { openSettings } from "../../platform/window";
+  import Dots from "../../ui/Dots.svelte";
+  import Icon from "../../ui/Icon.svelte";
+  import RichText from "../../ui/RichText.svelte";
+  import ApprovalCard from "./ApprovalCard.svelte";
+  import { SUGGESTIONS } from "./format";
+  import ToolSteps from "./ToolSteps.svelte";
+
+  let { onsuggest }: { onsuggest: (text: string) => void } = $props();
+
+  let log: HTMLDivElement | undefined = $state();
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const connecting = $derived(!core.connected);
+  const ready = $derived(core.connected && core.model.state === "ready");
+
+  // Consecutive tool steps are shown together, as one small timeline.
+  type Row = { kind: "tools"; items: ChatItem[]; key: string } | { kind: "one"; item: ChatItem; key: string };
+  const rows = $derived.by(() => {
+    const out: Row[] = [];
+    core.chat.forEach((item, i) => {
+      const key = `${item.time}:${i}`;
+      const last = out[out.length - 1];
+      if (item.kind === "tool") {
+        if (last?.kind === "tools") last.items.push(item);
+        else out.push({ kind: "tools", items: [item], key });
+      } else out.push({ kind: "one", item, key });
+    });
+    return out;
+  });
+
+  $effect(() => {
+    core.chat.length;
+    core.approvals.length;
+    core.busy;
+    tick().then(() => log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" }));
+  });
+</script>
+
+<div class="log" bind:this={log} role="log" aria-live="polite">
+  {#if connecting}
+    <p class="hint">{core.error ? "Starting the agent core. The first start can take a few seconds." : "Connecting…"}</p>
+  {:else if core.model.state === "missing" || core.model.state === "error"}
+    <div class="notice">
+      <b>{core.model.state === "missing" ? "No model is set up yet" : "The model could not start"}</b>
+      <p>{core.model.detail}</p>
+      <button class="primary" onclick={() => openSettings()}>Open model settings</button>
+    </div>
+  {:else if core.model.state === "starting" && core.chat.length === 0}
+    <p class="hint">Loading the model on this computer…</p>
+  {/if}
+
+  {#if ready && core.chat.length === 0}
+    <div class="welcome">
+      <p class="hello">Hi! I'm SPA.</p>
+      <p class="sub">I work on this computer and ask before anything risky.</p>
+      <div class="chips">
+        {#each SUGGESTIONS as s}
+          <button class="chip" onclick={() => onsuggest(s)}><Icon name="send" size={10} />{s}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
+  {#each rows as row (row.key)}
+    {#if row.kind === "tools"}
+      <ToolSteps items={row.items} />
+    {:else if row.item.kind === "user"}
+      <div class="msg user">{row.item.text}</div>
+    {:else if row.item.kind === "agent"}
+      <div class="msg agent"><RichText text={row.item.text} /></div>
+    {:else if row.item.kind === "error"}
+      <div class="msg error" role="alert">
+        <b>{row.item.text}</b>
+        {#if row.item.detail}<p>{row.item.detail}</p>{/if}
+        {#if row.item.raw}
+          <details><summary>Details</summary><code>{row.item.raw}</code></details>
+        {/if}
+      </div>
+    {:else if row.item.kind === "summary"}
+      <details class="summary">
+        <summary><Icon name="list" size={11} /> {row.item.text}</summary>
+        <p>{row.item.detail}</p>
+      </details>
+    {:else}
+      <div class="info"><span>{row.item.text}</span></div>
+    {/if}
+  {/each}
+
+  {#each core.approvals as a (a.approval_id)}
+    <ApprovalCard approval={a} />
+  {/each}
+
+  {#if core.busy && core.approvals.length === 0}
+    <div class="msg agent thinking" aria-label={core.status}>
+      <Dots /><span>{core.status || "Working"}</span>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .log {
+    flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 12px;
+    background-image: radial-gradient(rgba(31, 42, 68, 0.06) 1px, transparent 1px); background-size: 12px 12px;
+  }
+  /* children include other components' elements (tool steps, approval cards) */
+  .log > :global(*) { animation: enter 160ms ease-out both; flex: none; }
+  @keyframes enter { from { opacity: 0; translate: 0 4px; } }
+  .hint { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .notice { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 12px; background: #fff; box-shadow: inset 0 0 0 2px var(--line); font-size: 12.5px; }
+  .notice p { margin: 0; color: var(--muted); }
+
+  .welcome { margin: auto 0 4px; display: flex; flex-direction: column; gap: 4px; }
+  .hello { margin: 0; font-size: 19px; font-weight: 800; color: var(--navy); }
+  .sub { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .chips { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  .chip {
+    display: flex; justify-content: flex-start; align-items: center; gap: 8px; font-weight: 500; font-size: 12.5px; padding: 8px 10px;
+    border: 2px solid var(--line); background: #fff; text-align: left; color: var(--ink);
+  }
+  .chip :global(svg) { color: var(--gold); }
+  .chip:hover { border-color: var(--navy); background: var(--gold-soft); }
+
+  /* messages: pixel-cornered cards */
+  .msg {
+    --c: 3px;
+    font-size: 13px; line-height: 1.55; max-width: 88%; min-width: 0; overflow-wrap: anywhere; padding: 9px 12px;
+    clip-path: polygon(0 var(--c), var(--c) var(--c), var(--c) 0, calc(100% - var(--c)) 0, calc(100% - var(--c)) var(--c), 100% var(--c),
+      100% calc(100% - var(--c)), calc(100% - var(--c)) calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%,
+      var(--c) calc(100% - var(--c)), 0 calc(100% - var(--c)));
+  }
+  .msg.user { align-self: flex-end; background: var(--navy); color: var(--cream); white-space: pre-wrap; }
+  .msg.agent { align-self: flex-start; background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
+  .msg.error { align-self: stretch; max-width: none; background: #fbe9e5; box-shadow: inset 4px 0 0 var(--dest); padding-left: 14px; color: #6e2a1f; }
+  .msg.error b { display: block; font-size: 13px; }
+  .msg.error p { margin: 3px 0 0; font-size: 12.5px; }
+  .thinking { display: inline-flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  details { margin-top: 6px; font-size: 11.5px; }
+  summary { cursor: pointer; color: var(--dest); font-weight: 600; width: max-content; }
+  details code { display: block; margin-top: 4px; padding: 6px 8px; background: rgba(255, 255, 255, 0.6); white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 120px; overflow: auto; }
+  .info { align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+  .info::before, .info::after { content: ""; flex: 1; height: 2px; background: var(--line); opacity: 0.6; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .log > :global(*) { animation: none !important; }
+  }
+  .summary { align-self: stretch; font-size: 11.5px; color: var(--muted); border-top: 2px dashed var(--line); border-bottom: 2px dashed var(--line); padding: 6px 4px; }
+  .summary summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; list-style: none; color: var(--muted); }
+  .summary summary:hover { color: var(--ink); }
+  .summary summary::-webkit-details-marker { display: none; }
+  .summary p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
+</style>

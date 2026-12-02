@@ -1,0 +1,44 @@
+/* SPA base styles: element defaults and shared button variants. Colours come from
+   tokens.css. Controls are square like the sprite's pixels. */
+:root {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+html, body { margin: 0; height: 100%; }
+body { background: var(--paper); }
+body.transparent { background: transparent; overflow: hidden; user-select: none; }
+* { box-sizing: border-box; }
+::selection { background: var(--gold-soft); color: var(--navy); }
+
+button {
+  font: inherit; font-size: 12px; font-weight: 600; padding: 5px 11px; cursor: pointer;
+  border: 2px solid var(--navy); border-radius: 0; background: var(--cream); color: var(--navy);
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 80ms ease-out;
+}
+button:hover:not(:disabled) { background: var(--gold-soft); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button.primary { background: var(--navy); color: var(--cream); }
+button.primary:hover:not(:disabled) { background: #2c3b5e; }
+button.ghost { background: transparent; border-color: var(--line); }
+button.ghost:hover:not(:disabled) { border-color: var(--navy); background: var(--gold-soft); }
+button.danger { background: var(--dest); border-color: var(--dest); color: #fff; }
+button.danger:hover:not(:disabled) { background: #8c3123; }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px;
+}
+
+input, textarea, select {
+  font: inherit; font-size: 13px; padding: 6px 8px; border: 2px solid var(--line);
+  border-radius: 0; background: #fff; color: var(--ink); caret-color: var(--navy);
+}
+input::placeholder, textarea::placeholder { color: #8a826f; }
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--navy); }
+input[type="checkbox"] { accent-color: var(--navy); width: 15px; height: 15px; }
+code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--line); }
+::-webkit-scrollbar-thumb:hover { background: #c4b48c; }
+::-webkit-scrollbar-track { background: transparent; }
