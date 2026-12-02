@@ -31,7 +31,7 @@
       <button class="ghost" onclick={() => respond("reject")}>Reject</button>
       <span class="grow"></span>
       {#each [...a.scopes].reverse() as s, i}
-        <button class:primary={i === a.scopes.length - 1} onclick={() => respond("approve", s)}>{SCOPE[s] ?? s}</button>
+        <button class:primary={i === a.scopes.length - 1} onclick={() => respond("approve", s)}>{s === "task" && a.for_app ? `Allow ${a.for_app} for this task` : (SCOPE[s] ?? s)}</button>
       {/each}
     </div>
   </div>

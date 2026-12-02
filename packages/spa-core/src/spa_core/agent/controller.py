@@ -524,6 +524,8 @@ class Agent:
         params = pending.describe()
         params["data_egress"] = tool.data_egress
         params["description"] = tool.spec.description[:300]
+        if decision.grant and decision.grant.startswith("typing:"):
+            params["for_app"] = decision.grant.removeprefix("typing:")
         self._event("approval.requested", params)
         self._approvals.wait(pending)  # no timeout: without an answer, nothing runs
         self._audit.write(

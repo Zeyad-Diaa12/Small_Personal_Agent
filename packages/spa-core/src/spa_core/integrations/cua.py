@@ -363,7 +363,7 @@ def _typed_into(remote: str, args: dict[str, Any], extra: list[str]) -> list[str
     """The apps this call types into that are not local ("" = an app SPA cannot identify)."""
     actions = _step_actions(args) if remote == "run_steps" else [(remote, args)]
     outer = args if remote == "run_steps" else {}
-    targets = local_apps.typing_targets(actions, outer)
+    targets = local_apps.typing_targets(actions, outer, extra)
     return [a for a in targets if not local_apps.is_local(a, extra)]
 
 
