@@ -71,7 +71,18 @@
       {#if !store.s}
         <p class="muted">{core.error || "Loading…"}</p>
       {:else}
-        <Page {store} />
+        {#key tab}
+          <svelte:boundary onerror={(e) => console.error(e)}>
+            <Page {store} />
+            {#snippet failed(_error, reset)}
+              <section class="panel crash" role="alert">
+                <h2><Icon name="info" size={14} /> This page hit an error</h2>
+                <p>The other pages still work. Try again, or reopen the settings window.</p>
+                <button class="ghost" onclick={reset}><Icon name="refresh" size={12} /> Try again</button>
+              </section>
+            {/snippet}
+          </svelte:boundary>
+        {/key}
       {/if}
     </div>
 
@@ -112,7 +123,9 @@
   .head { padding: 26px 36px 18px; border-bottom: 2px solid var(--line); background: var(--paper); }
   h1 { margin: 0; font-size: 22px; color: var(--navy); letter-spacing: -0.01em; }
   .head p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; max-width: 68ch; }
-  .body { flex: 1; overflow-y: auto; padding: 22px 36px 96px; display: flex; flex-direction: column; gap: 16px; max-width: 920px; }
+  .body { flex: 1; overflow-y: auto; padding: 22px 36px 96px; display: flex; flex-direction: column; gap: 16px; max-width: 920px; container: page / inline-size; }
+  .crash { border-color: var(--dest); }
+  .crash p { margin: 6px 0 10px; font-size: 13px; }
   .savebar {
     position: absolute; left: 36px; right: 36px; bottom: 18px; max-width: 848px; display: flex; align-items: center; gap: 10px;
     padding: 10px 12px 10px 16px; background: var(--navy); color: var(--cream); box-shadow: 4px 4px 0 rgba(18, 26, 44, 0.3);

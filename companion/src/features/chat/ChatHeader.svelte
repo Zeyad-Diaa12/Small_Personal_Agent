@@ -32,7 +32,7 @@
   <span class="avatar" aria-hidden="true"><Sprite anim={core.anim} scale={1} /></span>
   <span class="who" data-tauri-drag-region>
     <b data-tauri-drag-region>SPA <span class="dot" class:ready class:busy={core.busy} class:off={connecting || core.stopped}></span></b>
-    <small data-tauri-drag-region title={core.model.detail}>{statusLine}</small>
+    <small data-tauri-drag-region title={core.model.detail ? `${statusLine} · ${core.model.detail}` : statusLine}>{statusLine}</small>
   </span>
   <span class="tools">
     <button class="ic" class:on={historyOpen} title="Chats" aria-label="Chats" aria-pressed={historyOpen} onclick={onhistory}><Icon name="list" size={14} /></button>

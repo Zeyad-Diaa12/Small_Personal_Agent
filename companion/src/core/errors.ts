@@ -8,5 +8,10 @@ export function explain(error: string): { text: string; raw?: string } {
   if (/Cannot reach model server|Connection refused|timed out/i.test(e))
     return { text: "The model is not answering. It may still be loading, or it stopped.", raw: e };
   if (/^HTTP \d+ from model server/.test(e)) return { text: "The model returned an error.", raw: e };
+  // Unknown errors: one short line here, the whole text under Details.
+  if (e.length > 180) {
+    const first = e.split(/(?<=[.!?])\s/)[0];
+    return { text: first.length > 180 ? `${first.slice(0, 177)}…` : first, raw: e };
+  }
   return { text: e };
 }

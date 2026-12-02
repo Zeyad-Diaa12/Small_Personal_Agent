@@ -101,7 +101,7 @@
           </button>
         {/each}
       </div>
-      <div class="field">
+      <div class="field stack">
         <div class="lbl"><b>Hairstyle</b></div>
         <div class="seg" role="radiogroup" aria-label="Hairstyle">
           {#each HAIRSTYLES as h}
@@ -109,7 +109,7 @@
           {/each}
         </div>
       </div>
-      <div class="field">
+      <div class="field stack">
         <div class="lbl"><b>Outfit</b></div>
         <div class="seg" role="radiogroup" aria-label="Outfit style">
           {#each OUTFIT_STYLES as o}
@@ -129,7 +129,7 @@
               <button class="sw" role="radio" aria-checked={look[slot] === c} aria-label="{label} {c}" title={c} class:on={look[slot] === c}
                 style="--c:{c}" onclick={() => (look[slot] = c)}></button>
             {/each}
-            <label class="custom" title="Any colour" class:on={!swatches.includes(look[slot])}>
+            <label class="pick" title="Any colour" class:on={!swatches.includes(look[slot])}>
               <input type="color" value={look[slot]} oninput={(e) => (look[slot] = e.currentTarget.value)} aria-label="Custom {label.toLowerCase()} colour" />
               <span style="--c:{look[slot]}"></span>
             </label>
@@ -154,7 +154,7 @@
             <button class="sw" role="radio" aria-checked={look.accessory === c} aria-label="Accessory {c}" title={c} class:on={look.accessory === c}
               style="--c:{c}" onclick={() => (look.accessory = c)}></button>
           {/each}
-          <label class="custom" title="Any colour" class:on={!ACCENT.includes(look.accessory)}>
+          <label class="pick" title="Any colour" class:on={!ACCENT.includes(look.accessory)}>
             <input type="color" value={look.accessory} oninput={(e) => (look.accessory = e.currentTarget.value)} aria-label="Custom accessory colour" />
             <span style="--c:{look.accessory}"></span>
           </label>
@@ -166,10 +166,10 @@
 </div>
 
 <style>
-  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .layout { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 16px; align-items: start; }
   .stage { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
   .floor {
-    width: 100%; display: grid; place-items: center; padding: 8px 0 0;
+    width: 100%; display: grid; place-items: center; padding: 8px 0 0; overflow: hidden;
     background: linear-gradient(to bottom, var(--paper) 0 78%, var(--cream) 78% 100%);
     box-shadow: inset 0 0 0 2px var(--line);
   }
@@ -185,26 +185,26 @@
   .dots { display: inline-flex; }
   .dots i { width: 9px; height: 9px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
 
-  .colour { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 10px; padding: 7px 0; border-top: 2px solid var(--cream); }
+  .colour { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; padding: 7px 0; border-top: 2px solid var(--cream); }
   .panel h2 + .colour { border-top: 0; }
   .colour b { font-size: 13px; }
   .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .sw, .custom span { width: 26px; height: 26px; padding: 0; border: 2px solid var(--navy); background: var(--c); box-shadow: inset 0 0 0 2px #fff; }
+  .sw, .pick span { width: 24px; height: 24px; padding: 0; border: 2px solid var(--navy); background: var(--c); box-shadow: inset 0 0 0 2px #fff; }
   .sw:hover { translate: 0 -1px; }
-  .sw.on, .custom.on span { outline: 3px solid var(--gold); outline-offset: 1px; }
-  .custom { position: relative; display: inline-grid; cursor: pointer; }
-  .custom span { display: block; background: conic-gradient(from 0deg, #e0605a, #e3a832, #6cc070, #6aa8e8, #b9b4e8, #e0605a); }
-  .custom.on span { background: var(--c); }
-  .custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
-  .custom:focus-within span { outline: 3px solid var(--navy); outline-offset: 1px; }
+  .sw.on, .pick.on span { outline: 3px solid var(--gold); outline-offset: 1px; }
+  .pick { position: relative; display: inline-grid; cursor: pointer; }
+  .pick span { display: block; background: conic-gradient(from 0deg, #e0605a, #e3a832, #6cc070, #6aa8e8, #b9b4e8, #e0605a); }
+  .pick.on span { background: var(--c); }
+  .pick input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-width: 0; padding: 0; border: 0; cursor: pointer; }
+  .pick:focus-within span { outline: 3px solid var(--navy); outline-offset: 1px; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
   .chip { display: inline-flex; gap: 6px; align-items: center; padding: 6px 12px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); }
   .chip.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
   .chip:hover:not(.on) { border-color: var(--navy); }
 
-  @media (max-width: 820px) {
-    .layout { grid-template-columns: 1fr; }
+  @container page (max-width: 600px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
     .stage { position: static; }
   }
   @media (prefers-reduced-motion: reduce) {
