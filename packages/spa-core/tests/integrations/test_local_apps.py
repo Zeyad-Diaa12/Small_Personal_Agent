@@ -19,24 +19,47 @@ PROCESSES = {
     23: r"C:\Program Files\Microsoft\Edge\msedge.exe",
 }
 WINDOWS = {200: (20, "general - Slack"), 201: (21, "todo.txt - Notepad"), 202: (22, "Calculator"),
-           203: (23, "Inbox - Mail"), 204: (22, "")}  # fmt: skip
+           203: (23, "Inbox - Mail"), 204: (22, ""), 205: (22, "Mail")}  # fmt: skip
 
 
 @pytest.fixture(autouse=True)
 def fake_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(private_windows, "process_exe", PROCESSES.get)
-    monkeypatch.setattr(private_windows, "window_owner_and_title", lambda w: WINDOWS[w])
+    owner = lambda w: WINDOWS.get(w, (0, ""))  # noqa: E731
+    monkeypatch.setattr(private_windows, "window_owner_and_title", owner)
 
 
-def test_the_app_comes_from_windows_before_the_models_words() -> None:
+def test_only_windows_says_which_app_gets_the_keys() -> None:
     target = local_apps.target_app
     assert target({"window_id": 200}, {}) == "slack"
-    assert target({"window_id": 202}, {}) == "calculator"  # a Store app, named by its title
-    # The model says Calculator, but the window belongs to Slack: Windows wins.
+    assert target({"pid": 21}, {}) == "notepad"
+    assert target({"pid": 21, "window_id": 201}, {}) == "notepad"
+    assert target({"window_id": 201}, {"pid": 21}) == "notepad"  # run_steps: the outer window
+    # The model's words never count: the driver may not even receive them.
     assert target({"pid": 20, "window_id": 200, "app": "Calculator"}, {}) == "slack"
-    assert target({"app": "Notepad"}, {}) == "notepad"
+    assert target({"app": "Notepad"}, {}) is None
+    assert target({}, {"app": "Notepad", "window": "Notepad"}) is None
     assert target({"text": "hi"}, {}) is None
-    assert target({"window_id": 204}, {}) is None  # a Store window without a title
+    # The driver types into the pid: a local window beside another app's pid is not local.
+    assert target({"pid": 20, "window_id": 201}, {}) is None
+    # Ids Windows can't look up, or that are not numbers.
+    assert target({"pid": 99}, {}) is None
+    assert target({"window_id": 299}, {}) is None
+    assert target({"pid": "x", "window_id": 201}, {}) is None
+    # Aimed somewhere else than the window.
+    assert target({"pid": 21, "scope": "desktop"}, {}) is None
+    assert target({"pid": 21, "element_token": "s9:3"}, {}) is None
+
+
+def test_store_apps_count_by_their_title_only_when_it_names_a_local_app() -> None:
+    target = local_apps.target_app
+    assert target({"window_id": 202}, {}) == "calculator"
+    assert target({"window_id": 204}, {}) is None  # no title
+    assert target({"window_id": 205}, {}) is None  # a title that is not a local app's name
+    assert target({"window_id": 205}, {}, ["mail"]) == "mail"
+    assert target({"pid": 22}, {}) is None  # the host itself says nothing
+    # The app's own process, when given, is where the keys go.
+    assert target({"pid": 20, "window_id": 202}, {}) == "slack"
 
 
 def test_typing_into_apps_that_can_send_counts_as_sending() -> None:
@@ -52,9 +75,13 @@ def test_typing_into_apps_that_can_send_counts_as_sending() -> None:
     # The user's own local apps.
     assert not sends("type_text", {"window_id": 200, "text": "x"}, ["slack"])
     enter = {"tool": "press_key", "args": {"window_id": 200, "key": "enter"}}
-    steps = {"steps": [{"type_text": {"app": "Notepad", "text": "a"}}, enter]}
+    steps = {"steps": [{"type_text": {"window_id": 201, "text": "a"}}, enter]}
     assert sends("run_steps", steps)
-    assert not sends("run_steps", {"steps": [{"type_text": {"app": "Notepad", "text": "a"}}]})
+    assert not sends("run_steps", {"steps": [{"type_text": {"window_id": 201, "text": "a"}}]})
+    assert not sends("run_steps", {"pid": 21, "steps": [{"type_text": {"text": "a"}}]})
+    # A name alone is not enough, nor is a desktop-wide key press.
+    assert sends("run_steps", {"app": "Notepad", "steps": [{"type_text": {"text": "a"}}]})
+    assert sends("press_key", {"pid": 21, "key": "enter", "scope": "desktop"})
 
 
 def test_the_user_may_allow_one_identified_app_for_the_task() -> None:

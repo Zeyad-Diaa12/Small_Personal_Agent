@@ -195,7 +195,7 @@ def test_allowing_an_app_for_the_task_covers_typing_into_that_app_only(harness) 
     h.agent.load_history([Message("user", "x")], tainted=True)
     h.agent.submit("tell the team")
     first = h.wait_for("approval.requested")
-    assert first["scopes"] == ["once", "task"]
+    assert first["scopes"] == ["once", "task"] and first["for_app"] == "slack"
     h.agent.respond(first["approval_id"], "approve", "task")
     h.events.clear()
     second = h.wait_for("approval.requested")  # Slack again: allowed; Mail asks

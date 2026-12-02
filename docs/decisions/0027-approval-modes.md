@@ -125,20 +125,33 @@ what it is given. So keyboard input through computer use (`type_text`, `set_valu
 `press_key`, `hotkey`, also inside `run_steps`) counts as sending, unless the target app is
 local. Once a chat has read text written by others, the previous note applies to it.
 
-- **Which app.** SPA asks Windows which process owns the target window (a Store app's window
-  belongs to its host, so its title names the app), else which program a `pid` is. Only when
-  neither is given does it use the app or window name the model wrote. Windows' answer wins
-  over the model's.
+- **Which app.** cua-driver types into the process `pid`. SPA asks Windows which program
+  that is, and which program owns the `window_id`; when both are given they must agree. A
+  Store app's window belongs to a host process, so its title counts, but only when it is
+  exactly the name of a local app. A name the model wrote never counts, because the driver
+  may not even receive it. The app is unknown when no id is given, when Windows can't look
+  an id up, when the ids disagree, or when a step aims elsewhere (a `scope` other than the
+  window, or an element token the model wrote).
 - **Local apps never ask.** A short list is built in (`integrations/local_apps.py`):
   Calculator, Notepad, Paint, WordPad, Character Map, Snipping Tool, and the Office apps
   Word, Excel, PowerPoint, OneNote, Visio and Project. Office counts as local: a document that
   syncs goes to the user's own storage, not to whoever wrote the text. The user can add apps
   in Settings > Computer use (`Settings.local_apps`, cleaned like program names, at most 50).
 - **Per-app grant.** The first typing into another app in a task asks. The card names the app
-  and shows the text, and offers "Allow once" or "for the rest of the task". The task grant
+  and shows the text, and offers "Allow once" or "Allow <app> for this task". The task grant
   covers that app only (`typing:<app>`), never the whole tool, and is never saved as "always".
 - **Unknown apps ask every time,** as does one call that types into two different apps.
 
-What remains: a local app could still be told to save a file somewhere that syncs, and an app
-on the local list could change what it does in a later version. The list is kept short for
-that reason.
+What remains open:
+
+- Office apps can fetch web addresses from what is typed. In Excel, `WEBSERVICE` and `IMAGE`
+  take a URL (Microsoft documents both; not tried on this computer). In Word, an
+  `INCLUDEPICTURE` field does the same. A formula that puts a cell's text into that URL sends
+  it. If this matters more than typing into Office without being asked, Excel and Word come
+  off the built-in list.
+- A save dialog belongs to the app that opened it. So typing a path there (a Startup folder,
+  SPA's own data folder) is not checked by the file rules for autostart and SPA's data. This
+  was already true of typing in Auto mode before this note, and it applies to local apps the
+  same way.
+- An app on the list could change what it does in a later version. The list is kept short for
+  that reason.

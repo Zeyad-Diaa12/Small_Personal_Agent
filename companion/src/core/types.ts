@@ -16,6 +16,8 @@ export interface Approval {
   risk: string;
   reason: string;
   scopes: string[];
+  /** The one app a "task" answer covers (typing into it, ADR-0027 note). */
+  for_app?: string;
   data_egress?: string | null;
   description?: string;
 }
