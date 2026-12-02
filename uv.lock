@@ -883,6 +883,7 @@ name = "spa-core"
 version = "0.1.0"
 source = { editable = "packages/spa-core" }
 dependencies = [
+    { name = "httpx2" },
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "spa-model" },
@@ -891,6 +892,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx2", specifier = ">=2.17" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mcp", specifier = ">=2.3" },
     { name = "spa-model", editable = "packages/spa-model" },

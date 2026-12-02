@@ -12,6 +12,7 @@ import secrets
 import signal
 import subprocess
 import threading
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -22,13 +23,15 @@ from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
 from spa_core.config import Settings, load_settings, save_settings
-from spa_core.integrations import cua
+from spa_core.config.settings import McpServerSettings, secret_key_problem
+from spa_core.integrations import cua, mcp_oauth
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime.downloads import Downloads
 from spa_core.runtime.hardware import detect
 from spa_core.runtime.llama import LlamaServer
 from spa_core.runtime.profiles import PROJECTORS, vision_report
 from spa_core.storage import AuditLog, ChatStore, Memory
+from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.tools import builtin_tools
 from spa_core.tools.registry import ToolRegistry
 
@@ -46,7 +49,8 @@ class Application:
         self.server.on_auth_failure = lambda r: self.audit.write("auth_failed", reason=r)
         self.model = LlamaServer(folder, lambda s: self.server.emit("model.status", s))
         self.downloads = Downloads()
-        self.mcp = McpManager(self.server.emit)
+        self.secrets = self._open_secrets(folder)
+        self.mcp = McpManager(self.server.emit, self.secrets)
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
             external=lambda: self.mcp.tools,
@@ -92,9 +96,95 @@ class Application:
         self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
         if new.model.server_config() != old.model.server_config():
             self.model.start(new.model)
+        self._drop_unused_secrets(new)
         if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
             self._start_mcp()
         self.server.emit("settings.changed", {})
+
+    # ---- MCP keys and sign-in (ADR-0031) --------------------------------------------------------
+    def _open_secrets(self, folder: Path) -> SecretStore:
+        try:
+            return open_secret_store(folder)
+        except (OSError, ValueError) as exc:
+            # An unreadable file (another Windows user's, or damaged): keep it, store nothing.
+            self.audit.write("secrets_unreadable", error=type(exc).__name__)
+            return NoSecretStore()
+
+    def _server(self, server_id: str) -> McpServerSettings:
+        for s in self.settings.mcp_servers:
+            if s.id == server_id:
+                return s
+        raise ValueError("Save this server first.")
+
+    def mcp_secrets(self) -> dict[str, Any]:
+        """Which keys have a value and which servers are signed in; never the values."""
+        out: dict[str, Any] = {}
+        for s in self.settings.mcp_servers:
+            names = self.secrets.names(f"mcp/{s.id}/")
+            out[s.id] = {
+                "env": [n[4:] for n in names if n.startswith("env/")],
+                "header": [n[7:] for n in names if n.startswith("header/")],
+                "signed_in": self.mcp.token_storage(s).signed_in(),
+            }
+        return out
+
+    def set_mcp_secret(self, server_id: str, kind: str, key: str, value: str) -> None:
+        problem = secret_key_problem(kind, key, value)
+        if problem:
+            raise ValueError(problem)
+        server = self._server(server_id)
+        self.secrets.set(f"mcp/{server.id}/{kind}/{key}", value)
+        self.audit.write("mcp_secret_set", server=server.name, secret=kind, key=key, by="user")
+        if server.enabled and key in (server.env_keys if kind == "env" else server.header_keys):
+            self._start_mcp()
+
+    def delete_mcp_secret(self, server_id: str, kind: str, key: str) -> None:
+        server = self._server(server_id)
+        self.secrets.delete(f"mcp/{server.id}/{kind}/{key}")
+        self.audit.write("mcp_secret_deleted", server=server.name, secret=kind, key=key, by="user")
+
+    def mcp_sign_in(self, server_id: str) -> dict[str, Any]:
+        """Starts the browser sign-in the user asked for; the result arrives as events."""
+        server = self._server(server_id)
+        emit = self.server.emit
+        self.audit.write("mcp_sign_in_started", server=server.name, host=server.host(), by="user")
+
+        def run() -> None:
+            emit("mcp.sign_in", {"server": server.name, "state": "waiting"})
+            try:
+                self.mcp.sign_in(server, webbrowser.open)
+            except mcp_oauth.SignInFailed as exc:
+                detail = self.secrets.mask(str(exc))[:300]
+                self.audit.write("mcp_sign_in_failed", server=server.name, error=detail)
+                emit("mcp.sign_in", {"server": server.name, "state": "failed", "detail": detail})
+                return
+            self.audit.write("mcp_signed_in", server=server.name)
+            emit("mcp.sign_in", {"server": server.name, "state": "done"})
+            self._start_mcp()
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"started": True}
+
+    def mcp_sign_out(self, server_id: str) -> None:
+        server = self._server(server_id)
+        self.mcp.token_storage(server).sign_out()
+        self.audit.write("mcp_signed_out", server=server.name, by="user")
+        self._start_mcp()
+
+    def _drop_unused_secrets(self, settings: Settings) -> None:
+        """Secrets of removed servers, and of variables or headers the user took out."""
+        keep = {s.id: s for s in settings.mcp_servers}
+        for name in self.secrets.names("mcp/"):
+            server_id, _, rest = name.partition("/")
+            kind, _, key = rest.partition("/")
+            s = keep.get(server_id)
+            listed = s is not None and (
+                kind == "oauth"
+                or (kind == "env" and key in s.env_keys)
+                or (kind == "header" and key in s.header_keys)
+            )
+            if not listed:
+                self.secrets.delete(f"mcp/{name}")
 
     # ---- vision (ADR-0030) -------------------------------------------------------------------
     def vision_status(self) -> dict[str, Any]:

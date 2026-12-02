@@ -8,7 +8,7 @@ from typing import Any, Protocol
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.api.server import EventServer, RpcError
-from spa_core.config import Settings
+from spa_core.config import Settings, mcp_url_problem
 from spa_core.config.settings import APPROVAL_MODES
 from spa_core.integrations import cua, cua_tools, local_apps
 from spa_core.integrations.mcp import McpManager
@@ -39,6 +39,16 @@ class Services(Protocol):
     def vision_status(self) -> dict[str, Any]: ...
 
     def download_projector(self, alias: str) -> dict[str, Any]: ...
+
+    def mcp_secrets(self) -> dict[str, Any]: ...
+
+    def set_mcp_secret(self, server_id: str, kind: str, key: str, value: str) -> None: ...
+
+    def delete_mcp_secret(self, server_id: str, kind: str, key: str) -> None: ...
+
+    def mcp_sign_in(self, server_id: str) -> dict[str, Any]: ...
+
+    def mcp_sign_out(self, server_id: str) -> None: ...
 
 
 class RpcHandlers:
@@ -79,6 +89,25 @@ class RpcHandlers:
         h("model.download_projector", lambda p: app.download_projector(str(p["alias"])))
         h("system.profiles", self.system_profiles)
         h("computer.status", lambda p: self.computer_status())
+        # MCP keys and sign-in (ADR-0031): values go in, and never come back out.
+        h("mcp.secrets", lambda p: app.mcp_secrets())
+        h("mcp.set_secret", lambda p: self._checked(lambda: app.set_mcp_secret(
+            str(p["server"]), str(p["kind"]), str(p["key"]), str(p["value"]))))  # fmt: skip
+        h("mcp.delete_secret", lambda p: self._checked(lambda: app.delete_mcp_secret(
+            str(p["server"]), str(p["kind"]), str(p["key"]))))  # fmt: skip
+        h("mcp.sign_in", lambda p: self._checked(lambda: app.mcp_sign_in(str(p["server"]))))
+        h("mcp.sign_out", lambda p: self._checked(lambda: app.mcp_sign_out(str(p["server"]))))
+
+    @staticmethod
+    def _checked(call: Any) -> Any:
+        """Runs ``call``; a refusal the user should read becomes an RPC error."""
+        from spa_core.storage.secrets import SecretsUnavailable
+
+        try:
+            result = call()
+        except (ValueError, SecretsUnavailable) as exc:
+            raise RpcError(-32602, str(exc)) from exc
+        return {} if result is None else result
 
     def tools_list(self) -> dict[str, Any]:
         settings = self._app.settings
@@ -97,6 +126,13 @@ class RpcHandlers:
         bad = [r for r in new.risk_overrides.values() if r not in RISKS]
         if bad:
             raise RpcError(-32602, f"unknown risk level {bad[0]!r}")
+        for server in new.mcp_servers:
+            problem = mcp_url_problem(server.url) if server.url and not server.command else None
+            if problem:
+                raise RpcError(-32602, f"MCP server '{server.name}': {problem}")
+        ids = [s.id for s in new.mcp_servers]
+        if len(set(ids)) != len(ids):
+            raise RpcError(-32602, "two MCP servers have the same id")
         by_name = self._app.tools.by_name()
         new.always_allow = [
             n for n in new.always_allow

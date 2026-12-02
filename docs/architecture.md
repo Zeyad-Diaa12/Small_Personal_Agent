@@ -31,10 +31,10 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
 | behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `compaction.py` (summarizing long chats), `tool_finder.py` (`find_tools`, ADR-0029), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
 | capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `builtin/` (one module per tool family) |
-| | `integrations/` | `mcp.py`: tools from MCP servers; `cua.py` and `cua_tools.py`: computer use through cua-driver and its tool catalog (ADR-0026, ADR-0029); `private_windows.py`: windows that are off-limits |
+| | `integrations/` | `mcp.py`: tools from MCP servers, on this computer or remote; `mcp_oauth.py`: signing in to them (ADR-0031); `cua.py` and `cua_tools.py`: computer use through cua-driver and its tool catalog (ADR-0026, ADR-0029); `private_windows.py`: windows that are off-limits |
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |
 | infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `hardware.py` (probes), `profiles.py` (Light/Balanced/High, vision projectors and their memory cost), `downloads.py` (checked downloads the user asked for, ADR-0030) |
-| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes), `chats.py` (`ChatStore`: past chats) |
+| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes), `chats.py` (`ChatStore`: past chats), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031) |
 | foundation | `config/` | `settings.py` (typed settings), `store.py` (data folder, `config.json`) |
 
 ### A request, end to end

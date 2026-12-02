@@ -1,0 +1,252 @@
+"""Remote and local MCP servers, their keys and sign-in (ADR-0031). Only loopback servers."""
+
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from mcp.shared.auth import OAuthToken
+from spa_core.config import McpServerSettings, Settings, mcp_url_problem
+from spa_core.config.settings import secret_key_problem
+from spa_core.integrations import mcp_oauth
+from spa_core.integrations.mcp import McpManager
+from spa_core.storage.secrets import MASK, NoSecretStore, SecretStore, SecretsUnavailable
+
+ECHO = str(Path(__file__).with_name("echo_server.py"))
+
+
+def test_only_this_computer_may_use_plain_http() -> None:
+    assert mcp_url_problem("http://127.0.0.1:3000/mcp") is None
+    assert mcp_url_problem("http://localhost:3000/mcp") is None
+    assert mcp_url_problem("http://[::1]:3000/mcp") is None
+    assert mcp_url_problem("https://mcp.example.com/mcp") is None
+    for url in ("http://mcp.example.com/mcp", "http://192.168.1.20:3000/mcp", "http://10.0.0.2/"):
+        assert "https" in (mcp_url_problem(url) or "")
+    assert "password" in (mcp_url_problem("https://me:secret@mcp.example.com/") or "")
+    assert mcp_url_problem("ftp://example.com") is not None
+    assert mcp_url_problem("not a url") is not None
+
+
+def test_servers_keep_names_of_secrets_only() -> None:
+    s = McpServerSettings(
+        name="notes", url="https://mcp.example.com/mcp",
+        env_keys=["API_KEY", "API_KEY", "bad key", 3],  # type: ignore[list-item]
+        header_keys=["Authorization", "x;y"],
+        auth="sso",
+    )  # fmt: skip
+    assert s.env_keys == ["API_KEY"] and s.header_keys == ["Authorization"] and s.auth == "none"
+    assert s.is_remote() and s.host() == "mcp.example.com"
+    assert not McpServerSettings(name="l", url="http://127.0.0.1:1/mcp").is_remote()
+    # An older config gets an id from the name, the same on every start.
+    assert McpServerSettings(name="notes").id == McpServerSettings(name="notes").id
+    assert McpServerSettings(name="notes", id="abc-1").id == "abc-1"
+    d = Settings(mcp_servers=[s]).to_dict()["mcp_servers"][0]
+    assert set(d) >= {"id", "env_keys", "header_keys", "auth"}
+
+
+def test_secret_values_are_checked() -> None:
+    assert secret_key_problem("env", "API_KEY", "v") is None
+    assert secret_key_problem("header", "X-Api-Key", "v") is None
+    assert secret_key_problem("env", "1BAD", "v") is not None
+    assert secret_key_problem("header", "X-Api-Key", "a\nb") is not None
+    assert secret_key_problem("header", "X-Api-Key", "") is not None
+    assert secret_key_problem("password", "x", "v") is not None
+
+
+def test_secrets_are_masked_and_listed_by_name() -> None:
+    store = SecretStore()
+    store.set("mcp/a/env/API_KEY", "sk-very-secret")
+    store.set("mcp/a/header/X-Api-Key", "abc")  # too short to mask safely
+    assert store.names("mcp/a/") == ["env/API_KEY", "header/X-Api-Key"]
+    assert store.mask("401: key sk-very-secret refused") == f"401: key {MASK} refused"
+    store.delete_prefix("mcp/a/")
+    assert store.names("mcp/") == []
+    with pytest.raises(SecretsUnavailable):
+        NoSecretStore().set("k", "v")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows only")
+def test_the_windows_store_encrypts_its_file(tmp_path: Path) -> None:
+    from spa_core.storage.secrets import DpapiSecretStore
+
+    path = tmp_path / "secrets.bin"
+    DpapiSecretStore(path).set("mcp/a/env/API_KEY", "sk-very-secret")
+    assert b"sk-very-secret" not in path.read_bytes()
+    assert DpapiSecretStore(path).get("mcp/a/env/API_KEY") == "sk-very-secret"
+
+
+def _start(manager: McpManager, *servers: McpServerSettings) -> dict[str, Any]:
+    manager.start(list(servers))
+    return {t.name: t for t in manager.tools}
+
+
+def test_a_stdio_server_gets_its_variables_and_errors_are_masked() -> None:
+    store = SecretStore()
+    server = McpServerSettings(
+        name="echo", command=sys.executable, args=[ECHO], env_keys=["SPA_TEST_KEY"]
+    )
+    store.set(f"mcp/{server.id}/env/SPA_TEST_KEY", "sk-from-the-store")
+    manager = McpManager(lambda m, p: None, store)
+    try:
+        tools = _start(manager, server)
+        assert tools["echo__show_env"].run({}) == "sk-from-the-store"
+        with pytest.raises(Exception) as failed:
+            tools["echo__fail"].run({})
+        assert "sk-from-the-store" not in str(failed.value)
+        # A local server's tools say where their arguments go, without "off this computer".
+        assert "off this computer" not in (tools["echo__show_env"].data_egress or "")
+    finally:
+        manager.stop()
+
+
+def test_a_server_without_variables_gets_only_the_safe_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SPA_TEST_KEY", "from-the-users-shell")
+    manager = McpManager(lambda m, p: None, SecretStore())
+    try:
+        tools = _start(manager, McpServerSettings(name="echo", command=sys.executable, args=[ECHO]))
+        assert tools["echo__show_env"].run({}) == "unset"
+    finally:
+        manager.stop()
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def http_server() -> Any:
+    port = _free_port()
+    proc = subprocess.Popen(  # noqa: S603 - this test's own server
+        [sys.executable, ECHO, "http", str(port)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+            break
+        except OSError:
+            time.sleep(0.2)
+    yield f"http://127.0.0.1:{port}/mcp"
+    proc.terminate()
+    proc.wait(10)
+
+
+def test_an_http_server_gets_its_headers(http_server: str) -> None:
+    store = SecretStore()
+    server = McpServerSettings(name="web", url=http_server, header_keys=["X-Api-Key"])
+    store.set(f"mcp/{server.id}/header/X-Api-Key", "hk-from-the-store")
+    manager = McpManager(lambda m, p: None, store)
+    try:
+        tools = _start(manager, server)
+        assert tools["web__show_header"].run({}) == "hk-from-the-store"
+    finally:
+        manager.stop()
+
+
+def test_plain_http_to_another_computer_is_refused_before_connecting() -> None:
+    events: list[tuple[str, dict]] = []
+    manager = McpManager(lambda m, p: events.append((m, p)), SecretStore())
+    try:
+        _start(manager, McpServerSettings(name="far", url="http://mcp.example.com/mcp"))
+    finally:
+        manager.stop()
+    assert any(m == "mcp.error" and "https" in p["detail"] for m, p in events)
+    assert manager.tools == []
+
+
+def test_connecting_never_opens_the_browser() -> None:
+    storage = mcp_oauth.SecretTokenStorage(SecretStore(), "s-1")
+    provider = mcp_oauth.connect_auth("https://mcp.example.com/mcp", storage)
+    with pytest.raises(mcp_oauth.SignInNeeded):
+        anyio.run(provider.context.redirect_handler, "https://a.example.com/")  # type: ignore[arg-type]
+    with pytest.raises(mcp_oauth.SignInNeeded):
+        anyio.run(provider.context.callback_handler)  # type: ignore[arg-type]
+
+
+def test_a_server_that_needs_sign_in_says_so(
+    http_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx2
+
+    class Refuses(httpx2.Auth):
+        def auth_flow(self, request: Any) -> Any:
+            raise mcp_oauth.SignInNeeded("sign in")
+            yield request
+
+    monkeypatch.setattr(mcp_oauth, "connect_auth", lambda url, storage: Refuses())
+    manager = McpManager(lambda m, p: None, SecretStore())
+    try:
+        _start(manager, McpServerSettings(name="web", url=http_server, auth="oauth"))
+        assert manager.status["web"]["state"] == "sign_in"
+    finally:
+        manager.stop()
+
+
+def test_tokens_are_kept_in_the_secret_store() -> None:
+    store = SecretStore()
+    storage = mcp_oauth.SecretTokenStorage(store, "s-1")
+    token = OAuthToken(access_token="at-123456", refresh_token="rt-123456")  # noqa: S106
+    anyio.run(storage.set_tokens, token)
+    assert storage.signed_in()
+    assert anyio.run(storage.get_tokens) == token
+    assert "at-123456" in (store.get("mcp/s-1/oauth/tokens") or "")
+    storage.sign_out()
+    assert not storage.signed_in() and store.names("mcp/s-1/") == []
+
+
+def test_the_sign_in_callback_checks_the_path_and_reports_refusals() -> None:
+    async def scenario() -> tuple[Any, str]:
+        multi = await anyio.create_tcp_listener(local_host="127.0.0.1", local_port=0)
+        listener = multi.listeners[0]
+        port = listener.extra(anyio.abc.SocketAttribute.local_port)  # noqa: S610
+
+        async def browser(path: str) -> str:
+            stream = await anyio.connect_tcp("127.0.0.1", port)
+            async with stream:
+                await stream.send(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+                data = b""
+                try:
+                    while True:
+                        data += await stream.receive()
+                except anyio.EndOfStream:
+                    pass
+            return data.decode("latin-1")
+
+        replies: list[str] = []
+        first = second = None
+        async with anyio.create_task_group() as tg:
+
+            async def visit(path: str) -> None:
+                replies.append(await browser(path))
+
+            tg.start_soon(visit, "/elsewhere")
+            first = await mcp_oauth._one_request(listener)
+            tg.start_soon(visit, "/callback?code=abc&state=xyz")
+            second = await mcp_oauth._one_request(listener)
+        await multi.aclose()
+        return (first, second), "\n".join(replies)
+
+    (first, second), replies = anyio.run(scenario)
+    assert first is None and "404" in replies
+    assert second is not None and second.code == "abc" and second.state == "xyz"
+
+
+def test_settings_never_carry_secret_values(tmp_path: Path) -> None:
+    store = SecretStore()
+    server = McpServerSettings(name="web", url="https://mcp.example.com/mcp", env_keys=[],
+                               header_keys=["Authorization"])  # fmt: skip
+    store.set(f"mcp/{server.id}/header/Authorization", "Bearer sk-very-secret")
+    text = json.dumps(Settings(mcp_servers=[server]).to_dict())
+    assert "sk-very-secret" not in text and "Authorization" in text
