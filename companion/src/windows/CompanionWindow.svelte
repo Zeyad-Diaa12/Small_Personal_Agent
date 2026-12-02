@@ -140,6 +140,7 @@
   async function loadPrefs() {
     try {
       const s = await core.request("settings.get");
+      core.approvalMode = s.approval_mode === "auto" ? "auto" : "manual";
       if (s.companion) {
         prefs = s.companion;
         look.set(s.companion.appearance);

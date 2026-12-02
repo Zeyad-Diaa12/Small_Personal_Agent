@@ -41,7 +41,8 @@ models downloaded after user confirmation, no silent updates (ADR-0020), an orig
 (ADR-0021), drawn at 48×48 and shown at ×2 or ×3 (ADR-0023), current dependency list (ADR-0022), first-preview runtime: `packages/spa-core` supervising
 llama-server, `websockets`, files in local app data, companion on Tauri 2 + Svelte 5 (ADR-0024), layered packages with one
 composition root, see `docs/architecture.md` (ADR-0025), computer use through a managed cua-driver MCP
-server, off by default, with its telemetry and update checks forced off (ADR-0026). Still open: the final base model (Q-002);
+server, off by default, with its telemetry and update checks forced off (ADR-0026), Manual and
+Auto approval modes, where Auto still asks for code execution and payments (ADR-0027). Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
 - **Every technical choice requires a decision record (ADR) first**, in
@@ -65,7 +66,10 @@ These come from the project vision and override convenience.
    explicit opt-in.
 3. **User control & approval gates.** Sensitive or destructive actions (deleting files,
    sending messages, spending money, changing system settings, granting access) require
-   user approval. The agent must be able to pause, resume, cancel.
+   user approval. The agent must be able to pause, resume, cancel. A user may opt in to
+   Auto mode (ADR-0027). It runs actions without asking, but it never skips approval for
+   running code or for payments, and it asks again before irreversible actions once a task
+   has read text written by others.
 4. **Transparency & traceability.** Every agent action is logged in a form the user can
    inspect. Local vs. external processing is always distinguishable.
 5. **Least privilege for tools.** Users decide which tools, MCP servers and services the

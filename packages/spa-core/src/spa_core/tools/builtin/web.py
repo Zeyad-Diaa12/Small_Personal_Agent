@@ -89,6 +89,7 @@ def web_tools() -> list[Tool]:
             side_effects=("network",),
             companion_state="searching",
             data_egress="the URL is sent to its website",
+            untrusted=True,
         ),
         tool(
             "web_search",
@@ -99,6 +100,7 @@ def web_tools() -> list[Tool]:
             side_effects=("network",),
             companion_state="searching",
             data_egress="the query is sent to DuckDuckGo",
+            untrusted=True,
         ),
         tool(
             "download_file",

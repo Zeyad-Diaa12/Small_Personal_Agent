@@ -184,6 +184,7 @@ def app_tools() -> list[Tool]:
             # Treated like a change for the policy: opening hands the file to a program.
             writes=arg_paths("path"),
             risk_for=path_risk,
+            executes=lambda a: path_risk(a) == "destructive",
         ),
         tool(
             "open_url",

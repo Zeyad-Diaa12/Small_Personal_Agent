@@ -27,10 +27,11 @@ def tools(memory: Memory):
     return {t.name: t for t in builtin_tools(memory, lambda: [])}
 
 
-def _decide(tool, args, allowed=(), grants=None, overrides=None):
+def _decide(tool, args, allowed=(), grants=None, overrides=None, **mode):
+    """``mode`` passes ``mode``, ``tainted`` and ``trusted_sources`` through (ADR-0027)."""
     return decide(
         tool, args, allowed_folders=list(allowed), overrides=overrides or {},
-        grants=grants or Grants(), forbidden=[Path("/sys-protected")],
+        grants=grants or Grants(), forbidden=[Path("/sys-protected")], **mode,
     )  # fmt: skip
 
 

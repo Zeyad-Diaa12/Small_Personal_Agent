@@ -9,6 +9,7 @@ from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings
+from spa_core.config.settings import APPROVAL_MODES
 from spa_core.integrations import cua
 from spa_core.integrations.mcp import McpManager
 from spa_core.policy import effective_risk, may_always_allow
@@ -64,6 +65,7 @@ class RpcHandlers:
         h("chats.delete_all", lambda p: {"deleted": chats.delete_all()})
         h("settings.get", lambda p: app.settings.to_dict())
         h("settings.set", self.settings_set)
+        h("approvals.set_mode", self.set_approval_mode)
         h("tools.list", lambda p: self.tools_list())
         h("memory.list", lambda p: {"notes": app.memory.all()})
         h("memory.delete", lambda p: {"deleted": app.memory.delete(int(p["id"]))})
@@ -96,6 +98,16 @@ class RpcHandlers:
         ]  # fmt: skip
         self._app.apply_settings(new)
         return new.to_dict()
+
+    def set_approval_mode(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Switch between Manual and Auto approvals (ADR-0027). Only the companion calls this,
+        when the user picks a mode; nothing the model says reaches it."""
+        mode = params.get("mode")
+        if mode not in APPROVAL_MODES:
+            raise RpcError(-32602, f"unknown approval mode {mode!r}")
+        new = Settings.from_dict({**self._app.settings.to_dict(), "approval_mode": mode})
+        self._app.apply_settings(new)
+        return {"mode": mode}
 
     def computer_status(self) -> dict[str, Any]:
         """Install state, version and telemetry of cua-driver, and whether SPA is using it."""

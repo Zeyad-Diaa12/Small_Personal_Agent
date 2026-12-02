@@ -1,0 +1,84 @@
+# ADR-0027: Manual and Auto approval modes
+
+- **Status:** Accepted
+- **Date:** 2026-12-02
+- **Related:** amends [ADR-0012](0012-permission-approval-policy.md) (permission policy) and
+  principle 3 of [AGENTS.md](../../AGENTS.md) (approval gates);
+  [ADR-0026](0026-computer-use-cua-driver.md) (computer use)
+
+## Context
+
+After using the first preview, the user found the approval cards too frequent. Clicking, typing
+and file changes ask every time unless "always allow" is set tool by tool. The user asked for
+an "always allow" mode, with two modes: Manual and Auto. In Auto mode they chose to be asked
+only for **shell commands and payments**.
+
+AGENTS.md principle 3 said destructive actions always require approval. Auto mode changes that
+for a user who opts in, so this ADR amends the principle. The risks that remain:
+
+- **Prompt injection:** a web page, an email open in another app, or a file can tell the model
+  to delete, send or change things. In Auto mode nobody would see it happen.
+- **Code execution:** opening an executable, script or macro document runs code, just like a
+  shell command. If Auto allowed those, the "ask for shell" rule would mean nothing.
+- **Self-protection:** a tool that may write SPA's own settings could grant itself permissions,
+  and one that may delete the audit log could erase its own trail.
+
+## Options considered
+
+### Option A: Auto approves everything except shell and payments, with guards (chosen)
+
+- Pros: as few prompts as the user asked for, and the guards cover the specific ways it can go
+  wrong.
+- Cons: the policy has more rules to explain.
+
+### Option B: Auto approves everything except destructive actions
+
+- Pros: simpler, and closer to the original principle.
+- Cons: the user explicitly chose fewer prompts than this.
+
+### Option C: A per-tool "always allow" only (the status quo)
+
+- Cons: this is what the user found annoying.
+
+## Decision
+
+A setting `approval_mode` is either `manual` (the default) or `auto`. It is changed only by the
+user, from the chat's mode switch, the Tools settings page, or `config.json`. Nothing the model
+reads or says can change it (ADR-0012 §7). Every check runs in this order:
+
+1. **Deny, in both modes:**
+   - protected system folders and other users' data;
+   - secrets (keys, credential stores, browser profiles);
+   - SPA's own data folder: settings, chats, memory and the audit log. This one is new and
+     applies to every tool that writes.
+2. **Ask every time, "Allow once" only, in both modes:**
+   - payments;
+   - anything that can run code: `run_command`, and `open_path` on any file type that isn't
+     known to be safe (executables, scripts, shortcuts, macro documents). Tools say so with
+     `Tool.executes`.
+3. **Auto mode allows everything else, with two exceptions:**
+   - Tools from an MCP server the user added, whose risk is not set, still follow the Manual
+     rules unless the user marked that server "Trusted in Auto mode".
+   - Once a task has read text written by someone else, actions that cannot be undone and
+     always-ask tools (memory writes) ask again, "Allow once" only. Such text comes from web
+     pages, the clipboard, other apps' windows, MCP servers, or files outside the allowed
+     folders. Tools that return such text set `Tool.untrusted`; reading a file outside the
+     allowed folders counts too. The card says why.
+4. **Manual mode:** the ADR-0012 rules, unchanged.
+
+The audit log records `approved_by: "auto"` for actions Auto mode allowed, and every mode
+change.
+
+## Consequences
+
+- In Auto mode, deleting files, moving and overwriting them, closing apps and driving windows
+  happen without asking, as the user asked. Recovery depends on the Recycle Bin and on the
+  audit log, which shows what happened.
+- The prompt-injection guard means a task that reads the web and then deletes something still
+  stops once. A task that only works inside the user's own folders never stops.
+- The protected data folder also applies in Manual mode. Before, a write to it outside the
+  allowed folders asked first; now it is refused.
+- **Revisit triggers:**
+  - users report that the injection guard asks too often;
+  - a tool appears that runs code without saying so through `executes`;
+  - evaluation shows the model acting on injected text in Auto mode despite the guard.

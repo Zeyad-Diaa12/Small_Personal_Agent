@@ -39,6 +39,13 @@ class Tool:
     reads: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # A higher risk for particular arguments, e.g. overwriting an existing file.
     risk_for: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # Whether the call can run arbitrary code (a shell command, an executable or script).
+    # Such calls ask every time, in Manual and in Auto mode (ADR-0027).
+    executes: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
+    # Whether the result can carry text written by someone else (web pages, the clipboard,
+    # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
+    # that cannot be undone (ADR-0027).
+    untrusted: bool = False
 
     @property
     def name(self) -> str:

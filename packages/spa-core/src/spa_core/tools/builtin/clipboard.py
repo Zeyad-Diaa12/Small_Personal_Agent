@@ -65,6 +65,7 @@ def clipboard_tools() -> list[Tool]:
             run=_read,
             side_effects=("clipboard",),
             companion_state="tool_use",
+            untrusted=True,
         ),
         tool(
             "clipboard_write",
