@@ -139,7 +139,7 @@ class CoreClient {
     const c = await this.request("chats.current");
     this.chatId = c.id;
     this.chatTitle = c.title;
-    this.chat = replay(c.events);
+    this.chat = replay(c.events, this.busy);
   }
 
   #idleAnim(): void {
