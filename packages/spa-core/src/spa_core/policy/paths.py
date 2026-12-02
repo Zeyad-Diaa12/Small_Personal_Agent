@@ -59,6 +59,31 @@ def is_secret(path: Path) -> bool:
     return False
 
 
+# Places whose files run on their own later: at login, when a shell starts, or on a git
+# command. Writing there is as good as running code, so it asks every time (ADR-0027).
+AUTOSTART_SUBPATHS = (
+    ("start menu", "programs", "startup"), ("windowspowershell",), ("documents", "powershell"),
+    (".config", "autostart"), ("library", "launchagents"), (".git", "hooks"),
+    (".config", "fish"), (".config", "systemd"),
+)  # fmt: skip
+AUTOSTART_NAMES = (
+    ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv",
+    ".zlogin", ".xprofile", ".xinitrc",
+)  # fmt: skip
+
+
+def is_autostart(path: Path) -> bool:
+    """Whether a file written at ``path`` would run later by itself (startup, shell, hooks)."""
+    for p in (path, path.resolve(strict=False)):
+        parts = [part.casefold().rstrip(" .") for part in p.parts]
+        if any(part in AUTOSTART_NAMES for part in parts):
+            return True
+        joined = "/".join(parts)
+        if any("/".join(sub) in joined for sub in AUTOSTART_SUBPATHS):
+            return True
+    return False
+
+
 def is_inside(path: Path, folder: Path) -> bool:
     try:
         path.resolve(strict=False).relative_to(folder.resolve(strict=False))

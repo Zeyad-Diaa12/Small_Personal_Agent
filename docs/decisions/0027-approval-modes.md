@@ -56,11 +56,15 @@ reads or says can change it (ADR-0012 §7). Every check runs in this order:
    - anything that can run code: `run_command`, and `open_path` on any file type that isn't
      known to be safe (executables, scripts, shortcuts, macro documents). Tools say so with
      `Tool.executes`.
+   - writing where files run by themselves later: Startup folders, PowerShell and shell
+     profiles, git hooks, LaunchAgents and autostart folders. A file written there runs
+     code just as surely, only later.
 3. **Auto mode allows everything else, with two exceptions:**
    - Tools from an MCP server the user added, whose risk is not set, still follow the Manual
      rules unless the user marked that server "Trusted in Auto mode".
-   - Once a task has read text written by someone else, actions that cannot be undone and
-     always-ask tools (memory writes) ask again, "Allow once" only. Such text comes from web
+   - Once a task has read text written by someone else, actions that cannot be undone,
+     always-ask tools (memory writes) and changes outside the allowed folders ask again,
+     "Allow once" only. Such text comes from web
      pages, the clipboard, other apps' windows, MCP servers, or files outside the allowed
      folders. Tools that return such text set `Tool.untrusted`; reading a file outside the
      allowed folders counts too. The card says why.

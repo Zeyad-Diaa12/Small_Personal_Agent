@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 from spa_core.policy.grants import Grants
-from spa_core.policy.paths import is_inside, is_secret, normalize, off_limits_folders
+from spa_core.policy.paths import (
+    is_autostart,
+    is_inside,
+    is_secret,
+    normalize,
+    off_limits_folders,
+)
 from spa_core.tools.base import RISKS, Tool
 
 Action = Literal["allow", "ask", "deny"]
@@ -89,11 +95,17 @@ def decide(
         return Decision("ask", risk, "payments always need approval", ("once",))
     if tool.executes(args):
         return Decision("ask", risk, "it can run programs or code, so it always asks", ("once",))
+    if any(is_autostart(p) for p in writes):
+        return Decision(
+            "ask", risk, "files there run on their own later, so it always asks", ("once",)
+        )
     if mode == "auto":
         untrusted_unknown = (
             risk == "unknown" and tool.source != "builtin" and tool.source not in trusted_sources
         )
-        if tainted and (risk == "destructive" or tool.always_ask):
+        allowed = [Path(f) for f in allowed_folders]
+        outside = [p for p in writes if not any(is_inside(p, f) for f in allowed)]
+        if tainted and (risk == "destructive" or tool.always_ask or outside):
             return Decision(
                 "ask", risk, "this task read text from outside SPA (web, apps or clipboard)",
                 ("once",),
