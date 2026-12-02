@@ -2,3 +2,6 @@
 
 Built-in tools, one module per family (files, documents, web, memory, clock). Each module
 exports a `*_tools()` factory; `builtin_tools()` in `__init__.py` lists them all.
+
+`skills.py` holds the skill tools (`use_skill`, `read_skill_file`, `run_skill_script`). They are
+not in `builtin_tools()`: the app offers them only while a skill is turned on (ADR-0032).

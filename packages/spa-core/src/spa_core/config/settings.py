@@ -85,6 +85,8 @@ _ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _HEADER_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
 _SERVER_ID = re.compile(r"[A-Za-z0-9-]{1,40}")
 MAX_SECRET_KEYS = 20
+_SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_SKILLS_ON = 100
 
 
 @dataclass
@@ -113,8 +115,8 @@ class McpServerSettings:
         if not (isinstance(self.id, str) and _SERVER_ID.fullmatch(self.id)):
             # A server from an older config: an id that stays the same from its name.
             self.id = "s-" + hashlib.sha256(str(self.name).encode()).hexdigest()[:12]
-        self.env_keys = _names(self.env_keys, _ENV_KEY)
-        self.header_keys = _names(self.header_keys, _HEADER_NAME, fold=True)
+        self.env_keys = _names(self.env_keys, _ENV_KEY)[:MAX_SECRET_KEYS]
+        self.header_keys = _names(self.header_keys, _HEADER_NAME, fold=True)[:MAX_SECRET_KEYS]
         if self.auth not in MCP_AUTH:
             self.auth = "none"
 
@@ -148,7 +150,7 @@ def _names(values: Any, pattern: re.Pattern[str], *, fold: bool = False) -> list
             if (key.lower() if fold else key) not in seen:
                 seen.add(key.lower() if fold else key)
                 out.append(key)
-    return out[:MAX_SECRET_KEYS]
+    return out[:MAX_SKILLS_ON]
 
 
 def url_host(url: str) -> str:
@@ -337,6 +339,8 @@ class Settings:
     # Apps the user says keep what is typed into them on this computer, besides SPA's own
     # list (ADR-0027 note): typing into them never counts as sending data off.
     local_apps: list[str] = field(default_factory=list)
+    # Skills the user turned on (ADR-0032); imported skills start off.
+    enabled_skills: list[str] = field(default_factory=list)
     # Manual or Auto approvals (ADR-0027); only the user changes it.
     approval_mode: str = "manual"
     max_steps: int = 12
@@ -345,6 +349,7 @@ class Settings:
     def __post_init__(self) -> None:
         self.computer_use = self.computer_use is True
         self.local_apps = clean_app_names(self.local_apps)
+        self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]
         if self.approval_mode not in APPROVAL_MODES:
             self.approval_mode = "manual"
 

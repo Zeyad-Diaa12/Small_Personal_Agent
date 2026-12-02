@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import threading
 import uuid
 from collections.abc import Callable
@@ -40,13 +41,15 @@ from spa_core.agent.context import (
 )
 from spa_core.agent.events import Emit
 from spa_core.agent.prompt import system_prompt, with_notes
+from spa_core.agent.skills import SkillBook
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, decide
 from spa_core.policy.paths import is_inside, normalize
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import Tool, ToolFailed, images_of
+from spa_core.tools.base import Tool, ToolFailed, ToolText, images_of
+from spa_core.tools.builtin.skills import shield
 
 SUPERSEDED = "[An older read of this window; a newer one follows below.]"
 # Screenshots reach the model as a user message after the step's tool results (ADR-0030). Only
@@ -103,6 +106,7 @@ class Agent:
         emit: Emit,
         save_always: Callable[[str], None],
         on_history: Callable[[list[Message]], None] = lambda history: None,
+        skills: SkillBook | None = None,
     ) -> None:
         self._settings = settings
         self._backend = backend
@@ -112,6 +116,9 @@ class Agent:
         self._emit = emit
         self._save_always = save_always
         self._on_history = on_history
+        self._skills = skills
+        # Skills used in this chat (ADR-0032), so a summary can say which to load again.
+        self._skills_used: dict[str, None] = {}
         self._lock = threading.Lock()
         self._history: list[Message] = []
         self._budget = ContextBudget()
@@ -262,10 +269,13 @@ class Agent:
         if backend is None:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
-        base = system_prompt(s)
+        base = system_prompt(s, self._skills.catalog() if self._skills else None)
         summary, history = compaction.split_summary(list(self._history))
         instruction = text  # ``text`` is reused for tool results below
         turn: list[Message] = [Message("user", with_notes(text, self._notes(text)))]
+        started = self._skills.started(text) if self._skills else None
+        if started:
+            turn += self._start_skill(started)
         latest: dict[str, int] = {}  # supersede key -> index in ``turn`` of the newest result
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
@@ -308,6 +318,8 @@ class Agent:
             shots: list[tuple[str, Image]] = []
             for call in calls:
                 result = self._call(call, tools)
+                if call.name == "use_skill" and not result.startswith("Error"):
+                    self._skills_used[str((call.arguments or {}).get("name"))] = None
                 images = images_of(result)
                 text = (
                     str(result) if not images or s.model.sees_images() else f"{result}\n{NO_VISION}"
@@ -320,6 +332,35 @@ class Agent:
                 self._show(turn, shots)
         raise RuntimeError(f"Stopped after {s.max_steps} steps without finishing (step budget).")
 
+    def _start_skill(self, name: str) -> list[Message]:
+        """A skill the user started with ``/name``: loaded for the model as if it had called
+        use_skill itself, which small models follow best (measured 2026-12-02, ADR-0032). The
+        step shows in the chat like any other."""
+        tool = next((t for t in self._tools() if t.name == "use_skill"), None)
+        if tool is None:
+            return []
+        self._skills_used[name] = None
+        self._audit.write("skill_started", skill=name, by="user")
+        args = {"name": name}
+        self._event(
+            "tool.started",
+            {"tool": tool.name, "arguments": args, "risk": tool.risk,
+             "companion_state": tool.companion_state, "source": tool.source},
+        )  # fmt: skip
+        try:
+            result = tool.run(args)
+        except ToolFailed as exc:
+            result = str(exc)
+        self._event(
+            "tool.finished",
+            {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
+        )
+        call = ToolCall(tool.name, args, json.dumps(args), f"call_{uuid.uuid4().hex[:8]}")
+        return [
+            Message("assistant", "", tool_calls=(call,)),
+            Message("tool", result, tool_call_id=call.id),
+        ]
+
     @staticmethod
     def _system(base: str, summary: str) -> Message:
         if not summary:
@@ -329,7 +370,7 @@ class Agent:
         return Message(
             "system",
             f"{base}\n\n{compaction.SUMMARY_HEAD} {compaction.SUMMARY_IS_DATA}\n"
-            f"<earlier_chat>\n{summary}\n</earlier_chat>",
+            f"<earlier_chat>\n{shield(summary)}\n</earlier_chat>",
         )
 
     def _compact(
@@ -363,6 +404,7 @@ class Agent:
         try:
             room = budget.chars(s.model.context, compaction.SUMMARY_TOKENS)
             new = compaction.summarize(backend, summary, older, room)
+            new = note_skills(new, list(self._skills_used))
         except Exception as exc:
             self._audit.write("compaction_failed", error=str(exc))
             return summary
@@ -466,6 +508,8 @@ class Agent:
             self._tainted = True
         try:
             result = tool.run(call.arguments)
+            if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
+                result = _shielded(result)
             ok = True
         except ToolFailed as exc:
             result, ok = str(exc), False
@@ -544,3 +588,23 @@ class Agent:
             elif pending.scope == "always":
                 self._save_always(tool.name)
         return pending.answer
+
+
+_SKILLS_LINE = re.compile(r"\n?Skills used in this chat: [^\n]*")
+
+
+def note_skills(summary: str, used: list[str]) -> str:
+    """The summary with one line naming the skills used in the chat, so the model can load
+    them again after older turns were summarized (ADR-0032)."""
+    summary = _SKILLS_LINE.sub("", summary).rstrip()
+    if used:
+        summary += (
+            f"\nSkills used in this chat: {', '.join(used)} (load again with use_skill if needed)."
+        )
+    return summary
+
+
+def _shielded(result: str) -> str:
+    """A tool result with fake ``<skill>`` blocks made inert, keeping attached images."""
+    text = shield(str(result))
+    return ToolText(text, images_of(result)) if images_of(result) else text
