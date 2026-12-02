@@ -50,3 +50,30 @@ stay light, and be unobtrusive.
   as long as these rules hold.
 - Revisit triggers: user testing shows 32×32 is too small to read states, or a different style
   serves the identity better.
+
+**Note (2026-12-02): the user chooses the look.** The character can be customized in Settings →
+Appearance. The user can choose:
+
+- a hairstyle: tousled, neat or bob;
+- an outfit style: hoodie, T-shirt, cardigan or jacket;
+- the colours of skin, hair, eyes, outfit, trim, pants and shoes;
+- accessories: a cape, a beanie, a scarf, glasses, and one colour for the cape, beanie and
+  scarf.
+
+Presets and Randomize are offered, and a live preview shows the unsaved look.
+
+- **Honest companion:** agent states no longer change the outfit. Before, thinking and planning
+  wore a cardigan and glasses, tool use a work vest, and success a gold jacket. A
+  user-chosen look would have hidden those cues, or contradicted them when glasses are an
+  accessory. Each state is now told apart only by its pose, props and effects:
+  - thinking: hand at the chin, thought dots;
+  - planning: notebook and bulb;
+  - tool use: wrench and meter;
+  - success: fist pump and sparkles.
+- **How it is drawn:**
+  - The art generator writes indexed sheets: one per hairstyle × outfit style, and one per
+    accessory layer.
+  - The companion paints them with the chosen colours and composes them once per look.
+  - Hands and props stay in front of accessories. In bed only the beanie shows.
+- **Where it is saved:** the choice lives in `companion.appearance` in the settings, validated
+  by the core. It is presentation only and never changes what the agent may do.

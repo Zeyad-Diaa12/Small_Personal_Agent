@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "frames": "spa-companion.json",
+  "keys": "KHhLOSsomBM1wJjAaqZdz8Cc56RPpn9WG7!@#$DYyTtEeNVXFfUIrlbgikuvx",
+  "palette": {
+    "K": "#2b1d1c",
+    "H": "#8b4a2b",
+    "h": "#5f301d",
+    "L": "#b8703f",
+    "O": "#542a1b",
+    "S": "#f6cfa8",
+    "s": "#e0a983",
+    "o": "#ffe4c8",
+    "m": "#804838",
+    "B": "#f09a8a",
+    "M": "#8c3b30",
+    "1": "#2b1d1c",
+    "w": "#ffffff",
+    "J": "#f1e8d6",
+    "j": "#d3c6ae",
+    "A": "#f1e8d6",
+    "a": "#d3c6ae",
+    "q": "#fffcf4",
+    "Z": "#48404e",
+    "d": "#3d3a4a",
+    "z": "#282632",
+    "8": "#1e1c26",
+    "C": "#f1e8d6",
+    "c": "#d3c6ae",
+    "5": "#fffcf4",
+    "6": "#48404e",
+    "R": "#5b6177",
+    "P": "#34313f",
+    "p": "#24222d",
+    "n": "#4e4a60",
+    "9": "#2b1d1c",
+    "W": "#f5f3ee",
+    "G": "#9a97a3",
+    "7": "#48404e",
+    "!": "#4660a0",
+    "@": "#304276",
+    "#": "#708cc8",
+    "$": "#1e2646",
+    "D": "#3d3a4a",
+    "Y": "#f5c542",
+    "y": "#d39a2a",
+    "T": "#9fd8e0",
+    "t": "#5fa8b8",
+    "E": "#b8bcc8",
+    "e": "#7c8090",
+    "N": "#2c3550",
+    "V": "#6cc070",
+    "X": "#e0605a",
+    "F": "#fbf8f0",
+    "f": "#c9c2b4",
+    "U": "#6aa8e8",
+    "I": "#b9b4e8",
+    "r": "#e85660",
+    "l": "#ffaab0",
+    "b": "#9c663c",
+    "g": "#6e4428",
+    "i": "#c48a56",
+    "k": "#d6cebe",
+    "u": "#4e70aa",
+    "v": "#e3a832",
+    "x": "#f6f0e2"
+  },
+  "slots": {
+    "hair": {
+      "base": "H",
+      "shadow": "h",
+      "highlight": "L",
+      "outline": "O"
+    },
+    "skin": {
+      "base": "S",
+      "shadow": "s",
+      "highlight": "o",
+      "outline": "m"
+    },
+    "eyes": {
+      "base": "1"
+    },
+    "outfit": {
+      "base": "JA",
+      "shadow": "ja",
+      "highlight": "q",
+      "outline": "Z"
+    },
+    "trim": {
+      "base": "d",
+      "shadow": "z",
+      "outline": "8"
+    },
+    "pants": {
+      "base": "P",
+      "shadow": "p",
+      "highlight": "n",
+      "outline": "9"
+    },
+    "shoes": {
+      "base": "W",
+      "shadow": "G",
+      "outline": "7"
+    },
+    "accessory": {
+      "base": "!",
+      "shadow": "@",
+      "highlight": "#",
+      "outline": "$"
+    }
+  },
+  "defaults": {
+    "hair": "#8b4a2b",
+    "skin": "#f6cfa8",
+    "eyes": "#2b1d1c",
+    "outfit": "#f1e8d6",
+    "trim": "#3d3a4a",
+    "pants": "#34313f",
+    "shoes": "#f5f3ee",
+    "accessory": "#4660a0"
+  },
+  "hairstyles": [
+    "tousled",
+    "neat",
+    "bob"
+  ],
+  "outfit_styles": [
+    "hoodie",
+    "tshirt",
+    "cardigan",
+    "jacket"
+  ],
+  "accessories": [
+    "cape",
+    "hat",
+    "scarf",
+    "glasses"
+  ],
+  "body": "look/spa-body-{hairstyle}-{outfit_style}.png",
+  "layers": {
+    "back": [
+      "cape_back"
+    ],
+    "front": [
+      "scarf",
+      "cape_front",
+      "glasses",
+      "hat"
+    ],
+    "of": {
+      "cape": [
+        "cape_back",
+        "cape_front"
+      ],
+      "hat": [
+        "hat"
+      ],
+      "scarf": [
+        "scarf"
+      ],
+      "glasses": [
+        "glasses"
+      ]
+    },
+    "file": "look/spa-acc-{layer}.png"
+  }
+}

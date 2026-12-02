@@ -6,6 +6,7 @@ Settings are only changed by the user, through the companion's settings screen o
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -37,6 +38,49 @@ class McpServerSettings:
 
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
 
+# The character's looks (ADR-0021 note, 2026-12-02). These lists match the variant sheets the
+# art generator writes (``companion/assets/sprites/spa-appearance.json``; a test checks it).
+HAIRSTYLES = ("tousled", "neat", "bob")
+OUTFIT_STYLES = ("hoodie", "tshirt", "cardigan", "jacket")
+ACCESSORIES = ("cape", "hat", "scarf", "glasses")
+_HEX = re.compile(r"#[0-9a-f]{6}")
+
+
+@dataclass
+class Appearance:
+    """What the character looks like. Colours are "#rrggbb"; anything invalid falls back to
+    the default, so a hand-edited file can never break the companion."""
+
+    hairstyle: str = "tousled"
+    outfit_style: str = "hoodie"
+    accessories: list[str] = field(default_factory=list)
+    skin: str = "#f6cfa8"
+    hair: str = "#8b4a2b"
+    eyes: str = "#2b1d1c"
+    outfit: str = "#f1e8d6"
+    trim: str = "#3d3a4a"
+    pants: str = "#34313f"
+    shoes: str = "#f5f3ee"
+    accessory: str = "#4660a0"
+
+    COLORS = ("skin", "hair", "eyes", "outfit", "trim", "pants", "shoes", "accessory")
+
+    def __post_init__(self) -> None:
+        defaults = Appearance.__dataclass_fields__
+        if self.hairstyle not in HAIRSTYLES:
+            self.hairstyle = "tousled"
+        if self.outfit_style not in OUTFIT_STYLES:
+            self.outfit_style = "hoodie"
+        chosen = set(self.accessories) if isinstance(self.accessories, list | tuple) else set()
+        self.accessories = [a for a in ACCESSORIES if a in chosen]
+        for name in self.COLORS:
+            value = str(getattr(self, name)).strip().lower()
+            setattr(self, name, value if _HEX.fullmatch(value) else defaults[name].default)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Appearance:
+        return cls(**_known(cls, data)) if isinstance(data, dict) else cls()
+
 
 @dataclass
 class CompanionSettings:
@@ -49,8 +93,11 @@ class CompanionSettings:
     # Where it goes to sleep: a corner of the screen's work area, or "stay" where it is.
     sleep_corner: str = "bottom-right"
     scale: int = 3  # x2 or x3 (ADR-0023)
+    appearance: Appearance = field(default_factory=Appearance)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.appearance, Appearance):
+            self.appearance = Appearance.from_dict(self.appearance)
         self.sleep_after_minutes = max(0, min(int(self.sleep_after_minutes), 240))
         if self.sleep_corner not in SLEEP_CORNERS:
             self.sleep_corner = "bottom-right"

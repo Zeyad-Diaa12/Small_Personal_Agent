@@ -4,28 +4,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from pixelart import RGB, Canvas, Grid
+from pixelart import Canvas, Grid
 
-from character.palette import OUTFITS, PALETTE, SIZE
+from character.palette import SIZE
 from character.parts import (
     ARMS,
     EYE_L,
     EYE_R,
     EYE_Y,
     EYES,
-    GLASSES,
-    HEAD,
     HEAD_X,
     HEAD_Y,
+    HEADS,
     LEGS,
     LEGS_X,
     LEGS_Y,
     MOUTH_X,
     MOUTH_Y,
     MOUTHS,
-    TORSO,
     TORSO_X,
     TORSO_Y,
+    TORSOS,
+    arm_for,
 )
 
 # --- frame builder -----------------------------------------------------------------------
@@ -33,10 +33,8 @@ from character.parts import (
 
 @dataclass
 class Pose:
-    outfit: str = "hoodie"
     eyes: str = "open"
     mouth: str = "smile"
-    glasses: bool = False
     left: str | None = "pocket"  # arm on the left of the screen
     right: str | None = "pocket"  # arm on the right of the screen
     left_dx: int = 0
@@ -49,10 +47,40 @@ class Pose:
     bed: bool = False  # tucked into bed (sleep scene)
     breathe: int = 0  # bed: blanket raised by this many pixels
     extras: list[tuple[Grid, int, int]] = field(default_factory=list)
+    # The look the user chose (ADR-0021 note): set by the generator for each variant sheet.
+    hair: str = "tousled"
+    style: str = "hoodie"
+
+    def head_at(self) -> tuple[int, int]:
+        """Where the head's top-left corner is in this frame."""
+        if self.bed:
+            return HEAD_X, 12 + self.head_dy
+        return HEAD_X, HEAD_Y + self.head_dy + self.body_dy
+
+    def arms(self) -> list[tuple[Grid, int, int, bool]]:
+        """The arms of this frame: (art, x, y, flipped)."""
+        out = []
+        for name, flip, dx, dy in (
+            (self.left, False, self.left_dx, self.left_dy),
+            (self.right, True, 0, self.right_dy),
+        ):
+            if name:
+                x, y, _ = ARMS[name]
+                out.append((arm_for(name, self.style), x + dx, y + dy + self.body_dy, flip))
+        return out
 
 
-def build_body(p: Pose) -> tuple[Canvas, dict[str, RGB]]:
-    """Compose one 48x48 frame of the standing character, with the palette for its outfit."""
+def stamp_face(cv: Canvas, p: Pose) -> None:
+    """The head in the chosen hairstyle, with this frame's eyes and mouth."""
+    hx, hy = p.head_at()
+    cv.stamp(HEADS[p.hair], hx, hy)
+    cv.stamp(EYES[p.eyes], hx + EYE_L, hy + EYE_Y)
+    cv.stamp(EYES[p.eyes], hx + EYE_R, hy + EYE_Y)
+    cv.stamp(MOUTHS[p.mouth], hx + MOUTH_X, hy + MOUTH_Y)
+
+
+def build_body(p: Pose) -> Canvas:
+    """Compose one 48x48 frame of the standing character."""
     cv = Canvas(SIZE, SIZE)
     cv.stamp(LEGS, LEGS_X, LEGS_Y)
     if p.tap:
@@ -61,40 +89,30 @@ def build_body(p: Pose) -> tuple[Canvas, dict[str, RGB]]:
     if p.tap_left:
         cv.shift_region(LEGS_X + 1, LEGS_Y + 8, LEGS_X + 11, LEGS_Y + 11, -1)
         cv.stamp(["KPPPPPPK"], LEGS_X + 3, LEGS_Y + 7)
-    cv.stamp(TORSO, TORSO_X, TORSO_Y + p.body_dy)
-
-    hx, hy = HEAD_X, HEAD_Y + p.head_dy + p.body_dy
-    cv.stamp(HEAD, hx, hy)
-    cv.stamp(EYES[p.eyes], hx + EYE_L, hy + EYE_Y)
-    cv.stamp(EYES[p.eyes], hx + EYE_R, hy + EYE_Y)
-    cv.stamp(MOUTHS[p.mouth], hx + MOUTH_X, hy + MOUTH_Y)
-    if p.glasses:
-        cv.stamp(GLASSES, hx + 8, hy + 11)
-
-    arms = ((p.left, False, p.left_dx, p.left_dy), (p.right, True, 0, p.right_dy))
-    for name, flip, dx, dy in arms:
-        if name:
-            x, y, art = ARMS[name]
-            cv.stamp(art, x + dx, y + dy + p.body_dy, flip=flip)
-
+    cv.stamp(TORSOS[p.style], TORSO_X, TORSO_Y + p.body_dy)
+    stamp_face(cv, p)
+    for art, x, y, flip in p.arms():
+        cv.stamp(art, x, y, flip=flip)
     for art, x, y in p.extras:
         cv.stamp(art, x, y)
-
     finish(cv)
-    palette = {**PALETTE, **OUTFITS[p.outfit]}
-    return cv, palette
+    return cv
 
 
 # Finishing pass. Outline pixels on the silhouette take a dark tint of the material they
 # wrap (selective outline), and fills catch a 1px highlight where light from the top left
-# meets their edge. Faces and props keep their crisp dark lines.
+# meets their edge. Faces and props keep their crisp dark lines. Every recolourable part has
+# its own outline and highlight keys, so changing one colour never changes another part.
 OUTLINE_FOR = {
     "H": "O", "h": "O", "L": "O",
     "S": "m", "s": "m", "B": "m",
-    "C": "Z", "c": "Z", "J": "Z", "j": "Z", "A": "Z", "a": "Z", "Q": "Z", "z": "Z",
-    "W": "Z", "G": "Z",
+    "J": "Z", "j": "Z", "A": "Z", "a": "Z",
+    "C": "6", "c": "6",
+    "d": "8", "z": "8",
+    "P": "9", "p": "9",
+    "W": "7", "G": "7",
 }  # fmt: skip
-HIGHLIGHT_FOR = {"H": "L", "C": "q", "J": "q", "A": "q", "S": "o", "P": "n"}
+HIGHLIGHT_FOR = {"H": "L", "C": "5", "J": "q", "A": "q", "S": "o", "P": "n"}
 
 
 def finish(cv: Canvas) -> None:
@@ -113,7 +131,8 @@ def finish(cv: Canvas) -> None:
                     continue  # interior line (eyes, seams): keep it dark
                 fills = [OUTLINE_FOR[k] for k in around if k in OUTLINE_FOR]
                 if fills:
-                    cv.keys[y * w + x] = max(set(fills), key=fills.count)
+                    # ties go to the first neighbour (right, left, below, above), not to set order
+                    cv.keys[y * w + x] = max(dict.fromkeys(fills), key=fills.count)
             elif key in HIGHLIGHT_FOR:
                 up, left = at(x, y - 1), at(x - 1, y)
                 if (up in (None, "K") and left in (None, "K")) or (up is None and left == key):

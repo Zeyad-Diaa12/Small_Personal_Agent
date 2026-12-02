@@ -6,9 +6,17 @@ Deterministic, standard library only (ADR-0021 §5, ADR-0023). From the reposito
     python companion/art/generate.py --check  # exit 1 if the committed files are stale
 
 Outputs:
-    companion/assets/sprites/spa-companion.png + .json   10 core states, 48x48 frames
+    companion/assets/sprites/spa-companion.png + .json   every state in the default look, 48x48
     companion/assets/sprites/spa-props.png + .json       4 props, 24x24 frames
+    companion/assets/sprites/spa-appearance.json         colour slots, palette, variant names
+    companion/assets/sprites/look/spa-body-*.png         indexed body sheets, one per
+                                                         hairstyle x outfit style
+    companion/assets/sprites/look/spa-acc-*.png          indexed accessory layers
     companion/dev/sprite-preview.html                    self-contained preview page
+
+Indexed sheets store a palette key per pixel (red channel = position in the appearance's
+``keys``, alpha 0 = transparent); the companion paints them with the user's colours. They all
+share the frame layout of ``spa-companion.json``.
 """
 
 from __future__ import annotations
@@ -17,10 +25,12 @@ import argparse
 import base64
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import character
 import props
+from character import accessories, parts
 from pixelart import (
     Canvas,
     Tag,
@@ -37,6 +47,8 @@ from pixelart import (
 ART = Path(__file__).resolve().parent
 COMPANION = ART.parent
 SPRITES = COMPANION / "assets" / "sprites"
+LOOK = SPRITES / "look"
+APPEARANCE = SPRITES / "spa-appearance.json"
 PREVIEW = COMPANION / "dev" / "sprite-preview.html"
 TEMPLATE = ART / "preview_template.html"
 APP = "SPA sprite generator (companion/art/generate.py)"
@@ -46,8 +58,18 @@ COLUMNS = 8  # frames per sheet row; every state starts on a new row
 class Sheet:
     """One exported sheet: PNG pixels plus Aseprite JSON."""
 
-    def __init__(self, name: str, cell: int, rows: list[tuple[str, list[tuple[bytes, int]]]]):
+    def __init__(
+        self,
+        name: str,
+        cell: int,
+        rows: list[tuple[str, list[tuple[bytes, int]]]],
+        *,
+        folder: Path = SPRITES,
+        with_json: bool = True,
+    ):
         self.name = name
+        self.folder = folder
+        self.with_json = with_json
         self.cell = cell
         width, height = cell * COLUMNS, cell * len(rows)
         pixels = bytearray(width * height * 4)
@@ -71,23 +93,119 @@ class Sheet:
 
     @property
     def png_path(self) -> Path:
-        return SPRITES / f"{self.name}.png"
+        return self.folder / f"{self.name}.png"
 
     @property
     def json_path(self) -> Path:
-        return SPRITES / f"{self.name}.json"
+        return self.folder / f"{self.name}.json"
+
+
+KEYS = list(character.PALETTE)  # an indexed pixel's red channel is its key's position here
+INDEX = {k: (i, 0, 0) for i, k in enumerate(KEYS)}
 
 
 def character_sheet() -> Sheet:
+    """Every state in the default look (the preview, and the companion's fast path)."""
     rows = []
     for state, make in character.STATES.items():
         cells = []
         for i, (pose, duration) in enumerate(make()):
-            canvas, palette = character.build(pose)
-            _check(canvas, palette, f"{state} {i}")
-            cells.append((to_rgba(canvas, palette), duration))
+            canvas = character.build(pose)
+            _check(canvas, character.PALETTE, f"{state} {i}")
+            cells.append((to_rgba(canvas, character.PALETTE), duration))
         rows.append((state, cells))
     return Sheet("spa-companion", character.SIZE, rows)
+
+
+def body_sheets() -> list[Sheet]:
+    """One indexed sheet per hairstyle and outfit style."""
+    sheets = []
+    for hair in character.HAIRSTYLES:
+        for style in character.OUTFIT_STYLES:
+            rows = []
+            for state, make in character.STATES.items():
+                cells = []
+                for i, (pose, duration) in enumerate(make()):
+                    canvas = character.build(replace(pose, hair=hair, style=style))
+                    _check(canvas, character.PALETTE, f"{hair} {style} {state} {i}")
+                    cells.append((to_rgba(canvas, INDEX), duration))
+                rows.append((state, cells))
+            sheets.append(
+                Sheet(
+                    f"spa-body-{hair}-{style}", character.SIZE, rows, folder=LOOK, with_json=False
+                )
+            )
+    return sheets
+
+
+def accessory_sheets() -> list[Sheet]:
+    """One indexed sheet per accessory layer, frame for frame with the body sheets."""
+    names = accessories.BACK + accessories.FRONT
+    rows: dict[str, list[tuple[str, list[tuple[bytes, int]]]]] = {n: [] for n in names}
+    for state, make in character.STATES.items():
+        cells: dict[str, list[tuple[bytes, int]]] = {n: [] for n in names}
+        for i, (pose, duration) in enumerate(make()):
+            for name, canvas in accessories.layers(pose).items():
+                _check(canvas, character.PALETTE, f"{name} {state} {i}")
+                cells[name].append((to_rgba(canvas, INDEX), duration))
+        for n in names:
+            rows[n].append((state, cells[n]))
+    return [
+        Sheet(f"spa-acc-{n.replace('_', '-')}", character.SIZE, rows[n], folder=LOOK,
+              with_json=False)
+        for n in names
+    ]  # fmt: skip
+
+
+def _hex(rgb: tuple[int, int, int]) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*rgb)
+
+
+def appearance_json() -> bytes:
+    """What the companion needs to paint the indexed sheets and offer the choices."""
+    data = {
+        "version": 1,
+        "frames": "spa-companion.json",
+        "keys": "".join(KEYS),
+        "palette": {k: _hex(rgb) for k, rgb in character.PALETTE.items()},
+        "slots": character.SLOTS,
+        "defaults": {
+            slot: _hex(character.PALETTE[roles["base"][0]])
+            for slot, roles in character.SLOTS.items()
+        },
+        "hairstyles": character.HAIRSTYLES,
+        "outfit_styles": character.OUTFIT_STYLES,
+        "accessories": accessories.ACCESSORIES,
+        "body": "look/spa-body-{hairstyle}-{outfit_style}.png",
+        "layers": {
+            "back": accessories.BACK,
+            "front": accessories.FRONT,
+            "of": accessories.LAYERS,
+            "file": "look/spa-acc-{layer}.png",
+        },
+    }
+    return (json.dumps(data, indent=2) + "\n").encode()
+
+
+def validate_looks() -> None:
+    """Rules the variants rely on: one shared face, a hat that fits every hairstyle, and at
+    most 256 palette keys (one byte per indexed pixel)."""
+    if len(KEYS) > 256:
+        raise ValueError(f"{len(KEYS)} palette keys; indexed sheets hold at most 256")
+    base = parts.HEADS["tousled"]
+    crown = range(0, accessories.HAT_ROWS - 2)  # above the brim
+    for name, head in parts.HEADS.items():
+        for y in parts.FACE_ROWS:
+            if (
+                head[y][parts.FACE_COLS.start : parts.FACE_COLS.stop]
+                != base[y][parts.FACE_COLS.start : parts.FACE_COLS.stop]
+            ):
+                raise ValueError(f"hairstyle {name}: face row {y} differs from the others")
+        for y in crown:
+            for x, key in enumerate(head[y]):
+                hat = accessories.HAT[y][x] if x < len(accessories.HAT[y]) else "."
+                if key != "." and hat == ".":
+                    raise ValueError(f"hairstyle {name}: hair at ({x}, {y}) shows through the hat")
 
 
 def props_sheet() -> Sheet:
@@ -124,11 +242,11 @@ def preview_html(sheets: list[Sheet], pngs: dict[str, bytes]) -> bytes:
     return template.replace("/*SPRITE_DATA*/null", payload).encode()
 
 
-def check(sheets: list[Sheet]) -> list[str]:
+def check(preview: list[Sheet], looks: list[Sheet]) -> list[str]:
     """Compare generated output with the files on disk. Returns a list of problems."""
     problems = []
     pngs = {}
-    for s in sheets:
+    for s in preview + looks:
         if not s.png_path.exists():
             problems.append(f"missing {s.png_path.name}")
             continue
@@ -137,13 +255,30 @@ def check(sheets: list[Sheet]) -> list[str]:
         w, h, raw = decode_png_raw(data)
         if (w, h) != (s.width, s.height) or raw != scanlines(s.rgba, s.width):
             problems.append(f"{s.png_path.name} pixels differ")
-        if not s.json_path.exists() or s.json_path.read_bytes() != s.json:
+        if s.with_json and (not s.json_path.exists() or s.json_path.read_bytes() != s.json):
             problems.append(f"{s.json_path.name} differs")
+    if not APPEARANCE.exists() or APPEARANCE.read_bytes() != appearance_json():
+        problems.append(f"{APPEARANCE.name} differs")
     if problems:
         return problems
-    if not PREVIEW.exists() or PREVIEW.read_bytes() != preview_html(sheets, pngs):
+    if not PREVIEW.exists() or PREVIEW.read_bytes() != preview_html(preview, pngs):
         problems.append(f"{PREVIEW.name} differs")
     return problems
+
+
+def write(s: Sheet, pngs: dict[str, bytes]) -> None:
+    """Write one sheet, keeping the PNG bytes when the pixels are unchanged (zlib output
+    varies by build)."""
+    s.folder.mkdir(parents=True, exist_ok=True)
+    if s.png_path.exists():
+        w, h, raw = decode_png_raw(s.png_path.read_bytes())
+        if (w, h) == (s.width, s.height) and raw == scanlines(s.rgba, s.width):
+            pngs[s.name] = s.png_path.read_bytes()
+    if s.name not in pngs:
+        s.png_path.write_bytes(s.png)
+        pngs[s.name] = s.png
+    if s.with_json:
+        write_if_changed(s.json_path, s.json)
 
 
 def main() -> int:
@@ -151,29 +286,25 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="verify files are up to date")
     args = parser.parse_args()
 
-    sheets = [character_sheet(), props_sheet()]
+    validate_looks()
+    preview = [character_sheet(), props_sheet()]
+    looks = body_sheets() + accessory_sheets()
     if args.check:
-        problems = check(sheets)
+        problems = check(preview, looks)
         for p in problems:
             print(f"stale: {p} (run python companion/art/generate.py)")
         return 1 if problems else 0
 
-    SPRITES.mkdir(parents=True, exist_ok=True)
     PREVIEW.parent.mkdir(parents=True, exist_ok=True)
-    pngs = {}
-    for s in sheets:
-        # keep existing PNG bytes when the pixels are unchanged (zlib output varies by build)
-        if s.png_path.exists():
-            w, h, raw = decode_png_raw(s.png_path.read_bytes())
-            if (w, h) == (s.width, s.height) and raw == scanlines(s.rgba, s.width):
-                pngs[s.name] = s.png_path.read_bytes()
-        if s.name not in pngs:
-            s.png_path.write_bytes(s.png)
-            pngs[s.name] = s.png
-        write_if_changed(s.json_path, s.json)
-    write_if_changed(PREVIEW, preview_html(sheets, pngs))
-    for s in sheets:
+    pngs: dict[str, bytes] = {}
+    for s in preview + looks:
+        write(s, pngs)
+    write_if_changed(APPEARANCE, appearance_json())
+    write_if_changed(PREVIEW, preview_html(preview, pngs))
+    for s in preview:
         print(f"{s.png_path.relative_to(COMPANION.parent)}  {s.width}x{s.height}")
+    print(f"{len(looks)} look sheets in {LOOK.relative_to(COMPANION.parent)}")
+    print(APPEARANCE.relative_to(COMPANION.parent))
     print(PREVIEW.relative_to(COMPANION.parent))
     return 0
 

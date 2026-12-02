@@ -26,7 +26,7 @@
 .settings .lbl small { color: var(--muted); font-size: 12px; line-height: 1.45; max-width: 52ch; }
 /* segmented control */
 .settings .seg { display: inline-flex; flex-wrap: nowrap; border: 2px solid var(--navy); background: var(--paper); }
-.settings .seg button { border: 0; border-right: 2px solid var(--line); background: transparent; padding: 6px 11px; font-weight: 600; }
+.settings .seg button { border: 0; border-right: 2px solid var(--line); background: transparent; padding: 6px 11px; font-weight: 600; white-space: nowrap; }
 .settings .seg button:last-child { border-right: 0; }
 .settings .seg button.on { background: var(--navy); color: var(--cream); }
 .settings .seg button:hover:not(.on) { background: var(--gold-soft); }

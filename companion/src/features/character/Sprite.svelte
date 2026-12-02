@@ -1,12 +1,13 @@
 <script lang="ts">
-  // Draws the 48×48 character at an integer scale (ADR-0023) from the bundled sprite sheet,
-  // with an optional 24×24 prop. `anim` comes only from real agent events; `reaction` is a
+  // Draws the 48×48 character at an integer scale (ADR-0023) in the user's look (the saved
+  // one, or `look` for a preview), with an optional 24×24 prop. `anim` comes only from real agent events; `reaction` is a
   // one-shot response to the user's own click and hands back to `anim` when it ends.
-  import sheetUrl from "../../../assets/sprites/spa-companion.png?url";
   import sheet from "../../../assets/sprites/spa-companion.json";
   import propsUrl from "../../../assets/sprites/spa-props.png?url";
   import propSheet from "../../../assets/sprites/spa-props.json";
   import type { Anim, Prop, Reaction } from "../../core/types";
+  import { sheetFor, type Appearance } from "./appearance";
+  import { look as saved } from "./look.svelte";
 
   let {
     anim,
@@ -14,6 +15,7 @@
     reaction = null,
     scale = 3,
     loop = false,
+    look,
     onreactionend,
   }: {
     anim: Anim;
@@ -21,16 +23,24 @@
     reaction?: Reaction | null;
     scale?: number;
     loop?: boolean; // repeat the reaction until it is cleared (e.g. while being dragged)
+    look?: Appearance; // a look to show instead of the saved one (the settings preview)
     onreactionend?: () => void;
   } = $props();
 
   type Sheet = typeof sheet;
   type Frame = Sheet["frames"][number];
   let canvas: HTMLCanvasElement;
-  const img = new Image();
   const propImg = new Image();
-  img.src = sheetUrl;
   propImg.src = propsUrl;
+  let img = $state<CanvasImageSource | null>(null);
+
+  // The sheet for the look on show, composed once per look and shared (appearance.ts).
+  $effect(() => {
+    const want = look ?? saved.current;
+    let live = true;
+    sheetFor(want).then((s) => { if (live) img = s; }).catch(() => {});
+    return () => { live = false; };
+  });
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function frames(s: Sheet, tag: string): Frame[] {
@@ -41,6 +51,8 @@
   $effect(() => {
     const oneShot = reaction;
     const repeat = loop;
+    const src = img;
+    if (!src) return;
     const body = frames(sheet, oneShot ?? anim);
     const extra = prop && !oneShot ? frames(propSheet as Sheet, prop) : [];
     const ctx = canvas.getContext("2d")!;
@@ -51,7 +63,7 @@
     const draw = (n: number) => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const f = body[n % body.length].frame;
-      ctx.drawImage(img, f.x, f.y, f.w, f.h, 0, 24 * scale, S, S);
+      ctx.drawImage(src, f.x, f.y, f.w, f.h, 0, 24 * scale, S, S);
       if (extra.length) {
         const p = extra[n % extra.length].frame;
         ctx.drawImage(propImg, p.x, p.y, p.w, p.h, 36 * scale, 8 * scale, 24 * scale, 24 * scale);
@@ -72,8 +84,7 @@
       if (reduced && !oneShot) return;
       timer = setTimeout(tick, document.hidden ? 1000 : d);
     };
-    if (img.complete) tick();
-    else img.onload = tick;
+    tick();
     return () => clearTimeout(timer);
   });
 </script>

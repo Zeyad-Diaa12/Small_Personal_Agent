@@ -74,10 +74,8 @@ def thinking() -> Frames:
         spots = [(["KK", "KK"], 36, 14), (["KKK", "KwK", "KKK"], 39, 10), (BULB_OFF, 42, 2)]
         extras += spots[:dots]
         return Pose(
-            outfit="cardigan",
             eyes=eyes,
             mouth="small",
-            glasses=True,
             left="chin",
             left_dy=hand_dy,
             right="pocket",
@@ -112,10 +110,8 @@ def planning() -> Frames:
         if bulb:
             extras.append((BULB_RAYS, 37, 1))
         return Pose(
-            outfit="cardigan",
             eyes="open",
             mouth="smile",
-            glasses=True,
             left="front",
             right="side",
             extras=extras,
@@ -141,7 +137,6 @@ def tool_use() -> Frames:
         if spark:
             extras.append((SPARKLE_SMALL, 11, 4))
         return Pose(
-            outfit="vest",
             eyes="open",
             mouth="smile",
             left="raise",
@@ -227,7 +222,6 @@ def success() -> Frames:
         extras.append((["KSSK", "KSSK", ".KK."], 34, 30))
         extras += spots[:sparkle]
         return Pose(
-            outfit="gold",
             eyes="happy",
             mouth=mouth,
             left="raise",

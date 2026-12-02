@@ -57,3 +57,6 @@ developer.
 - `cargo fmt --check` and `cargo clippy -- -D warnings`
 
 The job runs when `companion/**` changes.
+
+**Note (2026-12-02):** the lint job also runs `python companion/art/generate.py --check`, which
+fails when a committed sprite sheet differs from what the art generator draws.

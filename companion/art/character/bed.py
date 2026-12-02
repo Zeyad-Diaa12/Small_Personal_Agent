@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from pixelart import RGB, Canvas, Grid
+from pixelart import Canvas, Grid
 
-from character.palette import OUTFITS, PALETTE, SIZE
-from character.parts import EYE_L, EYE_R, EYE_Y, EYES, HEAD, HEAD_X, MOUTH_X, MOUTH_Y, MOUTHS
-from character.pose import Pose, finish
+from character.palette import SIZE
+from character.pose import Pose, finish, stamp_face
 
 
 # --- the bed (sleep scene) ----------------------------------------------------------------
@@ -66,18 +65,14 @@ FRAME = _box(44, 4, "b", shade="g", light="i")
 BED_LEG = ["KK", "KK"]
 
 
-def build_bed(p: Pose) -> tuple[Canvas, dict[str, RGB]]:
+def build_bed(p: Pose) -> Canvas:
     """The character asleep in bed: head on the pillow, tucked in up to the chin."""
     cv = Canvas(SIZE, SIZE)
     cv.stamp(POST, 2, 12)
     cv.stamp(POST, 41, 12)
     cv.stamp(_headboard(), 7, 14)
     cv.stamp(PILLOW, 9, 24)
-    hx, hy = HEAD_X, 12 + p.head_dy
-    cv.stamp(HEAD, hx, hy)
-    cv.stamp(EYES[p.eyes], hx + EYE_L, hy + EYE_Y)
-    cv.stamp(EYES[p.eyes], hx + EYE_R, hy + EYE_Y)
-    cv.stamp(MOUTHS[p.mouth], hx + MOUTH_X, hy + MOUTH_Y)
+    stamp_face(cv, p)
     cv.stamp(QUILT, 3, 32 - p.breathe)
     if p.breathe:  # keep the quilt's bottom edge on the frame
         cv.stamp(["K" + "u" * 40 + "K"], 3, 43)
@@ -87,4 +82,4 @@ def build_bed(p: Pose) -> tuple[Canvas, dict[str, RGB]]:
     for art, x, y in p.extras:
         cv.stamp(art, x, y)
     finish(cv)
-    return cv, {**PALETTE, **OUTFITS[p.outfit]}
+    return cv

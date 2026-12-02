@@ -41,6 +41,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run pre-commit run --all-files --show-diff-on-failure
       - run: uv run pyright
+      # The committed sprite sheets must match what the art generator draws.
+      - run: uv run python companion/art/generate.py --check
 
   test:
     name: pytest (${{ matrix.os }}, py${{ matrix.python }})

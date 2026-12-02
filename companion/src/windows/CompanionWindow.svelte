@@ -10,6 +10,7 @@
   import Character from "../features/character/Character.svelte";
   import CharacterMenu from "../features/character/CharacterMenu.svelte";
   import ChatBadge from "../features/character/ChatBadge.svelte";
+  import { look } from "../features/character/look.svelte";
   import SpeechBubble from "../features/character/SpeechBubble.svelte";
   import ChatPanel from "../features/chat/ChatPanel.svelte";
   import { openSettings, placeWindow, primaryButtonDown, quitApp, sleepMove, wakeMove } from "../platform/window";
@@ -139,7 +140,10 @@
   async function loadPrefs() {
     try {
       const s = await core.request("settings.get");
-      if (s.companion) prefs = s.companion;
+      if (s.companion) {
+        prefs = s.companion;
+        look.set(s.companion.appearance);
+      }
       if (!sleeping) await place(open);
     } catch {
       /* not connected yet; loaded on connect */

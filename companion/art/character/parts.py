@@ -6,7 +6,7 @@ from pixelart import Grid
 
 # --- body parts --------------------------------------------------------------------------
 
-HEAD: Grid = [  # 28 wide, placed at x=10
+TOUSLED: Grid = [  # 28 wide, placed at x=10: messy hair with a cowlick
     "..............KK............",
     ".............KLHK...........",
     "............KHHK............",
@@ -33,23 +33,130 @@ HEAD: Grid = [  # 28 wide, placed at x=10
 HEAD_X, HEAD_Y = 10, 1
 EYE_L, EYE_R, EYE_Y = 9, 16, 12  # head-local eye boxes are 3x4
 MOUTH_X, MOUTH_Y = 11, 17  # head-local mouth box is 6x3
+# Every hairstyle shares the face: rows FACE_ROWS, columns FACE_COLS of the head.
+FACE_ROWS, FACE_COLS = range(11, 22), range(7, 21)
 
-TORSO: Grid = [  # 24 wide, placed at x=12, y=22
-    "....KCCK........KCCK....",
-    "...KCCCcKssssssKcCCCK...",
-    "..KjJJJdKssssssKdJJJjK..",
-    "..KjJJJdCcKKKKcCdJJJjK..",
-    "..KjJJJdCCCCCCCCdJJJjK..",
-    "..KjJJJdCCCRRCCCdJJJjK..",
-    "..KjJJJdCRRRRRRCdJJJjK..",
-    "..KjJJJzCRCRRCRCzJJJjK..",
-    "..KjJJJzCRRRRRRCzJJJjK..",
-    "..KjJJJzCCCCCCCCzJJJjK..",
-    "..KjJJJzCKKKKKKCzJJJjK..",
-    "..KjjJJzcKccccKczJJjjK..",
-    "..KjjjJzccccccccJjjjK...",
-    "..KKKKKKKKKKKKKKKKKKKK..",
+
+def _row(start: int, content: str, width: int = 28) -> str:
+    """One grid row: ``content`` placed at column ``start`` of a transparent row."""
+    row = "." * start + content
+    if len(row) > width:
+        raise ValueError(f"row too wide: {row!r}")
+    return row.ljust(width, ".")
+
+
+def _sides(row: str, left: str, right: str) -> str:
+    """``row`` with its first and last columns replaced (hair falling beside the face)."""
+    return left + row[len(left) : len(row) - len(right)] + right
+
+
+# A neat, short cut with a side part: no cowlick, smooth on top.
+NEAT: Grid = [
+    _row(0, ""),
+    _row(0, ""),
+    _row(0, ""),
+    _row(9, "KKKKKKKKKK"),
+    _row(7, "KKHHHHHHHHHHKK"),
+    _row(5, "KKHHHHLLLLHHHHHHKK"),
+    _row(4, "KHHHHLLHHHHHHHHHHHHK"),
+    _row(3, "KHHHHHHHHhHHHHHHHHHHHK"),
+    _row(3, "KHHHHHHHhHHHHHHHHHHHHK"),
+    _row(2, "KHHHHHHHhSSSSHHHHHHHHhHK"),
+    _row(2, "KHHhSSSSSSSSSSSSSSSShHHK"),
+    *TOUSLED[11:],
 ]
+
+# A rounded bob: full on top, a fringe across the forehead, falling to the jaw on both sides.
+BOB: Grid = [
+    _row(0, ""),
+    _row(0, ""),
+    _row(0, ""),
+    _row(9, "KKKKKKKKKK"),
+    _row(6, "KKHHHLLLHHHHHHKK"),
+    _row(4, "KKHHLLHHHHHHHHHHHHKK"),
+    _row(3, "KHHLLHHHHHHHHHHHHHHHHK"),
+    _row(2, "KHHHHHHHHHHHHHHHHHHHHHHK"),
+    _row(1, "KHHHHhHHHHHHHHHHHHHHHHhHHK"),
+    _row(1, "KHHHhHHhHHHHHHHHhHHHHHhHHK"),
+    _row(1, "KHHhHHhHhHhHHhHhHhHHhHHhHK"),
+    *[_sides(r, "..KHHh", "hHHK..") for r in TOUSLED[11:16]],
+    *[_sides(r, ".KHHHh", "hHHHK.") for r in TOUSLED[16:20]],
+    _sides(TOUSLED[20], ".KHHhh", "hhHHK."),
+    _sides(TOUSLED[21], "..KKKK", "KKKK.."),
+]
+
+HEADS: dict[str, Grid] = {"tousled": TOUSLED, "neat": NEAT, "bob": BOB}
+HEAD = TOUSLED
+
+# Torsos by outfit style, 24 wide, placed at x=12, y=22. J/j is the outfit, d/z the trim, C/c
+# the shirt underneath with the robot logo R.
+TORSOS: dict[str, Grid] = {
+    "hoodie": [
+        "....KJJK........KJJK....",
+        "...KJJJjKssssssKjJJJK...",
+        "..KjJJJdKssssssKdJJJjK..",
+        "..KjJJJdJjKKKKjJdJJJjK..",
+        "..KjJJJdJJJJJJJJdJJJjK..",
+        "..KjJJJdJJJRRJJJdJJJjK..",
+        "..KjJJJdJRRRRRRJdJJJjK..",
+        "..KjJJJJJRJRRJRJJJJJjK..",
+        "..KjJJJJJRRRRRRJJJJJjK..",
+        "..KjJJJJJJJJJJJJJJJJjK..",
+        "..KjJJJJJKKKKKKJJJJJjK..",
+        "..KjjJJJjKjjjjKjJJJjjK..",
+        "..KjjjJJjjjjjjjjJjjjK...",
+        "..KKKKKKKKKKKKKKKKKKKK..",
+    ],
+    "tshirt": [
+        "....KJJK........KJJK....",
+        "...KJJJjKssssssKjJJJK...",
+        "..KjJJJJKssssssKJJJJjK..",
+        "..KjJJJJJdKKKKdJJJJJjK..",
+        "..KjJJJJJJddddJJJJJJjK..",
+        "..KjJJJJJJJRRJJJJJJJjK..",
+        "..KjJJJJJRRRRRRJJJJJjK..",
+        "..KjJJJJJRJRRJRJJJJJjK..",
+        "..KjJJJJJRRRRRRJJJJJjK..",
+        "..KjJJJJJJJJJJJJJJJJjK..",
+        "..KjJJJJJJJJJJJJJJJJjK..",
+        "..KjjJJJJJJJJJJJJJJjjK..",
+        "..KjjjJJjjjjjjjjJjjjK...",
+        "..KKKKKKKKKKKKKKKKKKKK..",
+    ],
+    "cardigan": [
+        "....KCCK........KCCK....",
+        "...KCCCcKssssssKcCCCK...",
+        "..KjJJJjKssssssKjJJJjK..",
+        "..KjJJJjCcKKKKcCjJJJjK..",
+        "..KjJJJjCCCCCCCCjJJJjK..",
+        "..KjJJJjCCCRRCCCjJJJjK..",
+        "..KjJJJdCRRRRRRCjJJJjK..",
+        "..KjJJJjCRCRRCRCjJJJjK..",
+        "..KjJJJdCRRRRRRCjJJJjK..",
+        "..KjJJJjCCCCCCCCjJJJjK..",
+        "..KjJJJdCKKKKKKCjJJJjK..",
+        "..KjjJJjcKccccKcjJJjjK..",
+        "..KjjjJjccccccccJjjjK...",
+        "..KKKKKKKKKKKKKKKKKKKK..",
+    ],
+    "jacket": [
+        "....KJJK........KJJK....",
+        "...KJJJjKssssssKjJJJK...",
+        "..KjJJJdKssssssKdJJJjK..",
+        "..KjJJJdCcKKKKcCdJJJjK..",
+        "..KjJJJdCCCCCCCCdJJJjK..",
+        "..KjJJJdCCCCCCCCdJJJjK..",
+        "..KjJJJdCCCCCCCCdJJJjK..",
+        "..KjJjjdCCCCCCCCdjjJjK..",
+        "..KjJJJdCCCCCCCCdJJJjK..",
+        "..KjJJJdCCCCCCCCdJJJjK..",
+        "..KjJJJdCCCCCCCCdJJJjK..",
+        "..KjjJJdccccccccdJJjjK..",
+        "..KjjjJdccccccccJjjjK...",
+        "..KKKKKKKKKKKKKKKKKKKK..",
+    ],
+}
+TORSO = TORSOS["hoodie"]
 TORSO_X, TORSO_Y = 12, 22
 
 LEGS: Grid = [  # 24 wide, placed at x=12, y=36
@@ -168,13 +275,36 @@ ARMS: dict[str, tuple[int, int, Grid]] = {
     ),
 }
 
+# Rows of each arm that stay sleeve in a T-shirt; the rest of the arm becomes skin.
+SLEEVE_ROWS: dict[str, range] = {
+    "pocket": range(0, 4),
+    "raise": range(10, 15),
+    "chin": range(8, 12),
+    "side": range(0, 4),
+    "front": range(0, 5),
+}
+# The cuff key Q per outfit style: the sleeve's shadow, or the trim colour.
+CUFF = {"hoodie": "a", "tshirt": "a", "cardigan": "d", "jacket": "d"}
+
+
+def arm_for(name: str, style: str) -> Grid:
+    """An arm for an outfit style: cuffs in that style's colour, bare forearms in a T-shirt."""
+    art = [row.replace("Q", CUFF[style]) for row in ARMS[name][2]]
+    if style != "tshirt":
+        return art
+    skin = str.maketrans({"A": "S", "a": "s", "Q": "S"})
+    raw = ARMS[name][2]
+    return [row if y in SLEEVE_ROWS[name] else raw[y].translate(skin) for y, row in enumerate(art)]
+
+
 # --- faces -------------------------------------------------------------------------------
 
+# "1" is the iris (the eye colour); lids, lashes and closed eyes stay dark.
 EYES: dict[str, Grid] = {
-    "open": ["KKK", "wKK", "KKK", "KKK"],
-    "up": ["wKK", "KKK", "KKK", "SSS"],
-    "side": ["KKK", "KKw", "KKK", "KKK"],
-    "wide": ["KKK", "wwK", "wKK", "KKK"],
+    "open": ["KKK", "w11", "111", "111"],
+    "up": ["w11", "111", "111", "SSS"],
+    "side": ["KKK", "11w", "111", "111"],
+    "wide": ["KKK", "ww1", "w11", "111"],
     "blink": ["SSS", "SSS", "KKK", "SSS"],
     "sleep": ["SSS", "SSS", "KSK", "SKS"],
     "happy": ["SKS", "KSK", "SSS", "SSS"],
