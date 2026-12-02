@@ -16,6 +16,10 @@ from spa_model import Message, ToolSpec
 # template's own tokens.
 RESERVE_TOKENS = 384
 MIN_TOOL_CHARS = 400
+# When old history must go, drop it until the request is this share of the budget, not just
+# under it: every drop changes the start of the request (the server reads it all again), so one
+# larger drop beats one small drop on every step.
+DROP_TO = 0.8
 # Starting estimate of characters per token; corrected from the server's count on overflow.
 CHARS_PER_TOKEN = 3.0
 
@@ -89,10 +93,12 @@ def fit(
     budget: int,
 ) -> bool:
     """Trim in place until the request fits ``budget`` characters: first the oldest history,
-    a whole turn at a time, then the largest tool results of this task. False if it cannot."""
-    while history and request_size(system, history, turn, specs) > budget:
-        del history[0]
-        history[:] = whole_turns(history)
+    a whole turn at a time (down to ``DROP_TO`` of the budget), then the largest tool results
+    of this task. False if it cannot."""
+    if history and request_size(system, history, turn, specs) > budget:
+        while history and request_size(system, history, turn, specs) > budget * DROP_TO:
+            del history[0]
+            history[:] = whole_turns(history)
     while (over := request_size(system, history, turn, specs) - budget) > 0:
         big = [
             i for i, m in enumerate(turn) if m.role == "tool" and len(m.content) > MIN_TOOL_CHARS

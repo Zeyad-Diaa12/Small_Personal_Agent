@@ -32,7 +32,7 @@ def test_find_tools_lists_searches_and_loads() -> None:
         ),
         "read_file": tool("read_file"),
     }
-    loaded: set[str] = set()
+    loaded: dict[str, None] = {}
     finder = tool_finder(tools, loaded)
     listing = finder.run({})
     assert "screen:" in listing and "browser:" in listing and "read_file" not in listing
@@ -40,7 +40,7 @@ def test_find_tools_lists_searches_and_loads() -> None:
     assert "browser_click" not in finder.run({"query": "zoom"})
     assert "No tools match" in finder.run({"query": "teleport"})
     out = finder.run({"load": ["zoom", "computer__nope"]})
-    assert loaded == {"computer__zoom"}
+    assert list(loaded) == ["computer__zoom"]
     assert "Not found: computer__nope" in out
     assert "(loaded)" in finder.run({"query": "zoom"})
 
@@ -62,13 +62,30 @@ def test_deferred_tools_reach_the_model_only_after_loading(harness) -> None:
     h.agent.submit("zoom in")
     h.wait_for("task.completed")
     assert "find_tools" in seen[0] and "computer__zoom" not in seen[0]
-    assert "computer__zoom" in seen[1]
-    # A new task starts with nothing loaded.
+    assert seen[1][-1] == "computer__zoom"  # loaded tools go last, so the list changes late
+    # The next task in the chat keeps it: the same tool list, so the server's cache holds.
+    first = seen[-1]
     seen.clear()
     h.events.clear()
     h.agent.submit("again")
     h.wait_for("task.completed")
+    assert seen[0] == first
+    # Another chat starts with nothing loaded.
+    h.agent.load_history([], False)
+    seen.clear()
+    h.events.clear()
+    h.agent.submit("new chat")
+    h.wait_for("task.completed")
     assert "computer__zoom" not in seen[0]
+
+
+def test_loaded_tools_are_capped_oldest_first() -> None:
+    tools = {f"computer__t{i}": tool(f"computer__t{i}", deferred=True) for i in range(5)}
+    loaded: dict[str, None] = {}
+    finder = tool_finder(tools, loaded, limit=3)
+    finder.run({"load": ["t0", "t1", "t2"]})
+    finder.run({"load": ["t3", "t1"]})
+    assert list(loaded) == ["computer__t1", "computer__t2", "computer__t3"]
 
 
 def test_no_finder_without_deferred_tools(harness) -> None:

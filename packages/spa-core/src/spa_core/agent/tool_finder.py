@@ -19,7 +19,7 @@ MAX_CATALOG_CHARS = 3500
 DESCRIPTION = (
     "List more tools you can load (computer use: browser, screen, clipboard, sessions and more). "
     "No arguments lists them; query searches them; load: [names] makes them usable from the next "
-    "step of this task."
+    "step, for the rest of this chat."
 )
 SCHEMA = {
     "type": "object",
@@ -39,8 +39,9 @@ def _short(name: str) -> str:
     return name.split("__", 1)[-1]
 
 
-def tool_finder(tools: dict[str, Tool], loaded: set[str]) -> Tool:
-    """The ``find_tools`` tool over the deferred ones in ``tools``; loading adds to ``loaded``."""
+def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16) -> Tool:
+    """The ``find_tools`` tool over the deferred ones in ``tools``. Loading adds to ``loaded``
+    (kept in load order); past ``limit`` the oldest loaded tool is dropped."""
     deferred = {name: t for name, t in tools.items() if t.deferred}
 
     def resolve(wanted: str) -> str | None:
@@ -54,8 +55,11 @@ def tool_finder(tools: dict[str, Tool], loaded: set[str]) -> Tool:
         if load:
             found = [n for w in load if (n := resolve(w))]
             missing = [w for w in load if not resolve(w)]
-            loaded.update(found)
-            lines = [f"Loaded for this task: {', '.join(found) or 'nothing'}."]
+            for n in found:
+                loaded.setdefault(n, None)
+            while len(loaded) > limit:
+                del loaded[next(iter(loaded))]
+            lines = [f"Loaded: {', '.join(found) or 'nothing'}."]
             lines += [f"- {n}: {deferred[n].spec.description}" for n in found]
             if missing:
                 lines.append(f"Not found: {', '.join(missing)}. Call find_tools to see the names.")

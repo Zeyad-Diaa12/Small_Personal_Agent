@@ -66,3 +66,30 @@ point should be adjustable within what the model allows.
 - **Revisit triggers:**
   - summaries often lose facts the user needs (consider retrieval, option C);
   - models with much larger contexts make the extra call not worth it.
+
+**Note (2026-12-02): keeping requests cheap to process.** llama-server keeps what it has read
+and only reads what is new, as long as the request starts the same way. Measured on an RTX 4060
+with Qwen 3.5 4B (Gemma 4 E4B behaves the same, with thinking on or off):
+
+| Change from the previous request | Tokens read again |
+|---|---|
+| a turn appended at the end | 4 to 30 |
+| an edit near the end of the system prompt | about 550 |
+| an edit near the start (a time in the system prompt) | all of it (about 4,400) |
+
+So SPA keeps the start of every request fixed:
+
+- The system prompt says only the date. The exact time comes from `get_time`. Before, it changed
+  every minute.
+- The saved notes for a task travel in that task's message, not in the system prompt. The chat
+  history keeps the plain message. Before, the notes changed the system prompt on every task, so
+  each task read the whole chat again.
+- When old turns must be dropped to fit, they are dropped down to 80% of the room, not just
+  under it, so the following steps append again.
+- A chat of more than 150 messages is summarized even if it still fits. Saved history is capped
+  at 200 messages, cut back to 150 in one go.
+- The token estimate is not corrected from requests that carry an image, whose size is only
+  estimated.
+
+In a five-task test chat, the tokens read again at the start of each new task fell from 176–831
+to 119–222. They now depend on the last task only, not on the length of the chat.

@@ -51,9 +51,9 @@ conversation, so ten reads of a window cost ten trees, though only the newest is
    - with no arguments it lists the deferred tools by group, one line each (capped at
      3,500 characters);
    - `query` filters the list by words in the name, group or description;
-   - `load: [names]` makes those tools available for the rest of the task. Short names
-     (`zoom` for `computer__zoom`) work too.
-   Loading changes nothing about permissions. A new task starts with nothing loaded.
+   - `load: [names]` makes those tools available for the rest of the chat (see the note
+     below). Short names (`zoom` for `computer__zoom`) work too.
+   Loading changes nothing about permissions. A new chat starts with nothing loaded.
 3. **cua-driver's catalog** (`integrations/cua_tools.py`):
    - Every tool SPA knows has a hand-written risk, a short description (at most about 200
      characters), the arguments the model may set, and a group.
@@ -125,3 +125,18 @@ conversation, so ten reads of a window cost ten trees, though only the newest is
   - other MCP servers grow large enough to need deferring (the mechanism is generic);
   - models stop finding tools reliably through the finder;
   - cua-driver changes its addressing again.
+
+**Note (2026-12-02): loaded tools stay for the chat.** llama-server reuses the part of a request
+it has already read only while the start of the request stays the same, and the tool list comes
+first. Measured with Qwen 3.5 4B and Gemma 4 E4B: adding one tool to the list made the server
+read the whole request again (about 4,500 tokens). So:
+
+- A loaded tool stays loaded until the chat changes, at most 16 (the oldest goes first). Before,
+  every new task dropped it, and the next task was read again from the start.
+- Loaded tools go at the end of the list, in load order.
+- SPA's built-in tools are not deferred. Hiding the rarely used ones would save about 300 tokens
+  per request, but each load would cost a full re-read of the chat, which takes far longer on a
+  computer without a GPU.
+- Replacing an older window snapshot with a stub costs a re-read of what follows it (about 1,600
+  tokens in the probe). It stays, because a stale snapshot can mislead the model about which
+  control is which.

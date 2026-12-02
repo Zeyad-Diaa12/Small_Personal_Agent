@@ -2,5 +2,5 @@
 
 The agent controller loop (ADR-0016) and its parts: approvals waiting for the user, the
 context budget, summarizing long chats (`compaction.py`, ADR-0028), `find_tools` for
-deferred tools (`tool_finder.py`, ADR-0029), the system prompt, the event type, and the open chat (`chats.py`: recording a
+deferred tools (`tool_finder.py`, ADR-0029, loaded for the whole chat), the system prompt (kept the same all day so the server's cache holds, ADR-0028 note), the event type, and the open chat (`chats.py`: recording a
 chat and switching between chats). No tools or transport code here.

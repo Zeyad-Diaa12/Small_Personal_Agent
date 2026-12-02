@@ -39,7 +39,7 @@ from spa_core.agent.context import (
     whole_turns,
 )
 from spa_core.agent.events import Emit
-from spa_core.agent.prompt import system_prompt
+from spa_core.agent.prompt import system_prompt, with_notes
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, decide
@@ -57,8 +57,14 @@ NO_VISION = (
     "(An image came back, but this model cannot see images. Read the window as text with "
     "computer__get_window_state, or turn on 'Let SPA see screenshots' in Settings > Model.)"
 )
-# A safety cap only: long chats are summarized long before this (ADR-0028).
+# Chats this long are summarized even if they still fit (ADR-0028), and the saved history never
+# holds more than HISTORY_MESSAGES: past it, it is cut back to HISTORY_KEEP in one go, so the
+# start of the history does not shift (and lose the server's cache) on every task.
+COMPACT_MESSAGES = 150
 HISTORY_MESSAGES = 200
+HISTORY_KEEP = 150
+# Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
+MAX_LOADED = 16
 
 
 def may_hold_untrusted(messages: list[Message]) -> bool:
@@ -121,8 +127,10 @@ class Agent:
         # whole chat: that text stays in the history (or its summary) the model sees in later
         # tasks. Only another chat (``load_history``) changes it.
         self._tainted = False
-        # Deferred tools the model loaded for the running task (ADR-0029).
-        self._loaded: set[str] = set()
+        # Deferred tools the model loaded in this chat, in load order (ADR-0029). They stay
+        # for the chat: the tool list opens every request, so changing it back after each
+        # task would make the server read the whole chat again.
+        self._loaded: dict[str, None] = {}
         self._ids = itertools.count(1)
         self.state = "idle"
 
@@ -141,7 +149,6 @@ class Agent:
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
-            self._loaded = set()
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
         return {"task_id": task_id}
@@ -193,6 +200,7 @@ class Agent:
                 raise RuntimeError("SPA is busy with a task.")
             self._history = list(messages)
             self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
+            self._loaded = {}
 
     @property
     def tainted(self) -> bool:
@@ -217,8 +225,8 @@ class Agent:
         task = self._task
         self._emit(method, {"task_id": task["id"] if task else None, **params})
 
-    def _system_prompt(self, instruction: str) -> str:
-        return system_prompt(self._settings(), self._memory.search(instruction, limit=6))
+    def _notes(self, instruction: str) -> list[dict[str, Any]]:
+        return self._memory.search(instruction, limit=6)
 
     def _run(self, task_id: str, text: str) -> None:
         self._audit.write("instruction", task_id=task_id, text=text)
@@ -254,9 +262,10 @@ class Agent:
         if backend is None:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
-        base = self._system_prompt(text)
+        base = system_prompt(s)
         summary, history = compaction.split_summary(list(self._history))
-        turn: list[Message] = [Message("user", text)]
+        instruction = text  # ``text`` is reused for tool results below
+        turn: list[Message] = [Message("user", with_notes(text, self._notes(text)))]
         latest: dict[str, int] = {}  # supersede key -> index in ``turn`` of the newest result
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
@@ -264,9 +273,12 @@ class Agent:
                 self._task["steps"] = step
             tools = {t.name: t for t in self._tools()}
             if any(t.deferred for t in tools.values()):
-                finder = tool_finder(tools, self._loaded)
+                finder = tool_finder(tools, self._loaded, MAX_LOADED)
                 tools[finder.name] = finder
-            specs = [t.spec for t in tools.values() if not t.deferred or t.name in self._loaded]
+            # Loaded tools go last, in load order, so loading one changes the list as late as
+            # possible and the next task's list is the same as this one's.
+            specs = [t.spec for t in tools.values() if not t.deferred]
+            specs += [tools[n].spec for n in self._loaded if n in tools and tools[n].deferred]
             self._set_state("thinking")
             self._event("agent.thinking", {"step": step})
             summary = self._compact(backend, base, summary, history, turn, specs)
@@ -276,8 +288,11 @@ class Agent:
             if not response.tool_calls:
                 answer = response.text.strip() or "(no answer)"
                 turn.append(Message("assistant", answer))
+                turn[0] = Message("user", instruction)  # the notes were for this task only
                 kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not _screenshot(m)]
-                recent = whole_turns((history + kept)[-HISTORY_MESSAGES:])
+                recent = history + kept
+                if len(recent) > HISTORY_MESSAGES:
+                    recent = whole_turns(recent[-HISTORY_KEEP:])
                 self._history = compaction.join_summary(summary, recent)
                 self._on_history(list(self._history))
                 return answer
@@ -337,7 +352,7 @@ class Agent:
         )
         # The conversation only: the point already leaves room for the tool definitions.
         before = budget.tokens(request_size(self._system(base, summary), history, turn, []))
-        if before <= limit:
+        if before <= limit and len(history) <= COMPACT_MESSAGES:
             return summary
         older, recent = compaction.split_turns(history, compaction.KEEP_TURNS)
         if not older:
@@ -395,7 +410,8 @@ class Agent:
                     ) from exc
                 self._budget.correct(request_size(system, history, turn, specs), n_prompt)
                 continue
-            if response.usage.prompt_tokens:
+            # Images are estimated, not measured: a request with one would skew the estimate.
+            if response.usage.prompt_tokens and not any(m.images for m in (*history, *turn)):
                 self._budget.observe(
                     request_size(system, history, turn, specs), response.usage.prompt_tokens
                 )
