@@ -1,13 +1,17 @@
-"""Connects to the MCP servers the user configured and offers their tools (ADR-0011 §2).
+"""Connects to MCP servers and offers their tools (ADR-0011 §2).
 
-MCP tools get ``risk: unknown`` (always asks) unless the user set a risk for them; the server's
-own annotations are not trusted. Tool names are prefixed with the server name.
+Tools of the servers the user configured get ``risk: unknown`` (always asks) unless the user set
+a risk for them; the server's own annotations are not trusted. Servers SPA manages itself
+(``ManagedServer``, such as computer use, ADR-0026) set each tool's risk in their adapter, and
+their names are reserved. Tool names are prefixed with the server name.
 """
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import anyio
@@ -19,12 +23,33 @@ from spa_model import ToolSpec
 from spa_core.config import McpServerSettings
 from spa_core.tools.base import Tool, ToolFailed
 
+CALL_TIMEOUT = 60.0  # seconds, per MCP request
+
 
 def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)[:30]
 
 
+Adapter = Callable[[Tool], "Tool | None"]
+
+
+@dataclass(frozen=True)
+class ManagedServer:
+    """An MCP server SPA runs itself: its tools pass through ``adapt``, which sets each tool's
+    risk or drops it, and its process gets ``env`` on top of the safe default environment.
+    With ``structured``, a tool's raw result is JSON ``{"text": ..., "structured": ...}`` (the
+    MCP structured content) for the adapter to unpack; the model never sees it directly."""
+
+    settings: McpServerSettings
+    adapt: Adapter
+    env: dict[str, str] = field(default_factory=dict)
+    structured: bool = False
+
+
 class McpManager:
+    """Connections to MCP servers: the user's own, plus servers SPA manages itself (such as
+    computer use), whose tools pass through an adapter that sets their risk and filters them."""
+
     def __init__(self, on_event: Callable[[str, dict[str, Any]], None]) -> None:
         self._on_event = on_event
         self._portal_cm: Any = None
@@ -34,17 +59,31 @@ class McpManager:
         self.tools: list[Tool] = []
         self.status: dict[str, dict[str, Any]] = {}
 
-    def start(self, servers: list[McpServerSettings]) -> None:
+    def start(
+        self,
+        servers: list[McpServerSettings],
+        managed: Sequence[ManagedServer] = (),
+    ) -> None:
         self.stop()
+        reserved = {_safe(m.settings.name) for m in managed}
         self._portal_cm = anyio.from_thread.start_blocking_portal()
         self._portal = self._portal_cm.__enter__()
         self._stop = self._portal.call(anyio.Event)
         tools: list[Tool] = []
+        plan: list[tuple[McpServerSettings, ManagedServer | None]] = []
         for server in servers:
             if not server.enabled:
                 continue
+            if _safe(server.name) in reserved:
+                detail = f"the name '{server.name}' is reserved for SPA's own tools; rename it"
+                self.status[server.name] = {"state": "error", "detail": detail}
+                self._on_event("mcp.error", {"server": server.name, "detail": detail})
+                continue
+            plan.append((server, None))
+        plan += [(m.settings, m) for m in managed]
+        for server, own in plan:
             try:
-                future, server_tools = self._portal.start_task(self._serve, server)
+                future, server_tools = self._portal.start_task(self._serve, server, own)
                 self._futures.append(future)
                 tools += server_tools
             except Exception as exc:
@@ -53,24 +92,30 @@ class McpManager:
         self.tools = tools
 
     async def _serve(
-        self, server: McpServerSettings, *, task_status: Any = anyio.TASK_STATUS_IGNORED
+        self,
+        server: McpServerSettings,
+        own: ManagedServer | None,
+        *,
+        task_status: Any = anyio.TASK_STATUS_IGNORED,
     ) -> None:
         """Holds one connection open until ``stop`` (enter and exit in the same task)."""
         target: Any
         if server.command:
-            target = StdioServerParameters(command=server.command, args=list(server.args))
+            env = own.env if own is not None else None
+            target = StdioServerParameters(command=server.command, args=list(server.args), env=env)
         elif server.url:
             target = server.url
         else:
             raise ValueError("set a command or a URL")
-        with anyio.fail_after(30):
-            client_cm = Client(target)
-            client = await client_cm.__aenter__()
-        try:
-            with anyio.fail_after(30):
-                listed = await client.list_tools()
+        # The client's own timeout covers the handshake and every request. A cancel scope must
+        # not wrap the connection itself: it stays open in this task until ``stop``.
+        async with Client(target, read_timeout_seconds=CALL_TIMEOUT) as client:
+            listed = await client.list_tools()
             prefix = _safe(server.name)
-            tools = [self._wrap(server.name, prefix, client, t) for t in listed.tools]
+            structured = own is not None and own.structured
+            tools = [self._wrap(server.name, prefix, client, t, structured) for t in listed.tools]
+            if own is not None:
+                tools = [a for t in tools if (a := own.adapt(t)) is not None]
             self.status[server.name] = {"state": "connected", "tools": len(tools)}
             self._on_event(
                 "mcp.connected", {"server": server.name, "tools": [t.name for t in tools]}
@@ -78,10 +123,10 @@ class McpManager:
             task_status.started(tools)
             if self._stop is not None:
                 await self._stop.wait()
-        finally:
-            await client_cm.__aexit__(None, None, None)
 
-    def _wrap(self, server: str, prefix: str, client: Client, tool: types.Tool) -> Tool:
+    def _wrap(
+        self, server: str, prefix: str, client: Client, tool: types.Tool, structured: bool = False
+    ) -> Tool:
         remote = tool.name
 
         def run(args: dict[str, Any]) -> str:
@@ -89,6 +134,8 @@ class McpManager:
             text = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
             if result.is_error:
                 raise ToolFailed(text or "Error: the MCP tool failed.")
+            if structured:
+                return json.dumps({"text": text, "structured": result.structured_content})
             return text or "(no text result)"
 
         return Tool(

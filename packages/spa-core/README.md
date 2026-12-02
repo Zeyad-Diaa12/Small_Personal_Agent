@@ -14,7 +14,7 @@ service once (`Application`). Packages, top layer first; each imports only from 
 | `api/` | ADR-0013 WebSocket (127.0.0.1 only, token first, origin allowlist, limits), the RPC handlers and `connection.json` |
 | `agent/` | Controller (ADR-0016): model step → schema check → policy → approval → run → log, with a step budget, pause, cancel and kill switch; approvals, context budget, system prompt |
 | `tools/` | Tool format with the `spa` block (ADR-0011), the registry, and built-in tools in `builtin/`: files and documents, opening files/web pages/apps, zip, web fetch/search/download (with the public-address guard), clipboard, system info and processes, memory, time, and `run_command` (always asks) |
-| `integrations/` | User-configured MCP servers; their tools start as `risk: unknown` |
+| `integrations/` | MCP servers: the user's own (their tools start as `risk: unknown`) and computer use through cua-driver, which SPA manages (ADR-0026) |
 | `policy/` | Permission policy (ADR-0012): per-risk defaults, allowed folders, grants, off-limits and secret paths |
 | `runtime/` | Starts and supervises `llama-server` (ADR-0024 §2); detects RAM, CPU and GPU and suggests Light / Balanced / High model setups per ADR-0003 tier |
 | `storage/` | Audit log; notes in SQLite the user can see and delete, secrets refused (ADR-0018) |
@@ -32,7 +32,10 @@ call is retried once. Long files are read in parts (`read_file` `start`).
 **Tool risks:** see the ADR-0012 note on action tools (opening executables and running commands
 always ask, every time).
 
-**Preview limits:** no computer use yet, PDFs cannot be read yet, no "Edit" choice on approval cards, memory search is
+**Computer use:** off by default; turn it on in Settings → Computer use after installing
+cua-driver yourself. See ADR-0026.
+
+**Preview limits:** PDFs cannot be read yet, no "Edit" choice on approval cards, memory search is
 by keywords, and the web search tool scrapes DuckDuckGo's HTML page (it asks first, every time,
 unless you grant it).
 

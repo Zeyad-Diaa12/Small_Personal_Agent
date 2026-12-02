@@ -51,8 +51,8 @@ where the core keeps its files, and the companion's build tooling (ADR-0014 §5)
 7. **Preview scope:** chat with the agent through the companion, real file tools and web
    fetch/search through the permission policy with approval cards, audit log, kill switch,
    user-configured MCP servers, a simple memory (notes the user can view and delete), and
-   settings (model, tools, MCP servers, permissions). Not in the preview: computer use,
-   vector search in memory, installer, auto-start, macOS/Linux.
+   settings (model, tools, MCP servers, permissions). Not in the preview: computer use (since
+   added, see ADR-0026), vector search in memory, installer, auto-start, macOS/Linux.
 
 ## Consequences
 

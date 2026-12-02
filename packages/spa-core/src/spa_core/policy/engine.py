@@ -21,6 +21,9 @@ Scope = Literal["once", "task", "always"]
 
 
 NEVER_ALWAYS = ("destructive",)  # §2: "always allow" is never offered for these
+# Side effects whose grants last one task at most: driving app windows can reach anything the
+# user can, so "always allow" is never offered for it (ADR-0026).
+TASK_AT_MOST = ("computer",)
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,13 @@ def effective_risk(tool: Tool, args: dict[str, Any], overrides: dict[str, str]) 
     if raised and order.get(raised, 0) > order.get(risk, 0):
         risk = raised
     return risk
+
+
+def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
+    """Whether "always allow" may be offered for, or saved on, this tool."""
+    if tool.always_ask or any(e in TASK_AT_MOST for e in tool.side_effects):
+        return False
+    return effective_risk(tool, {}, overrides) not in NEVER_ALWAYS
 
 
 def decide(
@@ -82,7 +92,12 @@ def decide(
         )
     if risk != "destructive" and grants.covers(tool.name):
         return Decision("allow", risk, "granted by the user")
-    scopes: tuple[Scope, ...] = ("once",) if risk in NEVER_ALWAYS else ("once", "task", "always")
+    if risk in NEVER_ALWAYS:
+        scopes: tuple[Scope, ...] = ("once",)
+    elif any(e in TASK_AT_MOST for e in tool.side_effects):
+        scopes = ("once", "task")
+    else:
+        scopes = ("once", "task", "always")
     reasons = {
         "sensitive": "sends data off this computer" if tool.data_egress else "sensitive action",
         "destructive": "cannot be undone",
