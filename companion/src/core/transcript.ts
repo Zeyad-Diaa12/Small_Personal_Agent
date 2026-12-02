@@ -49,12 +49,27 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
   }
 }
 
-/** A stored chat's transcript: its events replayed in order. A tool still "running" in a
- * stored chat never finished (SPA stopped mid-task), so it shows as failed. */
-export function replay(events: { method: string; params: any; time: number }[]): ChatItem[] {
+const TASK_END = new Set(["task.completed", "task.failed", "task.cancelled"]);
+
+/** A stored chat's transcript: its events replayed in order. A tool still "running" belongs to
+ * a task that never ended (SPA stopped mid-task) and shows as failed, unless `busy` says the
+ * last task is still running now (the window reconnected mid-task): `tool.finished` follows. */
+export function replay(events: { method: string; params: any; time: number }[], busy = false): ChatItem[] {
   const chat: ChatItem[] = [];
-  for (const e of events) applyEvent(chat, e.method, e.params, e.time);
-  for (const c of chat) if (c.status === "running") c.status = "failed";
+  let lastStart = 0; // index of the last task's first transcript item
+  let lastEnded = false;
+  for (const e of events) {
+    if (e.method === "instruction.received") {
+      lastStart = chat.length;
+      lastEnded = false;
+    }
+    if (TASK_END.has(e.method)) lastEnded = true;
+    applyEvent(chat, e.method, e.params, e.time);
+  }
+  const live = busy && !lastEnded;
+  chat.forEach((c, i) => {
+    if (c.status === "running" && !(live && i >= lastStart)) c.status = "failed";
+  });
   return chat;
 }
 
