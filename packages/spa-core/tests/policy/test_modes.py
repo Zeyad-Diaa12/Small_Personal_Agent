@@ -60,7 +60,34 @@ def test_after_reading_others_text_auto_asks_before_what_cannot_be_undone(
     d = check(tools["remember"], {"text": "x"}, mode="auto", tainted=True)
     assert d.action == "ask"
     write = {"path": str(tmp_path / "ok" / "a.txt"), "content": "x"}
-    assert check(tools["write_file"], write, mode="auto", tainted=True).action == "allow"
+    allowed = [tmp_path / "ok"]
+    assert (
+        check(tools["write_file"], write, allowed=allowed, mode="auto", tainted=True).action
+        == "allow"
+    )
+    away = {"path": str(tmp_path / "elsewhere" / "a.txt"), "content": "x"}
+    d = check(tools["write_file"], away, allowed=allowed, mode="auto", tainted=True)
+    assert d.action == "ask"
+    assert check(tools["write_file"], away, allowed=allowed, mode="auto").action == "allow"
+
+
+def test_writing_where_files_run_by_themselves_always_asks(tools, check, tmp_path: Path) -> None:
+    startup = tmp_path / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/run.bat"
+    for target in (
+        startup,
+        tmp_path / "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1",
+        tmp_path / ".bashrc",
+        tmp_path / "repo/.git/hooks/pre-commit",
+        tmp_path / ".config/autostart/x.desktop",
+    ):
+        for mode in ("manual", "auto"):
+            d = check(
+                tools["write_file"], {"path": str(target), "content": "x"},
+                allowed=[tmp_path], mode=mode,
+            )  # fmt: skip
+            assert (d.action, d.scopes) == ("ask", ("once",)), (target, mode)
+    move = {"source": str(tmp_path / "a.bat"), "destination": str(startup)}
+    assert check(tools["move_file"], move, allowed=[tmp_path], mode="auto").action == "ask"
 
 
 def test_auto_runs_unknown_mcp_tools_only_from_trusted_servers(check) -> None:
