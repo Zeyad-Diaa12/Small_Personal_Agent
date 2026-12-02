@@ -8,6 +8,7 @@
   import { NAV, TITLES, type Tab } from "../features/settings/format";
   import AboutPage from "../features/settings/pages/AboutPage.svelte";
   import ActivityPage from "../features/settings/pages/ActivityPage.svelte";
+  import AppearancePage from "../features/settings/pages/AppearancePage.svelte";
   import CompanionPage from "../features/settings/pages/CompanionPage.svelte";
   import ComputerPage from "../features/settings/pages/ComputerPage.svelte";
   import FoldersPage from "../features/settings/pages/FoldersPage.svelte";
@@ -19,7 +20,7 @@
   import Icon from "../ui/Icon.svelte";
 
   const PAGES: Record<Tab, Component<{ store: SettingsStore }>> = {
-    companion: CompanionPage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
+    companion: CompanionPage, appearance: AppearancePage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
     computer: ComputerPage, mcp: McpPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
   };
 

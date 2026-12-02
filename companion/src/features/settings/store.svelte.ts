@@ -2,6 +2,7 @@
 // Only the user changes settings, here (ADR-0012 §7); the core validates and saves them.
 
 import { core } from "../../core/client.svelte";
+import { look } from "../character/look.svelte";
 
 export class SettingsStore {
   /** The settings as edited (null until loaded). */
@@ -21,6 +22,7 @@ export class SettingsStore {
     const got = await core.request("settings.get");
     this.s = got;
     this.original = JSON.stringify(got);
+    look.set(got.companion?.appearance);
     this.family = String(got.model.alias).startsWith("gemma") ? "gemma" : "qwen";
     this.coreState = await core.request("state.get");
     await Promise.all([this.loadTools(), this.loadHardware()]);
@@ -45,6 +47,7 @@ export class SettingsStore {
       const got = await core.request("settings.set", { settings: $state.snapshot(this.s) });
       this.s = got;
       this.original = JSON.stringify(got);
+      look.set(got.companion?.appearance);
       this.flash("Saved");
       await this.loadTools();
     } catch (e) {

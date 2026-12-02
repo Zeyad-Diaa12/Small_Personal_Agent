@@ -7,7 +7,7 @@ no new dependency is needed (ADR-0022).
 
 | File | What it holds |
 |------|---------------|
-| [character/](character/) | Palette, outfits, body parts, faces, props held in hand, the bed, and every state animation |
+| [character/](character/) | Palette and colour slots, hairstyles, outfit styles, faces, props held in hand, accessories, the bed, and every state animation |
 | [props.py](props.py) | The 4 prop icons (magnifying glass, mini computer, documents, MCP connection) |
 | [pixelart.py](pixelart.py) | Canvas, PNG encoder/decoder and Aseprite JSON writer |
 | [generate.py](generate.py) | Entry point: writes `../assets/sprites/` and `../dev/sprite-preview.html` |
@@ -32,17 +32,26 @@ The output is deterministic: no timestamps, fixed frame order, LF line endings.
 
 ## How a frame is built
 
-`character.build(Pose)` (in `character/pose.py`) layers parts on a 48×48 canvas: legs → torso → head → eyes and mouth →
-glasses → arms → props and effects. A `Pose` picks the outfit, expression, arm poses and
-offsets (breathing, head bob, foot tap). Outfits recolor the same torso and sleeves through
-the keys `J j d z A a Q`:
+`character.build(Pose)` (in `character/pose.py`) layers parts on a 48×48 canvas: legs → torso →
+head → eyes and mouth → arms → props and effects. A `Pose` picks the expression, arm poses and
+offsets (breathing, head bob, foot tap), plus the user's hairstyle (`hair`) and outfit style
+(`style`). States show what the agent does through poses, props and effects only, never
+through the outfit, so they read the same in every look.
 
-| Outfit | Used by | Look |
-|--------|---------|------|
-| `hoodie` | idle, listening, waiting, approval, error, sleeping | cream hoodie with the robot logo |
-| `cardigan` | thinking, planning | tan cardigan over the hoodie, glasses |
-| `vest` | tool use | dark work vest with yellow trim and a meter |
-| `gold` | success | white jacket with gold trim |
+### The user's look
+
+| Choice | Where it is drawn |
+|--------|-------------------|
+| Hairstyle: `tousled`, `neat`, `bob` | `parts.HEADS`; every head shares the face (checked by the generator) |
+| Outfit style: `hoodie`, `tshirt`, `cardigan`, `jacket` | `parts.TORSOS`, and `parts.arm_for` (cuff colour; bare forearms in a T-shirt) |
+| Accessories: `cape`, `hat`, `scarf`, `glasses` | `character/accessories.py`: one layer each, drawn per frame from the pose |
+| Colours | `palette.SLOTS`: each slot (hair, skin, eyes, outfit, trim, pants, shoes, accessory) has its own base, shadow, highlight and outline keys |
+
+The generator writes one indexed body sheet per hairstyle × outfit style and one per accessory
+layer, plus `spa-appearance.json`. The companion paints them with the user's colours. It
+derives the shadow, highlight and outline from the chosen colour with the same offsets the
+default shades have, and keeps the hand-tuned defaults when a colour is not changed. The
+generator also checks that the beanie covers every hairstyle's crown.
 
 Arms are drawn for the left side of the screen; `flip=True` mirrors them to the right.
 
