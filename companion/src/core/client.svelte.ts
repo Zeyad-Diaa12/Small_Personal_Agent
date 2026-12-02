@@ -4,6 +4,7 @@
 
 import { coreConnection } from "../platform/window";
 import { explain } from "./errors";
+import { applyEvent, replay } from "./transcript";
 import type { Anim, Approval, ChatItem, Prop } from "./types";
 
 export type * from "./types";
@@ -28,6 +29,9 @@ class CoreClient {
     state: "unknown", alias: null, detail: "",
   });
   chat = $state<ChatItem[]>([]);
+  /** The open chat (null until its first message creates it). */
+  chatId = $state<string | null>(null);
+  chatTitle = $state<string | null>(null);
   approvals = $state<Approval[]>([]);
   status = $state("");
 
@@ -124,9 +128,18 @@ class CoreClient {
     this.stopped = s.agent.stopped;
     this.busy = s.agent.task !== null;
     this.approvals = s.agent.pending_approvals;
+    await this.#loadChat();
     this.#idleAnim();
     if (this.approvals.length) this.anim = "requesting_approval";
     else if (this.busy) this.anim = "thinking";
+  }
+
+  /** Show the open chat as the core has it (after connecting, or when another chat opens). */
+  async #loadChat(): Promise<void> {
+    const c = await this.request("chats.current");
+    this.chatId = c.id;
+    this.chatTitle = c.title;
+    this.chat = replay(c.events);
   }
 
   #idleAnim(): void {
@@ -144,6 +157,7 @@ class CoreClient {
 
   #onEvent(method: string, p: any): void {
     for (const fn of this.#listeners) fn(method, p);
+    applyEvent(this.chat, method, p);
     switch (method) {
       case "model.status":
         this.model = { state: p.state, alias: p.alias, detail: p.detail };
@@ -160,26 +174,14 @@ class CoreClient {
         this.prop = null;
         this.status = p.step > 1 ? `Thinking (step ${p.step})` : "Thinking";
         break;
-      case "agent.message":
-        this.add({ kind: "agent", text: p.text });
-        break;
       case "tool.started":
         this.anim = "tool_use";
         this.prop = PROPS.has(p.companion_state) ? p.companion_state : null;
         this.status = `Using ${p.tool}`;
-        this.add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
-        break;
-      case "tool.finished":
-        this.#finishTool(p.tool, "ok", p.preview);
         break;
       case "tool.failed":
         this.anim = "error_recovery";
         this.status = `${p.tool} failed, recovering`;
-        if (!this.#finishTool(p.tool, "failed", p.preview))
-          this.add({ kind: "tool", text: p.tool, detail: p.preview, status: "failed" });
-        break;
-      case "tool.blocked":
-        this.add({ kind: "error", text: `Blocked ${p.tool}`, detail: p.reason });
         break;
       case "approval.requested":
         this.approvals.push(p as Approval);
@@ -188,7 +190,6 @@ class CoreClient {
         break;
       case "approval.resolved":
         this.approvals = this.approvals.filter((a) => a.approval_id !== p.approval_id);
-        if (p.answer === "reject") this.add({ kind: "info", text: "You rejected the action." });
         break;
       case "task.paused":
         this.paused = true;
@@ -204,7 +205,6 @@ class CoreClient {
         this.anim = "success";
         this.prop = null;
         this.status = "";
-        this.add({ kind: "agent", text: p.answer });
         this.#after(2400);
         break;
       case "task.failed":
@@ -212,24 +212,18 @@ class CoreClient {
         this.anim = "error_recovery";
         this.prop = null;
         this.status = "";
-        {
-          const why = explain(p.error);
-          this.add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw });
-        }
         this.#after(2400);
         break;
       case "task.cancelled":
         this.busy = false;
         this.status = "";
         this.approvals = [];
-        this.add({ kind: "info", text: "Cancelled." });
         this.#idleAnim();
         break;
       case "agent.stopped":
         this.stopped = true;
         this.anim = "sleeping";
         this.prop = null;
-        this.add({ kind: "info", text: "SPA is stopped (kill switch). Resume to continue." });
         break;
       case "agent.resumed":
         this.stopped = false;
@@ -239,8 +233,10 @@ class CoreClient {
         this.busy = false;
         if (!this.#settle) this.#idleAnim();
         break;
-      case "mcp.error":
-        this.add({ kind: "error", text: `MCP server ${p.server} failed`, detail: p.detail });
+      case "chats.changed":
+        this.chatId = p.active;
+        this.chatTitle = p.title;
+        if (p.reload) this.#loadChat().catch(() => {});
         break;
     }
   }
@@ -249,23 +245,13 @@ class CoreClient {
     this.chat.push({ ...item, time: Date.now() });
   }
 
-  #finishTool(tool: string, status: "ok" | "failed", preview: string): boolean {
-    for (let i = this.chat.length - 1; i >= 0; i--) {
-      const c = this.chat[i];
-      if (c.kind === "tool" && c.text === tool && c.status === "running") {
-        c.status = status;
-        if (status === "failed") c.detail = preview;
-        return true;
-      }
-    }
-    return false;
-  }
-
+  /** Send an instruction. The core echoes it as `instruction.received`, which puts it in the
+   * transcript (and in the chat's history); only a message that never arrived is added here. */
   async submit(text: string): Promise<void> {
-    this.add({ kind: "user", text });
     try {
       await this.request("instruction.submit", { text });
     } catch (e) {
+      this.add({ kind: "user", text });
       this.add({ kind: "error", text: "Could not send that", detail: explain(String((e as Error).message ?? e)).text });
     }
   }
@@ -276,9 +262,3 @@ class CoreClient {
 }
 
 export const core = new CoreClient();
-
-function summarize(args: Record<string, unknown>): string {
-  const v = Object.values(args ?? {}).filter((x) => typeof x === "string") as string[];
-  const s = v[0] ?? JSON.stringify(args);
-  return s.length > 80 ? `${s.slice(0, 77)}…` : s;
-}

@@ -1,6 +1,5 @@
 <script lang="ts">
-  // The user's name, the kill switch, forgetting the conversation, and version info.
-  import { core } from "../../../core/client.svelte";
+  // The user's name, the kill switch, and version info.
   import type { SettingsStore } from "../store.svelte";
 
   let { store }: { store: SettingsStore } = $props();
@@ -16,10 +15,6 @@
   <div class="field">
     <div class="lbl"><b>Kill switch</b><small>Stops everything at once: the shortcut, the Stop all button, or the tray menu.</small></div>
     <kbd>Ctrl + Alt + Shift + K</kbd>
-  </div>
-  <div class="field">
-    <div class="lbl"><b>Conversation</b><small>Forget what was said in the current chat.</small></div>
-    <button class="ghost" onclick={async () => { await core.request("chat.clear"); store.flash("Conversation forgotten"); }}>Forget conversation</button>
   </div>
 </section>
 <p class="note">SPA {coreState?.version} · first preview · local-first, no telemetry. Data folder: <code>{coreState?.data_dir}</code></p>

@@ -63,6 +63,7 @@ class Agent:
         memory: Memory,
         emit: Emit,
         save_always: Callable[[str], None],
+        on_history: Callable[[list[Message]], None] = lambda history: None,
     ) -> None:
         self._settings = settings
         self._backend = backend
@@ -71,6 +72,7 @@ class Agent:
         self._memory = memory
         self._emit = emit
         self._save_always = save_always
+        self._on_history = on_history
         self._lock = threading.Lock()
         self._history: list[Message] = []
         self._budget = ContextBudget()
@@ -138,8 +140,19 @@ class Agent:
         self._set_state("idle")
         self._emit("agent.resumed", {})
 
+    @property
+    def busy(self) -> bool:
+        return self._task is not None
+
+    def load_history(self, messages: list[Message]) -> None:
+        """Replace the conversation the model remembers (a new or another chat)."""
+        with self._lock:
+            if self._task is not None:
+                raise RuntimeError("SPA is busy with a task.")
+            self._history = list(messages)
+
     def clear_history(self) -> None:
-        self._history = []
+        self.load_history([])
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -212,6 +225,7 @@ class Agent:
                 turn.append(Message("assistant", answer))
                 kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn]
                 self._history = whole_turns((history + kept)[-HISTORY_MESSAGES:])
+                self._on_history(list(self._history))
                 return answer
             calls = tuple(
                 c

@@ -17,6 +17,7 @@ from typing import Any
 
 from spa_core import __version__
 from spa_core.agent import Agent
+from spa_core.agent.chats import ChatSession
 from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
@@ -24,7 +25,7 @@ from spa_core.config import Settings, load_settings, save_settings
 from spa_core.integrations import cua
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime.llama import LlamaServer
-from spa_core.storage import AuditLog, Memory
+from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.tools import builtin_tools
 from spa_core.tools.registry import ToolRegistry
 
@@ -47,15 +48,23 @@ class Application:
             external=lambda: self.mcp.tools,
             settings=lambda: self.settings,
         )
+        self.chats = ChatSession(
+            ChatStore(folder / "chats.db"),
+            emit=self.server.emit,
+            load_history=lambda history: self.agent.load_history(history),
+            busy=lambda: self.agent.busy,
+        )
         self.agent = Agent(
             settings=lambda: self.settings,
             backend=lambda: self.model.backend,
             tools=self.tools.enabled,
             audit=self.audit,
             memory=self.memory,
-            emit=self.server.emit,
+            emit=self._agent_event,
             save_always=self._save_always,
+            on_history=self.chats.save_history,
         )
+        self.chats.restore()
         RpcHandlers(self).register(self.server)
 
     # ---- state and settings ----------------------------------------------------------------
@@ -81,6 +90,11 @@ class Application:
         if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
             self._start_mcp()
         self.server.emit("settings.changed", {})
+
+    def _agent_event(self, method: str, params: dict[str, Any]) -> None:
+        """An agent event: kept with the open chat, then sent to the companion."""
+        self.chats.record(method, params)
+        self.server.emit(method, params)
 
     def _save_always(self, tool: str) -> None:
         if tool not in self.settings.always_allow:

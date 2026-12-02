@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The chat's title bar: who SPA is and what it is doing, plus new chat, settings, hide and
-  // quit (with a confirm). Dragging the bar moves the window.
+  // The chat's title bar: who SPA is and what it is doing, plus past chats, new chat,
+  // settings, hide and quit (with a confirm). Dragging the bar moves the window.
   import { core } from "../../core/client.svelte";
   import { openSettings, quitApp } from "../../platform/window";
   import Icon from "../../ui/Icon.svelte";
@@ -9,8 +9,10 @@
   let {
     confirmQuit = $bindable(false),
     onnew,
+    onhistory,
+    historyOpen = false,
     onclose,
-  }: { confirmQuit?: boolean; onnew: () => void; onclose: () => void } = $props();
+  }: { confirmQuit?: boolean; onnew: () => void; onhistory: () => void; historyOpen?: boolean; onclose: () => void } = $props();
 
   const connecting = $derived(!core.connected);
   const ready = $derived(core.connected && core.model.state === "ready");
@@ -33,6 +35,7 @@
     <small data-tauri-drag-region title={core.model.detail}>{statusLine}</small>
   </span>
   <span class="tools">
+    <button class="ic" class:on={historyOpen} title="Chats" aria-label="Chats" aria-pressed={historyOpen} onclick={onhistory}><Icon name="list" size={14} /></button>
     <button class="ic" title="New chat" aria-label="New chat" onclick={onnew} disabled={core.busy}><Icon name="plus" size={14} /></button>
     <button class="ic" title="Settings" aria-label="Settings" onclick={() => openSettings()}><Icon name="gear" size={14} /></button>
     <button class="ic" title="Hide chat (Esc)" aria-label="Hide chat" onclick={onclose}><Icon name="minus" size={14} /></button>
@@ -69,6 +72,7 @@
   .ic { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--cream); }
   .ic:hover:not(:disabled) { background: rgba(244, 236, 216, 0.14); }
   .ic:disabled { opacity: 0.35; }
+  .ic.on { background: rgba(244, 236, 216, 0.2); color: var(--gold); }
 
   .quit {
     display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; font-size: 12.5px;

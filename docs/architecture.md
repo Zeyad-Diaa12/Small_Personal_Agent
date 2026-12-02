@@ -29,12 +29,12 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | entry | `cli.py`, `__main__.py` | `spa-core` command: parses arguments, runs `Application` |
 | composition root | `app.py` | `Application`: builds every service once and wires them together |
 | transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
-| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `prompt.py`, `events.py` |
+| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
 | capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `builtin/` (one module per tool family) |
 | | `integrations/` | `mcp.py`: tools from MCP servers; `cua.py`: computer use through cua-driver (ADR-0026); `private_windows.py`: windows that are off-limits |
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |
 | infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `hardware.py` (probes), `profiles.py` (Light/Balanced/High) |
-| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes) |
+| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes), `chats.py` (`ChatStore`: past chats) |
 | foundation | `config/` | `settings.py` (typed settings), `store.py` (data folder, `config.json`) |
 
 ### A request, end to end
@@ -53,6 +53,10 @@ Layers from top to bottom. A module imports only from its own layer or the layer
    - runs the tool and writes every step to the audit log (`storage/audit.py`).
 4. Every step is emitted as an event (`tool.started`, `approval.requested`,
    `task.completed`, …). The companion turns these events into what the character does.
+5. On the way out, `agent/chats.py` stores the events the chat shows with the open chat
+   (`storage/chats.py`), and the agent's clipped history after each task. The companion builds
+   its transcript with one reducer (`core/transcript.ts`) for live events and for a reopened
+   chat's stored events alike.
 
 ## Companion: `companion/`
 
@@ -63,7 +67,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | `src/core/` | `client.svelte.ts` (WebSocket + JSON-RPC), `types.ts`, `errors.ts` |
 | `src/platform/` | `window.ts`: typed wrappers for the Rust commands |
 | `src/features/character/` | sprite, speech bubble, chat badge, menu, gestures, sleep |
-| `src/features/chat/` | chat panel, messages, tool steps, approval card, composer |
+| `src/features/chat/` | chat panel, messages, tool steps, approval card, composer, past chats (`ChatHistory`) |
 | `src/features/settings/` | settings shell, one component per page, form controls |
 | `src/ui/` | shared widgets: `Icon`, `RichText` |
 | `src/styles/` | design tokens and base CSS |

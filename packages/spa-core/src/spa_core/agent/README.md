@@ -1,4 +1,5 @@
 # agent/
 
 The agent controller loop (ADR-0016) and its parts: approvals waiting for the user, the
-context budget, the system prompt and the event type. No tools or transport code here.
+context budget, the system prompt, the event type, and the open chat (`chats.py`: recording a
+chat and switching between chats). No tools or transport code here.
