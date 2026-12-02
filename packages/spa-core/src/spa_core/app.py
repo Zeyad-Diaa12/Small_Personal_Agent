@@ -24,7 +24,10 @@ from spa_core.api.server import EventServer
 from spa_core.config import Settings, load_settings, save_settings
 from spa_core.integrations import cua
 from spa_core.integrations.mcp import ManagedServer, McpManager
+from spa_core.runtime.downloads import Downloads
+from spa_core.runtime.hardware import detect
 from spa_core.runtime.llama import LlamaServer
+from spa_core.runtime.profiles import PROJECTORS, vision_report
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.tools import builtin_tools
 from spa_core.tools.registry import ToolRegistry
@@ -42,6 +45,7 @@ class Application:
         self.server = EventServer(secrets.token_urlsafe(32), secrets.token_hex(8), dev=dev)
         self.server.on_auth_failure = lambda r: self.audit.write("auth_failed", reason=r)
         self.model = LlamaServer(folder, lambda s: self.server.emit("model.status", s))
+        self.downloads = Downloads()
         self.mcp = McpManager(self.server.emit)
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
@@ -85,11 +89,55 @@ class Application:
         self.settings = new
         save_settings(new)
         self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
-        if new.model != old.model:
+        if new.model.server_config() != old.model.server_config():
             self.model.start(new.model)
         if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
             self._start_mcp()
         self.server.emit("settings.changed", {})
+
+    # ---- vision (ADR-0030) -------------------------------------------------------------------
+    def vision_status(self) -> dict[str, Any]:
+        """What the Model page shows about seeing screenshots, model by model."""
+        return {
+            "ready": self.settings.model.sees_images(),
+            "models": vision_report(self.settings.model, detect()),
+            "download": self.downloads.current(),
+        }
+
+    def download_projector(self, alias: str) -> dict[str, Any]:
+        """Fetch a model's vision projector, after the user pressed its Download button."""
+        spec = PROJECTORS.get(alias)
+        folder = self.settings.model.model_folder()
+        if spec is None or folder is None:
+            raise ValueError("SPA knows no vision projector for this model, or its folder.")
+        emit = self.server.emit
+        shown = {"pct": -1}
+
+        def progress(done: int, total: int) -> None:
+            pct = done * 100 // max(total, 1)
+            if pct != shown["pct"]:
+                shown["pct"] = pct
+                emit(
+                    "download.progress",
+                    {"alias": alias, "file": spec.local, "done": done, "total": total},
+                )
+
+        def done(path: Path) -> None:
+            self.audit.write("download_finished", file=spec.local, ok=True)
+            data = self.settings.to_dict()
+            projectors = {**data["model"]["projectors"], alias: str(path)}
+            data["model"] = {**data["model"], "projectors": projectors}
+            self.apply_settings(Settings.from_dict(data))
+            emit("download.finished", {"alias": alias, "file": spec.local, "path": str(path)})
+
+        def failed(error: str) -> None:
+            self.audit.write("download_finished", file=spec.local, ok=False, error=error)
+            emit("download.failed", {"alias": alias, "file": spec.local, "error": error})
+
+        started = self.downloads.start(spec, folder / spec.local, progress, done, failed)
+        if started:
+            self.audit.write("download_started", file=spec.local, source=spec.url, by="user")
+        return {"started": started}
 
     def _agent_event(self, method: str, params: dict[str, Any]) -> None:
         """An agent event: kept with the open chat, then sent to the companion."""
@@ -109,7 +157,7 @@ class Application:
         try:
             if exe is None:
                 raise cua.CuaUnavailable("cua-driver is not installed.")
-            driver = cua.CuaDriver(exe)
+            driver = cua.CuaDriver(exe, vision=lambda: self.settings.model.sees_images())
             driver.ensure_private()
         except (cua.CuaUnavailable, OSError, subprocess.SubprocessError) as exc:
             return [], str(exc)[:300]

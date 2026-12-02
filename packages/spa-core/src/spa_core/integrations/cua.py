@@ -20,6 +20,7 @@ runs it as an MCP server it manages itself, named ``computer``. Its rules:
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import os
@@ -32,13 +33,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from spa_model import ToolSpec
+from spa_model import Image, ToolSpec
 
 from spa_core.config import McpServerSettings
 from spa_core.integrations import code_hosts, private_windows
 from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, HIDDEN_ARGS, OFFERS, Offer
 from spa_core.integrations.mcp import ManagedServer
-from spa_core.tools.base import Tool, ToolFailed
+from spa_core.tools.base import Tool, ToolFailed, ToolText
 
 SERVER = "computer"
 MAX_RESULT_CHARS = 6_000
@@ -54,7 +55,8 @@ STEP_TOOLS = frozenset(
     }
 )  # fmt: skip
 STEP_KEYS = frozenset({"tool", "args", "wait_for", "expect", "timeout_ms"})
-NO_VISION = "(An image came back, but this model cannot see images. Use get_window_state.)"
+# Largest side of a screenshot SPA asks for: about 1,200 image tokens for Qwen-VL-style models.
+MAX_IMAGE_SIDE = 1280
 
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
 ARG_DOCS = {
@@ -67,6 +69,10 @@ ARG_DOCS = {
         'or {"click": {"pid": 1, "window_id": 2, "element_index": 5}}.'
     ),
     "observe": "Pass {} to read what changed after the steps.",
+    "include_screenshot": (
+        "true to also see a screenshot of the window, when SPA can see images (about 1,200 "
+        "tokens). Then zoom can enlarge part of it."
+    ),
 }
 MAX_ARG_DOC = 100
 MAX_FALLBACK_DOC = 160
@@ -111,6 +117,8 @@ class CuaDriver:
     snapshots: dict[tuple[int, int], str] = field(default_factory=dict)
     # Tools this driver has that SPA keeps from the model, with the reason (for Settings).
     held_back: dict[str, str] = field(default_factory=dict)
+    # Whether the model can see images now (ADR-0030). Without vision no screenshot is taken.
+    vision: Callable[[], bool] = lambda: False
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -149,7 +157,7 @@ class CuaDriver:
         inner = tool.run
 
         def run(args: dict[str, Any]) -> str:
-            args = prepare(remote, args, offer, driver_props)
+            args = prepare(remote, args, offer, driver_props, look=self.vision())
             reason = _private_target(remote, args)
             if reason:
                 raise ToolFailed(f"SPA does not read or control this: {reason}.")
@@ -168,9 +176,7 @@ class CuaDriver:
                 out = _windows_named(args["app"], json.loads(inner({})).get("text") or "") or out
             if remote in ("list_windows", "list_apps", "get_accessibility_tree"):
                 out = private_windows.hide_private_lines(out)
-            if raw.get("images"):
-                out = f"{out}\n{NO_VISION}"
-            return clip(out)
+            return ToolText(clip(out), _images(raw.get("images")))
 
         keep = _model_args(remote, offer, driver_props)
         spec_schema = slim_schema(schema, keep)
@@ -294,6 +300,19 @@ def _windows_named(name: str, listing: str) -> str | None:
     )
 
 
+def _images(raw: Any) -> tuple[Image, ...]:
+    """Images from the MCP result (base64 PNG or JPEG). Anything else is dropped."""
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        mime = str(item.get("mime") or "") if isinstance(item, dict) else ""
+        if mime in ("image/png", "image/jpeg", "image/webp"):
+            try:
+                out.append(Image(mime, base64.b64decode(item.get("data") or "", validate=True)))
+            except (ValueError, TypeError):
+                continue
+    return tuple(out)
+
+
 def _step_actions(args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """(tool, its arguments) for each run_steps step, in the driver's three forms:
     ``{"tool": t, "args": {...}}``, ``{"tool": t, <arguments beside it>}`` and ``{t: {...}}``.
@@ -403,18 +422,25 @@ def status() -> dict[str, Any]:
 
 
 def prepare(
-    remote: str, args: dict[str, Any], offer: Offer, driver_props: set[str]
+    remote: str, args: dict[str, Any], offer: Offer, driver_props: set[str], look: bool = False
 ) -> dict[str, Any]:
-    """Arguments as SPA sends them: only offered ones, never screenshots, bounded trees."""
+    """Arguments as SPA sends them: only offered ones, bounded trees, and a window screenshot
+    only when the model asked for one and can see it (``look``, ADR-0030)."""
     allowed = set(_model_args(remote, offer, driver_props))
     args = {k: v for k, v in args.items() if k in allowed}
     if remote == "get_window_state":
+        shot = look and args.get("include_screenshot") is True
+        if shot and "max_image_dimension" in driver_props:
+            args["max_image_dimension"] = MAX_IMAGE_SIDE
         args |= {
-            "include_screenshot": False,
+            "include_screenshot": shot,
             "include_accessibility_tree": True,
             "max_elements": min(int(args.get("max_elements") or MAX_ELEMENTS), MAX_ELEMENTS),
             "max_depth": MAX_DEPTH,
         }
+    if remote == "get_desktop_state" and "max_image_dimension" in driver_props:
+        side = _int(args.get("max_image_dimension")) or MAX_IMAGE_SIDE
+        args["max_image_dimension"] = max(256, min(side, MAX_IMAGE_SIDE))
     if remote == "run_steps":
         # A copy: SPA fills in element tokens, and the model's own call stays as it was.
         args["steps"] = copy.deepcopy(args.get("steps") or [])

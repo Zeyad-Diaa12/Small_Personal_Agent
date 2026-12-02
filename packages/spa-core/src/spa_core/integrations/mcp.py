@@ -135,7 +135,11 @@ class McpManager:
             if result.is_error:
                 raise ToolFailed(text or "Error: the MCP tool failed.")
             if structured:
-                images = sum(isinstance(c, types.ImageContent) for c in result.content)
+                images = [
+                    {"mime": c.mime_type, "data": c.data}
+                    for c in result.content
+                    if isinstance(c, types.ImageContent)
+                ]
                 return json.dumps(
                     {"text": text, "structured": result.structured_content, "images": images}
                 )

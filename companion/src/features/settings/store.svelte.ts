@@ -33,7 +33,9 @@ export class SettingsStore {
   }
 
   async loadHardware(): Promise<void> {
-    this.hw = await core.request("system.profiles", { family: this.family }).catch(() => null);
+    // The vision choices as edited, so the setups' memory needs follow them before saving.
+    const vision = $state.snapshot(this.s?.model?.vision ?? {});
+    this.hw = await core.request("system.profiles", { family: this.family, vision }).catch(() => null);
   }
 
   async setFamily(f: "qwen" | "gemma"): Promise<void> {

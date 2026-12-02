@@ -45,11 +45,17 @@ class ContextBudget:
         return int(chars / self.chars_per_token)
 
 
+# What one screenshot costs, in tokens, before the server's count corrects the estimate.
+# Measured 2026-12-02 with Qwen 3.5 4B: 800x600 took 491 tokens, 1280x720 took 896.
+IMAGE_TOKENS = 1000
+
+
 def message_size(m: Message) -> int:
     calls = sum(
         len(c.name) + len(c.raw_arguments or json.dumps(c.arguments or {})) for c in m.tool_calls
     )
-    return len(m.content) + calls + 12
+    images = int(len(m.images) * IMAGE_TOKENS * CHARS_PER_TOKEN)
+    return len(m.content) + calls + images + 12
 
 
 def request_size(

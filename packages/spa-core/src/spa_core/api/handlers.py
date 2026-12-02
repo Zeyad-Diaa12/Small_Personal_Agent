@@ -36,6 +36,10 @@ class Services(Protocol):
 
     def apply_settings(self, new: Settings) -> None: ...
 
+    def vision_status(self) -> dict[str, Any]: ...
+
+    def download_projector(self, alias: str) -> dict[str, Any]: ...
+
 
 class RpcHandlers:
     """Maps method names to the application's services. No logic of its own beyond checking
@@ -71,6 +75,8 @@ class RpcHandlers:
         h("memory.delete", lambda p: {"deleted": app.memory.delete(int(p["id"]))})
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: app.model.start(app.settings.model))
+        h("model.vision", lambda p: app.vision_status())
+        h("model.download_projector", lambda p: app.download_projector(str(p["alias"])))
         h("system.profiles", self.system_profiles)
         h("computer.status", lambda p: self.computer_status())
 
@@ -126,4 +132,10 @@ class RpcHandlers:
         family = "gemma" if params.get("family") == "gemma" else "qwen"
         gguf = self._app.settings.model.gguf_path
         folder = Path(gguf).parent if gguf else None
-        return profiles.report(family, folder if folder and folder.is_dir() else None)
+        vision = params.get("vision")  # the page's unsaved choices, so the setups update live
+        chosen = (
+            {str(k): v is True for k, v in vision.items()}
+            if isinstance(vision, dict)
+            else self._app.settings.model.vision
+        )
+        return profiles.report(family, folder if folder and folder.is_dir() else None, chosen)

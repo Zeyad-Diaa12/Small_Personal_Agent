@@ -66,6 +66,8 @@ class LlamaServer:
             ]  # fmt: skip
             if m.threads:
                 args += ["-t", str(m.threads)]
+            if m.sees_images():
+                args += ["--mmproj", m.projector()]
             self._set("starting", m.alias, "loading the model")
             log = (self._log_dir / "llama-server.log").open("wb")
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)

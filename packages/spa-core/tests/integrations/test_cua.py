@@ -11,7 +11,7 @@ from spa_core.integrations import cua
 from spa_core.integrations.cua_tools import HELD_BACK as OFFERS_HELD
 from spa_core.integrations.cua_tools import OFFERS
 from spa_core.integrations.mcp import ManagedServer, McpManager
-from spa_core.tools.base import Tool, ToolFailed
+from spa_core.tools.base import Tool, ToolFailed, images_of
 from spa_model import ToolSpec
 
 SCHEMA = {
@@ -28,6 +28,8 @@ SCHEMA = {
     "required": ["pid", "target"],
 }
 
+
+PNG = "iVBORw=="  # base64 of the PNG signature start
 
 # cua-driver 0.71 addresses a control as element_token "<snapshot_id>:<N>".
 TOKEN_SCHEMA = {
@@ -46,7 +48,8 @@ def remote(name: str, schema: dict | None = None, images: int = 0) -> Tool:
     def run(args: dict) -> str:
         structured = {"snapshot_id": "s00000007", **args} if name == "get_window_state" else None
         text = json.dumps(args, sort_keys=True)
-        return json.dumps({"text": text, "structured": structured, "images": images})
+        shots = [{"mime": "image/png", "data": PNG}] * images + [{"mime": "text/html", "data": PNG}]
+        return json.dumps({"text": text, "structured": structured, "images": shots})
 
     return Tool(
         spec=ToolSpec(
@@ -312,13 +315,17 @@ def test_full_screen_capture_is_refused_while_a_private_window_shows(
 ) -> None:
     from spa_core.integrations import private_windows as pw
 
-    shot = driver.adapt(remote("get_desktop_state", images=1))
+    side = {"type": "object", "properties": {"max_image_dimension": {"type": "integer"}}}
+    shot = driver.adapt(remote("get_desktop_state", side, images=1))
     assert shot is not None
     monkeypatch.setattr(pw, "private_on_screen", lambda: "a private window is on screen")
     with pytest.raises(ToolFailed, match="private window"):
         shot.run({})
     monkeypatch.setattr(pw, "private_on_screen", lambda: None)
-    assert shot.run({}).endswith(cua.NO_VISION)
+    out = shot.run({"max_image_dimension": 4000})
+    assert [im.mime for im in images_of(out)] == ["image/png"]  # other types are dropped
+    assert images_of(out)[0].data == b"\x89PNG"
+    assert "max_image_dimension" in out and "1280" in out  # capped
 
 
 def test_window_reads_supersede_each_other_by_window(driver: cua.CuaDriver) -> None:
@@ -360,3 +367,14 @@ def test_an_app_filter_that_finds_nothing_falls_back_to_window_titles(
     assert "window_id: 100" in out and "notepad" not in out and "No app is named" in out
     assert "window_id: 101" in windows.run({"app": "notepad.exe"})
     assert windows.run({"app": "Paint"}).startswith("Found 0 window(s)")
+
+
+def test_window_screenshots_only_when_asked_and_the_model_can_see() -> None:
+    offer = OFFERS["get_window_state"]
+    props = {"pid", "window_id", "include_screenshot", "max_image_dimension"}
+    ask = {"pid": 1, "window_id": 2, "include_screenshot": True}
+    assert cua.prepare("get_window_state", ask, offer, props)["include_screenshot"] is False
+    seen = cua.prepare("get_window_state", ask, offer, props, look=True)
+    assert seen["include_screenshot"] is True and seen["max_image_dimension"] == cua.MAX_IMAGE_SIDE
+    quiet = cua.prepare("get_window_state", {"pid": 1, "window_id": 2}, offer, props, look=True)
+    assert quiet["include_screenshot"] is False

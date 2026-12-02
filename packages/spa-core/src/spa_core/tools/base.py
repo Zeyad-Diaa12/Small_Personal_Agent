@@ -11,13 +11,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from spa_model import ToolSpec
+from spa_model import Image, ToolSpec
 
 RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
 
 
 class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
+
+
+class ToolText(str):
+    """A tool result with images attached (ADR-0030). Everywhere else it is just its text, so
+    the audit log, events and saved chats never see the images."""
+
+    images: tuple[Image, ...]
+
+    def __new__(cls, text: str, images: tuple[Image, ...] = ()) -> ToolText:
+        obj = super().__new__(cls, text)
+        obj.images = tuple(images)
+        return obj
+
+
+def images_of(result: str) -> tuple[Image, ...]:
+    return result.images if isinstance(result, ToolText) else ()
 
 
 @dataclass

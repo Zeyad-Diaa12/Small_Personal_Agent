@@ -44,7 +44,9 @@ composition root, see `docs/architecture.md` (ADR-0025), computer use through a 
 server, off by default, with its telemetry and update checks forced off (ADR-0026), Manual and
 Auto approval modes, where Auto still asks for code execution and payments (ADR-0027), long chats
 summarized by the local model past a user-adjustable point (ADR-0028), every cua-driver tool
-offered but only a core set sent each step, the rest loaded through `find_tools` (ADR-0029).
+offered but only a core set sent each step, the rest loaded through `find_tools` (ADR-0029),
+vision per model through the model's own projector, downloaded on request and never
+storing images (ADR-0030).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

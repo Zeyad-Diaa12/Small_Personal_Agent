@@ -52,7 +52,7 @@
   <div class="field">
     <div class="lbl">
       <b>Use app windows</b>
-      <small>SPA reads windows as text, never as screenshots. Clicks and typing ask you first, unless you allow them for the current task.</small>
+      <small>SPA reads windows as text. It looks at a screenshot only if you turn on vision in Model settings, and never saves one. Clicks and typing ask you first in Manual mode.</small>
     </div>
     <Switch on={s.computer_use} set={(v) => (s.computer_use = v)} label="Use app windows" disabled={!status?.installed && !s.computer_use} />
   </div>

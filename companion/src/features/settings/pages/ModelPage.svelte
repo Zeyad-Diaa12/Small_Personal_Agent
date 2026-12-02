@@ -1,5 +1,6 @@
 <script lang="ts">
   // The model setup: this computer's hardware, the suggested setups, status and advanced options.
+  import { onMount } from "svelte";
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
@@ -25,6 +26,77 @@
   const isCurrent = (p: any) =>
     s && s.model.alias === p.alias && s.model.context === p.context && s.model.gpu_layers === p.gpu_layers;
   const matched = $derived(hw?.profiles?.some(isCurrent) ?? false);
+
+  // Seeing the screen (ADR-0030): vision per model. Each projector is downloaded only when the
+  // user presses its button, and checked against SPA's catalog before use.
+  type VisionRow = {
+    alias: string; family: string; current: boolean; on: boolean; file: string; size: number;
+    extra_gb: number; path: string; have: boolean; can_download: boolean; fits: boolean | null;
+  };
+  let rows = $state<VisionRow[]>([]);
+  let fetching = $state<Record<string, { done: number; total: number }>>({});
+  let turnOnAfter = $state<Record<string, boolean>>({});
+  let visionError = $state("");
+  const mb = (n: number) => Math.round(n / 1_048_576).toLocaleString();
+  const gb = (n: number) => n.toFixed(1);
+  const visionOn = (alias: string) => s.model.vision?.[alias] === true;
+  const projectorOf = (r: VisionRow) => s.model.projectors?.[r.alias] || (r.have ? r.path : "");
+  const inUse = $derived(rows.find((r) => r.current));
+  const listed = $derived(rows.filter((r) => r.current || r.family === family));
+
+  async function loadVision(): Promise<void> {
+    try {
+      const v: any = await core.request("model.vision");
+      rows = v.models ?? [];
+      const job = v.download;
+      const row = job && rows.find((r) => r.file === job.file);
+      fetching = row ? { [row.alias]: { done: job.done, total: job.total } } : {};
+    } catch {
+      rows = [];
+    }
+  }
+  function setVision(r: VisionRow, on: boolean): void {
+    s.model.vision = { ...s.model.vision, [r.alias]: on };
+    if (on && !s.model.projectors?.[r.alias] && r.have) s.model.projectors = { ...s.model.projectors, [r.alias]: r.path };
+    store.loadHardware(); // the setups' memory needs change with vision
+  }
+  async function download(r: VisionRow, thenTurnOn = false): Promise<void> {
+    visionError = "";
+    try {
+      const got: any = await core.request("model.download_projector", { alias: r.alias });
+      if (got?.started) {
+        fetching = { ...fetching, [r.alias]: { done: 0, total: r.size } };
+        if (thenTurnOn) turnOnAfter = { ...turnOnAfter, [r.alias]: true };
+      } else visionError = "Another download is running; wait for it to finish.";
+    } catch (e: any) {
+      visionError = e?.message ?? "Could not start the download.";
+    }
+  }
+  function downloaded(alias: string, path: string): void {
+    const { [alias]: _, ...rest } = fetching;
+    fetching = rest;
+    // The core saved the path already: record it as saved, so the page is not left "unsaved".
+    s.model.projectors = { ...s.model.projectors, [alias]: path };
+    const saved = JSON.parse(store.original);
+    saved.model.projectors = { ...saved.model.projectors, [alias]: path };
+    store.original = JSON.stringify(saved);
+    loadVision().then(() => {
+      const r = rows.find((x) => x.alias === alias);
+      if (r && turnOnAfter[alias]) setVision(r, true);
+    });
+  }
+  onMount(() => {
+    loadVision();
+    return core.onEvent((m, p: any) => {
+      if (m === "download.progress") fetching = { ...fetching, [p.alias]: { done: p.done, total: p.total } };
+      else if (m === "download.finished") downloaded(p.alias, p.path);
+      else if (m === "download.failed") {
+        const { [p.alias]: _, ...rest } = fetching;
+        fetching = rest;
+        visionError = p.error;
+      } else if (m === "settings.changed") loadVision();
+    });
+  });
 
   // Long chats (ADR-0028): past this many tokens, older turns are summarized. The core clamps
   // it again, leaving room for the tool definitions too.
@@ -73,6 +145,8 @@
         <span class="pdesc">{p.summary}</span>
         <span class="pmeta">
           <span>{p.alias}</span><span>{p.context / 1024}k context</span><span>{p.gpu_layers ? "GPU" : "CPU"}</span>
+          <span title="Estimated memory this setup takes">≈ {p.memory_gb} GB</span>
+          {#if p.vision}<span class="vis" title="Included in the estimate">vision +{p.vision_gb.toFixed(1)} GB</span>{/if}
         </span>
         {#if !p.available}<span class="warn">Model file not found in the model folder</span>{/if}
       </button>
@@ -104,6 +178,51 @@
 </section>
 
 <section class="panel">
+  <h2><Icon name="monitor" size={14} /> Seeing the screen</h2>
+  <p class="note top">SPA reads windows as text. With vision on, a model can also look at a screenshot when the text is not enough. A screenshot stays in memory for one step and is never saved.</p>
+  {#if inUse && inUse.file && !visionOn(inUse.alias)}
+    <div class="suggest">
+      <span class="badge-r">Recommended</span>
+      <div class="lbl">
+        <b>Turn on vision for {inUse.alias}</b>
+        <small>SPA can then look at the screen to check its work, which gives better results with apps and web pages. It needs about {gb(inUse.extra_gb)} GB more memory{inUse.fits === false ? ", more than this computer may have free" : ""}.</small>
+      </div>
+      {#if projectorOf(inUse)}
+        <button class="primary" onclick={() => setVision(inUse, true)}>Turn on</button>
+      {:else if fetching[inUse.alias]}
+        <span class="muted">Downloading…</span>
+      {:else}
+        <button class="primary" onclick={() => download(inUse, true)} disabled={!inUse.can_download}>Download {mb(inUse.size)} MB and turn on</button>
+      {/if}
+    </div>
+  {/if}
+  <ul class="vmodels" aria-label="Vision per model">
+    {#each listed as r (r.alias)}
+      <li class:current={r.current}>
+        <div class="vname">
+          <b>{r.alias}{#if r.current}<span class="tag">in use</span>{/if}</b>
+          <small>
+            {#if !r.file}SPA knows no vision projector for this model. Set one in Advanced.
+            {:else if projectorOf(r)}Projector ready · about {gb(r.extra_gb)} GB more memory{r.fits === false ? " · may not fit this computer" : ""}
+            {:else}Needs {r.file}: {mb(r.size)} MB from huggingface.co, checked before use{/if}
+          </small>
+        </div>
+        {#if fetching[r.alias]}
+          <div class="bar" role="progressbar" aria-label={`Downloading the projector for ${r.alias}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.floor((fetching[r.alias].done / Math.max(fetching[r.alias].total, 1)) * 100)}>
+            <i style:width="{(fetching[r.alias].done / Math.max(fetching[r.alias].total, 1)) * 100}%"></i>
+            <small>{mb(fetching[r.alias].done)} / {mb(fetching[r.alias].total)} MB</small>
+          </div>
+        {:else if r.file && !projectorOf(r)}
+          <button onclick={() => download(r)} disabled={!r.can_download} title={r.can_download ? "" : "Set the model file first"}>Download</button>
+        {/if}
+        <Switch on={visionOn(r.alias)} set={(v) => setVision(r, v)} label={`Vision for ${r.alias}`} disabled={!projectorOf(r) && !visionOn(r.alias)} />
+      </li>
+    {/each}
+  </ul>
+  {#if visionError}<p class="note err">{visionError}</p>{/if}
+</section>
+
+<section class="panel">
   <div class="status-row">
     <span class="led" class:ok={core.model.state === "ready"} class:wait={core.model.state === "starting"}></span>
     <div class="lbl"><b>Model {core.model.state}</b><small>{core.model.detail || s.model.alias}</small></div>
@@ -114,6 +233,7 @@
     <div class="grid">
       <label class="span2">Model file (.gguf)<input bind:value={s.model.gguf_path} placeholder="D:\models\Qwen3.5-4B-Q4_K_M.gguf" /></label>
       <label class="span2">llama-server program<input bind:value={s.model.llama_server} placeholder="C:\llama.cpp\llama-server.exe" /></label>
+      <label class="span2">Vision projector for {s.model.alias} (.gguf) <small>optional</small><input value={s.model.projectors?.[s.model.alias] ?? ""} oninput={(e) => (s.model.projectors = { ...s.model.projectors, [s.model.alias]: e.currentTarget.value })} placeholder="D:\models\Qwen3.5-4B-mmproj-F16.gguf" /></label>
       <label>Name<input bind:value={s.model.alias} /></label>
       <label>GPU layers <small>0 = CPU only</small><input type="number" min="0" bind:value={s.model.gpu_layers} /></label>
       <label>Context <small>tokens</small><input type="number" min="2048" step="1024" bind:value={s.model.context} /></label>
@@ -126,6 +246,20 @@
 
 <style>
   .slider { padding: 2px 0 4px; }
+  .suggest { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin: 10px 0 4px; padding: 14px 14px 12px; background: var(--gold-soft); border: 2px solid var(--navy); box-shadow: 3px 3px 0 var(--navy); }
+  .badge-r { position: absolute; top: -10px; left: 10px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 6px; background: var(--gold); color: var(--navy); }
+  .vmodels { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+  .vmodels li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px 12px; padding: 9px 12px; background: var(--paper); border: 2px solid var(--cream); }
+  .vmodels li.current { border-color: var(--line); background: #fff; }
+  .vname { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .vname b { font-size: 13.5px; color: var(--navy); display: flex; align-items: center; gap: 6px; }
+  .vname small { color: var(--muted); overflow-wrap: anywhere; }
+  .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 5px; background: var(--navy); color: var(--cream); }
+  .bar { position: relative; width: 150px; height: 18px; background: #fff; border: 2px solid var(--navy); }
+  .bar i { display: block; height: 100%; background: var(--gold); transition: width 0.3s steps(8); }
+  .bar small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: var(--navy); }
+  .pmeta .vis { background: var(--gold-soft); border-color: var(--gold); }
+  .note.err { color: var(--dest); }
   .slider input { width: 100%; accent-color: var(--navy); }
   .ticks { display: flex; justify-content: space-between; color: var(--muted); }
   /* hardware */
@@ -160,6 +294,9 @@
   .advanced[open] summary :global(svg) { rotate: 180deg; }
   @container page (max-width: 600px) {
     .profiles { grid-template-columns: 1fr; }
+    .suggest { grid-template-columns: minmax(0, 1fr); }
+    .vmodels li { grid-template-columns: minmax(0, 1fr) auto; }
+    .vmodels li .bar, .vmodels li button { grid-column: 1; grid-row: 2; justify-self: start; }
     .specs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>
