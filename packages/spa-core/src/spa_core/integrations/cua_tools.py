@@ -91,28 +91,28 @@ OFFERS: dict[str, Offer] = {
     "debug_window_info": Offer("read_only", "Diagnostics about an app's windows.", "windows", ("pid",)),
     # ---- keyboard and mouse ---------------------------------------------------------------------
     "click": Offer(
-        "sensitive", "Click a control. count 2 double-clicks; button right opens its menu.",
-        "keyboard and mouse", (*W, "element_index", "button", "count", "modifier"), core=True,
+        "sensitive", "Click a control by its label or number. count 2 double-clicks; button right opens its menu.",
+        "keyboard and mouse", (*W, "label", "element_index", "x", "y", "button", "count", "modifier"), core=True,
     ),
     "double_click": Offer(
         "sensitive", "Double-click a control, or a point (x, y) of the window's screenshot.",
-        "keyboard and mouse", (*W, "element_index", "x", "y"),
+        "keyboard and mouse", (*W, "label", "element_index", "x", "y"),
     ),
     "right_click": Offer(
         "sensitive", "Right-click a control, or a point (x, y) of the window's screenshot.",
-        "keyboard and mouse", (*W, "element_index", "x", "y"),
+        "keyboard and mouse", (*W, "label", "element_index", "x", "y"),
     ),
     "type_text": Offer(
         "sensitive", "Type text into a control.", "keyboard and mouse",
-        (*W, "element_index", "text"), core=True,
+        (*W, "label", "element_index", "text"), core=True,
     ),
     "set_value": Offer(
         "sensitive", "Set a text field's whole value.", "keyboard and mouse",
-        (*W, "element_index", "value"), core=True,
+        (*W, "label", "element_index", "value"), core=True,
     ),
     "press_key": Offer(
         "sensitive", "Press one key, e.g. return or tab, optionally with modifiers.",
-        "keyboard and mouse", (*W, "element_index", "key", "modifiers"), core=True,
+        "keyboard and mouse", (*W, "label", "element_index", "key", "modifiers"), core=True,
     ),
     "hotkey": Offer(
         "sensitive", "Press a key combination, e.g. [\"ctrl\", \"s\"].", "keyboard and mouse",
@@ -120,7 +120,7 @@ OFFERS: dict[str, Offer] = {
     ),
     "scroll": Offer(
         "sensitive", "Scroll a window or a control.", "keyboard and mouse",
-        (*W, "element_index", "direction", "amount", "by"), core=True,
+        (*W, "label", "element_index", "direction", "amount", "by"), core=True,
     ),
     "drag": Offer(
         "sensitive", "Drag from one point of the window's screenshot to another.",
