@@ -53,9 +53,9 @@ class SignInFailed(Exception):
 class SecretTokenStorage:
     """The SDK's token storage, kept in SPA's secret store under the server's id."""
 
-    def __init__(self, secrets: SecretStore, server_id: str) -> None:
+    def __init__(self, secrets: SecretStore, server_id: str, identity: str = "") -> None:
         self._secrets = secrets
-        self._prefix = f"mcp/{server_id}/oauth/"
+        self._prefix = f"mcp/{server_id}/oauth/" + (f"{identity}/" if identity else "")
 
     async def get_tokens(self) -> OAuthToken | None:
         raw = self._secrets.get(self._prefix + "tokens")

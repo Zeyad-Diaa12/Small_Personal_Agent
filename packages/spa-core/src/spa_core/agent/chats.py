@@ -124,9 +124,6 @@ class ChatSession:
         self._set_active(None, reload=True)
         return removed
 
-    def count(self) -> int:
-        return self._store.count()
-
     # ---- internals -----------------------------------------------------------------------------
     def _check_idle(self) -> None:
         if self._busy():

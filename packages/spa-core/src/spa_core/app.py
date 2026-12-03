@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import shutil
 import signal
 import subprocess
+import sys
 import threading
+import time
+import uuid
 import webbrowser
 from pathlib import Path
 from typing import Any
@@ -27,10 +31,11 @@ from spa_core.config import Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
 from spa_core.integrations.mcp import ManagedServer, McpManager
-from spa_core.runtime.downloads import Downloads
+from spa_core.runtime import setup
+from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
 from spa_core.runtime.hardware import detect
 from spa_core.runtime.llama import LlamaServer
-from spa_core.runtime.profiles import PROJECTORS, vision_report
+from spa_core.runtime.profiles import CATALOG, PROJECTORS, profiles, vision_report
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skills import Skill, SkillError, SkillStore
@@ -39,20 +44,37 @@ from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
 
+def _name_known_model(settings: Settings) -> None:
+    """Give a model file SPA knows its catalog name, which picks its vision projector (a
+    file chosen by path used to keep whatever name was there before)."""
+    known = Path(settings.model.gguf_path).name.lower()
+    match = next((m for m in CATALOG if m.file.lower() == known), None)
+    if match is not None:
+        settings.model.alias = match.alias
+
+
 class Application:
     """Owns the settings and every long-lived service: storage, model runtime, MCP, tools,
     the agent and the companion connection."""
 
     def __init__(self, folder: Path, *, dev: bool = False) -> None:
         self.folder = folder
+        self.settings_lock = threading.RLock()
+        self.settings_revision = uuid.uuid4().hex
+        self._mcp_lock = threading.Lock()
+        self._closing = threading.Event()
         self.settings = load_settings()
+        _name_known_model(self.settings)
         self.audit = AuditLog(folder / "audit.jsonl")
         self.memory = Memory(folder / "memory.db")
         self.server = EventServer(secrets.token_urlsafe(32), secrets.token_hex(8), dev=dev)
         self.server.on_auth_failure = lambda r: self.audit.write("auth_failed", reason=r)
         self.model = LlamaServer(folder, lambda s: self.server.emit("model.status", s))
         self.downloads = Downloads()
+        self.setup_status: dict[str, Any] = {"state": "idle"}
+        self._setup_lock = threading.Lock()
         self.secrets = self._open_secrets(folder)
+        self.audit.mask = self.secrets.mask
         self.mcp = McpManager(self.server.emit, self.secrets)
         self.skills = SkillStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
@@ -98,16 +120,34 @@ class Application:
 
     def apply_settings(self, new: Settings) -> None:
         """Save the user's new settings and restart what they affect."""
-        old = self.settings
-        self.settings = new
-        save_settings(new)
-        self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
-        if new.model.server_config() != old.model.server_config():
-            self.model.start(new.model)
-        self._drop_unused_secrets(new)
-        if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
-            self._start_mcp()
-        self.server.emit("settings.changed", {})
+        with self.settings_lock:
+            old = self.settings
+            _name_known_model(new)
+            previous = {server.id: server for server in old.mcp_servers}
+            for server in new.mcp_servers:
+                before = previous.get(server.id)
+                if before and before.identity() != server.identity():
+                    server.trusted_for_auto = False
+            save_settings(new)
+            self.settings = new
+            self.settings_revision = uuid.uuid4().hex
+            self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
+            if new.model.server_config() != old.model.server_config():
+                self.model.start(new.model)
+            for server in new.mcp_servers:
+                before = previous.get(server.id)
+                if before is None:
+                    continue
+                if before.identity() != server.identity():
+                    self.secrets.delete_prefix(f"mcp/{server.id}/")
+                    continue
+                for kind, attr in (("env", "env_keys"), ("header", "header_keys")):
+                    for key in set(getattr(before, attr)) - set(getattr(server, attr)):
+                        self.secrets.delete(f"mcp/{server.id}/{kind}/{key}")
+            self._drop_unused_secrets(new)
+            if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
+                self._start_mcp()
+            self.server.emit("settings.changed", {"revision": self.settings_revision})
 
     # ---- MCP keys and sign-in (ADR-0031) --------------------------------------------------------
     def _open_secrets(self, folder: Path) -> SecretStore:
@@ -150,6 +190,8 @@ class Application:
         server = self._server(server_id)
         self.secrets.delete(f"mcp/{server.id}/{kind}/{key}")
         self.audit.write("mcp_secret_deleted", server=server.name, secret=kind, key=key, by="user")
+        if server.enabled:
+            self._start_mcp()
 
     def mcp_sign_in(self, server_id: str) -> dict[str, Any]:
         """Starts the browser sign-in the user asked for; the result arrives as events."""
@@ -228,11 +270,123 @@ class Application:
         return {"enabled_skills": list(self.settings.enabled_skills)}
 
     def _set_skills(self, names: list[str]) -> None:
-        data = {**self.settings.to_dict(), "enabled_skills": names}
-        self.apply_settings(Settings.from_dict(data))
+        with self.settings_lock:
+            data = {**self.settings.to_dict(), "enabled_skills": names}
+            self.apply_settings(Settings.from_dict(data))
         self.server.emit("skills.changed", {})
 
     # ---- vision (ADR-0030) -------------------------------------------------------------------
+    def cancel_download(self) -> None:
+        self.downloads.cancel()
+
+    def inference_setup(self, family: str) -> dict[str, Any]:
+        if family not in setup.WEIGHTS:
+            raise ValueError("Unknown model family.")
+        model = self.settings.model
+        runtime = setup.available_runtime(self.folder, model.llama_server)
+        specs = setup.WEIGHTS
+        models = self.folder / "models"
+        choices = []
+        for key, spec in specs.items():
+            cached, partial = saved_download(spec, models / spec.local)
+            choices.append(
+                {"family": key, "bytes": spec.size, "cached": cached, "partial": partial}
+            )
+        spec = specs[family]
+        _, runtime_partial = saved_download(
+            setup.RUNTIME, self.folder / "runtime" / setup.RUNTIME.local
+        )
+        return {
+            "supported": bool(runtime) or setup.supported(),
+            "runtime_bytes": 0 if runtime else setup.RUNTIME.size,
+            "runtime_partial": 0 if runtime else runtime_partial,
+            "model_bytes": spec.size,
+            "model": spec.local,
+            "model_source": spec.repo,
+            "free_bytes": shutil.disk_usage(self.folder).free,
+            "choices": choices,
+            "status": self.setup_status,
+        }
+
+    def start_inference_setup(self, family: str) -> dict[str, Any]:
+        """Called by the Settings confirmation, before a model is running."""
+        plan = self.inference_setup(family)
+        if not plan["supported"]:
+            raise ValueError("Use an existing llama-server for this platform.")
+        with self._setup_lock:
+            if self.setup_status["state"] in {"downloading", "verifying", "configuring"}:
+                return {"started": False}
+            model = self.settings.model
+            baseline = model.server_config()
+            runtime = setup.available_runtime(self.folder, model.llama_server)
+            weight = setup.WEIGHTS[family]
+            target = self.folder / "models" / weight.local
+            archive = self.folder / "runtime" / setup.RUNTIME.local
+            selected = profiles(detect(), family)[0]
+            files = [(weight, target)]
+            if runtime is None:
+                files.insert(0, (setup.RUNTIME, archive))
+
+            def status(state: str, **details: Any) -> None:
+                self.setup_status = {"state": state, "family": family, **details}
+                self.server.emit("model.setup_changed", self.setup_status)
+
+            shown: tuple[str, int] | None = None
+            last_update = 0.0
+
+            def progress(spec: FileSpec, done: int, total: int) -> None:
+                nonlocal shown, last_update
+                key = (spec.local, done * 100 // total)
+                now = time.monotonic()
+                if key != shown or now - last_update >= 1:
+                    shown, last_update = key, now
+                    status("downloading", file=spec.local, done=done, total=total)
+
+            def verifying(spec: FileSpec) -> None:
+                status("verifying", file=spec.local)
+
+            def success() -> None:
+                status("configuring")
+                binary = runtime or setup.install_runtime(
+                    archive, setup.runtime_folder(self.folder)
+                )
+                if runtime is None:
+                    archive.unlink(missing_ok=True)
+                with self.settings_lock:
+                    if self._closing.is_set():
+                        return
+                    if self.settings.model.server_config() != baseline:
+                        raise ValueError(
+                            "Model settings changed during setup. Select the saved files."
+                        )
+                    data = self.settings.to_dict()
+                    data["model"].update(
+                        alias=selected.alias,
+                        gguf_path=str(target),
+                        llama_server=str(binary),
+                        gpu_layers=0,
+                        context=selected.context,
+                        threads=max(2, detect().cpu_threads // 2),
+                        max_tokens=selected.max_tokens,
+                        reasoning=False,
+                        external_url="",
+                    )
+                    self.apply_settings(Settings.from_dict(data))
+                self.audit.write("inference_setup_finished", model=selected.alias)
+                status("configured")
+
+            def failed(error: str) -> None:
+                status("paused" if error == PAUSED else "error", detail=error)
+
+            status("downloading")
+            if not self.downloads.start_many(files, progress, success, failed, on_verify=verifying):
+                status("error", detail="Another download is in progress.")
+                return {"started": False}
+            self.audit.write(
+                "inference_setup_started", sources=[s.url for s, _ in files], by="user"
+            )
+            return {"started": True}
+
     def vision_status(self) -> dict[str, Any]:
         """What the Model page shows about seeing screenshots, model by model."""
         return {
@@ -261,30 +415,37 @@ class Application:
 
         def done(path: Path) -> None:
             self.audit.write("download_finished", file=spec.local, ok=True)
-            data = self.settings.to_dict()
-            projectors = {**data["model"]["projectors"], alias: str(path)}
-            data["model"] = {**data["model"], "projectors": projectors}
-            self.apply_settings(Settings.from_dict(data))
+            with self.settings_lock:
+                data = self.settings.to_dict()
+                projectors = {**data["model"]["projectors"], alias: str(path)}
+                data["model"] = {**data["model"], "projectors": projectors}
+                self.apply_settings(Settings.from_dict(data))
             emit("download.finished", {"alias": alias, "file": spec.local, "path": str(path)})
 
         def failed(error: str) -> None:
             self.audit.write("download_finished", file=spec.local, ok=False, error=error)
             emit("download.failed", {"alias": alias, "file": spec.local, "error": error})
 
-        started = self.downloads.start(spec, folder / spec.local, progress, done, failed)
+        # Keep downloaded projectors with other SPA-owned model files. The existing model and
+        # any projectors the user selected from its directory stay untouched.
+        path = self.folder / "models" / "projectors" / spec.local
+        started = self.downloads.start(spec, path, progress, done, failed)
         if started:
             self.audit.write("download_started", file=spec.local, source=spec.url, by="user")
         return {"started": started}
 
     def _agent_event(self, method: str, params: dict[str, Any]) -> None:
         """An agent event: kept with the open chat, then sent to the companion."""
-        self.chats.record(method, params)
-        self.server.emit(method, params)
+        event = {**params, "event_id": uuid.uuid4().hex}
+        self.chats.record(method, event)
+        self.server.emit(method, event)
 
     def _save_always(self, tool: str) -> None:
-        if tool not in self.settings.always_allow:
-            self.settings.always_allow.append(tool)
-            save_settings(self.settings)
+        with self.settings_lock:
+            if tool not in self.settings.always_allow:
+                data = self.settings.to_dict()
+                data["always_allow"].append(tool)
+                self.apply_settings(Settings.from_dict(data))
 
     def _managed_servers(self) -> tuple[list[ManagedServer], str | None]:
         """SPA's own MCP servers (computer use, when the user turned it on), or why not."""
@@ -307,24 +468,40 @@ class Application:
 
     def _start_mcp(self) -> None:
         def start() -> None:
-            managed, error = self._managed_servers()
-            self.mcp.start(self.settings.mcp_servers, managed)
-            if error:  # after start(), which clears the old status
-                self.mcp.status[cua.SERVER] = {"state": "error", "detail": error}
-                self.server.emit("mcp.error", {"server": cua.SERVER, "detail": error})
+            with self._mcp_lock:
+                if self._closing.is_set():
+                    return
+                managed, error = self._managed_servers()
+                self.mcp.start(self.settings.mcp_servers, managed)
+                if error:
+                    self.mcp.status[cua.SERVER] = {"state": "error", "detail": error}
+                    self.server.emit("mcp.error", {"server": cua.SERVER, "detail": error})
 
         threading.Thread(target=start, daemon=True).start()
 
     # ---- life cycle ------------------------------------------------------------------------
-    async def run(self, port: int = 0) -> None:
+    async def run(self, port: int = 0, *, managed: bool = False) -> None:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        if managed:
+
+            def control() -> None:
+                for line in sys.stdin:
+                    command = line.strip()
+                    if command == "quit":
+                        break
+                    if command == "stop":
+                        self.agent.stop()
+                loop.call_soon_threadsafe(stop.set)
+
+            threading.Thread(target=control, daemon=True).start()
+
         port = await self.server.start(port)
         write_connection(self.folder / "connection.json", port, self.server)
         self.audit.write("core_started", port=port, version=__version__)
         print(f"spa-core {__version__} listening on 127.0.0.1:{port}", flush=True)
         self.model.start(self.settings.model)
         self._start_mcp()
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
                 loop.add_signal_handler(sig, stop.set)
@@ -334,9 +511,17 @@ class Application:
         await self.shutdown()
 
     async def shutdown(self) -> None:
+        self._closing.set()
         self.agent.cancel()
-        await asyncio.to_thread(self.model.stop)
-        await asyncio.to_thread(self.mcp.stop)
+        self.downloads.cancel()
+
+        def stop_mcp() -> None:
+            with self._mcp_lock:
+                self.mcp.stop()
+
+        await asyncio.gather(asyncio.to_thread(self.model.stop), asyncio.to_thread(stop_mcp))
         await self.server.close()
+        if not self.agent.busy:
+            self.memory.close()
         (self.folder / "connection.json").unlink(missing_ok=True)
         self.audit.write("core_stopped")
