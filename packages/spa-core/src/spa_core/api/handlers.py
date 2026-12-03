@@ -14,7 +14,6 @@ from spa_core.config.settings import APPROVAL_MODES
 from spa_core.integrations import cua, cua_tools, local_apps
 from spa_core.integrations.mcp import McpManager, server_name_problem
 from spa_core.policy import effective_risk, may_always_allow
-from spa_core.runtime import profiles
 from spa_core.runtime.llama import LlamaServer
 from spa_core.storage import AuditLog, Memory
 from spa_core.tools.base import RISKS
@@ -40,9 +39,15 @@ class Services(Protocol):
 
     def apply_settings(self, new: Settings) -> None: ...
 
-    def inference_setup(self, family: str) -> dict[str, Any]: ...
+    def inference_setup(self, key: str) -> dict[str, Any]: ...
 
-    def start_inference_setup(self, family: str) -> dict[str, Any]: ...
+    def start_inference_setup(self, key: str, context: int | None = None) -> dict[str, Any]: ...
+
+    def model_catalog(self) -> dict[str, Any]: ...
+
+    def use_model(self, key: str, context: int | None = None) -> dict[str, Any]: ...
+
+    def set_vision(self, alias: str, on: bool) -> dict[str, Any]: ...
 
     def cancel_download(self) -> None: ...
 
@@ -122,11 +127,18 @@ class RpcHandlers:
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: app.model.start(app.settings.model))
         h("model.vision", lambda p: app.vision_status())
-        h("model.setup", lambda p: app.inference_setup(str(p.get("family", "qwen"))))
-        h("model.setup_start", lambda p: app.start_inference_setup(str(p["family"])))
+        # A catalog alias ("model") or, from older companions, a family ("family").
+        h("model.setup", lambda p: self._checked(lambda: app.inference_setup(_model_key(p))))
+        h("model.setup_start", lambda p: self._checked(
+            lambda: app.start_inference_setup(_model_key(p))))  # fmt: skip
+        # The Model page (ADR-0033): every model, and switching to one in a single step.
+        h("model.catalog", lambda p: app.model_catalog())
+        h("model.use", lambda p: self._checked(
+            lambda: app.use_model(_model_key(p), _context(p))))  # fmt: skip
+        h("model.set_vision", lambda p: self._checked(
+            lambda: app.set_vision(str(p["alias"]), p.get("on") is True)))  # fmt: skip
         h("model.download_cancel", lambda p: app.cancel_download())
         h("model.download_projector", lambda p: app.download_projector(str(p["alias"])))
-        h("system.profiles", self.system_profiles)
         # Speed on this computer (ADR-0033): measured only when the user asks (or confirmed
         # first-run setup); the GPU runtime downloads only from its button.
         h("model.performance", lambda p: app.performance())
@@ -245,15 +257,11 @@ class RpcHandlers:
             "local_apps": sorted(local_apps.LOCAL_APPS),
         }
 
-    def system_profiles(self, params: dict[str, Any]) -> dict[str, Any]:
-        family = "gemma" if params.get("family") == "gemma" else "qwen"
-        gguf = self._app.settings.model.gguf_path
-        folder = Path(gguf).parent if gguf else None
-        vision = params.get("vision")  # the page's unsaved choices, so the setups update live
-        chosen = (
-            {str(k): v is True for k, v in vision.items()}
-            if isinstance(vision, dict)
-            else self._app.settings.model.vision
-        )
-        models = folder if folder and folder.is_dir() else None
-        return profiles.report(family, models, chosen, self._app.settings.model, self._app.folder)
+
+def _model_key(params: dict[str, Any]) -> str:
+    return str(params.get("model") or params.get("family") or "qwen")
+
+
+def _context(params: dict[str, Any]) -> int | None:
+    value = params.get("context")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None

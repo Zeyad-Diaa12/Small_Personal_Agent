@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import secrets
 import shutil
 import signal
@@ -37,7 +38,17 @@ from spa_core.runtime import benchmark, setup
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
 from spa_core.runtime.hardware import Hardware, detect
 from spa_core.runtime.llama import LlamaServer
-from spa_core.runtime.profiles import CATALOG, PROJECTORS, profiles, vision_report
+from spa_core.runtime.profiles import (
+    CATALOG,
+    CONTEXTS,
+    PROJECTORS,
+    Model,
+    catalog,
+    find_file,
+    model_folders,
+    setup_for,
+    vision_report,
+)
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skills import Skill, SkillError, SkillStore
@@ -284,20 +295,20 @@ class Application:
     def cancel_download(self) -> None:
         self.downloads.cancel()
 
-    def inference_setup(self, family: str) -> dict[str, Any]:
-        if family not in setup.WEIGHTS:
-            raise ValueError("Unknown model family.")
+    def inference_setup(self, key: str) -> dict[str, Any]:
+        """What setting up a catalog model (or a family's starter) would download."""
+        alias = setup.weight_alias(key)
         model = self.settings.model
         runtime = setup.available_runtime(self.folder, model.llama_server)
         specs = setup.WEIGHTS
         models = self.folder / "models"
         choices = []
-        for key, spec in specs.items():
+        for name, spec in specs.items():
             cached, partial = saved_download(spec, models / spec.local)
-            choices.append(
-                {"family": key, "bytes": spec.size, "cached": cached, "partial": partial}
-            )
-        spec = specs[family]
+            family = next(m.family for m in CATALOG if m.alias == name)
+            choices.append({"alias": name, "family": family, "bytes": spec.size,
+                            "cached": cached, "partial": partial})  # fmt: skip
+        spec = specs[alias]
         runtime_bytes = runtime_partial = 0
         for needed in self._runtimes_to_fetch(runtime is not None):
             runtime_bytes += needed.size
@@ -314,9 +325,11 @@ class Application:
             "status": self.setup_status,
         }
 
-    def start_inference_setup(self, family: str) -> dict[str, Any]:
-        """Called by the Settings confirmation, before a model is running."""
-        plan = self.inference_setup(family)
+    def start_inference_setup(self, key: str, context: int | None = None) -> dict[str, Any]:
+        """Download what a model still needs (its file, the llama.cpp runtimes), then use it.
+        Called after the user pressed a button that names the download and its size."""
+        alias = setup.weight_alias(key)
+        plan = self.inference_setup(alias)
         if not plan["supported"]:
             raise ValueError("Use an existing llama-server for this platform.")
         with self._setup_lock:
@@ -325,18 +338,21 @@ class Application:
             model = self.settings.model
             baseline = model.server_config()
             runtime = setup.available_runtime(self.folder, model.llama_server)
-            weight = setup.WEIGHTS[family]
-            target = self.folder / "models" / weight.local
+            weight = setup.WEIGHTS[alias]
+            entry = next(m for m in CATALOG if m.alias == alias)
+            found = find_file(entry, model_folders(model, self.folder))
+            target = found or self.folder / "models" / weight.local
             hw = detect()
-            selected = profiles(hw, family)[0]
+            chat_memory = context if context in CONTEXTS else 16384
             runtimes = [
                 (spec, self.folder / "runtime" / spec.local)
                 for spec in self._runtimes_to_fetch(runtime is not None)
             ]
-            files = [*runtimes, (weight, target)]
+            files = [*runtimes, *([] if found else [(weight, target)])]
+            family = entry.family
 
             def status(state: str, **details: Any) -> None:
-                self.setup_status = {"state": state, "family": family, **details}
+                self.setup_status = {"state": state, "alias": alias, "family": family, **details}
                 self.server.emit("model.setup_changed", self.setup_status)
 
             shown: tuple[str, int] | None = None
@@ -364,22 +380,9 @@ class Application:
                     binary = binary if gpu else installed
                 if binary is None:
                     raise ValueError("The llama.cpp runtime is missing. Run setup again.")
-                chosen: dict[str, Any] = {
-                    "alias": selected.alias,
-                    "gguf_path": str(target),
-                    "llama_server": str(binary),
-                    "device": "",
-                    "gpu_layers": 0,
-                    "cache_type": "f16",
-                    "context": selected.context,
-                    "threads": hw.threads_for_model,
-                    "max_tokens": selected.max_tokens,
-                    "reasoning": False,
-                    "external_url": "",
-                }
-                # Until the speed test has run (or if it is skipped): the GPU setup sized from
-                # the model file, when this computer has a GPU it fits on (ADR-0033).
-                chosen.update(self._sized_setup(chosen, hw))
+                # Until the speed test has run (or if it is skipped): the setup sized from the
+                # model file for this computer's GPU, or the CPU (ADR-0033).
+                chosen = self._model_settings(entry, target, chat_memory, hw, binary)
                 with self.settings_lock:
                     if self._closing.is_set():
                         return
@@ -390,7 +393,7 @@ class Application:
                     data = self.settings.to_dict()
                     data["model"].update(chosen)
                     self.apply_settings(Settings.from_dict(data))
-                self.audit.write("inference_setup_finished", model=selected.alias)
+                self.audit.write("inference_setup_finished", model=alias)
                 status("configured")
                 # The setup the user confirmed ends with the speed test; it can be skipped.
                 with contextlib.suppress(ValueError):
@@ -421,17 +424,79 @@ class Application:
             needed.append(setup.RUNTIME_VULKAN)
         return needed
 
-    def _sized_setup(self, model: dict[str, Any], hw: Hardware) -> dict[str, Any]:
-        """The GPU setup the model file says fits, as settings; empty when nothing fits."""
-        data = self.settings.to_dict()
-        trial = Settings.from_dict({**data, "model": {**data["model"], **model}}).model
-        found = benchmark.candidates(trial, self.folder, hw)
-        gpu = next((c for c in found if c.label != "CPU"), None)
-        if gpu is None:
-            return {}
-        s = gpu.settings
-        return {"llama_server": s.llama_server, "device": s.device,
-                "gpu_layers": s.gpu_layers, "cache_type": s.cache_type}  # fmt: skip
+    def _model_settings(
+        self, entry: Model, path: Path, context: int, hw: Hardware, runtime: Path | None = None
+    ) -> dict[str, Any]:
+        """Everything a model needs to run well here, as model settings: its file and name,
+        and the runtime, GPU, layers and cache sized from the file (ADR-0033)."""
+        current = self.settings.model
+        if runtime is not None:  # a runtime setup just installed
+            current = dataclasses.replace(current, llama_server=str(runtime))
+        sized = setup_for(entry, path, context, hw, current, self.folder)
+        return {
+            "alias": entry.alias, "gguf_path": str(path), "llama_server": sized.llama_server,
+            "device": sized.device, "gpu_layers": sized.gpu_layers,
+            "cache_type": sized.cache_type, "context": context,
+            "threads": sized.threads or hw.threads_for_model, "external_url": "",
+        }  # fmt: skip
+
+    def model_catalog(self) -> dict[str, Any]:
+        """The Model page's list: every model SPA knows, where it would run here, and what
+        is downloading now."""
+        hw = detect()
+        runtime = setup.available_runtime(self.folder, self.settings.model.llama_server)
+        return {
+            "models": catalog(hw, self.settings.model, self.folder),
+            # Downloaded with any model the user chooses: llama.cpp builds still missing.
+            "extra_bytes": sum(s.size for s in self._runtimes_to_fetch(runtime is not None)),
+            "runtime_missing": runtime is None,
+            "contexts": list(CONTEXTS),
+            "hardware": {**asdict(hw), "tier": hw.tier},
+            "gpu_runtime": setup.available_vulkan(self.folder) is not None or not setup.supported(),
+            "gpu_runtime_bytes": setup.RUNTIME_VULKAN.size,
+            "setup": self.setup_status,
+        }
+
+    def use_model(self, key: str, context: int | None = None) -> dict[str, Any]:
+        """Switch to a catalog model in one step: sized for this computer, saved and started.
+        If its file or the runtime is missing, start that download (the user's button named
+        it and its size); the model is used when it finishes."""
+        alias = setup.weight_alias(key)
+        entry = next(m for m in CATALOG if m.alias == alias)
+        current = self.settings.model
+        same = Path(current.gguf_path).name.lower() == entry.file.lower()
+        chat_memory = context if context in CONTEXTS else (current.context if same else 16384)
+        if self.agent.busy:
+            raise ValueError("Wait until the current task has finished.")
+        if self.measure_status["state"] == "measuring":
+            raise ValueError("Wait until the speed test has finished, or skip it.")
+        path = find_file(entry, model_folders(current, self.folder))
+        if path is None or setup.available_runtime(self.folder, current.llama_server) is None:
+            return {"downloading": True, **self.start_inference_setup(alias, chat_memory)}
+        chosen = self._model_settings(entry, path, chat_memory, detect())
+        with self.settings_lock:
+            data = self.settings.to_dict()
+            data["model"].update(chosen)
+            self.apply_settings(Settings.from_dict(data))
+        self.audit.write("model_chosen", model=alias, context=chat_memory, by="user")
+        return {"downloading": False, "started": True}
+
+    def set_vision(self, alias: str, on: bool) -> dict[str, Any]:
+        """Turn a model's vision on or off right away (ADR-0030); its file must be here."""
+        row = next((r for r in vision_report(self.settings.model, None) if r["alias"] == alias),
+                   None)  # fmt: skip
+        if row is None:
+            raise ValueError("SPA does not know this model.")
+        if on and not row["have"]:
+            raise ValueError("Download the vision file first.")
+        with self.settings_lock:
+            data = self.settings.to_dict()
+            model = data["model"]
+            model["vision"] = {**model["vision"], alias: on}
+            if on and not model["projectors"].get(alias):
+                model["projectors"] = {**model["projectors"], alias: row["path"]}
+            self.apply_settings(Settings.from_dict(data))
+        return {"on": on}
 
     def performance(self) -> dict[str, Any]:
         """The stored speed test, whether it still fits this computer and model, and the

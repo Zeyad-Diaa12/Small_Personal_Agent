@@ -174,9 +174,9 @@ def test_first_run_selects_and_configures_verified_files(tmp_path, monkeypatch):
     planned = app.inference_setup("qwen")
     # The CPU build, and the Vulkan build for GPUs (ADR-0033).
     assert planned["runtime_bytes"] == setup.RUNTIME.size + setup.RUNTIME_VULKAN.size
-    assert planned["model_bytes"] == setup.WEIGHTS["qwen"].size
+    assert planned["model_bytes"] == setup.WEIGHTS["qwen3.5-2b"].size
 
-    model_path = tmp_path / "models" / setup.WEIGHTS["qwen"].local
+    model_path = tmp_path / "models" / setup.WEIGHTS["qwen3.5-2b"].local
     server_path = tmp_path / "runtime" / "llama-server.exe"
     started = []
 
@@ -187,7 +187,7 @@ def test_first_run_selects_and_configures_verified_files(tmp_path, monkeypatch):
 
     def complete(files, on_progress, on_done, on_failed, *, on_verify):
         assert [item for item, _ in files] == [
-            setup.RUNTIME, setup.RUNTIME_VULKAN, setup.WEIGHTS["qwen"],
+            setup.RUNTIME, setup.RUNTIME_VULKAN, setup.WEIGHTS["qwen3.5-2b"],
         ]  # fmt: skip
         for item, path in files:
             path.parent.mkdir(parents=True, exist_ok=True)
