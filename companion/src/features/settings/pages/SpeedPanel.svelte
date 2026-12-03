@@ -18,18 +18,16 @@
     gpu_runtime_bytes: number; min_generate: number;
   };
 
-  let { store }: { store: SettingsStore } = $props();
+  let { store, onchange }: { store: SettingsStore; onchange?: () => void } = $props();
   let perf = $state<Performance>();
   let status = $state<Status>({ state: "idle" });
   let error = $state("");
-  let fetching = $state<{ done: number; total: number } | null>(null);
 
   const measuring = $derived(status.state === "measuring");
   const results = $derived(perf?.measured?.results ?? []);
   const fastest = $derived(Math.max(1, ...results.filter((r) => r.ok).map((r) => r.generate_tps)));
   const chosen = $derived(results.find((r) => r.label === perf?.measured?.chosen));
   const slow = $derived(chosen && perf && chosen.generate_tps < perf.min_generate);
-  const mb = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
   const rate = (n: number) => (n >= 100 ? Math.round(n).toString() : n.toFixed(1));
 
   async function refresh() {
@@ -51,36 +49,16 @@
     }
   }
 
-  async function getRuntime() {
-    error = "";
-    try {
-      const r = await core.request("model.fetch_gpu_runtime");
-      if (r.started) fetching = { done: 0, total: perf?.gpu_runtime_bytes ?? 1 };
-      else error = "Another download is in progress. Try again when it has finished.";
-    } catch (e) {
-      error = (e as Error).message;
-    }
-  }
-
   $effect(() => {
     if (core.connected) void refresh();
   });
 
   onMount(() => core.onEvent((m, p: any) => {
-    if (m === "model.measure_changed") {
-      status = p as Status;
-      if (p.state !== "measuring") {
-        void refresh();
-        void store.loadHardware();
-      }
-    } else if (m === "runtime.download") {
-      if (p.state === "downloading") fetching = { done: p.done, total: p.total };
-      else {
-        fetching = null;
-        if (p.state === "failed") error = p.error;
-        void refresh();
-        void store.loadHardware();
-      }
+    if (m !== "model.measure_changed") return;
+    status = p as Status;
+    if (p.state !== "measuring") {
+      void refresh();
+      onchange?.();
     }
   }));
 </script>
@@ -89,7 +67,7 @@
   <div class="panel-top">
     <h2 id="speed-title"><Icon name="bolt" size={14} /> Speed on this computer</h2>
     {#if !measuring}
-      <button class="ghost" onclick={measure} disabled={!perf?.can_measure || !core.connected || store.dirty || Boolean(fetching)}>
+      <button class="ghost" onclick={measure} disabled={!perf?.can_measure || !core.connected || store.dirty}>
         <Icon name="refresh" size={12} /> {results.length ? "Measure again" : "Measure speed"}
       </button>
     {/if}
@@ -136,16 +114,6 @@
   {#if error}<p class="note err" role="alert">{error}</p>{/if}
   {#if perf && !perf.can_measure}<p class="note">Set up a model on this computer to measure it.</p>{/if}
 
-  {#if perf && !perf.gpu_runtime && !measuring}
-    <div class="runtime">
-      <span><b>GPU runtime not installed.</b> llama.cpp's Vulkan build runs the model on NVIDIA, AMD and Intel graphics.</span>
-      {#if fetching}
-        <progress aria-label="GPU runtime download" max={fetching.total} value={fetching.done}></progress>
-      {:else}
-        <button class="ghost" onclick={getRuntime} disabled={!core.connected}>Download · {mb(perf.gpu_runtime_bytes)} from GitHub</button>
-      {/if}
-    </div>
-  {/if}
 </section>
 
 <style>
@@ -171,9 +139,7 @@
   .meter small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
   .note.attn { color: #6e4a00; font-weight: 600; }
   .note.err { color: var(--dest); }
-  .runtime { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; border: 2px dashed var(--line); font-size: 12.5px; line-height: 1.45; }
-  .runtime progress { width: 160px; height: 12px; accent-color: var(--navy); }
   @container page (max-width: 600px) {
-    .results li, .runtime { grid-template-columns: minmax(0, 1fr); }
+    .results li { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
