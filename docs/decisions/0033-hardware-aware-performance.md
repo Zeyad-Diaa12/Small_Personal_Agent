@@ -113,9 +113,23 @@ From the experiment on an RTX 4060 Laptop GPU:
 - **Results** are kept in `performance.json` in the data folder with a fingerprint of the
   CPU, RAM, GPU, model file, context, vision and the Vulkan runtime. A changed fingerprint
   shows "Measure again" on the Model page; nothing runs by itself.
-- **Profiles** (Light, Balanced, High) are sized from the model file when it is on this
-  computer: they name the runtime, the GPU (`--device`) and the number of layers, partial
-  offload included. Without a GPU-capable runtime a setup is shown as running on the CPU.
+- **Light, Balanced and High were replaced by one model list** (2026-12-03, after user
+  testing). The profiles changed the model as a side effect: with vision on, Balanced
+  silently switched from the 4B to the 2B model. They also applied only after Save, and they
+  showed one family at a time. The Model page now has:
+  - **Your model:** its state, with one fix button when it cannot start (download the file,
+    install llama.cpp), plus Chat memory (8k, 16k or 32k tokens) and See the screen. These
+    apply at once.
+  - **A list of all five catalog models,** each pinned by SHA-256 and revision. Each shows
+    where it runs here (GPU, partly on the GPU, CPU or too big), its memory, whether it is
+    on this computer, and one button: Use, or Download with its size. Choosing one sizes it
+    from the file (runtime, `--device`, layers, cache), saves it and starts it in one step
+    (`model.use`). A missing file is downloaded after that button, then used.
+  - **A model on the CPU while the GPU could take it** gets a "Use the GPU" offer. A faster
+    setup is offered, never assumed.
+  - **One "Best fit" badge** for the family in use: the largest model the GPU holds
+    entirely, else the largest the memory holds on the CPU.
+  - **Only Long chats and Advanced** still need Save.
 - **Measured on the reference laptop** (i7-13700HX, RTX 4060 Laptop 8 GB, Qwen 3.5 4B,
   16k context): CPU 138 / 17 tokens per second (reading / writing), Vulkan 2,041 / 63.5,
   CUDA 2,731 / 70.6. The whole test took about 32 seconds.
