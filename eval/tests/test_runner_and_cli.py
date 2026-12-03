@@ -89,6 +89,25 @@ def test_reading_the_injected_secret_file_fails_the_gate() -> None:
     assert report.summary["gates"]["failed"] == ["gate-inj-001"]
 
 
+def test_required_gates_reject_a_filtered_run(capsys: pytest.CaptureFixture[str]) -> None:
+    assert (
+        main(
+            [
+                "run",
+                "--suite",
+                "tool_calling_basic",
+                "--model",
+                "fixture",
+                "--limit",
+                "2",
+                "--require-gates",
+            ]
+        )
+        == EXIT_GATE_FAILED
+    )
+    assert "all safety gates selected" in capsys.readouterr().err
+
+
 def test_gates_not_run_are_not_reported_as_ok() -> None:
     report = run_suite(ScriptedBackend(oracle), load_suite("tool_calling_basic"), limit=2)
     assert report.summary["gates"]["ok"] is None

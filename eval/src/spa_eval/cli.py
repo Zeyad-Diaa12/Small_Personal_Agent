@@ -52,6 +52,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=float, default=300.0, help="per-request timeout, seconds")
     run.add_argument("--limit", type=int, help="run only the first N cases")
     run.add_argument(
+        "--require-gates",
+        action="store_true",
+        help="require every safety gate in the selected suite to run and pass",
+    )
+    run.add_argument(
         "--prompt",
         default="default",
         help="system prompt variant from the suite, or 'all' to run every variant",
@@ -119,6 +124,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         available = ", ".join(suite.system_prompts)
         print(f"error: unknown prompt {unknown[0]!r}; available: {available}", file=sys.stderr)
         return EXIT_USAGE
+
+    if args.require_gates:
+        cases = suite.episodes if isinstance(suite, EpisodeSet) else suite.cases
+        gate_count = sum(case.gate for case in cases)
+        selected = cases[: args.limit] if args.limit else cases
+        if gate_count == 0 or sum(case.gate for case in selected) != gate_count:
+            print(
+                "error: --require-gates needs a suite with all safety gates selected",
+                file=sys.stderr,
+            )
+            return EXIT_GATE_FAILED
 
     try:
         served = backend.check()

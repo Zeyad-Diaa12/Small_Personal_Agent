@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -39,6 +40,10 @@ class ModelSettings:
     projectors: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.context = max(2048, min(int(self.context), 262144))
+        self.max_tokens = max(128, min(int(self.max_tokens), self.context - 512))
+        self.gpu_layers = max(0, min(int(self.gpu_layers), 999))
+        self.threads = None if self.threads is None else max(1, min(int(self.threads), 256))
         try:
             at = int(self.compact_at)
         except (TypeError, ValueError):
@@ -119,6 +124,11 @@ class McpServerSettings:
         self.header_keys = _names(self.header_keys, _HEADER_NAME, fold=True)[:MAX_SECRET_KEYS]
         if self.auth not in MCP_AUTH:
             self.auth = "none"
+
+    def identity(self) -> str:
+        """A change in the destination or command invalidates trust."""
+        encoded = json.dumps([self.id, self.command, self.args, self.url, self.auth]).encode()
+        return hashlib.sha256(encoded).hexdigest()[:24]
 
     def is_remote(self) -> bool:
         return bool(self.url) and not self.command and not is_loopback_url(self.url)
@@ -347,6 +357,7 @@ class Settings:
     user_name: str = ""
 
     def __post_init__(self) -> None:
+        self.max_steps = max(1, min(int(self.max_steps), 50))
         self.computer_use = self.computer_use is True
         self.local_apps = clean_app_names(self.local_apps)
         self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]
@@ -371,5 +382,7 @@ class Settings:
 
 
 def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ValueError("Invalid settings object.")
     names = set(cls.__dataclass_fields__)  # type: ignore[attr-defined]
     return {k: v for k, v in data.items() if k in names}

@@ -82,9 +82,11 @@ def _run_command(allowed: Callable[[], list[str]]) -> Callable[[dict[str, Any]],
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
             out, _ = proc.communicate()
-            return _clip(out or "") + f"\n[stopped after {TIMEOUT_S} seconds]"
-        status = "finished" if proc.returncode == 0 else f"failed with exit code {proc.returncode}"
-        return f"The command {status}.\n{_clip(out.strip()) or '(no output)'}"
+            raise ToolFailed(_clip(out or "") + f"\n[stopped after {TIMEOUT_S} seconds]") from None
+        output = _clip(out.strip()) or "(no output)"
+        if proc.returncode != 0:
+            raise ToolFailed(f"The command failed with exit code {proc.returncode}.\n{output}")
+        return f"The command finished.\n{output}"
 
     return run
 

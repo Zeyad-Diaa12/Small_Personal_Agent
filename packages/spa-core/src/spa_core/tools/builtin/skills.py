@@ -82,8 +82,10 @@ def _read(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict
 
 def _program(ext: str) -> list[str]:
     if ext == ".py":
-        exe = shutil.which("python") or shutil.which("py") or sys.executable
-        return [exe]
+        exe = shutil.which("python") or shutil.which("py")
+        if exe is None and getattr(sys, "frozen", False):
+            raise ToolFailed("Error: install Python to run a Python skill script.")
+        return [exe or sys.executable]
     if ext == ".ps1":
         exe = shutil.which("powershell") or shutil.which("pwsh")
         if exe is None:

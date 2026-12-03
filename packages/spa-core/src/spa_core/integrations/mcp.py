@@ -38,7 +38,17 @@ CALL_TIMEOUT = 60.0  # seconds, per MCP request
 
 
 def _safe(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]", "_", name)[:30]
+    return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_-]", "_", name))[:30]
+
+
+def server_name_problem(servers: Sequence[McpServerSettings]) -> str | None:
+    seen = {"builtin", "computer", "skills"}
+    for server in servers:
+        name = _safe(server.name).casefold()
+        if not name or name in seen:
+            return f"Choose a unique MCP server name for {server.name!r}."
+        seen.add(name)
+    return None
 
 
 Adapter = Callable[[Tool], "Tool | None"]
@@ -79,7 +89,12 @@ class McpManager:
         managed: Sequence[ManagedServer] = (),
     ) -> None:
         self.stop()
-        reserved = {_safe(m.settings.name) for m in managed}
+        reserved = {"builtin", "computer", "skills"}
+        reserved.update(_safe(m.settings.name).casefold() for m in managed)
+        counts: dict[str, int] = {}
+        for server in servers:
+            name = _safe(server.name).casefold()
+            counts[name] = counts.get(name, 0) + 1
         self._portal_cm = anyio.from_thread.start_blocking_portal()
         self._portal = self._portal_cm.__enter__()
         self._stop = self._portal.call(anyio.Event)
@@ -88,7 +103,8 @@ class McpManager:
         for server in servers:
             if not server.enabled:
                 continue
-            if _safe(server.name) in reserved:
+            name = _safe(server.name).casefold()
+            if not name or name in reserved or counts[name] > 1:
                 detail = f"the name '{server.name}' is reserved for SPA's own tools; rename it"
                 self.status[server.name] = {"state": "error", "detail": detail}
                 self._on_event("mcp.error", {"server": server.name, "detail": detail})
@@ -126,7 +142,7 @@ class McpManager:
         return {k: v for k, v in values.items() if v is not None}
 
     def token_storage(self, server: McpServerSettings) -> mcp_oauth.SecretTokenStorage:
-        return mcp_oauth.SecretTokenStorage(self.secrets, server.id)
+        return mcp_oauth.SecretTokenStorage(self.secrets, server.id, server.identity())
 
     def sign_in(self, server: McpServerSettings, open_browser: Callable[[str], Any]) -> None:
         """One browser sign-in, which only the user starts (blocks until it ends)."""
@@ -177,9 +193,13 @@ class McpManager:
             listed = await client.list_tools()
             prefix = _safe(server.name)
             structured = own is not None and own.structured
+            identity = server.identity() if own is None else ""
             tools = [
-                self._wrap(server.name, prefix, client, t, structured, host) for t in listed.tools
+                self._wrap(server.name, prefix, client, t, structured, host, identity)
+                for t in listed.tools
             ]
+            if len({t.name for t in tools}) != len(tools):
+                raise ValueError("The server exposes ambiguous tool names.")
             if own is not None:
                 tools = [a for t in tools if (a := own.adapt(t)) is not None]
             self.status[server.name] = {"state": "connected", "tools": len(tools)}
@@ -198,14 +218,18 @@ class McpManager:
         tool: types.Tool,
         structured: bool = False,
         host: str = "",
+        identity: str = "",
     ) -> Tool:
         remote = tool.name
+        portal = self._portal
 
         def run(args: dict[str, Any]) -> str:
-            result = self._portal.call(client.call_tool, remote, args)
-            text = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
+            result = portal.call(client.call_tool, remote, args)
+            text = self.secrets.mask(
+                "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
+            )
             if result.is_error:
-                raise ToolFailed(self.secrets.mask(text) or "Error: the MCP tool failed.")
+                raise ToolFailed(text or "Error: the MCP tool failed.")
             if structured:
                 images = [
                     {"mime": c.mime_type, "data": c.data}
@@ -229,6 +253,8 @@ class McpManager:
             data_egress=f"arguments go to the MCP server '{server}'"
             + (f" at {host}, off this computer" if host else ""),
             source=server,
+            server_identity=identity,
+            remote_name=remote,
             untrusted=True,
         )
 

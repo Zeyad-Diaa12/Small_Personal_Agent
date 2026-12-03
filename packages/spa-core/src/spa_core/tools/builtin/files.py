@@ -108,8 +108,27 @@ def _target(a: dict[str, Any]) -> tuple[Path, Path]:
     return source, dest
 
 
-def _copy_file(a: dict[str, Any]) -> str:
+def _file_transfer(a: dict[str, Any]) -> dict[str, Any]:
     source, dest = _target(a)
+    return {
+        **a,
+        "source": str(source.resolve()),
+        "destination": str(dest.resolve()),
+        "_prepared": True,
+    }
+
+
+def _transfer_paths(a: dict[str, Any]) -> tuple[Path, Path]:
+    if not a.get("_prepared"):
+        a = _file_transfer(a)
+    source, dest = Path(a["source"]), Path(a["destination"])
+    if source.resolve() != source or dest.resolve() != dest or dest.is_dir():
+        raise ToolFailed("Error: the file transfer destination changed or is already a folder.")
+    return source, dest
+
+
+def _copy_file(a: dict[str, Any]) -> str:
+    source, dest = _transfer_paths(a)
     if source.is_dir():
         raise ToolFailed("Error: copy_file copies files, not folders.")
     shutil.copy2(source, dest)
@@ -117,7 +136,7 @@ def _copy_file(a: dict[str, Any]) -> str:
 
 
 def _move_file(a: dict[str, Any]) -> str:
-    source, dest = _target(a)
+    source, dest = _transfer_paths(a)
     shutil.move(source, dest)
     return f"Moved to {dest}."
 
@@ -245,6 +264,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             ),
             risk="reversible",
             run=_copy_file,
+            prepare=_file_transfer,
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("destination"),
@@ -259,6 +279,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             ),
             risk="reversible",
             run=_move_file,
+            prepare=_file_transfer,
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("source", "destination"),

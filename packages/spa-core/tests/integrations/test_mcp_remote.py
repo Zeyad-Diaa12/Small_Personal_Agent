@@ -87,7 +87,7 @@ def _start(manager: McpManager, *servers: McpServerSettings) -> dict[str, Any]:
     return {t.name: t for t in manager.tools}
 
 
-def test_a_stdio_server_gets_its_variables_and_errors_are_masked() -> None:
+def test_a_stdio_server_gets_its_variables_and_responses_are_masked() -> None:
     store = SecretStore()
     server = McpServerSettings(
         name="echo", command=sys.executable, args=[ECHO], env_keys=["SPA_TEST_KEY"]
@@ -96,7 +96,9 @@ def test_a_stdio_server_gets_its_variables_and_errors_are_masked() -> None:
     manager = McpManager(lambda m, p: None, store)
     try:
         tools = _start(manager, server)
-        assert tools["echo__show_env"].run({}) == "sk-from-the-store"
+        env = manager.env(server)
+        assert env is not None and env["SPA_TEST_KEY"] == "sk-from-the-store"
+        assert tools["echo__show_env"].run({}) == "•••"
         with pytest.raises(Exception) as failed:
             tools["echo__fail"].run({})
         assert "sk-from-the-store" not in str(failed.value)
@@ -150,7 +152,8 @@ def test_an_http_server_gets_its_headers(http_server: str) -> None:
     manager = McpManager(lambda m, p: None, store)
     try:
         tools = _start(manager, server)
-        assert tools["web__show_header"].run({}) == "hk-from-the-store"
+        assert manager.headers(server)["X-Api-Key"] == "hk-from-the-store"
+        assert tools["web__show_header"].run({}) == "•••"
     finally:
         manager.stop()
 

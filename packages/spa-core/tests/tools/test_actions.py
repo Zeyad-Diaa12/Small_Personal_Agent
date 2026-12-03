@@ -152,3 +152,15 @@ def test_download_refuses_local_addresses(tools, tmp_path: Path) -> None:
 def test_launch_app_suggests_names_when_nothing_matches(tools) -> None:
     with pytest.raises(ToolFailed, match="no app called"):
         tools["launch_app"].run({"name": "definitely-not-an-installed-app-xyz"})
+
+
+def test_zip_overwrite_uses_real_destination(tools, check, tmp_path: Path):
+    src = tmp_path / "notes.txt"
+    src.write_text("test", encoding="utf-8")
+    actual = tmp_path / "bundle.zip"
+    actual.write_text("existing", encoding="utf-8")
+    tool = tools["zip_files"]
+    plan = tool.prepare({"paths": [str(src)], "destination": str(tmp_path / "bundle.other")})
+    assert plan["destination"] == str(actual)
+    decision = check(tool, plan, allowed=[str(tmp_path)])
+    assert decision.action == "ask" and decision.risk == "destructive"

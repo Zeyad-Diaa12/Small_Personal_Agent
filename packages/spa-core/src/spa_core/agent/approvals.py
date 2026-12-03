@@ -20,6 +20,7 @@ class PendingApproval:
     tool: str
     arguments: dict[str, Any]
     decision: Decision
+    details: dict[str, Any] = field(default_factory=dict)
     event: threading.Event = field(default_factory=threading.Event)
     answer: str = ""  # approve | reject
     scope: str = "once"
@@ -33,6 +34,7 @@ class PendingApproval:
             "risk": self.decision.risk,
             "reason": self.decision.reason,
             "scopes": list(self.decision.scopes),
+            **self.details,
         }
 
 
@@ -41,35 +43,45 @@ class ApprovalBroker:
 
     def __init__(self) -> None:
         self._pending: dict[str, PendingApproval] = {}
+        self._lock = threading.Lock()
 
-    def open(self, tool: str, arguments: dict[str, Any], decision: Decision) -> PendingApproval:
-        pending = PendingApproval(uuid.uuid4().hex, tool, arguments, decision)
-        self._pending[pending.id] = pending
+    def open(
+        self, tool: str, arguments: dict[str, Any], decision: Decision, details: dict[str, Any]
+    ) -> PendingApproval:
+        pending = PendingApproval(uuid.uuid4().hex, tool, arguments, decision, details)
+        with self._lock:
+            self._pending[pending.id] = pending
         return pending
 
     def wait(self, pending: PendingApproval) -> None:
         """Block until the user answers (or the task is cancelled, which rejects)."""
         pending.event.wait()
-        self._pending.pop(pending.id, None)
+        with self._lock:
+            self._pending.pop(pending.id, None)
 
     def respond(self, approval_id: str, answer: str, scope: str = "once") -> None:
-        pending = self._pending.get(approval_id)
-        if pending is None:
-            raise KeyError("no such pending approval")
-        if answer not in ("approve", "reject"):
-            raise ValueError("answer must be approve or reject")
-        if answer == "approve" and scope not in pending.decision.scopes:
-            raise ValueError(f"scope {scope!r} is not offered for this action")
-        pending.answer, pending.scope = answer, scope
-        pending.event.set()
-
-    def reject_all(self) -> None:
-        for pending in list(self._pending.values()):
-            pending.answer = "reject"
+        with self._lock:
+            pending = self._pending.get(approval_id)
+            if pending is None or pending.event.is_set():
+                raise KeyError("no such pending approval")
+            if answer not in ("approve", "reject"):
+                raise ValueError("answer must be approve or reject")
+            if answer == "approve" and scope not in pending.decision.scopes:
+                raise ValueError(f"scope {scope!r} is not offered for this action")
+            pending.answer, pending.scope = answer, scope
             pending.event.set()
 
+    def reject_all(self) -> None:
+        with self._lock:
+            for pending in self._pending.values():
+                if not pending.event.is_set():
+                    pending.answer = "reject"
+                    pending.event.set()
+
     def clear(self) -> None:
-        self._pending.clear()
+        with self._lock:
+            self._pending.clear()
 
     def describe(self) -> list[dict[str, Any]]:
-        return [p.describe() for p in self._pending.values()]
+        with self._lock:
+            return [p.describe() for p in self._pending.values() if not p.event.is_set()]

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
+import os
+import secrets
 import socket
 import subprocess
 import threading
 import time
-import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,8 @@ from typing import Any
 from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
+from spa_core.config.settings import is_loopback_url
+from spa_core.runtime.setup import available_runtime
 
 Status = dict[str, Any]
 
@@ -32,6 +36,7 @@ class LlamaServer:
         self._on_status = on_status
         self._proc: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
+        self._generation = 0
         self.backend: OpenAICompatBackend | None = None
         self.status: Status = {"state": "stopped", "alias": None, "detail": ""}
 
@@ -40,26 +45,42 @@ class LlamaServer:
         self._on_status(dict(self.status))
 
     def start(self, settings: ModelSettings) -> None:
-        """Start in the background; status goes starting -> ready | error."""
-        threading.Thread(target=self._start, args=(settings,), daemon=True).start()
-
-    def _start(self, m: ModelSettings) -> None:
+        """Release the model lock during health checks and server startup."""
         with self._lock:
-            self._stop_locked()
+            self._generation += 1
+            generation = self._generation
+            old, self._proc = self._proc, None
+            self.backend = None
+            self._set("starting", settings.alias, "Loading the model")
+        threading.Thread(target=self._start, args=(settings, generation, old), daemon=True).start()
+
+    def _start(
+        self,
+        m: ModelSettings,
+        generation: int,
+        old: subprocess.Popen[bytes] | None,
+    ) -> None:
+        self._terminate(old)
+        proc = None
+        try:
             if m.external_url:
-                self._connect(m, m.external_url.rstrip("/"))
+                # Prompts must stay on this computer (local-first): no model server elsewhere.
+                if not is_loopback_url(m.external_url):
+                    self._publish(
+                        generation, "error", m.alias,
+                        "SPA only uses a model server on this computer (localhost).",
+                    )  # fmt: skip
+                    return
+                self._connect(m, generation, m.external_url.rstrip("/"))
                 return
-            problems = []
-            if not m.llama_server or not Path(m.llama_server).is_file():
-                problems.append("llama-server not found; set its path in Settings > Model")
-            if not m.gguf_path or not Path(m.gguf_path).is_file():
-                problems.append("model file (.gguf) not found; set it in Settings > Model")
-            if problems:
-                self._set("missing", m.alias, "; ".join(problems))
+            binary = available_runtime(self._log_dir, m.llama_server)
+            if binary is None or not m.gguf_path or not Path(m.gguf_path).is_file():
+                self._publish(generation, "missing", m.alias, "Open Settings to set up a model.")
                 return
             port = free_port()
+            key = secrets.token_urlsafe(32)
             args = [
-                m.llama_server, "-m", m.gguf_path, "--alias", m.alias,
+                str(binary), "-m", str(Path(m.gguf_path).absolute()), "--alias", m.alias,
                 "--host", "127.0.0.1", "--port", str(port),
                 "-ngl", str(m.gpu_layers), "-c", str(m.context), "--jinja",
                 "--reasoning", "on" if m.reasoning else "off",
@@ -67,56 +88,89 @@ class LlamaServer:
             if m.threads:
                 args += ["-t", str(m.threads)]
             if m.sees_images():
-                args += ["--mmproj", m.projector()]
-            self._set("starting", m.alias, "loading the model")
-            log = (self._log_dir / "llama-server.log").open("wb")
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self._proc = subprocess.Popen(  # noqa: S603 - the user's configured binary
-                args, stdout=log, stderr=subprocess.STDOUT, creationflags=flags
-            )
-            base = f"http://127.0.0.1:{port}"
+                args += ["--mmproj", str(Path(m.projector()).absolute())]
+            with self._lock:
+                if self._generation != generation:
+                    return
+                with (self._log_dir / "llama-server.log").open("wb") as log:
+                    proc = subprocess.Popen(  # noqa: S603 - approved local server binary
+                        args, cwd=binary.parent, stdout=log, stderr=subprocess.STDOUT,
+                        env={**os.environ, "LLAMA_API_KEY": key},
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )  # fmt: skip
+                self._proc = proc
+
             deadline = time.monotonic() + 180
-            while time.monotonic() < deadline:
-                if self._proc.poll() is not None:
-                    self._set("error", m.alias, "llama-server exited; see llama-server.log")
-                    self._proc = None
-                    return
-                if _healthy(base):
-                    self._connect(m, base + "/v1")
-                    return
-                time.sleep(0.5)
-            self._stop_locked()
-            self._set("error", m.alias, "llama-server did not become ready in 3 minutes")
+            while self._generation == generation and time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise RuntimeError("llama-server exited. See llama-server.log.")
+                if _healthy(port):
+                    self._connect(m, generation, f"http://127.0.0.1:{port}/v1", key)
+                    proc.wait()
+                    raise RuntimeError("llama-server exited. See llama-server.log.")
+                time.sleep(0.25)
+            if self._generation == generation:
+                raise RuntimeError("llama-server did not become ready in 3 minutes.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._publish(generation, "error", m.alias, str(exc))
+        finally:
+            if proc is not None:
+                with self._lock:
+                    owned = self._proc is proc
+                    if owned:
+                        self._proc = None
+                if owned:
+                    self._terminate(proc)
 
-    def _connect(self, m: ModelSettings, base_url: str) -> None:
+    def _connect(
+        self,
+        m: ModelSettings,
+        generation: int,
+        base_url: str,
+        key: str | None = None,
+    ) -> None:
         try:
-            backend = OpenAICompatBackend(m.alias, base_url, engine="llama.cpp")
-            backend.check(timeout_s=10)
+            backend = OpenAICompatBackend(m.alias, base_url, api_key=key, engine="llama.cpp")
+            backend.check(timeout_s=5)
         except Exception as exc:
-            self._set("error", m.alias, f"cannot reach the model server: {exc}")
-            return
-        self.backend = backend
-        self._set("ready", m.alias, base_url)
+            raise RuntimeError(f"Cannot reach the local model server: {exc}") from exc
+        with self._lock:
+            if self._generation == generation:
+                self.backend = backend
+                self._set("ready", m.alias)
 
-    def _stop_locked(self) -> None:
-        self.backend = None
-        if self._proc is not None:
-            self._proc.terminate()
-            try:
-                self._proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-            self._proc = None
+    def _publish(self, generation: int, state: str, alias: str, detail: str) -> None:
+        with self._lock:
+            if self._generation == generation:
+                self.backend = None
+                self._set(state, alias, detail)
+
+    @staticmethod
+    def _terminate(proc: subprocess.Popen[bytes] | None) -> None:
+        if proc is None or proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
     def stop(self) -> None:
         with self._lock:
-            self._stop_locked()
-        self._set("stopped", None)
+            self._generation += 1
+            child, self._proc = self._proc, None
+            self.backend = None
+            self._set("stopped", None)
+        self._terminate(child)
 
 
-def _healthy(base: str) -> bool:
+def _healthy(port: int) -> bool:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
-        with urllib.request.urlopen(base + "/health", timeout=2) as r:  # noqa: S310 - loopback
-            return r.status == 200
-    except OSError:
+        conn.request("GET", "/health")
+        return conn.getresponse().status == 200
+    except (OSError, http.client.HTTPException):
         return False
+    finally:
+        conn.close()
