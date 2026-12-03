@@ -3,7 +3,7 @@
 Phases are framed as **questions to answer**, not technologies to build with. Each phase ends
 with ADRs that unlock the next one. Phases may overlap; dates are added only once committed.
 
-## Phase 0 — Foundations *(current)*
+## Phase 0 — Foundations
 - [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.
 - [x] Choose a license: Apache-2.0 ([ADR-0002](decisions/0002-license-apache-2.md)).
 - [ ] Survey: existing small models with tool-calling / agentic ability; local inference
