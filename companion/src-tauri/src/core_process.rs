@@ -2,22 +2,26 @@
 //! port and token from `connection.json`; everything else goes over the ADR-0013 socket.
 
 use serde::Serialize;
+use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Manager};
 
 #[derive(Default)]
-pub(crate) struct CoreProcess(Mutex<Option<Child>>);
+pub(crate) struct CoreProcess {
+    child: Mutex<Option<Child>>,
+    closing: AtomicBool,
+}
 
 #[derive(Serialize, Clone)]
 pub(crate) struct Connection {
     port: u16,
     token: String,
-    data_dir: String,
-    started_here: bool,
+    session_id: String,
 }
 
 pub(crate) fn data_dir() -> PathBuf {
@@ -30,14 +34,25 @@ pub(crate) fn data_dir() -> PathBuf {
     base.join("SPA")
 }
 
-pub(crate) fn read_connection() -> Option<(u16, String, SystemTime)> {
+fn read_connection() -> Option<(Connection, SystemTime)> {
     let path = data_dir().join("connection.json");
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
     let text = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    if value.get("schema")?.as_str()? != "spa.events/1" {
+        return None;
+    }
     let port = u16::try_from(value.get("port")?.as_u64()?).ok()?;
     let token = value.get("token")?.as_str()?.to_string();
-    Some((port, token, modified))
+    let session_id = value.get("session_id")?.as_str()?.to_string();
+    Some((
+        Connection {
+            port,
+            token,
+            session_id,
+        },
+        modified,
+    ))
 }
 
 pub(crate) fn alive(port: u16) -> bool {
@@ -47,21 +62,34 @@ pub(crate) fn alive(port: u16) -> bool {
 
 /// The command that runs the core. `SPA_CORE_CMD` overrides it; the default runs the
 /// workspace package with uv from the repository (development preview).
-pub(crate) fn core_command() -> Command {
+fn core_command(app: &AppHandle) -> Result<Command, String> {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..");
-    let mut cmd = if let Ok(custom) = std::env::var("SPA_CORE_CMD") {
+    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let bundled = resources.join("runtime/spa-core/spa-core.exe");
+    let mut cmd = if bundled.is_file() {
+        let mut command = Command::new(&bundled);
+        command.current_dir(&resources);
+        command.env(
+            "SPA_BUNDLED_LLAMA",
+            resources.join("runtime/llama/llama-server.exe"),
+        );
+        command
+    } else if !cfg!(debug_assertions) {
+        return Err("The installed SPA core is missing. Reinstall SPA.".into());
+    } else if let Ok(custom) = std::env::var("SPA_CORE_CMD") {
         let mut parts = custom.split_whitespace();
         let mut c = Command::new(parts.next().unwrap_or("spa-core"));
-        c.args(parts);
+        c.args(parts).current_dir(&repo);
         c
     } else {
         let mut c = Command::new("uv");
-        c.args(["run", "--offline", "--package", "spa-core", "spa-core"]);
+        c.args(["run", "--offline", "--package", "spa-core", "spa-core"])
+            .current_dir(&repo);
         c
     };
-    cmd.current_dir(repo);
+    cmd.arg("--managed").stdin(Stdio::piped());
     if cfg!(debug_assertions) {
         cmd.arg("--dev"); // accept the Vite dev origin
     }
@@ -70,7 +98,7 @@ pub(crate) fn core_command() -> Command {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    cmd
+    Ok(cmd)
 }
 
 /// Async, so waiting for the core never blocks the window's thread.
@@ -83,25 +111,25 @@ pub(crate) async fn core_connection(app: AppHandle) -> Result<Connection, String
 
 pub(crate) fn connect_or_start(app: &AppHandle) -> Result<Connection, String> {
     let state = app.state::<CoreProcess>();
-    let dir = data_dir().display().to_string();
-    if let Some((port, token, _)) = read_connection() {
-        if alive(port) {
-            return Ok(Connection {
-                port,
-                token,
-                data_dir: dir,
-                started_here: false,
-            });
+    if state.closing.load(Ordering::Acquire) {
+        return Err("SPA is closing.".into());
+    }
+    if let Some((connection, _)) = read_connection() {
+        if alive(connection.port) {
+            return Ok(connection);
         }
     }
     let started = SystemTime::now();
     {
-        let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.child.lock().map_err(|e| e.to_string())?;
+        if state.closing.load(Ordering::Acquire) {
+            return Err("SPA is closing.".into());
+        }
         let running = guard
             .as_mut()
             .map(|c| c.try_wait().ok().flatten().is_none());
         if running != Some(true) {
-            let child = core_command()
+            let child = core_command(app)?
                 .spawn()
                 .map_err(|e| format!("could not start the SPA core (is uv installed?): {e}"))?;
             *guard = Some(child);
@@ -109,14 +137,12 @@ pub(crate) fn connect_or_start(app: &AppHandle) -> Result<Connection, String> {
     }
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
-        if let Some((port, token, modified)) = read_connection() {
-            if modified >= started && alive(port) {
-                return Ok(Connection {
-                    port,
-                    token,
-                    data_dir: dir,
-                    started_here: true,
-                });
+        if state.closing.load(Ordering::Acquire) {
+            return Err("SPA is closing.".into());
+        }
+        if let Some((connection, modified)) = read_connection() {
+            if modified >= started && alive(connection.port) {
+                return Ok(connection);
             }
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -124,12 +150,29 @@ pub(crate) fn connect_or_start(app: &AppHandle) -> Result<Connection, String> {
     Err("the SPA core did not start within 60 seconds".into())
 }
 
+pub(crate) fn begin_quit(app: &AppHandle) -> bool {
+    !app.state::<CoreProcess>()
+        .closing
+        .swap(true, Ordering::AcqRel)
+}
+
 pub(crate) fn stop_core(app: &AppHandle) {
     let state = app.state::<CoreProcess>();
-    let Ok(mut guard) = state.0.lock() else {
+    state.closing.store(true, Ordering::Release);
+    let Ok(mut guard) = state.child.lock() else {
         return;
     };
     if let Some(mut child) = guard.take() {
+        if let Some(mut input) = child.stdin.take() {
+            let _ = input.write_all(b"quit\n");
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -143,4 +186,15 @@ pub(crate) fn stop_core(app: &AppHandle) {
         let _ = child.wait();
         let _ = std::fs::remove_file(data_dir().join("connection.json"));
     }
+}
+
+pub(crate) fn stop_agent<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    let state = app.state::<CoreProcess>();
+    let Ok(mut guard) = state.child.lock() else {
+        return false;
+    };
+    guard
+        .as_mut()
+        .and_then(|child| child.stdin.as_mut())
+        .is_some_and(|input| input.write_all(b"stop\n").is_ok())
 }

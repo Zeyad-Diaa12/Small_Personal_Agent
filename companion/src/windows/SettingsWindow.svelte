@@ -1,7 +1,7 @@
 <script lang="ts">
   // The settings window: sidebar, page header, the current page, and the save bar.
   // Only the user changes settings, here (ADR-0012 §7). Saved by the core.
-  import { onMount, type Component } from "svelte";
+  import { onMount, tick, type Component } from "svelte";
   import { core } from "../core/client.svelte";
   import Sprite from "../features/character/Sprite.svelte";
   import "../features/settings/form.css";
@@ -15,66 +15,128 @@
   import McpPage from "../features/settings/pages/McpPage.svelte";
   import SkillsPage from "../features/settings/pages/SkillsPage.svelte";
   import MemoryPage from "../features/settings/pages/MemoryPage.svelte";
+  import StartPage from "../features/settings/pages/StartPage.svelte";
+  import { walkthroughState, setWalkthroughState } from "../features/settings/walkthrough";
   import ModelPage from "../features/settings/pages/ModelPage.svelte";
   import ToolsPage from "../features/settings/pages/ToolsPage.svelte";
   import { SettingsStore } from "../features/settings/store.svelte";
   import Icon from "../ui/Icon.svelte";
 
-  const PAGES: Record<Tab, Component<{ store: SettingsStore }>> = {
+  const PAGES: Record<Exclude<Tab, "start">, Component<{ store: SettingsStore }>> = {
     companion: CompanionPage, appearance: AppearancePage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
     computer: ComputerPage, mcp: McpPage, skills: SkillsPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
   };
 
   const store = new SettingsStore();
   let tab = $state<Tab>("companion");
-  const Page = $derived(PAGES[tab]);
+  const Page = $derived(tab === "start" ? null : PAGES[tab]);
+  let body: HTMLElement;
+  let selected = $state(false);
+  let wasConnected = false;
+  const status = $derived(!core.connected ? "Core disconnected" :
+    core.model.state === "ready" ? "Model ready" :
+    core.model.state === "starting" ? "Starting model" :
+    core.model.state === "missing" ? "Model setup" : "Model needs attention");
+
+  async function select(next: Tab) {
+    tab = next;
+    selected = true;
+    await tick();
+    body?.scrollTo({ top: 0 });
+  }
 
   onMount(() => {
     core.start();
     return core.onEvent((m) => {
-      if (m === "mcp.connected" || m === "settings.changed") store.loadTools();
+      if (m === "settings.changed") void store.refresh();
+      if (m === "mcp.connected" || m === "settings.changed") void store.loadTools().catch(() => {});
     });
   });
 
   $effect(() => {
-    if (core.connected && !store.s) store.load();
+    if (core.connected && !wasConnected) {
+      if (store.s) void store.refresh();
+      else void store.load();
+    }
+    wasConnected = core.connected;
+  });
+
+  $effect(() => {
+    if (!core.connected || selected) return;
+    const state = walkthroughState();
+    const model = core.model.state;
+    if (state === "in-progress" || (state === null && model === "missing")) {
+      setWalkthroughState("in-progress");
+      void select("start");
+    } else if (model === "missing") {
+      void select("model");
+    }
   });
 </script>
 
 <div class="settings">
-  <nav aria-label="Settings sections">
+  <aside class="rail">
     <div class="brand">
-      <div class="mascot"><Sprite anim="idle" scale={1} /></div>
+      <div class="mascot" aria-hidden="true"><Sprite anim="idle" scale={1} /></div>
       <div><b>SPA</b><small>Settings</small></div>
     </div>
+    <nav aria-label="Settings sections">
     {#each NAV as g}
       {#if g.group}<div class="group">{g.group}</div>{/if}
       {#each g.items as [id, label, icon]}
-        <button class="nav" class:active={tab === id} aria-current={tab === id ? "page" : undefined} onclick={() => (tab = id)}>
+        <button class="nav" class:active={tab === id} aria-current={tab === id ? "page" : undefined} onclick={() => select(id)}>
           <Icon name={icon} size={16} /><span>{label}</span>
         </button>
       {/each}
     {/each}
-    <div class="grow"></div>
-    <div class="conn" class:ok={core.connected}>
-      <span class="led"></span>
-      {core.connected ? `Connected · model ${core.model.state}` : "Connecting to the core…"}
+    </nav>
+    <div class="conn" class:ok={core.model.state === "ready" && core.connected} role="status">
+      <span class="led" aria-hidden="true"></span>
+      <span>{status}</span>
     </div>
-  </nav>
+  </aside>
 
   <main>
     <header class="head">
-      <h1>{TITLES[tab][0]}</h1>
+      <label class="compact-nav">
+        <span>Settings section</span>
+        <select value={tab} onchange={(e) => select(e.currentTarget.value as Tab)}>
+          {#each NAV as group}
+            {#each group.items as [id, label]}
+              <option value={id}>{label}</option>
+            {/each}
+          {/each}
+        </select>
+      </label>
+      <div class="heading-row">
+        <h1>{TITLES[tab][0]}</h1>
+        <span class="compact-status" class:ok={core.model.state === "ready" && core.connected}>
+          <span class="led" aria-hidden="true"></span>{status}
+        </span>
+      </div>
       <p>{TITLES[tab][1]}</p>
     </header>
 
-    <div class="body">
+    <div class="body" bind:this={body}>
+      {#if !core.connected || store.loadError}
+        <div class="notice" role="status">
+          <Icon name="info" size={16} />
+          <span>{store.loadError || (!core.connected ? core.error || "Connecting to the SPA core…" : "")}</span>
+          {#if core.connected && store.loadError}
+            <button class="ghost" onclick={() => store.load()} disabled={store.dirty}>Retry</button>
+          {/if}
+        </div>
+      {/if}
       {#if !store.s}
-        <p class="muted">{core.error || "Loading…"}</p>
+        {#if core.connected && !store.loadError}<p class="muted">Loading settings…</p>{/if}
       {:else}
         {#key tab}
           <svelte:boundary onerror={(e) => console.error(e)}>
-            <Page {store} />
+            {#if tab === "start"}
+              <StartPage {store} onmodel={() => select("model")} onskip={() => select("companion")} />
+            {:else if Page}
+              <Page {store} />
+            {/if}
             {#snippet failed(_error, reset)}
               <section class="panel crash" role="alert">
                 <h2><Icon name="info" size={14} /> This page hit an error</h2>
@@ -87,59 +149,98 @@
       {/if}
     </div>
 
-    {#if store.dirty}
-      <div class="savebar" role="region" aria-label="Unsaved changes">
-        <span>You have unsaved changes</span>
-        <button class="ghost" onclick={() => store.discard()} disabled={store.saving}>Discard</button>
-        <button class="primary" onclick={() => store.save()} disabled={store.saving}>{store.saving ? "Saving…" : "Save changes"}</button>
-      </div>
+    {#if store.dirty || store.toast}
+      <footer class="savebar" aria-label="Settings changes">
+        <div class="feedback">
+          {#if store.dirty}
+            <b>Unsaved changes</b>
+            {#if store.error || store.conflict}
+              <span role="alert">{store.error || "Settings changed in another window. Discard to reload."}</span>
+            {/if}
+          {:else}
+            <span class="saved" role="status">{store.toast}</span>
+          {/if}
+        </div>
+        {#if store.dirty}
+          <button class="ghost" onclick={() => store.discard()} disabled={store.saving}>Discard</button>
+          <button class="primary" onclick={() => store.save()} disabled={store.saving || store.conflict || !core.connected}>{store.saving ? "Saving…" : "Save changes"}</button>
+        {/if}
+      </footer>
     {/if}
-    {#if store.toast}<div class="toast" role="status">{store.toast}</div>{/if}
   </main>
 </div>
 
 <style>
-  .settings { display: grid; grid-template-columns: 232px 1fr; height: 100vh; background: var(--paper); }
-  /* ---- sidebar ----------------------------------------------------------------------------- */
-  nav { background: var(--navy); color: var(--cream); display: flex; flex-direction: column; padding: 14px 10px; gap: 2px; overflow-y: auto; }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 14px; margin-bottom: 6px; border-bottom: 2px solid rgba(244, 236, 216, 0.12); }
-  .mascot { width: 48px; height: 48px; overflow: hidden; flex: none; background: rgba(244, 236, 216, 0.06); }
-  .mascot :global(canvas) { margin-top: -24px; }
-  .brand b { display: block; color: var(--gold); font-size: 18px; letter-spacing: 0.12em; }
-  .brand small { color: #b9b1a0; font-size: 12px; }
-  .group { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; color: #8f8878; padding: 14px 10px 4px; }
-  .nav {
-    display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; color: var(--cream);
-    text-align: left; padding: 9px 10px; font-size: 13px; font-weight: 500; position: relative;
-    justify-content: flex-start;
+  .settings {
+    --inset: clamp(18px, 3vw, 36px);
+    display: grid;
+    grid-template-columns: clamp(186px, 22vw, 218px) minmax(0, 1fr);
+    height: 100dvh;
+    background: var(--paper);
   }
-  .nav:hover:not(.active) { background: rgba(244, 236, 216, 0.08); }
-  .nav.active { background: var(--cream); color: var(--navy); font-weight: 700; }
-  .nav.active::before { content: ""; position: absolute; left: -10px; top: 0; bottom: 0; width: 4px; background: var(--gold); }
-  .grow { flex: 1; }
-  .conn { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #b9b1a0; padding: 10px; }
+  .rail {
+    background: var(--navy);
+    color: var(--cream);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0 12px;
+  }
+  .brand {
+    display: flex;
+    min-height: 76px;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid #45516a;
+    padding: 0 4px;
+  }
+  .mascot { width: 44px; height: 44px; overflow: hidden; flex: none; background: #303c56; }
+  .mascot :global(canvas) { margin: -25px 0 0 -2px; }
+  .brand b { display: block; color: var(--gold-soft); font-size: 17px; letter-spacing: .09em; }
+  .brand small { display: block; color: #d7ccaf; font-size: 12px; }
+  nav { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 3px 10px; scrollbar-color: #66708a transparent; }
+  .group { color: #c2b6a0; font-size: 10px; font-weight: 650; letter-spacing: .08em; padding: 15px 8px 5px; text-transform: uppercase; }
+  .nav {
+    display: flex;
+    width: 100%;
+    min-height: 34px;
+    gap: 9px;
+    border: 0;
+    border-left: 3px solid transparent;
+    background: transparent;
+    color: var(--cream);
+    padding: 6px 8px;
+    text-align: left;
+    justify-content: flex-start;
+    font-size: 13px;
+    font-weight: 550;
+  }
+  .nav:hover:not(.active) { background: #303c56; }
+  .nav.active { background: var(--cream); color: var(--navy); border-left-color: var(--gold); font-weight: 700; }
+  .conn { display: flex; align-items: center; gap: 8px; padding: 13px 8px; border-top: 1px solid #45516a; color: #e5d8b8; font-size: 12px; }
   .conn.ok .led { background: #8fd18f; }
-  /* ---- content ------------------------------------------------------------------------------ */
-  main { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
-  .head { padding: 26px 36px 18px; border-bottom: 2px solid var(--line); background: var(--paper); }
-  h1 { margin: 0; font-size: 22px; color: var(--navy); letter-spacing: -0.01em; }
-  .head p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; max-width: 68ch; }
-  .body { flex: 1; overflow-y: auto; padding: 22px 36px 96px; display: flex; flex-direction: column; gap: 16px; max-width: 920px; container: page / inline-size; }
+  main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .head { padding: 20px var(--inset) 16px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0; color: var(--navy); font-size: clamp(24px, 3vw, 31px); line-height: 1.12; letter-spacing: -.035em; }
+  .heading-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+  .compact-status { display: none; }
+  .head p { margin: 7px 0 0; max-width: 68ch; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px var(--inset) 24px; display: flex; flex-direction: column; gap: 14px; container: page / inline-size; }
+  .body > :global(*) { flex: none; }
+  .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--line); background: var(--cream); overflow-wrap: anywhere; }
   .crash { border-color: var(--dest); }
   .crash p { margin: 6px 0 10px; font-size: 13px; }
-  .savebar {
-    position: absolute; left: 36px; right: 36px; bottom: 18px; max-width: 848px; display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px 10px 16px; background: var(--navy); color: var(--cream); box-shadow: 4px 4px 0 rgba(18, 26, 44, 0.3);
-    animation: rise 180ms cubic-bezier(0.16, 1, 0.3, 1) both; font-size: 13px;
-  }
-  .savebar span { flex: 1; }
-  .savebar .ghost { color: var(--cream); border-color: rgba(244, 236, 216, 0.35); }
-  .savebar .ghost:hover:not(:disabled) { color: var(--navy); }
-  .savebar .primary { background: var(--gold); color: var(--navy); border-color: var(--gold); }
-  .savebar .primary:hover:not(:disabled) { background: #f0bb4d; }
-  @keyframes rise { from { opacity: 0; translate: 0 8px; } }
-  .toast { position: absolute; right: 36px; top: 22px; background: var(--ok); color: #fff; font-size: 12.5px; font-weight: 600; padding: 6px 12px; }
-  @media (prefers-reduced-motion: reduce) {
-    .savebar { animation: none; }
+  .savebar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 57px; padding: 8px var(--inset); background: #fffdf7; border-top: 1px solid var(--line); }
+  .feedback { display: grid; gap: 2px; flex: 1 1 160px; font-size: 13px; }
+  .feedback span[role="alert"] { color: var(--dest); }
+  .saved { color: var(--ok); }
+  .compact-nav { display: none; }
+  @media (max-width: 560px) {
+    .settings { grid-template-columns: minmax(0, 1fr); }
+    .rail { display: none; }
+    .compact-nav { display: flex; flex-direction: row; align-items: center; margin-bottom: 12px; }
+    .head { padding-top: 10px; }
+    .compact-status { display: inline-flex; align-items: center; color: var(--muted); font-size: 12px; gap: 6px; }
+    .compact-status.ok { color: var(--ok); }
   }
 </style>

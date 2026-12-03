@@ -7,12 +7,12 @@
   const s = $derived(store.s);
 
   const RISKS: [string, string][] = [
-    ["read_only", "Read-only"], ["reversible", "Can be undone"], ["sensitive", "Sends data out"],
+    ["read_only", "Read-only"], ["reversible", "Reversible"], ["sensitive", "Sensitive"],
     ["destructive", "Cannot be undone"], ["unknown", "Unknown"],
   ];
 
   function setRisk(name: string, risk: string) {
-    const t = store.tools.find((x) => x.name === name);
+    const t = store.tools.find((x) => x.spa.permission_key === name);
     if (risk === t?.spa.risk) delete s.risk_overrides[name];
     else s.risk_overrides[name] = risk;
     if (risk === "destructive" || risk === "read_only") toggleAlways(name, false);
@@ -58,17 +58,17 @@
     <h2 class="pad">{name}</h2>
     <ul class="tools">
       {#each list as t (t.name)}
-        {@const risk = s.risk_overrides[t.name] ?? t.spa.risk}
+        {@const risk = s.risk_overrides[t.spa.permission_key] ?? t.spa.risk}
         {@const on = !s.disabled_tools.includes(t.name)}
         {@const taskOnly = t.spa.side_effects.includes("computer")}
         <li class:off={!on}>
           <Switch {on} set={(v) => toggleTool(t.name, v)} label={`Use ${t.name}`} />
           <div class="tinfo"><b>{t.name.replace(/^[^_]+__/, "").replaceAll("_", " ")}</b><small>{t.description}</small></div>
-          <select class="risk r-{risk}" value={risk} onchange={(e) => setRisk(t.name, e.currentTarget.value)} aria-label="Risk of {t.name}">
+          <select class="risk r-{risk}" value={risk} onchange={(e) => setRisk(t.spa.permission_key, e.currentTarget.value)} aria-label="Risk of {t.name}">
             {#each RISKS as [r, label]}<option value={r}>{r === "sensitive" && taskOnly ? "Acts on apps" : label}</option>{/each}
           </select>
           <div class="always" title={risk === "destructive" ? "Never for actions that cannot be undone" : taskOnly ? "Window actions can be allowed for one task at most" : risk === "read_only" ? "Read-only tools never ask" : "Don't ask again"}>
-            <Switch on={s.always_allow.includes(t.name)} set={(v) => toggleAlways(t.name, v)} label={`Always allow ${t.name}`} disabled={risk === "read_only" || risk === "destructive" || taskOnly} />
+            <Switch on={s.always_allow.includes(t.spa.permission_key)} set={(v) => toggleAlways(t.spa.permission_key, v)} label={`Always allow ${t.name}`} disabled={risk === "read_only" || risk === "destructive" || taskOnly} />
             <small>Always</small>
           </div>
         </li>

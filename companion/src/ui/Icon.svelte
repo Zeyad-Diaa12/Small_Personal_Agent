@@ -52,9 +52,16 @@
 
 <script lang="ts">
   let { name, size = 16 }: { name: string; size?: number } = $props();
+  // Draw each icon pixel as a whole number of screen pixels (11px grid at 1x, 2x...), centred
+  // in the box the caller asked for. Stretching 11 pixels over 12 or 14 smears them.
+  const scale = $derived(Math.max(1, Math.floor(size / 11)));
+  const offset = $derived(Math.floor((size - 11 * scale) / 2));
+  const viewBox = $derived(
+    size < 11 ? "0 0 11 11" : `${-offset / scale} ${-offset / scale} ${size / scale} ${size / scale}`,
+  );
 </script>
 
-<svg width={size} height={size} viewBox="0 0 11 11" aria-hidden="true" shape-rendering="crispEdges">
+<svg width={size} height={size} {viewBox} aria-hidden="true" shape-rendering="crispEdges">
   <path d={PATHS[name] ?? ""} fill="currentColor" />
 </svg>
 

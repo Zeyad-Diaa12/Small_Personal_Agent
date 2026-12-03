@@ -28,7 +28,22 @@ pub(crate) fn show_settings(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) fn quit_app(app: AppHandle) {
-    app.exit(0);
+    request_quit(app);
+}
+
+pub(crate) fn request_quit(app: AppHandle) {
+    if !crate::core_process::begin_quit(&app) {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core_process::stop_core(&app);
+        let windows = app.webview_windows();
+        for window in windows.values() {
+            if let Err(error) = window.destroy() {
+                eprintln!("SPA could not close {}: {error}", window.label());
+            }
+        }
+    });
 }
 
 pub(crate) fn toggle_main(app: &AppHandle) {

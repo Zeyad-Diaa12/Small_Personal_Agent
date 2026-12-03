@@ -1,9 +1,9 @@
 // Shared labels and formatting for the settings pages.
 
-export type Tab = "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "mcp" | "skills" | "memory" | "activity" | "about";
+export type Tab = "start" | "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "mcp" | "skills" | "memory" | "activity" | "about";
 
 export const NAV: { group: string; items: [Tab, string, string][] }[] = [
-  { group: "", items: [["companion", "Companion", "face"], ["appearance", "Appearance", "shirt"], ["model", "Model", "cpu"]] },
+  { group: "", items: [["start", "Getting started", "face"], ["companion", "Companion", "face"], ["appearance", "Appearance", "shirt"], ["model", "Model", "cpu"]] },
   { group: "Permissions", items: [["folders", "Allowed folders", "folder"], ["tools", "Tools", "tools"]] },
   { group: "Connections", items: [["computer", "Computer use", "monitor"], ["mcp", "MCP servers", "plug"], ["skills", "Skills", "bolt"]] },
   { group: "Your data", items: [["memory", "Memory & chats", "brain"], ["activity", "Activity log", "list"]] },
@@ -11,9 +11,10 @@ export const NAV: { group: string; items: [Tab, string, string][] }[] = [
 ];
 
 export const TITLES: Record<Tab, [string, string]> = {
+  start: ["Getting started", "Set up SPA and try your first local chat."],
   companion: ["Companion", "How the character behaves on your desktop."],
   appearance: ["Appearance", "Make the character yours: hair, outfit, colours and accessories."],
-  model: ["Model", "The language model SPA thinks with. It runs on this computer; nothing is sent anywhere."],
+  model: ["Model", "Set up local inference, manage model performance, and choose when SPA can see the screen."],
   folders: ["Allowed folders", "SPA may create, move and write files here without asking. Anywhere else it asks first."],
   tools: ["Tools", "What SPA can use, and when it has to ask you first."],
   computer: ["Computer use", "Let SPA read and use the windows of your apps, through cua-driver on this computer."],
