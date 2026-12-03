@@ -97,3 +97,25 @@ From the experiment on an RTX 4060 Laptop GPU:
   - CUDA becoming much faster at generation for SPA's models;
   - macOS and Linux targets (Metal; Vulkan on Linux);
   - users reporting that the test takes too long.
+
+## Implementation notes (2026-12-03)
+
+- **Vulkan is downloaded at first setup, not carried by the installer.** First-run setup
+  already downloads the model after the user confirms, so the pinned Vulkan build (39 MB) joins
+  that download and the installer stays at about 35 MB. Someone who points SPA at model files
+  they already have gets a "Download · 39 MB from GitHub" button on the Model page instead.
+- **What runs.** `runtime/benchmark.py` measures at most three setups: the CPU build with one
+  thread per physical core, SPA's Vulkan build on the best dedicated GPU (sized by
+  `runtime/sizing.py`, f16 cache), and the user's own llama-server when they set one (a CUDA
+  build, say). The model is paused first (model state `measuring`), so the GPU's free memory
+  does not count it. After the test the fastest setup is saved through the normal settings
+  path, and the model starts again.
+- **Results** are kept in `performance.json` in the data folder with a fingerprint of the
+  CPU, RAM, GPU, model file, context, vision and the Vulkan runtime. A changed fingerprint
+  shows "Measure again" on the Model page; nothing runs by itself.
+- **Profiles** (Light, Balanced, High) are sized from the model file when it is on this
+  computer: they name the runtime, the GPU (`--device`) and the number of layers, partial
+  offload included. Without a GPU-capable runtime a setup is shown as running on the CPU.
+- **Measured on the reference laptop** (i7-13700HX, RTX 4060 Laptop 8 GB, Qwen 3.5 4B,
+  16k context): CPU 138 / 17 tokens per second (reading / writing), Vulkan 2,041 / 63.5,
+  CUDA 2,731 / 70.6. The whole test took about 32 seconds.
