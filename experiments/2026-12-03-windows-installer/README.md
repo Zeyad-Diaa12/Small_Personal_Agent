@@ -23,6 +23,9 @@ runtime files from the pinned Microsoft redistributable, and stages the frozen s
 an ignored Cargo target directory. It builds the branded, unsigned **SPA Preview** NSIS
 setup under `companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis`
 (a Cargo folder of its own, apart from `pnpm tauri build`) and prints its size and SHA-256.
+If bundling fails with "Access is denied" because Windows still holds that folder from an
+earlier build, build into a fresh one with `-TargetName preview2` (a full rebuild, about
+four minutes).
 
 - **Build inputs** are pinned by SHA-256 and cached in `src-tauri/target/installer-cache`,
   so a rebuild works offline; a dropped download is retried. Staging folders are cleared
