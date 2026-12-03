@@ -1,0 +1,49 @@
+# Windows installer experiment
+
+- **Date** 2026-12-03
+- **Question** Can the first preview install and start as one NSIS executable on Windows x64?
+- **Candidate** Tauri with a PyInstaller one-directory core and the llama.cpp b12870 Windows
+  CPU runtime used in the model experiments. GGUF weights are obtained during first-run setup.
+- **Decision** [ADR-0020](../../docs/decisions/0020-packaging-distribution.md) requires
+  comparing the freezer candidates before committing to a public release workflow.
+
+On Windows x64, run from the repository root after installing the companion build
+prerequisites and syncing the Python and pnpm lockfiles:
+
+```powershell
+uv sync --locked
+pnpm --dir companion install --frozen-lockfile
+./experiments/2026-12-03-windows-installer/build.ps1
+```
+
+The script verifies the pinned llama.cpp archive, extracts Microsoft-signed desktop x64 C++
+runtime files from the pinned Microsoft redistributable, and stages the frozen sidecar in
+an ignored Cargo target directory. It builds the branded, unsigned **SPA Preview** NSIS
+setup under `companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis`
+(a Cargo folder of its own, apart from `pnpm tauri build`) and prints its size and SHA-256.
+
+- **Build inputs** are pinned by SHA-256 and cached in `src-tauri/target/installer-cache`,
+  so a rebuild works offline; a dropped download is retried. Staging folders are cleared
+  after each build.
+- **WebView2:** by default the installer embeds Microsoft's small WebView2 bootstrapper.
+  Windows 11 and current Windows 10 already have WebView2; a PC without it downloads it
+  once, which it must also do to download a model. `-WebView Offline` embeds the full
+  WebView2 installer instead (about 180 MB more) for PCs with no internet at all.
+- `-PrepareOnly` stages and checks the frozen core and llama.cpp without building the setup.
+- The script runs in Windows PowerShell 5.1 and PowerShell 7, with or without its output
+  redirected to a log.
+
+The preview goes into `%LOCALAPPDATA%/SPA Preview` by default. The core keeps its
+existing `%LOCALAPPDATA%/SPA` data location. Share the
+[Windows quick start](../../docs/windows-quick-start.md) alongside the preview executable. Both the guide and the installer SHA-256 are written to the bundle folder.
+The uninstaller uses the pinned Tauri NSIS template with SPA's data-choice page.
+A plain silent uninstall preserves user data. An explicit `/DELETEAPPDATA` selects
+all three SPA data groups in silent mode. An installer-driven update always preserves
+those groups. The frozen core applies the choices before app files are removed.
+
+See the [repository review](../../docs/research/first-preview-review.md) for the release checklist.
+
+Sources for the build inputs are the [llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/b12870),
+the [Microsoft runtime deployment guide](https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp),
+the [PyInstaller documentation](https://pyinstaller.org/en/stable/operating-mode.html) and
+[Tauri's Windows installer guide](https://v2.tauri.app/distribute/windows-installer/).
