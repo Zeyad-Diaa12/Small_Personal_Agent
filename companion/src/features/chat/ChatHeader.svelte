@@ -20,6 +20,7 @@
     connecting ? "waking up"
     : core.model.state === "ready" ? (core.model.alias ?? "ready")
     : core.model.state === "starting" ? `loading ${core.model.alias ?? "the model"}`
+    : core.model.state === "measuring" ? "measuring speed"
     : core.model.state === "missing" ? "no model set up"
     : core.model.state === "error" ? "model problem" : core.model.state,
   );
