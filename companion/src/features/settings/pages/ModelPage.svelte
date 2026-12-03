@@ -5,6 +5,7 @@
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
   import ModelSetup from "./ModelSetup.svelte";
+  import SpeedPanel from "./SpeedPanel.svelte";
   import type { SettingsStore } from "../store.svelte";
 
   let { store, guided = false }: { store: SettingsStore; guided?: boolean } = $props();
@@ -32,11 +33,16 @@
     Object.assign(s.model, {
       alias: p.alias, gpu_layers: p.gpu_layers, context: p.context, threads: p.threads,
       max_tokens: p.max_tokens, reasoning: p.reasoning,
+      // The runtime and GPU the core sized this setup for (ADR-0033).
+      llama_server: p.llama_server, device: p.device, cache_type: p.cache_type,
     });
     if (dir && p.available) s.model.gguf_path = `${dir}\\${p.file}`;
   }
   const isCurrent = (p: any) =>
-    s && s.model.alias === p.alias && s.model.context === p.context && s.model.gpu_layers === p.gpu_layers;
+    s && s.model.alias === p.alias && s.model.context === p.context && s.model.gpu_layers === p.gpu_layers
+    && (s.model.device ?? "") === p.device;
+  const where = (p: any) => !p.gpu_layers ? "CPU"
+    : p.layers_total && p.gpu_layers < p.layers_total ? `GPU · ${p.gpu_layers} of ${p.layers_total} layers` : "GPU";
   const matched = $derived(hw?.profiles?.some(isCurrent) ?? false);
 
   // Seeing the screen (ADR-0030): vision per model. Each projector is downloaded only when the
@@ -130,7 +136,7 @@
   {#if hw?.hardware}
     <div class="specs">
       <div><small>Memory</small><b>{hw.hardware.ram_gb} GB</b></div>
-      <div><small>CPU threads</small><b>{hw.hardware.cpu_threads}</b></div>
+      <div><small>Processor</small><b>{hw.hardware.cpu_cores ? `${hw.hardware.cpu_cores} cores · ${hw.hardware.cpu_threads} threads` : `${hw.hardware.cpu_threads} threads`}</b></div>
       <div class="wide"><small>Graphics</small><b>{hw.hardware.gpu_name ?? "No dedicated GPU found"}{hw.hardware.vram_gb ? ` · ${hw.hardware.vram_gb} GB` : ""}</b></div>
       <div><small>Class</small><b>{TIER[hw.hardware.tier] ?? "Unknown"}</b></div>
     </div>
@@ -140,6 +146,8 @@
     <p class="muted">Checking the hardware…</p>
   {/if}
 </section>
+
+<SpeedPanel {store} />
 
 <section class="panel">
   <div class="panel-top">
@@ -160,7 +168,7 @@
         </span>
         <span class="pdesc">{p.summary}</span>
         <span class="pmeta">
-          <span>{p.alias}</span><span>{p.context / 1024}k context</span><span>{p.gpu_layers ? "GPU" : "CPU"}</span>
+          <span>{p.alias}</span><span>{p.context / 1024}k context</span><span>{where(p)}</span>
           <span title="Estimated memory this setup takes">≈ {p.memory_gb} GB</span>
           {#if p.vision}<span class="vis" title="Included in the estimate">vision +{p.vision_gb.toFixed(1)} GB</span>{/if}
         </span>

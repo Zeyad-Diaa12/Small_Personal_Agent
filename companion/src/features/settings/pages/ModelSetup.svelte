@@ -29,8 +29,13 @@
   let expanded = $state(false);
   let updates = 0;
   const choice = $derived(plan?.choices.find((item) => item.family === store.family));
-  const active = $derived(status?.state === "downloading" || status?.state === "verifying" || status?.state === "configuring");
-  const needsSetup = $derived(guided || core.model.state !== "ready" || active || expanded);
+  // The confirmed setup ends with the speed test (ADR-0033), shown here until it finishes.
+  let measure = $state<{ state: string; step?: string; index?: number; total?: number }>({ state: "idle" });
+  // Outside the guided first run, the Speed card on the same page shows it instead.
+  const measuring = $derived(guided && measure.state === "measuring");
+  const active = $derived(status?.state === "downloading" || status?.state === "verifying" || status?.state === "configuring" || measuring);
+  // A model paused for the speed test is set up; the Speed card shows the measuring.
+  const needsSetup = $derived(guided || !["ready", "measuring"].includes(core.model.state) || active || expanded);
   const remaining = $derived(plan && choice
     ? (choice.cached ? 0 : choice.bytes - choice.partial) + plan.runtime_bytes - plan.runtime_partial
     : 0);
@@ -56,7 +61,12 @@
     if (core.connected) void refresh();
   });
 
+  $effect(() => {
+    if (core.connected) core.request("model.performance").then((p) => (measure = p.status)).catch(() => {});
+  });
+
   onMount(() => core.onEvent((method, params) => {
+    if (method === "model.measure_changed") measure = params as typeof measure;
     if (method !== "model.setup_changed") return;
     updates += 1;
     status = params as SetupStatus;
@@ -95,7 +105,7 @@
   <section class="panel ready-row" aria-labelledby="installed-model">
     <div>
       <h2 id="installed-model"><Icon name="cpu" size={15} /> {core.model.alias || "Local model"}</h2>
-      <p>Ready to use on this computer.</p>
+      <p>{core.model.state === "measuring" ? "Paused while SPA measures its speed." : "Ready to use on this computer."}</p>
     </div>
     <button class="ghost" onclick={() => (expanded = true)}>Install or switch model</button>
   </section>
@@ -112,7 +122,17 @@
       {/if}
     </header>
 
-    {#if active || startingModel}
+    {#if measuring}
+      <div class="transfer">
+        <div class="transfer-head" role="status">
+          <b>Finding the fastest setup{measure.total ? ` · ${measure.step}` : ""}</b>
+          {#if measure.total}<b>{(measure.index ?? 0) + 1} of {measure.total}</b>{/if}
+        </div>
+        <progress aria-label="Speed test in progress"></progress>
+        <small>SPA runs the model on the CPU and on the GPU and keeps the fastest. About a minute; nothing leaves this computer.</small>
+        <button class="ghost" onclick={() => core.request("model.measure_cancel")}>Skip</button>
+      </div>
+    {:else if active || startingModel}
       <div class="transfer">
         <div class="transfer-head" role="status">
           <b>{status?.state === "verifying" ? "Verifying files" : status?.state === "configuring" || startingModel
