@@ -89,7 +89,11 @@ Option C, in `integrations/cua.py`.
    - Screenshots are still never stored (ADR-0017, ADR-0030).
 5. **A real-app suite** in `eval/`:
    - `spa-eval desktop` starts the real core on a scratch data folder with the local model and
-     cua-driver, and gives it tasks in Calculator and Notepad (on a scratch file SPA opens).
+     cua-driver, and gives it tasks in Calculator and in the **SPA Test Pad**, a small window the
+     suite draws itself (a note box and a form).
+   - It never uses an everyday editor. Windows 11 Notepad reopens the user's own documents, which
+     would put their names, and possibly their contents, in front of the model. This was found
+     while building the suite.
    - It approves only window actions, and only for the task, and rejects everything else.
    - It checks the result in the app itself through `cua-driver call`, with telemetry and
      update checks off, not only in the model's answer.
