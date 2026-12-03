@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -114,6 +115,8 @@ def _app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     from spa_core.app import Application
 
     monkeypatch.setenv("SPA_DATA_DIR", str(tmp_path))
+    # Windows rules: only a Vulkan, CUDA or ROCm build reaches a GPU (elsewhere any build may).
+    monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform="win32"))
     cpu = tmp_path / "cpu"
     cpu.mkdir()
     (cpu / "llama-server.exe").touch()
