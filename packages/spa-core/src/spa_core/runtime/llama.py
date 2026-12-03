@@ -52,6 +52,17 @@ def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
     return args
 
 
+def missing_detail(binary: Path | None, m: ModelSettings) -> str:
+    """What stops the model from starting, in words the Model page shows; "" if nothing."""
+    if not m.gguf_path:
+        return "No model is chosen yet. Choose one in Settings, Model."
+    if not Path(m.gguf_path).is_file():
+        return f"The model file {Path(m.gguf_path).name} is not on this computer."
+    if binary is None:
+        return "The llama.cpp runtime is not installed."
+    return ""
+
+
 class LlamaServer:
     """Owns the llama-server child process. ``on_status`` is called on every change."""
 
@@ -98,8 +109,9 @@ class LlamaServer:
                 self._connect(m, generation, m.external_url.rstrip("/"))
                 return
             binary = available_runtime(self._log_dir, m.llama_server)
-            if binary is None or not m.gguf_path or not Path(m.gguf_path).is_file():
-                self._publish(generation, "missing", m.alias, "Open Settings to set up a model.")
+            problem = missing_detail(binary, m)
+            if binary is None or problem:
+                self._publish(generation, "missing", m.alias, problem)
                 return
             port = free_port()
             key = secrets.token_urlsafe(32)

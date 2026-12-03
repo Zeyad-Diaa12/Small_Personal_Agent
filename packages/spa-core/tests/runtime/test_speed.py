@@ -226,19 +226,20 @@ def test_setups_are_sized_from_the_model_file(tmp_path: Path, monkeypatch) -> No
     small = [Device("Vulkan1", "RTX", 4 * GIB, int(2.2 * GIB), False)]
     monkeypatch.setattr(profiles, "cached_devices", lambda b: small)
     monkeypatch.setattr(profiles, "sys", SimpleNamespace(platform="win32"))
-    found = profiles.profiles(HW, "qwen", models)
-    current = ModelSettings(gguf_path=str(models / "Qwen3.5-2B-Q4_K_M.gguf"))
-    light = profiles.fit_to_runtime(found, HW, models, current, tmp_path)[0]
+    qwen2b, qwen9b = profiles.CATALOG[0], profiles.CATALOG[2]
+    path = models / qwen2b.file
+    current = ModelSettings(gguf_path=str(path))
+    light = profiles.setup_for(qwen2b, path, 8192, HW, current, tmp_path)
     assert light.alias == "qwen3.5-2b" and light.device == "Vulkan1"
     assert 0 < light.gpu_layers < light.layers_total == 25  # partly on a small GPU
-    assert Path(light.llama_server) == vk.absolute() and "partly on the GPU" in light.summary
+    assert Path(light.llama_server) == vk.absolute()
     # The user's own GPU build (CUDA here) stays, sized with the devices it reports.
     cuda = _binary(tmp_path / "cuda")
     (cuda.parent / "ggml-cuda.dll").touch()
     mine = dataclasses.replace(current, llama_server=str(cuda))
-    own = profiles.fit_to_runtime(found, HW, models, mine, tmp_path)[0]
+    own = profiles.setup_for(qwen2b, path, 8192, HW, mine, tmp_path)
     assert own.llama_server == str(cuda) and own.device == "Vulkan1" and own.gpu_layers > 0
-    # A model file that is not here cannot be sized: without a GPU runtime it runs on the CPU.
+    # Without a GPU-capable runtime a model runs on the CPU, whatever the GPU could hold.
     monkeypatch.delenv("SPA_BUNDLED_LLAMA_VULKAN")
-    high = profiles.fit_to_runtime(found, HW, models, current, tmp_path)[2]
-    assert high.gpu_layers == 0 and high.device == "" and "on the CPU" in high.summary
+    big = profiles.setup_for(qwen9b, None, 16384, HW, current, tmp_path)
+    assert big.gpu_layers == 0 and big.device == ""
