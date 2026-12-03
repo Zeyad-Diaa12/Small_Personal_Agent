@@ -1,27 +1,39 @@
 <script lang="ts">
   // The model setup: this computer's hardware, the suggested setups, status and advanced options.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
+  import ModelSetup from "./ModelSetup.svelte";
   import type { SettingsStore } from "../store.svelte";
 
-  let { store }: { store: SettingsStore } = $props();
+  let { store, guided = false }: { store: SettingsStore; guided?: boolean } = $props();
   const s = $derived(store.s);
   const dirty = $derived(store.dirty);
   const hw = $derived(store.hw);
   const family = $derived(store.family);
   const setFamily = (f: "qwen" | "gemma") => store.setFamily(f);
+  let advanced = $state<HTMLDetailsElement>();
+  let filesShown = $state(false);
+
+  async function useExistingFiles() {
+    filesShown = true;
+    await tick();
+    if (!advanced) return;
+    advanced.open = true;
+    advanced.scrollIntoView({ block: "start" });
+    advanced.querySelector("input")?.focus({ preventScroll: true });
+  }
 
   const TIER: Record<string, string> = { T1: "Light machine", T2: "Standard machine", T3: "Enhanced machine" };
 
   function applyProfile(p: any) {
-    const dir = s.model.gguf_path.replace(/[\\/][^\\/]*$/, "");
+    const dir = s.model.gguf_path.match(/^(.*)[\\/][^\\/]*$/)?.[1];
     Object.assign(s.model, {
       alias: p.alias, gpu_layers: p.gpu_layers, context: p.context, threads: p.threads,
       max_tokens: p.max_tokens, reasoning: p.reasoning,
     });
-    if (dir) s.model.gguf_path = `${dir}\\${p.file}`;
+    if (dir && p.available) s.model.gguf_path = `${dir}\\${p.file}`;
   }
   const isCurrent = (p: any) =>
     s && s.model.alias === p.alias && s.model.context === p.context && s.model.gpu_layers === p.gpu_layers;
@@ -86,8 +98,9 @@
     });
   }
   onMount(() => {
-    loadVision();
+    if (!guided) loadVision();
     return core.onEvent((m, p: any) => {
+      if (guided) return;
       if (m === "download.progress") fetching = { ...fetching, [p.alias]: { done: p.done, total: p.total } };
       else if (m === "download.finished") downloaded(p.alias, p.path);
       else if (m === "download.failed") {
@@ -109,6 +122,9 @@
   }
 </script>
 
+<ModelSetup {store} {guided} onexisting={useExistingFiles} />
+
+{#if !guided}
 <section class="panel">
   <h2><Icon name="cpu" size={14} /> This computer</h2>
   {#if hw?.hardware}
@@ -127,16 +143,16 @@
 
 <section class="panel">
   <div class="panel-top">
-    <h2><Icon name="bolt" size={14} /> Choose a setup</h2>
+    <h2><Icon name="bolt" size={14} /> Performance profiles</h2>
     <div class="seg small" role="radiogroup" aria-label="Model family">
-      <button role="radio" aria-checked={family === "qwen"} class:on={family === "qwen"} onclick={() => setFamily("qwen")}>Qwen 3.5 · best at tasks</button>
-      <button role="radio" aria-checked={family === "gemma"} class:on={family === "gemma"} onclick={() => setFamily("gemma")}>Gemma 4 · most careful</button>
+      <button role="radio" aria-checked={family === "qwen"} class:on={family === "qwen"} onclick={() => setFamily("qwen")}>Qwen 3.5</button>
+      <button role="radio" aria-checked={family === "gemma"} class:on={family === "gemma"} onclick={() => setFamily("gemma")}>Gemma 4</button>
     </div>
   </div>
-  <p class="note">Picked for this computer, like an effort level: more effort gives better answers and takes more memory and time.</p>
+  <p class="note">Apply a profile for a model you already have. Larger profiles use more memory.</p>
   <div class="profiles">
     {#each hw?.profiles ?? [] as p, i}
-      <button class="profile" class:on={isCurrent(p)} onclick={() => applyProfile(p)} aria-pressed={isCurrent(p)}>
+      <button class="profile" class:on={isCurrent(p)} onclick={() => applyProfile(p)} disabled={!p.available} aria-pressed={isCurrent(p)}>
         <span class="ptop">
           <span class="bars" aria-hidden="true">{#each [0, 1, 2] as b}<i class:lit={b <= i}></i>{/each}</span>
           <b>{p.label}</b>
@@ -148,7 +164,7 @@
           <span title="Estimated memory this setup takes">≈ {p.memory_gb} GB</span>
           {#if p.vision}<span class="vis" title="Included in the estimate">vision +{p.vision_gb.toFixed(1)} GB</span>{/if}
         </span>
-        {#if !p.available}<span class="warn">Model file not found in the model folder</span>{/if}
+        {#if !p.available}<span class="warn">Model file unavailable</span>{/if}
       </button>
     {/each}
   </div>
@@ -222,17 +238,27 @@
   {#if visionError}<p class="note err">{visionError}</p>{/if}
 </section>
 
+{/if}
+
+{#if !guided || filesShown || core.model.state === "error" || core.model.state === "starting"}
 <section class="panel">
-  <div class="status-row">
+  {#if !guided || core.model.state === "error" || core.model.state === "starting"}
+  <div class="status-row" role="status">
     <span class="led" class:ok={core.model.state === "ready"} class:wait={core.model.state === "starting"}></span>
     <div class="lbl"><b>Model {core.model.state}</b><small>{core.model.detail || s.model.alias}</small></div>
-    <button onclick={() => core.request("model.restart")} disabled={dirty} title={dirty ? "Save first" : ""}><Icon name="refresh" size={12} /> Restart model</button>
+    {#if !guided || core.model.state === "error"}
+    <button onclick={() => core.request("model.restart")} disabled={dirty || !core.connected} title={dirty ? "Save first" : ""}><Icon name="refresh" size={12} /> Restart model</button>
+    {/if}
   </div>
-  <details class="advanced">
-    <summary><Icon name="chevron" size={12} /> Advanced</summary>
+  {/if}
+  <details class="advanced" bind:this={advanced}>
+    <summary><Icon name="chevron" size={12} /> {guided ? "Local model files" : "Advanced"}</summary>
     <div class="grid">
       <label class="span2">Model file (.gguf)<input bind:value={s.model.gguf_path} placeholder="D:\models\Qwen3.5-4B-Q4_K_M.gguf" /></label>
-      <label class="span2">llama-server program<input bind:value={s.model.llama_server} placeholder="C:\llama.cpp\llama-server.exe" /></label>
+      <label class="span2">llama-server program <small>Leave blank to use the bundled runtime, if available.</small><input bind:value={s.model.llama_server} placeholder="C:\llama.cpp\llama-server.exe" /></label>
+      {#if guided}
+        <p class="note span2">Enter the full path to your compatible .gguf file, then choose Save changes.</p>
+      {:else}
       <label class="span2">Vision projector for {s.model.alias} (.gguf) <small>optional</small><input value={s.model.projectors?.[s.model.alias] ?? ""} oninput={(e) => (s.model.projectors = { ...s.model.projectors, [s.model.alias]: e.currentTarget.value })} placeholder="D:\models\Qwen3.5-4B-mmproj-F16.gguf" /></label>
       <label>Name<input bind:value={s.model.alias} /></label>
       <label>GPU layers <small>0 = CPU only</small><input type="number" min="0" bind:value={s.model.gpu_layers} /></label>
@@ -240,9 +266,11 @@
       <label>Answer length <small>max tokens</small><input type="number" min="128" bind:value={s.model.max_tokens} /></label>
       <label>Steps per task<input type="number" min="1" max="50" bind:value={s.max_steps} /></label>
       <div class="inline"><Switch on={s.model.reasoning} set={(v) => (s.model.reasoning = v)} label="Reasoning" /><span>Reasoning <small>slower, sometimes better</small></span></div>
+      {/if}
     </div>
   </details>
 </section>
+{/if}
 
 <style>
   .slider { padding: 2px 0 4px; }
@@ -256,7 +284,7 @@
   .vname small { color: var(--muted); overflow-wrap: anywhere; }
   .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 5px; background: var(--navy); color: var(--cream); }
   .bar { position: relative; width: 150px; height: 18px; background: #fff; border: 2px solid var(--navy); }
-  .bar i { display: block; height: 100%; background: var(--gold); transition: width 0.3s steps(8); }
+  .bar i { display: block; height: 100%; background: var(--gold); }
   .bar small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: var(--navy); }
   .pmeta .vis { background: var(--gold-soft); border-color: var(--gold); }
   .note.err { color: var(--dest); }
@@ -264,7 +292,7 @@
   .ticks { display: flex; justify-content: space-between; color: var(--muted); }
   /* hardware */
   .specs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
-  .specs > div { background: var(--paper); border: 2px solid var(--cream); padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .specs > div { background: var(--paper); border: 1px solid var(--cream); padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   .specs .wide { grid-column: span 2; }
   .specs small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
   .specs b { font-size: 13.5px; overflow-wrap: anywhere; }
@@ -273,7 +301,8 @@
     display: flex; flex-direction: column; align-items: stretch; gap: 8px; text-align: left; padding: 14px;
     background: var(--paper); border: 2px solid var(--line); font-weight: 400; min-height: 150px; position: relative;
   }
-  .profile:hover:not(.on) { border-color: var(--navy); background: #fff; }
+  .profile:disabled { opacity: 1; background: transparent; color: var(--muted); }
+  .profile:hover:not(.on):not(:disabled) { border-color: var(--navy); background: #fff; }
   .profile.on { border-color: var(--navy); background: var(--gold-soft); box-shadow: 3px 3px 0 var(--navy); }
   .ptop { display: flex; align-items: center; gap: 8px; }
   .ptop b { font-size: 15px; color: var(--navy); }
@@ -293,7 +322,8 @@
   .advanced summary::-webkit-details-marker { display: none; }
   .advanced[open] summary :global(svg) { rotate: 180deg; }
   @container page (max-width: 600px) {
-    .profiles { grid-template-columns: 1fr; }
+    .profiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); }
+    .profile { min-height: 0; }
     .suggest { grid-template-columns: minmax(0, 1fr); }
     .vmodels li { grid-template-columns: minmax(0, 1fr) auto; }
     .vmodels li .bar, .vmodels li button { grid-column: 1; grid-row: 2; justify-self: start; }

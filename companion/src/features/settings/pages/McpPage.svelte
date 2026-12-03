@@ -123,9 +123,7 @@
 
   async function removeKey(m: any, kind: Kind, i: number): Promise<void> {
     const list: string[] = kind === "env" ? m.env_keys : m.header_keys;
-    const [key] = list.splice(i, 1);
-    if (saved.has(m.id)) await core.request("mcp.delete_secret", { server: m.id, kind, key }).catch(() => {});
-    await loadSecrets();
+    list.splice(i, 1);
   }
 
   async function startSignIn(m: any): Promise<void> {

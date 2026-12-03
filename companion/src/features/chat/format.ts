@@ -2,8 +2,8 @@
 
 export const RISK: Record<string, { label: string; tone: string }> = {
   read_only: { label: "Read-only", tone: "ok" },
-  reversible: { label: "Can be undone", tone: "rev" },
-  sensitive: { label: "Sends data out", tone: "sens" },
+  reversible: { label: "Reversible", tone: "rev" },
+  sensitive: { label: "Sensitive", tone: "sens" },
   destructive: { label: "Cannot be undone", tone: "dest" },
   unknown: { label: "Unknown risk", tone: "unk" },
 };
