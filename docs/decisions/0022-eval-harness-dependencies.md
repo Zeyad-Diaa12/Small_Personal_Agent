@@ -63,3 +63,8 @@ with Apache-2.0.
 dependency of `mcp`, becomes a direct dependency of `spa-core`: SPA builds the HTTP client that
 carries an MCP server's headers and OAuth sign-in ([ADR-0031](0031-remote-mcp-servers-and-secrets.md)).
 No new package is installed.
+
+**Note (2026-12-03): `websockets` in `spa-eval`.** `websockets` (BSD-3-Clause), already locked as
+a dependency of `spa-core`, becomes a direct dependency of `spa-eval`: the real-app suite talks to
+the core over its JSON-RPC WebSocket as the companion does ([ADR-0035](0035-grounded-computer-use.md)).
+No new package is installed.
