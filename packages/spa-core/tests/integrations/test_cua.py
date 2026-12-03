@@ -87,7 +87,8 @@ def test_every_tool_is_offered_except_the_held_back_ones(driver: cua.CuaDriver) 
     assert risks["kill_app"] == "destructive" and risks["run_script"] == "destructive"
     assert "unknown" not in risks.values()
     core = {n for n, t in tools.items() if t and not t.deferred}
-    assert {"get_window_state", "click", "run_steps", "list_windows"} <= core
+    assert {"get_window_state", "click", "list_windows"} <= core
+    assert "run_steps" not in core  # loaded through find_tools (ADR-0035 note)
     assert len(core) <= 12 and tools["zoom"].deferred  # type: ignore[union-attr]
     assert all(len(t.spec.description) <= 220 for t in tools.values() if t)
 

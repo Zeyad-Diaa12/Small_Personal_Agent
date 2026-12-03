@@ -101,6 +101,10 @@ Option C, in `integrations/cua.py`.
    - It needs a desktop, so it is run by hand before a release, not in CI.
    - `websockets` (already locked through `spa-core`) becomes a direct dependency of `spa-eval`.
 
+6. **`run_steps` is no longer sent every step** (a change to ADR-0029's core set). In the suite,
+   every form run that ran out of steps was the model retrying `run_steps` with steps it does not
+   take, while single actions now report what they did. It is still loaded through `find_tools`.
+
 Approvals, risks, the private-window rules and the kill switch are unchanged (ADR-0012,
 ADR-0026, ADR-0027).
 

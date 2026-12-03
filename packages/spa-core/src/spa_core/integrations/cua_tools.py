@@ -68,9 +68,10 @@ OFFERS: dict[str, Offer] = {
         "sensitive",
         "Do several actions in one call: steps like {\"click\": {\"app\": \"Calculator\", "
         "\"role\": \"button\", \"name\": \"7\"}} or {\"type_text\": {...}}; add observe:{} to see "
-        "what changed. Fastest way to act.",
+        "what changed.",
+        # Not sent every step: a 4B model looped on its step format, while single actions
+        # report what they did (ADR-0035 note). Loaded through find_tools.
         "keyboard and mouse", ("steps", "app", "window", "pid", "window_id", "observe", "delay_ms"),
-        core=True,
     ),
     "bring_to_front": Offer("sensitive", "Bring a window to the front.", "windows", W),
     "launch_app": Offer(
