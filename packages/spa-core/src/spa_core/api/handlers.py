@@ -24,6 +24,7 @@ from spa_core.tools.registry import ToolRegistry
 class Services(Protocol):
     """What the handlers need from the application (it is passed in; never imported)."""
 
+    folder: Path  # the data folder
     settings: Settings
     settings_lock: RLock
     settings_revision: str
@@ -48,6 +49,14 @@ class Services(Protocol):
     def vision_status(self) -> dict[str, Any]: ...
 
     def download_projector(self, alias: str) -> dict[str, Any]: ...
+
+    def performance(self) -> dict[str, Any]: ...
+
+    def start_measure(self, by: str = "user") -> dict[str, Any]: ...
+
+    def cancel_measure(self) -> None: ...
+
+    def fetch_gpu_runtime(self) -> dict[str, Any]: ...
 
     def mcp_secrets(self) -> dict[str, Any]: ...
 
@@ -118,6 +127,12 @@ class RpcHandlers:
         h("model.download_cancel", lambda p: app.cancel_download())
         h("model.download_projector", lambda p: app.download_projector(str(p["alias"])))
         h("system.profiles", self.system_profiles)
+        # Speed on this computer (ADR-0033): measured only when the user asks (or confirmed
+        # first-run setup); the GPU runtime downloads only from its button.
+        h("model.performance", lambda p: app.performance())
+        h("model.measure", lambda p: self._checked(app.start_measure))
+        h("model.measure_cancel", lambda p: app.cancel_measure())
+        h("model.fetch_gpu_runtime", lambda p: app.fetch_gpu_runtime())
         h("computer.status", lambda p: self.computer_status())
         # MCP keys and sign-in (ADR-0031): values go in, and never come back out.
         h("mcp.secrets", lambda p: app.mcp_secrets())
@@ -240,4 +255,5 @@ class RpcHandlers:
             if isinstance(vision, dict)
             else self._app.settings.model.vision
         )
-        return profiles.report(family, folder if folder and folder.is_dir() else None, chosen)
+        models = folder if folder and folder.is_dir() else None
+        return profiles.report(family, models, chosen, self._app.settings.model, self._app.folder)

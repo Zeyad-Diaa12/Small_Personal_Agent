@@ -20,6 +20,12 @@ class Hardware:
     gpu_name: str | None
     vram_gb: float  # dedicated GPU memory, or unified memory on Apple Silicon
     unified: bool
+    cpu_cores: int = 0  # physical cores; 0 when unknown (ADR-0033)
+
+    @property
+    def threads_for_model(self) -> int:
+        """llama.cpp runs fastest with about one thread per physical core."""
+        return max(2, self.cpu_cores or self.cpu_threads // 2)
 
     @property
     def tier(self) -> str:
@@ -81,6 +87,29 @@ def _nvidia() -> tuple[str, float] | None:
     return best
 
 
+def _physical_cores() -> int:
+    """Physical CPU cores on Windows (GetLogicalProcessorInformation), 0 elsewhere."""
+    if sys.platform != "win32":
+        return 0
+    kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    size = ctypes.c_ulong(0)
+    kernel.GetLogicalProcessorInformation(None, ctypes.byref(size))
+    if not 0 < size.value < 1 << 20:
+        return 0
+    buffer = ctypes.create_string_buffer(size.value)
+    if not kernel.GetLogicalProcessorInformation(buffer, ctypes.byref(size)):
+        return 0
+    pointer = ctypes.sizeof(ctypes.c_void_p)
+    entry = pointer + 4 + 4 + 16  # mask, relationship (+padding), 16-byte union
+    raw = buffer.raw[: size.value]
+    # Relationship 0 is RelationProcessorCore: one entry per physical core.
+    return sum(
+        1
+        for at in range(0, len(raw) - entry + 1, entry)
+        if int.from_bytes(raw[at + pointer : at + pointer + 4], "little") == 0
+    )
+
+
 def detect() -> Hardware:
     ram = _ram_bytes() / GB
     threads = os.cpu_count() or 4
@@ -89,4 +118,4 @@ def detect() -> Hardware:
         return Hardware(round(ram, 1), threads, "Apple Silicon", round(ram * 0.66, 1), True)
     gpu = _nvidia()
     name, vram = gpu if gpu else (None, 0.0)
-    return Hardware(round(ram, 1), threads, name, round(vram, 1), False)
+    return Hardware(round(ram, 1), threads, name, round(vram, 1), False, _physical_cores())

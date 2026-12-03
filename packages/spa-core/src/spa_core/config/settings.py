@@ -30,6 +30,10 @@ class ModelSettings:
     threads: int | None = None
     reasoning: bool = False
     max_tokens: int = 1024
+    # The GPU llama-server uses, as it names it (e.g. "Vulkan1"); empty lets it choose.
+    device: str = ""
+    # KV cache type (ADR-0033): f16, or q8_0 for about half the memory.
+    cache_type: str = "f16"
     # Use an already running OpenAI-compatible server on loopback instead of starting one.
     external_url: str = ""
     # Prompt size, in tokens, past which older turns are summarized (ADR-0028); 0 = automatic.
@@ -44,6 +48,9 @@ class ModelSettings:
         self.max_tokens = max(128, min(int(self.max_tokens), self.context - 512))
         self.gpu_layers = max(0, min(int(self.gpu_layers), 999))
         self.threads = None if self.threads is None else max(1, min(int(self.threads), 256))
+        ok = isinstance(self.device, str) and re.fullmatch(r"[A-Za-z]{1,16}\d{0,3}", self.device)
+        self.device = self.device if ok else ""
+        self.cache_type = self.cache_type if self.cache_type in ("f16", "q8_0") else "f16"
         try:
             at = int(self.compact_at)
         except (TypeError, ValueError):
