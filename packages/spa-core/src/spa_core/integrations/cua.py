@@ -16,6 +16,9 @@ runs it as an MCP server it manages itself, named ``computer``. Its rules:
   ADR-0017 §3); a full-screen capture is refused while one is on screen.
 - **Screenshots:** never saved. Window reads are accessibility trees, size-capped and clipped;
   images go only to a model that can see them, and never into the history or the logs.
+- **Grounding** (ADR-0035): a control can be named by its label as well as its number; each
+  action says which control it hit and what changed in the window; the window read last is the
+  default; screenshot points are accepted only for a screenshot the model has seen.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -37,6 +41,7 @@ from spa_model import Image, ToolSpec
 
 from spa_core.config import McpServerSettings
 from spa_core.integrations import code_hosts, local_apps, private_windows
+from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, HIDDEN_ARGS, OFFERS, Offer
 from spa_core.integrations.mcp import ManagedServer
 from spa_core.tools.base import Tool, ToolFailed, ToolText
@@ -57,12 +62,27 @@ STEP_TOOLS = frozenset(
 STEP_KEYS = frozenset({"tool", "args", "wait_for", "expect", "timeout_ms"})
 # Largest side of a screenshot SPA asks for: about 1,200 image tokens for Qwen-VL-style models.
 MAX_IMAGE_SIDE = 1280
+# Tools that act in one window: without pid and window_id they use the window read last.
+WINDOW_TOOLS = ELEMENT_TOOLS | {"get_window_state", "invoke_menu", "drag", "zoom"}
+# Actions that report what they hit and what changed (ADR-0035 §2).
+REPORTED = (ELEMENT_TOOLS | {"invoke_menu", "drag"}) - {"get_window_state"}
+VERBS = {
+    "click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked",
+    "type_text": "Typed into", "set_value": "Set the value of", "press_key": "Pressed a key in",
+    "hotkey": "Pressed keys in", "scroll": "Scrolled", "invoke_menu": "Chose a menu item in",
+    "drag": "Dragged in",
+}  # fmt: skip
+# Screenshot points (ADR-0035 §4).
+COORDS = ("x", "y", "from_x", "from_y", "to_x", "to_y")
 
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
 ARG_DOCS = {
-    "pid": "Process id, from list_windows.",
-    "window_id": "Window id, from list_windows.",
+    "pid": "Process id, from list_windows. Leave out to use the window you read last.",
+    "window_id": "Window id, from list_windows. Leave out to use the window you read last.",
     "element_index": "Control number [N], from get_window_state.",
+    "label": 'The control\'s name as the window read shows it in quotes, e.g. "Seven" or "Save".',
+    "x": "Pixels from the left of the window's screenshot (only after you looked at it).",
+    "y": "Pixels from the top of the window's screenshot (only after you looked at it).",
     "path": "Menu item names from the top menu down.",
     "steps": (
         'Actions in order, e.g. {"click": {"app": "Notepad", "role": "button", "name": "Save"}} '
@@ -121,6 +141,13 @@ class CuaDriver:
     vision: Callable[[], bool] = lambda: False
     # The user's own local apps (Settings > Computer use): typing into them is not sending.
     local_apps: Callable[[], list[str]] = lambda: []
+    # What SPA knows of each window's latest read (ADR-0035), and the window read last.
+    views: dict[tuple[int, int], grounding.View] = field(default_factory=dict)
+    last: tuple[int, int] | None = None
+    # Seconds an action is given to show its effect before SPA reads what changed.
+    settle: float = 0.25
+    # The driver's own window read, used for the read after an action.
+    _read: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -157,14 +184,20 @@ class CuaDriver:
         driver_props = set(schema.get("properties") or {})
         uses_token = "element_token" in driver_props
         inner = tool.run
+        if remote == "get_window_state":
+            self._read = inner
 
         def run(args: dict[str, Any]) -> str:
             args = prepare(remote, args, offer, driver_props, look=self.vision())
+            if remote in WINDOW_TOOLS:
+                self._default_window(args)
             reason = _private_target(remote, args)
             if reason:
                 raise ToolFailed(f"SPA does not read or control this: {reason}.")
-            if "element_index" in args and remote in ELEMENT_TOOLS:
-                self._address(args, uses_token)
+            self._point(remote, args, driver_props)
+            hit: tuple[grounding.Row | None, str] = (None, "")
+            if remote in ELEMENT_TOOLS:
+                hit = self._resolve(args, uses_token)
             if remote == "run_steps":
                 # Steps may name a control by its number too; run_steps came with tokens.
                 for _, target in _step_actions(args):
@@ -173,7 +206,10 @@ class CuaDriver:
             raw = json.loads(inner(args))  # structured=True, see server()
             out = str(raw.get("text") or "(no result)")
             if remote == "get_window_state":
-                self._remember(args, raw.get("structured") or {})
+                shot = bool(_images(raw.get("images")))
+                out = self._remember(args, raw.get("structured") or {}, out, shot)
+            elif remote in REPORTED:
+                out = self._report(remote, args, hit, out)
             if remote == "list_windows" and isinstance(args.get("app"), str) and NONE_FOUND in out:
                 out = _windows_named(args["app"], json.loads(inner({})).get("text") or "") or out
             if remote in ("list_windows", "list_apps", "get_accessibility_tree"):
@@ -186,6 +222,17 @@ class CuaDriver:
             spec_schema["properties"]["element_index"] = {
                 "type": "integer", "description": ARG_DOCS["element_index"],
             }  # fmt: skip
+        if remote in ELEMENT_TOOLS and "label" in keep:
+            spec_schema["properties"]["label"] = {
+                "type": "string",
+                "description": ARG_DOCS["label"],
+            }
+            props = spec_schema["properties"]  # in the offer's order: label before the number
+            spec_schema["properties"] = {k: props[k] for k in keep if k in props}
+        if remote in WINDOW_TOOLS:  # SPA fills in the window read last (ADR-0035 §3)
+            spec_schema["required"] = [
+                r for r in spec_schema["required"] if r not in ("pid", "window_id")
+            ]
         return replace(
             tool,
             spec=ToolSpec(tool.name, offer.description, spec_schema),
@@ -205,13 +252,164 @@ class CuaDriver:
             supersedes=_supersedes(remote),
         )
 
-    def _remember(self, args: dict[str, Any], structured: dict[str, Any]) -> None:
+    def _remember(
+        self, args: dict[str, Any], structured: dict[str, Any], text: str = "", shot: bool = False
+    ) -> str:
+        """Keep a window read's snapshot and rows; returns the text for the model, with a note
+        when the window shows too few controls to work with as text (ADR-0035 §4)."""
         snapshot = structured.get("snapshot_id")
         pid = structured.get("pid", args.get("pid"))
         window = structured.get("window_id", args.get("window_id"))
-        if isinstance(snapshot, str) and pid is not None and window is not None:
-            self.snapshots.pop((int(pid), int(window)), None)  # keep the newest last
-            self.snapshots[(int(pid), int(window))] = snapshot
+        if not (isinstance(snapshot, str) and pid is not None and window is not None):
+            return text
+        key = (int(pid), int(window))
+        self.snapshots.pop(key, None)  # keep the newest last
+        self.snapshots[key] = snapshot
+        capture = structured.get("capture_id")
+        view = grounding.View(
+            snapshot,
+            grounding.parse_tree(text),
+            query=args.get("query") if isinstance(args.get("query"), str) else None,
+            max_elements=_int(args.get("max_elements")),
+            capture_id=capture if shot and isinstance(capture, str) else None,
+        )
+        self.views.pop(key, None)
+        self.views[key] = view
+        self.last = key
+        if view.query is None and grounding.few_controls(view.rows) and not shot:
+            text += "\n\n" + (
+                "Few controls here can be read as text. To see the window, read it again with "
+                "include_screenshot: true, then click a point x, y of that screenshot."
+                if self.vision()
+                else "Few controls here can be read as text. Working inside this window needs "
+                "a model that can see screenshots (Settings > Model)."
+            )
+        return text
+
+    def _default_window(self, args: dict[str, Any]) -> None:
+        """No window given: the window read last; a pid alone: that app's window read last."""
+        pid, window = _int(args.get("pid")), _int(args.get("window_id"))
+        if pid is None and window is None and self.last is not None:
+            args["pid"], args["window_id"] = self.last
+        elif pid is not None and window is None:
+            mine = [w for (p, w) in self.views if p == pid]
+            if mine:
+                args["window_id"] = mine[-1]
+        elif pid is None and window is not None:
+            owners = [p for (p, w) in self.views if w == window]
+            if owners:
+                args["pid"] = owners[-1]
+
+    def _view(self, args: dict[str, Any]) -> grounding.View | None:
+        key = (_int(args.get("pid")), _int(args.get("window_id")))
+        return self.views.get(key)  # type: ignore[arg-type]
+
+    def _resolve(self, args: dict[str, Any], uses_token: bool) -> tuple[grounding.Row | None, str]:
+        """The control an action names, by label or by number (ADR-0035 §1), addressed for the
+        driver. A label that matches exactly one control wins over a number that disagrees."""
+        label = args.pop("label", None)
+        index = _int(args.get("element_index"))
+        if not (isinstance(label, str) and label.strip()) and index is None:
+            return None, ""
+        self._snapshot(args)  # not read yet: "read this window first"
+        view = self._view(args)
+        rows = view.rows if view else {}
+        row, note = None, ""
+        if isinstance(label, str) and label.strip():
+            if not rows and index is None:
+                raise ToolFailed(
+                    "Read this window again with computer__get_window_state: its controls "
+                    "changed since the last read."
+                )
+            try:
+                row = grounding.find_label(rows, label)
+            except ToolFailed:
+                if index is None:
+                    raise
+        if row is not None and index is not None and row.index != index:
+            note = f" (you gave [{index}], but the label '{label}' is [{row.index}])"
+        chosen = row.index if row is not None else index
+        args["element_index"] = chosen
+        self._address(args, uses_token)
+        return (row or rows.get(chosen if chosen is not None else -1)), note
+
+    def _point(self, remote: str, args: dict[str, Any], driver_props: set[str]) -> None:
+        """Screenshot points only for a screenshot the model has seen, tied to it by its
+        capture id, which the driver accepts once (ADR-0035 §4). A control named as well wins."""
+        given = [k for k in COORDS if k in args]
+        if not given:
+            return
+        if "element_index" in args or "label" in args:
+            for k in given:
+                del args[k]
+            return
+        if not self.vision():
+            raise ToolFailed(
+                "Clicking a point needs a model that can see screenshots (Settings > Model). "
+                "Name the control with label or element_index instead."
+            )
+        view = self._view(args)
+        if view is None or not view.capture_id:
+            raise ToolFailed(
+                "Look at the window first: computer__get_window_state with include_screenshot "
+                "true, then use x and y from that screenshot. Look again after each point click."
+            )
+        if "capture_id" in driver_props:
+            args["capture_id"] = view.capture_id
+        view.capture_id = None
+
+    def _report(
+        self, remote: str, args: dict[str, Any], hit: tuple[grounding.Row | None, str], out: str
+    ) -> str:
+        """What the action hit and what changed in the window (ADR-0035 §2)."""
+        row, note = hit
+        if row is not None:
+            what = row.describe()
+        elif any(k in args for k in COORDS):
+            what = "a point of the window's screenshot"
+        else:
+            what = "the window"
+        head = f"{VERBS.get(remote, 'Acted in')} {what}.{note}"
+        first = out.strip().splitlines()[0] if out.strip() else ""
+        if first and not first.startswith("Sent") and "Performed" not in first:
+            head += f" Driver: {first[:200]}"
+        return head + "\n" + self._changes(args)
+
+    def _changes(self, args: dict[str, Any]) -> str:
+        """Read the window again as a diff against its latest read, and keep the new rows."""
+        key = (_int(args.get("pid")), _int(args.get("window_id")))
+        view = self.views.get(key)  # type: ignore[arg-type]
+        if self._read is None or view is None or None in key:
+            return "Read the window to see what changed."
+        if self.settle:
+            time.sleep(self.settle)
+        query = {"query": view.query} if view.query else {}
+        read = {
+            "pid": key[0], "window_id": key[1], "since": view.snapshot,
+            "include_screenshot": False, "include_accessibility_tree": True,
+            "max_elements": view.max_elements or MAX_ELEMENTS, "max_depth": MAX_DEPTH, **query,
+        }  # fmt: skip
+        try:
+            raw = json.loads(self._read(read))
+        except Exception:  # the action itself went through; say so and go on
+            return "SPA could not read the window after this action; read it to check."
+        structured = raw.get("structured") or {}
+        text = str(raw.get("text") or "")
+        snapshot = structured.get("snapshot_id")
+        if not isinstance(snapshot, str):
+            return "Read the window to see what changed."
+        self.snapshots.pop(key, None)  # type: ignore[arg-type]
+        self.snapshots[key] = snapshot  # type: ignore[index]
+        view.snapshot = snapshot
+        if structured.get("since_status") != "diff":  # the driver fell back to a full read
+            view.rows = grounding.parse_tree(text)
+            return "The window changed a lot; read it again to see it."
+        lines = grounding.diff_lines(text)
+        if "reindexed" in text:  # rows were renumbered: numbers and labels need a new read
+            view.rows = {}
+            return grounding.report(lines) + "\nControls were renumbered: read the window again."
+        view.rows = grounding.apply_diff(view.rows, lines)
+        return grounding.report(lines)
 
     def _address(
         self, target: dict[str, Any], uses_token: bool, outer: dict[str, Any] | None = None
@@ -252,7 +450,7 @@ def _model_args(remote: str, offer: Offer, driver_props: set[str]) -> tuple[str,
     """The arguments the model sees: the offer's list (or all the driver's, minus hidden ones),
     with ``element_index`` standing in for the driver's element token."""
     wanted = offer.args if offer.args is not None else tuple(sorted(driver_props - HIDDEN_ARGS))
-    present = driver_props | ({"element_index"} if remote in ELEMENT_TOOLS else set())
+    present = driver_props | ({"element_index", "label"} if remote in ELEMENT_TOOLS else set())
     return tuple(a for a in wanted if a in present)
 
 
