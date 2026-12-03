@@ -13,12 +13,11 @@ whose visuals reflect the agent's *real* execution state.
 
 Full brief: [docs/vision.md](docs/vision.md). Phase plan: [docs/roadmap.md](docs/roadmap.md).
 
-**Current phase: Phase 0 — research & foundations.** No technical stack has been chosen.
+**Project status:** Research continues alongside a runnable Windows developer preview.
 
 ## 2. The prime rule: no premature commitments
 
-Nothing technical is decided yet: model, parameter count, language, framework, library,
-inference engine, training method, UI/animation technology, OS target, deployment.
+The accepted technical choices are recorded in ADRs.
 (Decided so far, see `docs/decisions/` for details:
 license = Apache-2.0 (ADR-0002; dependencies must be compatible; commits signed off with
 `git commit -s`), hardware tiers T1/T2/T3 (ADR-0003), model selection process (ADR-0004),
@@ -49,7 +48,10 @@ vision per model through the model's own projector, downloaded on request and ne
 storing images (ADR-0030), MCP servers on this computer or remote (https only), with keys,
 headers and OAuth sign-in kept in a DPAPI-encrypted secret store and never in config.json
 (ADR-0031), skills in the Agent Skills format that only the user adds or changes, listed at the
-end of the prompt and loaded with `use_skill`, whose scripts always ask (ADR-0032).
+end of the prompt and loaded with `use_skill`, whose scripts always ask (ADR-0032),
+CPU and Vulkan llama.cpp runtimes with model memory sized from the GGUF file and a
+user-started on-device speed test (ADR-0033), rolling chat summaries plus on-device recall
+of summarized messages through SQLite full-text search (ADR-0034).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

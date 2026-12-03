@@ -39,6 +39,17 @@ offline-capable, and stay in control of updates and downloads.
 7. **Later channels:** winget and Scoop on Windows; `.dmg` on macOS and AppImage/`.deb` on Linux,
    following the ADR-0005 order.
 
+On Windows, the preview uninstaller offers separate removal of app-managed models and
+runtime caches, chat and activity data, and preferences, credentials and skills.
+Keeping all three is the default. Updates preserve them. User-supplied files outside
+SPA's application-data folders and shared Windows components remain available.
+
+The preview installer carries its runtime dependencies, except WebView2: it embeds
+Microsoft's small bootstrapper, which installs WebView2 only on a PC that lacks it (an
+offline variant can be built). Starter model weights are
+downloaded from inside SPA after confirmation. Setup can verify a retained starter
+model locally and can resume an interrupted model download.
+
 ## Consequences
 
 - Single-install experience; Python stays an internal detail.
