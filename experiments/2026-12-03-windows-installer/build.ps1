@@ -1,0 +1,253 @@
+<#
+.SYNOPSIS
+Builds the unsigned SPA Preview installer for Windows x64.
+
+.PARAMETER WebView
+How the installer gets Microsoft Edge WebView2, which SPA's windows need.
+"Bootstrapper" (default) embeds Microsoft's small bootstrapper: Windows 11 and current
+Windows 10 already have WebView2, and the rare PC without it downloads it once, as it
+also must to download a model. "Offline" embeds the full WebView2 installer (about
++180 MB) for PCs that have no internet at all.
+
+.PARAMETER PrepareOnly
+Stage and check the frozen core and llama.cpp, then stop before building the installer.
+#>
+param(
+    [ValidateSet('Bootstrapper', 'Offline')][string]$WebView = 'Bootstrapper',
+    [switch]$PrepareOnly
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'  # Windows PowerShell downloads crawl with a progress bar
+
+# Runs a native tool and fails on its exit code only. Windows PowerShell 5.1 turns a tool's
+# ordinary stderr lines (PyInstaller and Cargo log there) into errors once output is
+# redirected, which 'Stop' would treat as fatal. Lines are shown as they come; -Quiet keeps
+# them for the caller instead.
+function Invoke-Native([scriptblock]$Command, [string]$Failure, [switch]$Quiet) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & $Command 2>&1 | ForEach-Object {
+            $line = "$_"
+            if (!$Quiet) { Write-Host $line }
+            $line
+        }
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+    if ($LASTEXITCODE -ne 0) {
+        if ($Quiet) { $lines | Write-Host }
+        throw $Failure
+    }
+    return $lines
+}
+
+# Every build input is pinned by SHA-256 and kept in a cache, so a rebuild needs no network
+# and a dropped connection is retried instead of failing the build.
+function Get-PinnedFile([string]$Uri, [string]$Sha256, [string]$Name) {
+    $file = Join-Path $script:cache $Name
+    if ((Test-Path -LiteralPath $file) -and (Get-FileHash -LiteralPath $file).Hash -eq $Sha256) {
+        return $file
+    }
+    for ($try = 1; $try -le 4; $try++) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile "$file.part" -UseBasicParsing -TimeoutSec 300
+            if ((Get-FileHash -LiteralPath "$file.part").Hash -eq $Sha256) {
+                Move-Item -LiteralPath "$file.part" -Destination $file -Force
+                return $file
+            }
+            Write-Warning "$Name did not match its pinned checksum (try $try of 4)."
+        } catch {
+            Write-Warning "Could not download $Name (try $try of 4): $($_.Exception.Message)"
+        }
+        Start-Sleep -Seconds (5 * $try)
+    }
+    Remove-Item -LiteralPath "$file.part" -ErrorAction SilentlyContinue
+    throw "Could not get a verified copy of $Name from $Uri."
+}
+
+function New-PreviewNsisTemplate([string]$Directory) {
+    $source = Get-PinnedFile `
+        'https://raw.githubusercontent.com/tauri-apps/tauri/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi' `
+        'C9DE2FE1EB581C8A0B23EFB1D9EAE010A1B8F5B559DB19C93DE1ABD802B6A551' 'tauri-2.13.0-installer.nsi'
+    $template = Join-Path $Directory 'installer.nsi'
+
+    $text = [IO.File]::ReadAllText($source)
+    $pageStart = $text.IndexOf('; 1. Confirm uninstall page', [StringComparison]::Ordinal)
+    $pageEnd = $text.IndexOf('; 2. Uninstalling Page', [StringComparison]::Ordinal)
+    $removeStart = $text.IndexOf('  ; Delete app data if the checkbox is selected', [StringComparison]::Ordinal)
+    $removeEnd = $text.IndexOf('  !ifmacrodef NSIS_HOOK_POSTUNINSTALL', [StringComparison]::Ordinal)
+    $beforeDelete = '  ; Delete the app directory and its content from disk'
+    if ($pageStart -lt 0 -or $pageEnd -le $pageStart -or $removeStart -le $pageEnd -or
+        $removeEnd -le $removeStart -or !$text.Contains($beforeDelete)) {
+        throw 'The upstream uninstaller layout changed.'
+    }
+    # Swap Tauri's single "delete app data" checkbox for SPA's page (uninstaller.nsh).
+    $text = $text.Remove($removeStart, $removeEnd - $removeStart)
+    $text = $text.Remove($pageStart, $pageEnd - $pageStart).Insert(
+        $pageStart, "!insertmacro SPA_UNINSTALL_PAGE`n`n"
+    )
+    $text = $text.Replace($beforeDelete, "  !insertmacro SPA_REMOVE_SELECTED_DATA`n`n$beforeDelete")
+    [IO.File]::WriteAllText($template, $text, [Text.UTF8Encoding]::new($false))
+    return $template
+}
+
+function Copy-LlamaCrt([string]$Destination, [string]$StageDirectory) {
+    $crt = Join-Path $StageDirectory 'msvc'
+    New-Item -ItemType Directory -Path $crt | Out-Null
+    $sha256 = '9C02C9ED120F671B900E6B9471D890E3B2414117A7E53F4AE2E855466FA2B7C9'
+    $source = Get-PinnedFile `
+        "https://download.visualstudio.microsoft.com/download/pr/78d061c5-9ef3-42ab-98ed-3309d1095dc4/$sha256/VC_redist.x64.exe" `
+        $sha256 'VC_redist.x64-14.52.37029.0.exe'
+
+    # The SHA-pinned Microsoft 14.52.37029.0 package stores the x64 CRT in member a4 of
+    # this attached cabinet. Extract it as data without running the redistributable.
+    $outer = Join-Path $crt 'attached.cab'
+    $bytes = [IO.File]::ReadAllBytes($source)
+    $offset = 629952
+    $length = [BitConverter]::ToInt32($bytes, $offset + 8)
+    $stream = [IO.File]::Create($outer)
+    try { $stream.Write($bytes, $offset, $length) } finally { $stream.Dispose() }
+    Invoke-Native -Quiet -Failure 'Unable to extract the Microsoft x64 CRT cabinet.' {
+        & expand.exe '-F:a4' $outer $crt
+    } | Out-Null
+
+    foreach ($name in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll') {
+        $member = "${name}_amd64"
+        Invoke-Native -Quiet -Failure "Unable to extract $name." {
+            & expand.exe "-F:$member" (Join-Path $crt 'a4') $crt
+        } | Out-Null
+        $file = Join-Path $crt $member
+        if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'Valid') {
+            throw "The Microsoft signature on $name could not be verified."
+        }
+        Copy-Item -LiteralPath $file -Destination (Join-Path $Destination $name)
+    }
+    Write-Host 'Staged Microsoft x64 C++ runtime 14.52.37029.0.'
+}
+
+. (Join-Path $PSScriptRoot 'branding.ps1')
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$companion = Join-Path $repo 'companion'
+$target = 'x86_64-pc-windows-msvc'
+$work = Join-Path $companion 'src-tauri/target'
+$script:cache = Join-Path $work 'installer-cache'
+New-Item -ItemType Directory -Force -Path $script:cache | Out-Null
+# Clear staging folders of earlier builds (best effort: a virus scan may still hold a file),
+# then stage into a new folder, which is removed once the installer is built.
+Get-ChildItem -LiteralPath $work -Directory -Filter 'installer-*' |
+    Where-Object { $_.Name -ne 'installer-cache' } |
+    ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $_.FullName) { Write-Warning "Could not clear $($_.Name) yet." }
+    }
+$stage = Join-Path $work ('installer-stage-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Path $stage | Out-Null
+# Installer builds get their own Cargo folder, apart from `pnpm tauri build`: its copied
+# resources (the frozen core) are then never mixed with another build's files.
+$cargoTarget = Join-Path $work 'preview'
+$env:CARGO_TARGET_DIR = $cargoTarget
+
+Push-Location $repo
+try {
+    Write-Host 'Freezing the SPA core...'
+    Invoke-Native -Quiet -Failure 'Unable to freeze spa-core.' {
+        uv run --locked --no-sync --with 'pyinstaller==6.22.3' python -m PyInstaller `
+            --clean --noconfirm --onedir --name spa-core --specpath $stage `
+            --distpath $stage --workpath (Join-Path $stage 'build') `
+            --collect-data jsonschema_specifications `
+            packages/spa-core/src/spa_core/__main__.py
+    } | Out-Null
+
+    $core = Join-Path $stage 'spa-core/spa-core.exe'
+    Invoke-Native -Failure 'The frozen core did not start.' { & $core --version } | Out-Null
+
+    Write-Host 'Staging llama.cpp...'
+    $runtime = Join-Path $stage 'llama'
+    $release = @(Invoke-Native -Quiet -Failure 'Cannot resolve the runtime pin.' {
+        uv run --locked --no-sync python -c 'from spa_core.runtime.setup import RUNTIME; print(RUNTIME.url); print(RUNTIME.sha256.upper()); print(RUNTIME.local)'
+    })
+    if ($release.Count -ne 3) { throw 'Cannot resolve the runtime pin.' }
+    $archive = Get-PinnedFile $release[0] $release[1] $release[2]
+    Invoke-Native -Quiet -Failure 'Unable to stage llama.cpp.' {
+        uv run --locked --no-sync python -c 'from pathlib import Path; import sys; from spa_core.runtime.setup import install_runtime; install_runtime(Path(sys.argv[1]),Path(sys.argv[2]))' $archive $runtime
+    } | Out-Null
+    Copy-LlamaCrt $runtime $stage
+    $notice = Get-PinnedFile 'https://raw.githubusercontent.com/ggml-org/llama.cpp/b12870/LICENSE' `
+        '94F29BBED6A22C35B992C5C6EBF0E7C92F13B836B90F36F461C9CF2F0F1D010D' 'LICENSE-llama.cpp-b12870.txt'
+    Copy-Item -LiteralPath $notice -Destination (Join-Path $runtime 'LICENSE-llama.cpp.txt')
+    $server = Join-Path $runtime 'llama-server.exe'
+    Invoke-Native -Quiet -Failure 'The staged llama.cpp server did not start.' { & $server --version } | Out-Null
+
+    if ($PrepareOnly) {
+        Write-Output $stage
+        return
+    }
+
+    Write-Host "Building the installer (WebView2: $WebView)..."
+    $icons = Join-Path $companion 'src-tauri/icons'
+    New-InstallerBranding -Directory $stage -Mascot (Join-Path $icons 'icon.png')
+    $webviewMode = if ($WebView -eq 'Offline') { 'offlineInstaller' } else { 'embedBootstrapper' }
+    $windows = @{
+        webviewInstallMode = @{ type = $webviewMode }
+        nsis = @{
+            installMode = 'currentUser'
+            template = New-PreviewNsisTemplate $stage
+            installerHooks = Join-Path $PSScriptRoot 'uninstaller.nsh'
+            installerIcon = Join-Path $icons 'icon.ico'
+            headerImage = Join-Path $stage 'header.bmp'
+            uninstallerHeaderImage = Join-Path $stage 'header.bmp'
+            uninstallerIcon = Join-Path $icons 'icon.ico'
+            sidebarImage = Join-Path $stage 'sidebar.bmp'
+        }
+    }
+    $resources = @{
+        ((Join-Path $stage 'spa-core') + '/') = 'runtime/spa-core/'
+        ($runtime + '/') = 'runtime/llama/'
+        (Join-Path $repo 'LICENSE') = 'LICENSE.txt'
+    }
+    # The preview has its own install and Start menu name. Core data stays in LocalAppData/SPA.
+    $overlay = @{ productName = 'SPA Preview'; bundle = @{ resources = $resources; windows = $windows } }
+    $overlayPath = Join-Path $stage 'installer.json'
+    [IO.File]::WriteAllText($overlayPath, ($overlay | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+    Set-Location $companion
+    # Bundling fetches NSIS and the WebView2 bootstrapper, and copies files a virus scan may
+    # still hold, so a failed attempt is retried once after a pause.
+    for ($try = 1; ; $try++) {
+        try {
+            Invoke-Native -Failure 'Tauri could not build the installer.' {
+                node node_modules/@tauri-apps/cli/tauri.js build --target $target --bundles nsis --ci --no-sign --config $overlayPath '--' --locked
+            } | Out-Null
+            break
+        } catch {
+            if ($try -ge 2) { throw }
+            Write-Warning 'Bundling failed; retrying in 20 seconds...'
+            Start-Sleep -Seconds 20
+        }
+    }
+
+    $bundleDirectory = Join-Path $cargoTarget "$target/release/bundle/nsis"
+    $version = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+    $installerName = "SPA Preview_${version}_x64-setup.exe"
+    $installer = Join-Path $bundleDirectory $installerName
+    # Earlier experiment builds used other names; keep only this build's files.
+    Get-ChildItem -LiteralPath $bundleDirectory -File |
+        Where-Object { $_.Name -notlike "SPA Preview_${version}_x64-setup.exe*" } |
+        Remove-Item -Force
+    $checksum = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$installer.sha256", "$checksum  $installerName`n", [Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath (Join-Path $repo 'docs/windows-quick-start.md') -Destination $bundleDirectory
+    # Best effort: a scan may still hold PyInstaller's work files; the next build clears them.
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+
+    $size = (Get-Item -LiteralPath $installer).Length
+    Write-Host ''
+    Write-Host 'SPA Preview installer ready' -ForegroundColor Green
+    Write-Host ("  File     {0}" -f $installer)
+    Write-Host ("  Size     {0:N1} MB" -f ($size / 1MB))
+    Write-Host ("  SHA-256  {0}" -f $checksum)
+    Write-Host ("  WebView2 {0}" -f $WebView)
+} finally {
+    Pop-Location
+}

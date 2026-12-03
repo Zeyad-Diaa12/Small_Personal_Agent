@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import RLock
 from typing import Any, Protocol
 
 from spa_core.agent import Agent
@@ -11,7 +12,7 @@ from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings, mcp_url_problem
 from spa_core.config.settings import APPROVAL_MODES
 from spa_core.integrations import cua, cua_tools, local_apps
-from spa_core.integrations.mcp import McpManager
+from spa_core.integrations.mcp import McpManager, server_name_problem
 from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime import profiles
 from spa_core.runtime.llama import LlamaServer
@@ -24,6 +25,8 @@ class Services(Protocol):
     """What the handlers need from the application (it is passed in; never imported)."""
 
     settings: Settings
+    settings_lock: RLock
+    settings_revision: str
     agent: Agent
     chats: ChatSession
     tools: ToolRegistry
@@ -35,6 +38,12 @@ class Services(Protocol):
     def state(self) -> dict[str, Any]: ...
 
     def apply_settings(self, new: Settings) -> None: ...
+
+    def inference_setup(self, family: str) -> dict[str, Any]: ...
+
+    def start_inference_setup(self, family: str) -> dict[str, Any]: ...
+
+    def cancel_download(self) -> None: ...
 
     def vision_status(self) -> dict[str, Any]: ...
 
@@ -69,11 +78,16 @@ class RpcHandlers:
 
     def __init__(self, app: Services) -> None:
         self._app = app
+        self._chat_lock = RLock()
+
+    def _chat(self, call: Any) -> Any:
+        with self._chat_lock:
+            return call()
 
     def register(self, server: EventServer) -> None:
         app, agent, chats, h = self._app, self._app.agent, self._app.chats, server.handle
         h("state.get", lambda p: app.state())
-        h("instruction.submit", lambda p: agent.submit(str(p["text"])))
+        h("instruction.submit", lambda p: self._chat(lambda: agent.submit(str(p["text"]))))
         h("approval.respond", lambda p: agent.respond(
             str(p["approval_id"]), str(p["answer"]), str(p.get("scope", "once"))))  # fmt: skip
         h("task.pause", lambda p: agent.pause())
@@ -81,15 +95,16 @@ class RpcHandlers:
         h("task.cancel", lambda p: agent.cancel())
         h("agent.stop", lambda p: agent.stop())
         h("agent.resume", lambda p: agent.unstop())
-        h("chat.clear", lambda p: chats.new())  # older companions: same as a new chat
+        h("chat.clear", lambda p: self._chat(chats.new))  # older companions: same as a new chat
         h("chats.current", lambda p: chats.current())
         h("chats.list", lambda p: chats.list())
-        h("chats.new", lambda p: chats.new())
-        h("chats.open", lambda p: chats.open(str(p["id"])))
+        h("chats.new", lambda p: self._chat(chats.new))
+        h("chats.open", lambda p: self._chat(lambda: chats.open(str(p["id"]))))
         h("chats.rename", lambda p: chats.rename(str(p["id"]), str(p["title"])))
-        h("chats.delete", lambda p: chats.delete(str(p["id"])))
-        h("chats.delete_all", lambda p: {"deleted": chats.delete_all()})
+        h("chats.delete", lambda p: self._chat(lambda: chats.delete(str(p["id"]))))
+        h("chats.delete_all", lambda p: {"deleted": self._chat(chats.delete_all)})
         h("settings.get", lambda p: app.settings.to_dict())
+        h("settings.snapshot", lambda p: self.settings_snapshot())
         h("settings.set", self.settings_set)
         h("approvals.set_mode", self.set_approval_mode)
         h("tools.list", lambda p: self.tools_list())
@@ -98,6 +113,9 @@ class RpcHandlers:
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: app.model.start(app.settings.model))
         h("model.vision", lambda p: app.vision_status())
+        h("model.setup", lambda p: app.inference_setup(str(p.get("family", "qwen"))))
+        h("model.setup_start", lambda p: app.start_inference_setup(str(p["family"])))
+        h("model.download_cancel", lambda p: app.cancel_download())
         h("model.download_projector", lambda p: app.download_projector(str(p["alias"])))
         h("system.profiles", self.system_profiles)
         h("computer.status", lambda p: self.computer_status())
@@ -138,12 +156,35 @@ class RpcHandlers:
             d = t.describe()
             d["enabled"] = t.name not in off
             d["effective_risk"] = effective_risk(t, {}, settings.risk_overrides)
-            d["always_allow"] = t.name in settings.always_allow
+            d["always_allow"] = t.permission_key in settings.always_allow
             tools.append(d)
         return {"tools": tools}
 
+    def settings_snapshot(self) -> dict[str, Any]:
+        with self._app.settings_lock:
+            return {
+                "settings": self._app.settings.to_dict(),
+                "revision": self._app.settings_revision,
+            }
+
     def settings_set(self, params: dict[str, Any]) -> dict[str, Any]:
-        new = Settings.from_dict(params["settings"])
+        app = self._app
+        with app.settings_lock:
+            revision = params.get("revision")
+            if revision is not None and revision != app.settings_revision:
+                raise RpcError(-32001, "Settings changed in another window. Reload and try again.")
+            new = self._validate_settings(params["settings"])
+            if revision is None:
+                new.approval_mode = app.settings.approval_mode
+            app.apply_settings(new)
+            if revision is not None:
+                return self.settings_snapshot()
+            return app.settings.to_dict()
+
+    def _validate_settings(self, values: dict[str, Any]) -> Settings:
+        if not isinstance(values, dict):
+            raise RpcError(-32602, "settings must be an object")
+        new = Settings.from_dict(values)
         bad = [r for r in new.risk_overrides.values() if r not in RISKS]
         if bad:
             raise RpcError(-32602, f"unknown risk level {bad[0]!r}")
@@ -154,13 +195,15 @@ class RpcHandlers:
         ids = [s.id for s in new.mcp_servers]
         if len(set(ids)) != len(ids):
             raise RpcError(-32602, "two MCP servers have the same id")
-        by_name = self._app.tools.by_name()
+        problem = server_name_problem(new.mcp_servers)
+        if problem:
+            raise RpcError(-32602, problem)
+        by_name = {tool.permission_key: tool for tool in self._app.tools.all()}
         new.always_allow = [
             n for n in new.always_allow
             if n in by_name and may_always_allow(by_name[n], new.risk_overrides)
         ]  # fmt: skip
-        self._app.apply_settings(new)
-        return new.to_dict()
+        return new
 
     def set_approval_mode(self, params: dict[str, Any]) -> dict[str, Any]:
         """Switch between Manual and Auto approvals (ADR-0027). Only the companion calls this,
@@ -168,8 +211,9 @@ class RpcHandlers:
         mode = params.get("mode")
         if mode not in APPROVAL_MODES:
             raise RpcError(-32602, f"unknown approval mode {mode!r}")
-        new = Settings.from_dict({**self._app.settings.to_dict(), "approval_mode": mode})
-        self._app.apply_settings(new)
+        with self._app.settings_lock:
+            new = Settings.from_dict({**self._app.settings.to_dict(), "approval_mode": mode})
+            self._app.apply_settings(new)
         return {"mode": mode}
 
     def computer_status(self) -> dict[str, Any]:

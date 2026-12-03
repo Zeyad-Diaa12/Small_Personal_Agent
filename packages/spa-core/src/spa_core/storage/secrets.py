@@ -60,8 +60,19 @@ class SecretStore:
     def mask(self, text: str) -> str:
         """``text`` with every secret value in it replaced, for errors and logs."""
         with self._lock:
-            values = sorted((v for v in self._values.values() if len(v) >= MIN_MASKED), key=len)
-        for v in reversed(values):
+            values = set(self._values.values())
+            for key, value in self._values.items():
+                if not key.endswith("/oauth/tokens"):
+                    continue
+                try:
+                    tokens = json.loads(value)
+                except ValueError:
+                    continue
+                if isinstance(tokens, dict):
+                    for name in ("access_token", "refresh_token", "id_token"):
+                        if isinstance(token := tokens.get(name), str):
+                            values.add(token)
+        for v in sorted((v for v in values if len(v) >= MIN_MASKED), key=len, reverse=True):
             text = text.replace(v, MASK)
         return text
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
+import uuid
 from pathlib import Path
 
 from spa_core.config.settings import Settings
@@ -36,14 +38,38 @@ def load_settings() -> Settings:
         settings = default_settings()
         save_settings(settings)
         return settings
-    return Settings.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    try:
+        return Settings.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    except (ValueError, TypeError, AttributeError):
+        backup = path.with_name(f"config.invalid-{uuid.uuid4().hex[:8]}.json")
+        path.replace(backup)
+        settings = default_settings()
+        save_settings(settings)
+        return settings
 
 
 def save_settings(settings: Settings) -> None:
     path = settings_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(settings.to_dict(), indent=2), encoding="utf-8")
-    tmp.replace(path)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent,
+        mode="w",
+        encoding="utf-8",
+        suffix=".tmp",
+        delete=False,
+    ) as out:
+        tmp = Path(out.name)
+        try:
+            json.dump(settings.to_dict(), out, indent=2)
+            out.flush()
+            os.fsync(out.fileno())
+        except BaseException:
+            out.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def default_settings() -> Settings:

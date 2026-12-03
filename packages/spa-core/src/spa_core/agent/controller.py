@@ -12,6 +12,7 @@ import itertools
 import json
 import re
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -130,6 +131,7 @@ class Agent:
         self.stopped = False  # kill switch (ADR-0012 §6)
         self._approvals = ApprovalBroker()
         self._task_grants: set[str] = set()
+        self._deadline = 0.0
         # Whether this chat has read text written by others (ADR-0027). It stays set for the
         # whole chat: that text stays in the history (or its summary) the model sees in later
         # tasks. Only another chat (``load_history``) changes it.
@@ -156,6 +158,7 @@ class Agent:
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
+            self._deadline = time.monotonic() + 600
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
         return {"task_id": task_id}
@@ -176,10 +179,11 @@ class Agent:
             self._event("task.resumed", {})
 
     def cancel(self) -> None:
-        if self._task is not None:
-            self._cancel.set()
-            self._running.set()
-            self._approvals.reject_all()
+        with self._lock:
+            if self._task is not None:
+                self._cancel.set()
+                self._running.set()
+                self._approvals.reject_all()
 
     def stop(self) -> None:
         """Kill switch: cancel everything; nothing new starts until ``unstop``."""
@@ -219,9 +223,6 @@ class Agent:
     def tainted(self) -> bool:
         return self._tainted
 
-    def clear_history(self) -> None:
-        self.load_history([])
-
     def snapshot(self) -> dict[str, Any]:
         return {
             "state": self.state,
@@ -242,17 +243,19 @@ class Agent:
         return self._memory.search(instruction, limit=6)
 
     def _run(self, task_id: str, text: str) -> None:
-        self._audit.write("instruction", task_id=task_id, text=text)
-        self._set_state("listening")
-        self._event("instruction.received", {"text": text})
         try:
+            self._audit.write("instruction", task_id=task_id, text=text)
+            self._set_state("listening")
+            self._event("instruction.received", {"text": text})
             answer = self._loop(text)
         except Cancelled:
             self._audit.write("task_cancelled", task_id=task_id)
             self._event("task.cancelled", {})
         except Exception as exc:
-            self._audit.write("task_failed", task_id=task_id, error=str(exc))
-            self._event("task.failed", {"error": str(exc)})
+            try:
+                self._audit.write("task_failed", task_id=task_id, error=str(exc))
+            finally:
+                self._event("task.failed", {"error": str(exc)})
         else:
             self._audit.write("task_completed", task_id=task_id, answer=answer)
             self._event("task.completed", {"answer": answer})
@@ -265,9 +268,14 @@ class Agent:
                 self._emit("session.idle", {})
 
     def _checkpoint(self) -> None:
-        self._running.wait()
+        if not self._running.is_set():
+            paused_at = time.monotonic()
+            self._running.wait()
+            self._deadline += time.monotonic() - paused_at
         if self._cancel.is_set():
             raise Cancelled
+        if self._deadline and time.monotonic() >= self._deadline:
+            raise RuntimeError("SPA reached the task time limit.")
 
     def _loop(self, text: str) -> str:
         s = self._settings()
@@ -283,6 +291,7 @@ class Agent:
         if started:
             turn += self._start_skill(started)
         latest: dict[str, int] = {}  # supersede key -> index in ``turn`` of the newest result
+        calls_left = s.max_steps
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
             if self._task is not None:
@@ -301,8 +310,12 @@ class Agent:
             system = self._system(base, summary)
             response = self._generate(backend, system, history, turn, specs, config)
             self._checkpoint()
+            if response.finish_reason == "length":
+                raise RuntimeError("The model reached its output limit. Try a shorter request.")
             if not response.tool_calls:
-                answer = response.text.strip() or "(no answer)"
+                answer = response.text.strip()
+                if not answer:
+                    raise RuntimeError("The model returned no answer. Try again.")
                 turn.append(Message("assistant", answer))
                 turn[0] = Message("user", instruction)  # the notes were for this task only
                 kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not _screenshot(m)]
@@ -323,6 +336,10 @@ class Agent:
                 self._event("agent.message", {"text": response.text.strip()})
             shots: list[tuple[str, Image]] = []
             for call in calls:
+                self._checkpoint()
+                if calls_left == 0:
+                    raise RuntimeError("SPA reached the tool-call limit for this task.")
+                calls_left -= 1
                 result = self._call(call, tools)
                 if call.name == "use_skill" and not result.startswith("Error"):
                     self._skills_used[str((call.arguments or {}).get("name"))] = None
@@ -345,23 +362,12 @@ class Agent:
         tool = next((t for t in self._tools() if t.name == "use_skill"), None)
         if tool is None:
             return []
-        self._skills_used[name] = None
         self._audit.write("skill_started", skill=name, by="user")
         args = {"name": name}
-        self._event(
-            "tool.started",
-            {"tool": tool.name, "arguments": args, "risk": tool.risk,
-             "companion_state": tool.companion_state, "source": tool.source},
-        )  # fmt: skip
-        try:
-            result = tool.run(args)
-        except ToolFailed as exc:
-            result = str(exc)
-        self._event(
-            "tool.finished",
-            {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
-        )
         call = ToolCall(tool.name, args, json.dumps(args), f"call_{uuid.uuid4().hex[:8]}")
+        result = self._call(call, {tool.name: tool})
+        if not result.startswith("Error"):
+            self._skills_used[name] = None
         return [
             Message("assistant", "", tool_calls=(call,)),
             Message("tool", result, tool_call_id=call.id),
@@ -478,17 +484,27 @@ class Agent:
         except jsonschema.ValidationError as exc:
             return self._invalid(call, f"Error: invalid arguments: {exc.message}")
 
+        try:
+            args = tool.prepare(call.arguments)
+        except (ToolFailed, OSError, ValueError) as exc:
+            return self._invalid(call, f"Error: {exc}")
         s = self._settings()
+        if tool.server_identity and not any(
+            m.enabled and m.identity() == tool.server_identity for m in s.mcp_servers
+        ):
+            return self._invalid(call, "Error: the MCP server configuration changed.")
         grants = Grants(always=set(s.always_allow), task=self._task_grants)
         decision = decide(
             tool,
-            call.arguments,
+            args,
             allowed_folders=s.allowed_folders,
             overrides=s.risk_overrides,
             grants=grants,
             mode=s.approval_mode,
             tainted=self._tainted,
-            trusted_sources=frozenset(m.name for m in s.mcp_servers if m.trusted_for_auto),
+            trusted_sources=frozenset(
+                m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
+            ),
         )
         self._audit.write(
             "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
@@ -499,24 +515,33 @@ class Agent:
             return f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry."
         approved_by = "auto" if decision.reason == "auto mode" else "policy"
         if decision.action == "ask":
-            answer = self._ask(tool, call.arguments, decision)
+            shown = {k: v for k, v in args.items() if not k.startswith("_")}
+            answer = self._ask(tool, shown, decision)
             if answer != "approve":
                 return "The user rejected this action. Do not try to do it another way."
             approved_by = "user"
 
+        self._checkpoint()
+        if tool.server_identity and not any(
+            m.enabled and m.identity() == tool.server_identity for m in self._settings().mcp_servers
+        ):
+            return self._invalid(call, "Error: the MCP server configuration changed.")
         self._set_state("tool_use")
         self._event(
             "tool.started",
             {"tool": tool.name, "arguments": call.arguments, "risk": decision.risk,
              "companion_state": tool.companion_state, "source": tool.source},
         )  # fmt: skip
-        if tool.untrusted or self._reads_outside(tool, call.arguments, s.allowed_folders):
+        if tool.untrusted or self._reads_outside(tool, args, s.allowed_folders):
             self._tainted = True
         try:
-            result = tool.run(call.arguments)
+            self._checkpoint()
+            result = tool.run(args)
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
                 result = _shielded(result)
             ok = True
+        except Cancelled:
+            raise
         except ToolFailed as exc:
             result, ok = str(exc), False
         except Exception as exc:
@@ -569,15 +594,18 @@ class Agent:
         return message
 
     def _ask(self, tool: Tool, args: dict[str, Any], decision: Decision) -> str:
-        pending = self._approvals.open(tool.name, args, decision)
-        self._set_state("requesting_approval")
-        params = pending.describe()
-        params["data_egress"] = tool.data_egress
-        params["description"] = tool.spec.description[:300]
+        details = {"data_egress": tool.data_egress, "description": tool.spec.description[:300]}
         if decision.grant and decision.grant.startswith("typing:"):
-            params["for_app"] = decision.grant.removeprefix("typing:")
-        self._event("approval.requested", params)
-        self._approvals.wait(pending)  # no timeout: without an answer, nothing runs
+            details["for_app"] = decision.grant.removeprefix("typing:")
+        with self._lock:
+            if self._cancel.is_set():
+                raise Cancelled
+            pending = self._approvals.open(tool.name, args, decision, details)
+            self._set_state("requesting_approval")
+        self._event("approval.requested", pending.describe())
+        waiting_at = time.monotonic()
+        self._approvals.wait(pending)
+        self._deadline += time.monotonic() - waiting_at
         self._audit.write(
             "approval", tool=tool.name, arguments=args, answer=pending.answer,
             scope=pending.scope, by="user",
@@ -590,9 +618,9 @@ class Agent:
             raise Cancelled
         if pending.answer == "approve":
             if pending.scope == "task":
-                self._task_grants.add(decision.grant or tool.name)
+                self._task_grants.add(decision.grant or tool.permission_key)
             elif pending.scope == "always":
-                self._save_always(tool.name)
+                self._save_always(tool.permission_key)
         return pending.answer
 
 

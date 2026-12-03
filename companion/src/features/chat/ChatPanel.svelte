@@ -1,6 +1,7 @@
 <script lang="ts">
   // The chat: a pixel speech bubble beside the character, its tail pointing at the head from
   // the side facing it. Composes the header, the conversation, the task bar and the composer.
+  import { tick } from "svelte";
   import { core } from "../../core/client.svelte";
   import ChatHeader from "./ChatHeader.svelte";
   import ChatHistory from "./ChatHistory.svelte";
@@ -19,6 +20,12 @@
 
   export function focus() {
     composer?.focus();
+  }
+
+  export async function showExample(example: string) {
+    showHistory = false;
+    await tick();
+    composer?.draft(example);
   }
 
   async function newChat() {
@@ -46,7 +53,8 @@
 
 <style>
   .bubble {
-    position: relative; flex: none; width: var(--chat-w); height: var(--chat-h);
+    position: relative; flex: none; width: min(var(--chat-w), max(0px, calc(100vw - var(--stage-w))));
+    height: min(var(--chat-h), 100vh);
     padding: 6px 6px 26px 14px; filter: drop-shadow(3px 3px 0 rgba(18, 26, 44, 0.28));
     animation: pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }

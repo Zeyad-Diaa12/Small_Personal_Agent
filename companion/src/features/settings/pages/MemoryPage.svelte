@@ -38,6 +38,8 @@
   }
 </script>
 
+<p class="note top">Deleting chats removes their transcripts. Activity log entries remain in the local log.</p>
+
 <section class="panel">
   <h2><Icon name="chat" size={14} /> Chats</h2>
   <div class="field">

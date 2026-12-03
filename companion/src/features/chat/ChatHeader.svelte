@@ -24,7 +24,7 @@
     : core.model.state === "error" ? "model problem" : core.model.state,
   );
   const statusLine = $derived(
-    core.stopped ? "Stopped" : core.approvals.length ? "Waiting for you" : core.busy ? (core.status || "Working") : `${modelLine} · on this computer`,
+    core.stopped ? "Stopped" : core.approvals.length ? "Waiting for you" : core.busy ? (core.status || "Working") : `${modelLine} · local`,
   );
 </script>
 

@@ -6,7 +6,10 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{App, AppHandle, Emitter, Runtime};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-use crate::windows::{show_settings, toggle_main};
+use crate::{
+    core_process::stop_agent,
+    windows::{request_quit, show_settings, toggle_main},
+};
 
 /// Kill switch (ADR-0012 §6).
 const KILL_SHORTCUT: &str = "ctrl+alt+shift+k";
@@ -15,7 +18,7 @@ const KILL_SHORTCUT: &str = "ctrl+alt+shift+k";
 pub(crate) fn kill_switch_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
+            if event.state() == ShortcutState::Pressed && !stop_agent(app) {
                 let _ = app.emit("kill-switch", ());
             }
         })
@@ -48,9 +51,11 @@ pub(crate) fn install(app: &App) -> tauri::Result<()> {
             let _ = show_settings(app);
         }
         "stop" => {
-            let _ = app.emit("kill-switch", ());
+            if !stop_agent(app) {
+                let _ = app.emit("kill-switch", ());
+            }
         }
-        "quit" => app.exit(0),
+        "quit" => request_quit(app.clone()),
         _ => {}
     })
     .build(app)?;

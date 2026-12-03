@@ -2,6 +2,8 @@
 // `invoke` directly, so the command names and argument shapes live in one place.
 
 import { invoke } from "@tauri-apps/api/core";
+import { emitTo } from "@tauri-apps/api/event";
+import { getCurrentWindow, Window } from "@tauri-apps/api/window";
 
 export interface Placement {
   chat: boolean;
@@ -20,6 +22,15 @@ export const wakeMove = (animate: boolean) => invoke<void>("wake_move", { animat
 /** Whether the left mouse button is held (the web view gets no events during an OS drag). */
 export const primaryButtonDown = () => invoke<boolean>("primary_button_down");
 export const openSettings = () => invoke<void>("open_settings");
+export async function openFirstChat() {
+  const main = await Window.getByLabel("main");
+  if (!main) throw new Error("The SPA companion is unavailable.");
+  await main.show();
+  await main.setFocus();
+  await emitTo({ kind: "WebviewWindow", label: "main" }, "show-first-chat");
+  await getCurrentWindow().close();
+}
+
 export const quitApp = () => invoke<void>("quit_app");
 /** Port and token of the running core (starting it if needed). */
-export const coreConnection = () => invoke<{ port: number; token: string }>("core_connection");
+export const coreConnection = () => invoke<{ port: number; token: string; session_id: string }>("core_connection");

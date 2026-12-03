@@ -13,6 +13,7 @@
   import { look } from "../features/character/look.svelte";
   import SpeechBubble from "../features/character/SpeechBubble.svelte";
   import ChatPanel from "../features/chat/ChatPanel.svelte";
+  import { FIRST_CHAT_EXAMPLE, walkthroughState } from "../features/settings/walkthrough";
   import { openSettings, placeWindow, primaryButtonDown, quitApp, sleepMove, wakeMove } from "../platform/window";
 
   // ---- layout: the window is only as big as the character, plus the chat when it is open ---
@@ -28,6 +29,7 @@
   const headTop = $derived(stageH - 8 - 47 * scale);
 
   let open = $state(false);
+  let setupShown = false;
   let chatLeft = $state(true); // chat on the character's left (character on the right half)
   let chat: ChatPanel | undefined = $state();
   let confirmQuit = $state(false);
@@ -158,6 +160,11 @@
     const un = [
       listen("kill-switch", () => core.request("agent.stop").catch(() => {})),
       listen("sleep-now", () => sleep()),
+      listen("show-first-chat", async () => {
+        await openChat(false);
+        await tick();
+        chat?.showExample(FIRST_CHAT_EXAMPLE);
+      }, { target: "main" }),
     ];
     offs.push(
       core.onEvent((method) => {
@@ -206,6 +213,16 @@
 
   $effect(() => {
     if (core.connected) loadPrefs();
+  });
+
+  $effect(() => {
+    if (!core.connected || setupShown) return;
+    const state = walkthroughState();
+    const model = core.model.state;
+    if ((state === null && model === "missing") || (state === "in-progress" && model !== "starting")) {
+      setupShown = true;
+      void openSettings().catch(() => {});
+    }
   });
 
   // ---- pointer on the character ------------------------------------------------------------

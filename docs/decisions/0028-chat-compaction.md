@@ -99,3 +99,7 @@ to 119–222. They now depend on the last task only, not on the length of the ch
 text, so turning a skill on or off makes the server read again only what follows it. The skill
 tools are one fixed set offered while any skill is on, never one tool per skill. A summary ends
 with the names of the skills the chat used.
+
+## Note (2026-12-03)
+
+[ADR-0034](0034-long-chat-recall.md) extends this decision: summaries are updated rather than redone, token counts come from the model's tokenizer, and summarized messages stay reachable through on-device recall. The compaction point, cuts and divider described here are unchanged.

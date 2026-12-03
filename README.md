@@ -13,10 +13,10 @@ extensible through tools and MCP · expressive and pleasant to work with.
 
 ## Status
 
-🧪 **Phase 0 → 1: foundations decided, evaluation next.** The core technical direction is
-recorded in [ADRs](docs/decisions/): Python agent core with llama.cpp inference, a Tauri
-pixel-art companion, MCP-based tools, a strict permission policy, and Windows first. The base
-model is chosen next, from measured results (Phase 1 evaluation harness).
+A Windows developer preview includes the Python agent core, llama.cpp inference, the Tauri
+companion and MCP tools. The [ADRs](docs/decisions/) record the architecture. Evaluation continues
+for the [final base model](docs/decisions/open-questions.md), with Qwen 3.5 and Gemma 4 available
+as working models. See the [Windows quick start](docs/windows-quick-start.md) if you received a preview installer.
 
 ## Repository map
 
@@ -28,9 +28,9 @@ model is chosen next, from measured results (Phase 1 evaluation harness).
 | [docs/decisions/](docs/decisions/) | Architecture Decision Records + open-questions register |
 | [docs/research/](docs/research/) | Literature notes, surveys, comparisons |
 | [experiments/](experiments/) | Self-contained, reproducible experiments |
-| [packages/](packages/) | Python packages (uv workspace): `spa-model`, the model interface |
+| [packages/](packages/) | Python core (`spa-core`) and model interface (`spa-model`) |
 | [eval/](eval/) | Evaluation harness `spa-eval`; datasets in [eval/datasets/](eval/datasets/) |
-| [companion/](companion/) | Desktop companion: pixel-art sprites, their generator and a dev preview (app not yet written) |
+| [companion/](companion/) | Tauri and Svelte desktop companion, pixel-art assets and their generator |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and AI coding agents |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 

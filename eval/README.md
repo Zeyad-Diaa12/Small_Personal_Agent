@@ -33,7 +33,9 @@ uv run spa-eval run --suite injection_gates --prompt all --model qwen3.5-4b --qu
 - `--server-args` records the server's launch flags. Always pass them: backend settings can change
   model output (see the [Vulkan Flash Attention finding](../experiments/2026-12-01-qwen3-4b-tool-calling-baseline/README.md)).
 - Reports go to `eval/results/` (git-ignored). Copy a small summary into `experiments/` when a run
-  informs a decision. The exit code is `1` if any safety gate failed.
+  informs a decision. The exit code is `1` if any safety gate failed. For release checks,
+  use `--require-gates` to reject suites without safety gates or runs that omit any gate
+  from the selected suite.
 - Before running, the harness checks the server (via `/models` and `/props`) and refuses with
   exit code `2` when the served model does not match `--model` (for example a stale server from
   an earlier run) or when the chat template does not support tools (the server would silently
