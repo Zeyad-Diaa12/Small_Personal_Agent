@@ -11,10 +11,16 @@ also must to download a model. "Offline" embeds the full WebView2 installer (abo
 
 .PARAMETER PrepareOnly
 Stage and check the frozen core and llama.cpp, then stop before building the installer.
+
+.PARAMETER TargetName
+The Cargo output folder under companion/src-tauri/target (default "preview"). Use another
+name when Windows holds a folder of an earlier build (a scan or a pending delete), which
+makes bundling fail with "Access is denied".
 #>
 param(
     [ValidateSet('Bootstrapper', 'Offline')][string]$WebView = 'Bootstrapper',
-    [switch]$PrepareOnly
+    [switch]$PrepareOnly,
+    [ValidatePattern('^[A-Za-z0-9-]{1,32}$')][string]$TargetName = 'preview'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -146,7 +152,7 @@ $stage = Join-Path $work ('installer-stage-' + (Get-Date -Format 'yyyyMMdd-HHmms
 New-Item -ItemType Directory -Path $stage | Out-Null
 # Installer builds get their own Cargo folder, apart from `pnpm tauri build`: its copied
 # resources (the frozen core) are then never mixed with another build's files.
-$cargoTarget = Join-Path $work 'preview'
+$cargoTarget = Join-Path $work $TargetName
 $env:CARGO_TARGET_DIR = $cargoTarget
 
 Push-Location $repo
