@@ -82,6 +82,7 @@ pub(crate) async fn place_window(
         } else {
             (sw, sh, stage_x)
         };
+        let (w, h) = (w.min(area.2.max(1)), h.min(area.3.max(1)));
         let (x, y) = clamp_into(x, bottom - h, w, h, area);
         win.set_size(PhysicalSize::new(w as u32, h as u32))
             .map_err(|e| e.to_string())?;

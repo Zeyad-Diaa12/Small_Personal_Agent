@@ -44,7 +44,7 @@ class Decision:
 
 
 def effective_risk(tool: Tool, args: dict[str, Any], overrides: dict[str, str]) -> str:
-    risk = overrides.get(tool.name, tool.risk)
+    risk = overrides.get(tool.permission_key, tool.risk)
     if risk not in RISKS:
         risk = "unknown"
     raised = tool.risk_for(args)
@@ -104,8 +104,9 @@ def decide(
             return Decision("deny", risk, "SPA's own settings, chats and memory are off-limits")
     # "Always" counts only where it may be offered: a hand-edited config.json cannot grant it
     # for computer use or always-ask tools (destructive tools are checked below).
-    if grants.always and tool.name in grants.always and not may_always_allow(tool, overrides):
-        grants = Grants(always=grants.always - {tool.name}, task=grants.task)
+    key = tool.permission_key
+    if key in grants.always and not may_always_allow(tool, overrides):
+        grants = Grants(always=grants.always - {key}, task=grants.task)
 
     if "money" in tool.side_effects:
         return Decision("ask", risk, "payments always need approval", ("once",))
@@ -133,7 +134,9 @@ def decide(
         )  # fmt: skip
     if mode == "auto":
         untrusted_unknown = (
-            risk == "unknown" and tool.source != "builtin" and tool.source not in trusted_sources
+            risk == "unknown"
+            and (bool(tool.server_identity) or tool.source != "builtin")
+            and (tool.server_identity or tool.source) not in trusted_sources
         )
         allowed = [Path(f) for f in allowed_folders]
         outside = [p for p in writes if not any(is_inside(p, f) for f in allowed)]
@@ -153,12 +156,12 @@ def decide(
         outside = [p for p in writes if not any(is_inside(p, f) for f in allowed)]
         if not outside:
             return Decision("allow", risk, "reversible, inside allowed folders")
-        if grants.covers(tool.name):
+        if grants.covers(key):
             return Decision("allow", risk, "granted by the user")
         return Decision(
             "ask", risk, f"{outside[0]} is outside your allowed folders", ("once", "task")
         )
-    if risk != "destructive" and grants.covers(tool.name):
+    if risk != "destructive" and grants.covers(key):
         return Decision("allow", risk, "granted by the user")
     if risk in NEVER_ALWAYS:
         scopes: tuple[Scope, ...] = ("once",)

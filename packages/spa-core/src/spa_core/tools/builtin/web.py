@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -14,6 +15,7 @@ from spa_core.tools.base import (
     ToolFailed,
     absolute_path,
     arg_paths,
+    finish_staged_file,
     object_schema,
     riskier_if_exists,
     text_param,
@@ -55,16 +57,24 @@ def _web_search(a: dict[str, Any]) -> str:
     return "\n\n".join(results) or "No results."
 
 
-def _download_file(a: dict[str, Any]) -> str:
+def _download_destination(a: dict[str, Any]) -> dict[str, Any]:
     url = str(a["url"])
     dest = absolute_path(str(a["destination"]))
     if dest.is_dir():
         name = Path(urllib.parse.urlparse(url).path).name or "download"
         dest = dest / name
-    if not dest.parent.is_dir():
-        raise ToolFailed(f"Error: the folder {dest.parent} does not exist.")
-    part = dest.with_name(dest.name + ".part")
+    dest = dest.resolve()
+    return {**a, "destination": str(dest), "_prepared": True, "_overwrite": dest.is_file()}
+
+
+def _download_file(a: dict[str, Any]) -> str:
+    if not a.get("_prepared"):
+        a = _download_destination(a)
+    url = str(a["url"])
+    dest = Path(a["destination"])
     size = 0
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stash:
+        part = Path(stash.name)
     try:
         with public_open(url, timeout=60) as response, part.open("wb") as out:
             while chunk := response.read(1024 * 256):
@@ -72,7 +82,7 @@ def _download_file(a: dict[str, Any]) -> str:
                 if size > MAX_DOWNLOAD_BYTES:
                     raise ToolFailed("Error: the download is larger than 500 MB; stopped.")
                 out.write(chunk)
-        part.replace(dest)
+        finish_staged_file(part, dest, replace=a["_overwrite"])
     finally:
         part.unlink(missing_ok=True)
     return f"Saved {dest} ({size / 1024**2:.1f} MB). It was not opened or run."
@@ -112,6 +122,7 @@ def web_tools() -> list[Tool]:
             ),
             risk="sensitive",
             run=_download_file,
+            prepare=_download_destination,
             side_effects=("network", "filesystem"),
             companion_state="searching",
             data_egress="the URL is sent to its website",

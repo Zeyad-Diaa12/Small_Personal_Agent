@@ -204,3 +204,32 @@ def test_allowing_an_app_for_the_task_covers_typing_into_that_app_only(harness) 
     h.wait_for("task.completed")
     assert "typing:slack" in h.agent._task_grants
     assert "computer__type_text" not in h.agent._task_grants
+
+
+def test_stop_prevents_next_call_from_same_reply(harness):
+    from spa_core.tools.base import object_schema, tool
+    from spa_model import ToolCall
+
+    ran = []
+
+    def stop(args):
+        h.agent.stop()
+        return "stopped"
+
+    calls = (ToolCall("stop_fixture", {}), ToolCall("record_fixture", {}))
+    h = harness(
+        [ModelResponse(tool_calls=calls)],
+        extra=[
+            tool("stop_fixture", "Stop", object_schema([]), risk="read_only", run=stop),
+            tool(
+                "record_fixture",
+                "Record",
+                object_schema([]),
+                risk="read_only",
+                run=lambda _: ran.append("ran") or "ran",
+            ),
+        ],
+    )
+    h.agent.submit("Run the fixture batch")
+    h.wait_for("task.cancelled")
+    assert ran == []

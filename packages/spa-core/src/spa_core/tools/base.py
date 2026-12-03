@@ -6,6 +6,7 @@ for the model, never instructions (ADR-0011 §6).
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,7 +47,16 @@ class Tool:
     side_effects: tuple[str, ...] = ()
     companion_state: str = "tool_use"
     data_egress: str | None = None
-    source: str = "builtin"  # "builtin" or the MCP server name
+    source: str = "builtin"  # Display name
+    server_identity: str = ""
+    remote_name: str = ""
+
+    @property
+    def permission_key(self) -> str:
+        if self.server_identity:
+            return f"mcp/{self.server_identity}/{self.remote_name}"
+        return self.spec.name
+
     # Asks every time, with "allow once" only (e.g. memory writes, which persist).
     always_ask: bool = False
     # Paths the call would change (for allowed areas, ADR-0012 §3).
@@ -68,6 +78,8 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # Internal arguments resolved once, before policy and approval.
+    prepare: Callable[[dict[str, Any]], dict[str, Any]] = field(default=lambda a: a)
     # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so
     # large tool sets don't fill the context. ``group`` is its heading in that catalog.
     deferred: bool = False
@@ -93,6 +105,7 @@ class Tool:
                 "data_egress": self.data_egress,
                 "companion_state": self.companion_state,
                 "source": self.source,
+                "permission_key": self.permission_key,
             },
         }
 
@@ -119,7 +132,7 @@ def riskier_if_exists(risk: str, *keys: str) -> Callable[[dict[str, Any]], str |
                 p = Path(str(a[key])).expanduser()
                 if key == "destination" and p.is_dir() and "source" in a:
                     p = p / Path(str(a["source"])).name
-                if p.is_file():
+                if p.is_file() or (key == "destination" and a.get("_overwrite") is True):
                     return risk
         return None
 
@@ -134,3 +147,15 @@ def tool(name: str, description: str, schema: dict[str, Any], **kw: Any) -> Tool
 def arg_paths(*keys: str) -> Callable[[dict[str, Any]], list[str]]:
     """The paths a call names in these arguments (for ``Tool.reads`` / ``Tool.writes``)."""
     return lambda a: [str(a[k]) for k in keys if k in a]
+
+
+def finish_staged_file(part: Path, destination: Path, *, replace: bool) -> None:
+    """Publish the staged file without granting a previously unchecked overwrite."""
+    if destination.resolve() != destination:
+        raise ToolFailed("Error: the destination changed during the operation.")
+    if replace:
+        part.replace(destination)
+    elif os.name == "nt":
+        part.rename(destination)
+    else:
+        os.link(part, destination)

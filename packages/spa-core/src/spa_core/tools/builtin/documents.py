@@ -15,6 +15,7 @@ from pathlib import Path
 # A document's XML members are read up to this size each, so a crafted zip cannot exhaust
 # memory (zip bomb); the text is cut long before that anyway.
 MAX_MEMBER_BYTES = 8_000_000
+MAX_DOCUMENT_BYTES = 32_000_000
 MAX_MEMBERS = 400
 
 OFFICE = {".docx", ".pptx", ".xlsx", ".odt", ".odp", ".ods"}
@@ -40,10 +41,12 @@ def read_text(path: Path) -> str:
             "ask the user to save it as .docx, .pptx, .xlsx or plain text."
         )
     with path.open("rb") as f:
-        head = f.read(8192)
-    if b"\x00" in head:
+        raw = f.read(MAX_DOCUMENT_BYTES + 1)
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise NotText("The text file is too large to read at once. Use a smaller file.")
+    if b"\x00" in raw[:8192]:
         raise NotText(f"{path.name} is a binary file, not text, so it cannot be read.")
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = raw.decode("utf-8", errors="replace")
     if text and text.count("�") > len(text) // 20:
         raise NotText(f"{path.name} is not a text file (it does not decode as text).")
     return text
@@ -53,10 +56,17 @@ def _office(path: Path, suffix: str) -> str:
     try:
         with zipfile.ZipFile(path) as z:
             names = z.namelist()[:MAX_MEMBERS]
+            remaining = MAX_DOCUMENT_BYTES
 
             def xml(name: str) -> str:
+                nonlocal remaining
+                limit = min(MAX_MEMBER_BYTES, remaining)
                 with z.open(name) as f:
-                    return f.read(MAX_MEMBER_BYTES).decode("utf-8", errors="replace")
+                    data = f.read(limit + 1)
+                if len(data) > limit:
+                    raise NotText("The document exceeds the text extraction limit.")
+                remaining -= len(data)
+                return data.decode("utf-8", errors="replace")
 
             if suffix == ".docx":
                 return _docx(xml("word/document.xml")) if "word/document.xml" in names else ""

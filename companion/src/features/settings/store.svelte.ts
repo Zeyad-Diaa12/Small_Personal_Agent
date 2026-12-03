@@ -14,18 +14,54 @@ export class SettingsStore {
   hw = $state<any>(null);
   family = $state<"qwen" | "gemma">("qwen");
   toast = $state("");
+  error = $state("");
+  loadError = $state("");
+  loading = $state(false);
+  conflict = $state(false);
+  #revision = "";
+  #toastTimer: ReturnType<typeof setTimeout> | undefined;
   saving = $state(false);
 
   dirty = $derived(this.s !== null && JSON.stringify(this.s) !== this.original);
 
   async load(): Promise<void> {
-    const got = await core.request("settings.get");
-    this.s = got;
-    this.original = JSON.stringify(got);
-    look.set(got.companion?.appearance);
-    this.family = String(got.model.alias).startsWith("gemma") ? "gemma" : "qwen";
-    this.coreState = await core.request("state.get");
-    await Promise.all([this.loadTools(), this.loadHardware()]);
+    if (this.loading) return;
+    this.loading = true;
+    this.loadError = "";
+    try {
+      const snap = await core.request("settings.snapshot");
+      this.#accept(snap);
+      this.family = String(snap.settings.model.alias).startsWith("gemma") ? "gemma" : "qwen";
+      this.coreState = await core.request("state.get");
+      await Promise.all([this.loadTools(), this.loadHardware()]);
+    } catch (e) {
+      this.loadError = String((e as Error).message);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  #accept(snap: { settings: any; revision: string }): void {
+    this.s = snap.settings;
+    this.original = JSON.stringify(snap.settings);
+    this.#revision = snap.revision;
+    this.conflict = false;
+    this.error = "";
+    look.set(snap.settings.companion?.appearance);
+  }
+
+  async refresh(): Promise<void> {
+    try {
+      const snap = await core.request("settings.snapshot");
+      if (this.saving) return;
+      if (this.dirty) {
+        this.conflict = snap.revision !== this.#revision;
+      } else {
+        this.#accept(snap);
+      }
+    } catch (e) {
+      this.loadError = String((e as Error).message);
+    }
   }
 
   async loadTools(): Promise<void> {
@@ -46,25 +82,29 @@ export class SettingsStore {
   async save(): Promise<void> {
     this.saving = true;
     try {
-      const got = await core.request("settings.set", { settings: $state.snapshot(this.s) });
-      this.s = got;
-      this.original = JSON.stringify(got);
-      look.set(got.companion?.appearance);
-      this.flash("Saved");
-      await this.loadTools();
+      const snap = await core.request("settings.set", {
+        settings: $state.snapshot(this.s), revision: this.#revision,
+      });
+      this.#accept(snap);
+      this.flash("Settings saved");
     } catch (e) {
-      this.flash(String((e as Error).message));
+      this.error = String((e as Error).message);
     } finally {
       this.saving = false;
+      await this.refresh();
+      await this.loadTools().catch(() => {});
     }
   }
 
   discard(): void {
     this.s = JSON.parse(this.original);
+    if (this.conflict) void this.load();
+    this.error = "";
   }
 
   flash(t: string): void {
     this.toast = t;
-    setTimeout(() => (this.toast = ""), 2400);
+    clearTimeout(this.#toastTimer);
+    this.#toastTimer = setTimeout(() => (this.toast = ""), 2600);
   }
 }

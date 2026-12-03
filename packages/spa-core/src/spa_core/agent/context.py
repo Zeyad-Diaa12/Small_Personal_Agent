@@ -99,15 +99,21 @@ def fit(
         while history and request_size(system, history, turn, specs) > budget * DROP_TO:
             del history[0]
             history[:] = whole_turns(history)
-    while (over := request_size(system, history, turn, specs) - budget) > 0:
-        big = [
-            i for i, m in enumerate(turn) if m.role == "tool" and len(m.content) > MIN_TOOL_CHARS
-        ]
-        if not big:
-            return False
-        i = max(big, key=lambda j: len(turn[j].content))
-        turn[i] = clip_message(turn[i], max(MIN_TOOL_CHARS, len(turn[i].content) - over - 200))
-    return True
+    candidates = sorted(
+        (i for i, m in enumerate(turn) if m.role == "tool" and len(m.content) > MIN_TOOL_CHARS),
+        key=lambda i: len(turn[i].content),
+        reverse=True,
+    )
+    size = request_size(system, history, turn, specs)
+    for i in candidates:
+        if size <= budget:
+            break
+        old = turn[i]
+        clipped = clip_message(old, max(MIN_TOOL_CHARS, len(old.content) - (size - budget) - 200))
+        if len(clipped.content) < len(old.content):
+            turn[i] = clipped
+            size -= len(old.content) - len(clipped.content)
+    return size <= budget
 
 
 def parse_overflow(error: str) -> tuple[int, int] | None:

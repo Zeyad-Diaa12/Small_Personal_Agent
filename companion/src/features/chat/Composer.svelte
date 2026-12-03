@@ -53,6 +53,13 @@
     input?.focus();
   }
 
+  export async function draft(value: string) {
+    if (!text.trim()) text = value;
+    await tick();
+    autosize();
+    focus();
+  }
+
   /** Send ``value`` (the box's text by default) as a new instruction. */
   export async function send(value = text) {
     const t = value.trim();

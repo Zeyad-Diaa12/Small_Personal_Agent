@@ -139,3 +139,20 @@ def test_image_requests_do_not_skew_the_token_estimate(harness) -> None:
     h.agent.submit("hi")
     h.wait_for("task.completed")
     assert h.agent._budget.chars_per_token == CHARS_PER_TOKEN
+
+
+def test_impossible_budget_stops_after_minimum_tool_text():
+    from concurrent.futures import Future
+    from threading import Thread
+
+    from spa_core.agent.context import fit
+    from spa_model import Message
+
+    done = Future()
+    Thread(
+        target=lambda: done.set_result(
+            fit(Message("system", "s" * 5000), [], [Message("tool", "t" * 800)], [], 2000)
+        ),
+        daemon=True,
+    ).start()
+    assert done.result(timeout=2) is False

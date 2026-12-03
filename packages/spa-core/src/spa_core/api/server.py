@@ -174,7 +174,7 @@ class EventServer:
                 result = await result
         except RpcError as exc:
             return _error(rid, exc.code, str(exc))
-        except (KeyError, ValueError, TypeError, RuntimeError) as exc:
+        except (KeyError, ValueError, TypeError, RuntimeError, OSError) as exc:
             return _error(rid, -32000, str(exc))
         return {"jsonrpc": "2.0", "id": rid, "result": result if result is not None else {}}
 

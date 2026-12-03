@@ -30,6 +30,11 @@ from spa_model.types import (
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
 class OpenAICompatBackend:
     def __init__(
         self,
@@ -55,6 +60,9 @@ class OpenAICompatBackend:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout_s = timeout_s
+        self._opener = urllib.request.build_opener(
+            _NoRedirect(), *([] if allow_remote else [urllib.request.ProxyHandler({})])
+        )
         self._info = BackendInfo(
             backend="openai-compat",
             model=model,
@@ -147,7 +155,7 @@ class OpenAICompatBackend:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout_s) as resp:  # noqa: S310
+            with self._opener.open(request, timeout=timeout_s) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]

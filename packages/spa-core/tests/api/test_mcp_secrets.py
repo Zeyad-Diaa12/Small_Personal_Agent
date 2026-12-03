@@ -63,3 +63,28 @@ def test_plain_http_to_a_remote_host_is_refused_on_save(app) -> None:
         handlers.settings_set({"settings": bad})
     good = {"mcp_servers": [{"name": "far", "url": "https://mcp.example.com/mcp"}]}
     assert handlers.settings_set({"settings": good})["mcp_servers"][0]["url"].startswith("https")
+
+
+def test_old_settings_draft_cannot_restore_auto_mode(app):
+    handler = RpcHandlers(app)
+    handler.set_approval_mode({"mode": "auto"})
+    draft = handler.settings_snapshot()
+    handler.set_approval_mode({"mode": "manual"})
+    draft["settings"]["user_name"] = "Local user"
+    with pytest.raises(RpcError, match="changed in another window"):
+        handler.settings_set(draft)
+    assert app.settings.approval_mode == "manual"
+
+
+def test_endpoint_changes_revoke_credentials_and_trust(app):
+    draft = app.settings.to_dict()
+    server = draft["mcp_servers"][0]
+    server["trusted_for_auto"] = True
+    app.apply_settings(Settings.from_dict(draft))
+    app.set_mcp_secret(server["id"], "header", "Authorization", "Bearer fixture")
+    original = app.settings.mcp_servers[0].identity()
+    server["url"] = "https://other.example.com/mcp"
+    app.apply_settings(Settings.from_dict(draft))
+    assert app.settings.mcp_servers[0].identity() != original
+    assert not app.settings.mcp_servers[0].trusted_for_auto
+    assert app.secrets.names(f"mcp/{server['id']}/") == []

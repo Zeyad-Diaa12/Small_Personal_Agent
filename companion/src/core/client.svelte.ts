@@ -52,7 +52,7 @@ class CoreClient {
     this.#starting = true;
     try {
       const conn = await coreConnection();
-      await this.#open(conn.port, conn.token);
+      await this.#open(conn.port, conn.token, conn.session_id);
       this.#retry = 500;
     } catch (e) {
       this.connected = false;
@@ -65,36 +65,60 @@ class CoreClient {
     }
   }
 
-  #open(port: number, token: string): Promise<void> {
+  #open(port: number, token: string, expectedSession: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-      let authed = false;
+      let ready = false;
+      let session: string | undefined;
+      const queued: { method: string; params: any }[] = [];
+      const timer = setTimeout(() => fail(new Error("The SPA core did not respond.")), 12_000);
+      const fail = (error: Error) => {
+        clearTimeout(timer);
+        reject(error);
+        ws.close();
+      };
       ws.onopen = () =>
         ws.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "auth", params: { token } }));
       ws.onmessage = async (msg) => {
-        const data = JSON.parse(String(msg.data));
-        if (!authed) {
-          if (data.id === 0 && data.result) {
-            authed = true;
+        try {
+          const data = JSON.parse(String(msg.data));
+          if (!session) {
+            if (data.id !== 0 || data.result?.schema !== "spa.events/1" || !data.result.session_id) {
+              throw new Error("Could not authenticate to the SPA core.");
+            }
+            session = data.result.session_id;
+            if (expectedSession && session !== expectedSession) {
+              throw new Error("The SPA core session changed. Reconnecting…");
+            }
             this.#ws = ws;
-            this.connected = true;
+            const state = await this.request("state.get");
+            const chat = await this.request("chats.current");
+            if (this.#ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+            this.#sync(state, chat, queued);
+            ready = this.connected = true;
             this.error = "";
-            await this.#sync();
+            clearTimeout(timer);
             resolve();
-          } else reject(new Error("authentication failed"));
-          return;
+          } else if (!data.method) {
+            this.#onReply(data);
+          } else if (data.params?.session_id === session) {
+            if (ready) this.#onEvent(data.method, data.params);
+            else queued.push({ method: data.method, params: data.params });
+          }
+        } catch (e) {
+          fail(e instanceof Error ? e : new Error(String(e)));
         }
-        if (data.method) this.#onEvent(data.method, data.params ?? {});
-        else this.#onReply(data);
       };
       ws.onclose = () => {
-        const was = this.#ws === ws;
-        this.#ws = null;
-        this.connected = false;
-        for (const p of this.#pending.values()) p.reject(new Error("disconnected"));
-        this.#pending.clear();
-        if (!authed) reject(new Error("could not connect to the SPA core"));
-        else if (was) {
+        clearTimeout(timer);
+        if (this.#ws === ws) {
+          this.#ws = null;
+          this.connected = false;
+          for (const pending of this.#pending.values()) pending.reject(new Error("Disconnected."));
+          this.#pending.clear();
+        }
+        if (!ready) reject(new Error("Could not connect to the SPA core."));
+        else {
           this.anim = "sleeping";
           setTimeout(() => this.start(), 1000);
         }
@@ -114,8 +138,22 @@ class CoreClient {
     const ws = this.#ws;
     if (!ws) return Promise.reject(new Error("not connected to the SPA core"));
     const id = this.#id++;
-    ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-    return new Promise((resolve, reject) => this.#pending.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error("The SPA core did not respond."));
+      }, 30_000);
+      this.#pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      });
+      try {
+        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      } catch (error) {
+        this.#pending.get(id)?.reject(new Error(String(error)));
+        this.#pending.delete(id);
+      }
+    });
   }
 
   onEvent(fn: (method: string, params: any) => void): () => void {
@@ -124,16 +162,25 @@ class CoreClient {
   }
 
   // On (re)connect: snapshot, then follow events (ADR-0013 §3).
-  async #sync(): Promise<void> {
-    const s = await this.request("state.get");
+  #sync(s: any, chat: any, queued: { method: string; params: any }[]): void {
     this.model = s.model;
     this.stopped = s.agent.stopped;
+    this.paused = s.agent.state === "paused";
     this.busy = s.agent.task !== null;
     this.approvals = s.agent.pending_approvals;
-    await this.#loadChat();
+    this.chatId = chat.id;
+    this.chatTitle = chat.title;
+    this.chat = replay(chat.events, this.busy);
     this.#idleAnim();
     if (this.approvals.length) this.anim = "requesting_approval";
+    else if (this.paused) this.anim = "waiting";
     else if (this.busy) this.anim = "thinking";
+    const replayed = new Set(chat.events.map((event: any) => event.params.event_id).filter(Boolean));
+    for (const event of queued) {
+      const recorded = replayed.has(event.params.event_id);
+      if (event.params.seq > s.seq) this.#onEvent(event.method, event.params, !recorded);
+      else if (!recorded && event.params.event_id) applyEvent(this.chat, event.method, event.params);
+    }
   }
 
   /** Show the open chat as the core has it (after connecting, or when another chat opens). */
@@ -157,9 +204,9 @@ class CoreClient {
     }, ms);
   }
 
-  #onEvent(method: string, p: any): void {
+  #onEvent(method: string, p: any, record = true): void {
     for (const fn of this.#listeners) fn(method, p);
-    applyEvent(this.chat, method, p);
+    if (record) applyEvent(this.chat, method, p);
     switch (method) {
       case "model.status":
         this.model = { state: p.state, alias: p.alias, detail: p.detail };
