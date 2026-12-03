@@ -80,7 +80,7 @@ TASKS: tuple[Task, ...] = (
         "pad_type",
         f"In the {PAD} window, type this line into the Note box: Shopping list: eggs, milk, "
         "bread.",
-        "pad", state="Shopping list: eggs, milk, bread.",
+        "pad", state="Shopping list: eggs, milk, bread",  # the final period is the sentence's
     ),
     Task(
         "pad_read",

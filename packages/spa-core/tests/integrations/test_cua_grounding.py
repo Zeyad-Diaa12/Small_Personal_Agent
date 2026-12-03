@@ -170,8 +170,10 @@ def test_a_renumbered_or_rebuilt_window_asks_for_a_new_read() -> None:
     d, t = adapted(renumbered, "click")
     t["get_window_state"].run({"pid": 1, "window_id": 2})
     assert "renumbered" in str(t["click"].run({"label": "Seven"}))
-    with pytest.raises(ToolFailed, match="controls changed"):
-        t["click"].run({"label": "Eight"})
+    full = renumbered.sent["get_window_state"][-1]
+    assert "since" not in full  # SPA read the whole window again
+    t["click"].run({"label": "Eight"})  # so labels still work
+    assert renumbered.sent["click"][-1]["element_token"].endswith(":55")
     rebuilt = FakeDriver(status="full")
     d, t = adapted(rebuilt, "click")
     t["get_window_state"].run({"pid": 1, "window_id": 2})

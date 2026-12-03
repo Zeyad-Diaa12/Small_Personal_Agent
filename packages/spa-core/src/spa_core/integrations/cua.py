@@ -390,26 +390,42 @@ class CuaDriver:
             "max_elements": view.max_elements or MAX_ELEMENTS, "max_depth": MAX_DEPTH, **query,
         }  # fmt: skip
         try:
-            raw = json.loads(self._read(read))
+            structured, text = self._reread(key, view, read)
+            if structured is None:
+                return "Read the window to see what changed."
+            if structured.get("since_status") != "diff":  # the driver fell back to a full read
+                view.rows = grounding.parse_tree(text)
+                return "The window changed a lot; read it again to see it."
+            lines = grounding.diff_lines(text)
+            if "reindexed" in text:
+                # Rows were renumbered: read the whole window once more, so labels and numbers
+                # match it again.
+                read = {k: v for k, v in read.items() if k != "since"}
+                structured, full = self._reread(key, view, read)
+                view.rows = grounding.parse_tree(full) if structured is not None else {}
+                return grounding.report(lines) + (
+                    "\nControls were renumbered; use labels, or read the window for numbers."
+                )
         except Exception:  # the action itself went through; say so and go on
             return "SPA could not read the window after this action; read it to check."
-        structured = raw.get("structured") or {}
-        text = str(raw.get("text") or "")
-        snapshot = structured.get("snapshot_id")
-        if not isinstance(snapshot, str):
-            return "Read the window to see what changed."
-        self.snapshots.pop(key, None)  # type: ignore[arg-type]
-        self.snapshots[key] = snapshot  # type: ignore[index]
-        view.snapshot = snapshot
-        if structured.get("since_status") != "diff":  # the driver fell back to a full read
-            view.rows = grounding.parse_tree(text)
-            return "The window changed a lot; read it again to see it."
-        lines = grounding.diff_lines(text)
-        if "reindexed" in text:  # rows were renumbered: numbers and labels need a new read
-            view.rows = {}
-            return grounding.report(lines) + "\nControls were renumbered: read the window again."
         view.rows = grounding.apply_diff(view.rows, lines)
         return grounding.report(lines)
+
+    def _reread(
+        self, key: tuple[Any, Any], view: grounding.View, read: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        """One window read for SPA itself: keeps its snapshot; (structured, text)."""
+        if self._read is None:
+            return None, ""
+        raw = json.loads(self._read(read))
+        structured = raw.get("structured") or {}
+        snapshot = structured.get("snapshot_id")
+        if not isinstance(snapshot, str):
+            return None, ""
+        self.snapshots.pop(key, None)
+        self.snapshots[key] = snapshot
+        view.snapshot = snapshot
+        return structured, str(raw.get("text") or "")
 
     def _address(
         self, target: dict[str, Any], uses_token: bool, outer: dict[str, Any] | None = None
