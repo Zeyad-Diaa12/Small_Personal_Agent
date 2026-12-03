@@ -8,6 +8,8 @@ for the companion (ADR-0013 §3).
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import secrets
 import shutil
 import signal
@@ -17,6 +19,7 @@ import threading
 import time
 import uuid
 import webbrowser
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -27,15 +30,25 @@ from spa_core.agent.skills import SkillBook
 from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
-from spa_core.config import Settings, load_settings, save_settings
+from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
 from spa_core.integrations.mcp import ManagedServer, McpManager
-from spa_core.runtime import setup
+from spa_core.runtime import benchmark, setup
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
-from spa_core.runtime.hardware import detect
+from spa_core.runtime.hardware import Hardware, detect
 from spa_core.runtime.llama import LlamaServer
-from spa_core.runtime.profiles import CATALOG, PROJECTORS, profiles, vision_report
+from spa_core.runtime.profiles import (
+    CATALOG,
+    CONTEXTS,
+    PROJECTORS,
+    Model,
+    catalog,
+    find_file,
+    model_folders,
+    setup_for,
+    vision_report,
+)
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skills import Skill, SkillError, SkillStore
@@ -73,6 +86,9 @@ class Application:
         self.downloads = Downloads()
         self.setup_status: dict[str, Any] = {"state": "idle"}
         self._setup_lock = threading.Lock()
+        self.measure_status: dict[str, Any] = {"state": "idle"}
+        self._measure_lock = threading.Lock()
+        self._measure_cancel = threading.Event()
         self.secrets = self._open_secrets(folder)
         self.audit.mask = self.secrets.mask
         self.mcp = McpManager(self.server.emit, self.secrets)
@@ -279,27 +295,28 @@ class Application:
     def cancel_download(self) -> None:
         self.downloads.cancel()
 
-    def inference_setup(self, family: str) -> dict[str, Any]:
-        if family not in setup.WEIGHTS:
-            raise ValueError("Unknown model family.")
+    def inference_setup(self, key: str) -> dict[str, Any]:
+        """What setting up a catalog model (or a family's starter) would download."""
+        alias = setup.weight_alias(key)
         model = self.settings.model
         runtime = setup.available_runtime(self.folder, model.llama_server)
         specs = setup.WEIGHTS
         models = self.folder / "models"
         choices = []
-        for key, spec in specs.items():
+        for name, spec in specs.items():
             cached, partial = saved_download(spec, models / spec.local)
-            choices.append(
-                {"family": key, "bytes": spec.size, "cached": cached, "partial": partial}
-            )
-        spec = specs[family]
-        _, runtime_partial = saved_download(
-            setup.RUNTIME, self.folder / "runtime" / setup.RUNTIME.local
-        )
+            family = next(m.family for m in CATALOG if m.alias == name)
+            choices.append({"alias": name, "family": family, "bytes": spec.size,
+                            "cached": cached, "partial": partial})  # fmt: skip
+        spec = specs[alias]
+        runtime_bytes = runtime_partial = 0
+        for needed in self._runtimes_to_fetch(runtime is not None):
+            runtime_bytes += needed.size
+            runtime_partial += saved_download(needed, self.folder / "runtime" / needed.local)[1]
         return {
             "supported": bool(runtime) or setup.supported(),
-            "runtime_bytes": 0 if runtime else setup.RUNTIME.size,
-            "runtime_partial": 0 if runtime else runtime_partial,
+            "runtime_bytes": runtime_bytes,
+            "runtime_partial": runtime_partial,
             "model_bytes": spec.size,
             "model": spec.local,
             "model_source": spec.repo,
@@ -308,9 +325,11 @@ class Application:
             "status": self.setup_status,
         }
 
-    def start_inference_setup(self, family: str) -> dict[str, Any]:
-        """Called by the Settings confirmation, before a model is running."""
-        plan = self.inference_setup(family)
+    def start_inference_setup(self, key: str, context: int | None = None) -> dict[str, Any]:
+        """Download what a model still needs (its file, the llama.cpp runtimes), then use it.
+        Called after the user pressed a button that names the download and its size."""
+        alias = setup.weight_alias(key)
+        plan = self.inference_setup(alias)
         if not plan["supported"]:
             raise ValueError("Use an existing llama-server for this platform.")
         with self._setup_lock:
@@ -319,16 +338,21 @@ class Application:
             model = self.settings.model
             baseline = model.server_config()
             runtime = setup.available_runtime(self.folder, model.llama_server)
-            weight = setup.WEIGHTS[family]
-            target = self.folder / "models" / weight.local
-            archive = self.folder / "runtime" / setup.RUNTIME.local
-            selected = profiles(detect(), family)[0]
-            files = [(weight, target)]
-            if runtime is None:
-                files.insert(0, (setup.RUNTIME, archive))
+            weight = setup.WEIGHTS[alias]
+            entry = next(m for m in CATALOG if m.alias == alias)
+            found = find_file(entry, model_folders(model, self.folder))
+            target = found or self.folder / "models" / weight.local
+            hw = detect()
+            chat_memory = context if context in CONTEXTS else 16384
+            runtimes = [
+                (spec, self.folder / "runtime" / spec.local)
+                for spec in self._runtimes_to_fetch(runtime is not None)
+            ]
+            files = [*runtimes, *([] if found else [(weight, target)])]
+            family = entry.family
 
             def status(state: str, **details: Any) -> None:
-                self.setup_status = {"state": state, "family": family, **details}
+                self.setup_status = {"state": state, "alias": alias, "family": family, **details}
                 self.server.emit("model.setup_changed", self.setup_status)
 
             shown: tuple[str, int] | None = None
@@ -347,11 +371,18 @@ class Application:
 
             def success() -> None:
                 status("configuring")
-                binary = runtime or setup.install_runtime(
-                    archive, setup.runtime_folder(self.folder)
-                )
-                if runtime is None:
+                binary = runtime
+                for spec, archive in runtimes:
+                    gpu = spec is setup.RUNTIME_VULKAN
+                    dest = (setup.vulkan_folder if gpu else setup.runtime_folder)(self.folder)
+                    installed = setup.install_runtime(archive, dest)
                     archive.unlink(missing_ok=True)
+                    binary = binary if gpu else installed
+                if binary is None:
+                    raise ValueError("The llama.cpp runtime is missing. Run setup again.")
+                # Until the speed test has run (or if it is skipped): the setup sized from the
+                # model file for this computer's GPU, or the CPU (ADR-0033).
+                chosen = self._model_settings(entry, target, chat_memory, hw, binary)
                 with self.settings_lock:
                     if self._closing.is_set():
                         return
@@ -360,20 +391,13 @@ class Application:
                             "Model settings changed during setup. Select the saved files."
                         )
                     data = self.settings.to_dict()
-                    data["model"].update(
-                        alias=selected.alias,
-                        gguf_path=str(target),
-                        llama_server=str(binary),
-                        gpu_layers=0,
-                        context=selected.context,
-                        threads=max(2, detect().cpu_threads // 2),
-                        max_tokens=selected.max_tokens,
-                        reasoning=False,
-                        external_url="",
-                    )
+                    data["model"].update(chosen)
                     self.apply_settings(Settings.from_dict(data))
-                self.audit.write("inference_setup_finished", model=selected.alias)
+                self.audit.write("inference_setup_finished", model=alias)
                 status("configured")
+                # The setup the user confirmed ends with the speed test; it can be skipped.
+                with contextlib.suppress(ValueError):
+                    self.start_measure(by="setup")
 
             def failed(error: str) -> None:
                 status("paused" if error == PAUSED else "error", detail=error)
@@ -386,6 +410,221 @@ class Application:
                 "inference_setup_started", sources=[s.url for s, _ in files], by="user"
             )
             return {"started": True}
+
+    # Speed on this computer (ADR-0033) ------------------------------------------------------
+
+    def _runtimes_to_fetch(self, have_cpu: bool) -> list[FileSpec]:
+        """The pinned llama.cpp builds first-run setup still needs: the CPU build, unless one
+        is there, and the Vulkan build for GPUs, unless the installer or an earlier setup
+        brought it."""
+        if not setup.supported():
+            return []
+        needed = [] if have_cpu else [setup.RUNTIME]
+        if setup.available_vulkan(self.folder) is None:
+            needed.append(setup.RUNTIME_VULKAN)
+        return needed
+
+    def _model_settings(
+        self, entry: Model, path: Path, context: int, hw: Hardware, runtime: Path | None = None
+    ) -> dict[str, Any]:
+        """Everything a model needs to run well here, as model settings: its file and name,
+        and the runtime, GPU, layers and cache sized from the file (ADR-0033)."""
+        current = self.settings.model
+        if runtime is not None:  # a runtime setup just installed
+            current = dataclasses.replace(current, llama_server=str(runtime))
+        sized = setup_for(entry, path, context, hw, current, self.folder)
+        return {
+            "alias": entry.alias, "gguf_path": str(path), "llama_server": sized.llama_server,
+            "device": sized.device, "gpu_layers": sized.gpu_layers,
+            "cache_type": sized.cache_type, "context": context,
+            "threads": sized.threads or hw.threads_for_model, "external_url": "",
+        }  # fmt: skip
+
+    def model_catalog(self) -> dict[str, Any]:
+        """The Model page's list: every model SPA knows, where it would run here, and what
+        is downloading now."""
+        hw = detect()
+        runtime = setup.available_runtime(self.folder, self.settings.model.llama_server)
+        return {
+            "models": catalog(hw, self.settings.model, self.folder),
+            # Downloaded with any model the user chooses: llama.cpp builds still missing.
+            "extra_bytes": sum(s.size for s in self._runtimes_to_fetch(runtime is not None)),
+            "runtime_missing": runtime is None,
+            "contexts": list(CONTEXTS),
+            "hardware": {**asdict(hw), "tier": hw.tier},
+            "gpu_runtime": setup.available_vulkan(self.folder) is not None or not setup.supported(),
+            "gpu_runtime_bytes": setup.RUNTIME_VULKAN.size,
+            "setup": self.setup_status,
+        }
+
+    def use_model(self, key: str, context: int | None = None) -> dict[str, Any]:
+        """Switch to a catalog model in one step: sized for this computer, saved and started.
+        If its file or the runtime is missing, start that download (the user's button named
+        it and its size); the model is used when it finishes."""
+        alias = setup.weight_alias(key)
+        entry = next(m for m in CATALOG if m.alias == alias)
+        current = self.settings.model
+        same = Path(current.gguf_path).name.lower() == entry.file.lower()
+        chat_memory = context if context in CONTEXTS else (current.context if same else 16384)
+        if self.agent.busy:
+            raise ValueError("Wait until the current task has finished.")
+        if self.measure_status["state"] == "measuring":
+            raise ValueError("Wait until the speed test has finished, or skip it.")
+        path = find_file(entry, model_folders(current, self.folder))
+        if path is None or setup.available_runtime(self.folder, current.llama_server) is None:
+            return {"downloading": True, **self.start_inference_setup(alias, chat_memory)}
+        chosen = self._model_settings(entry, path, chat_memory, detect())
+        with self.settings_lock:
+            data = self.settings.to_dict()
+            data["model"].update(chosen)
+            self.apply_settings(Settings.from_dict(data))
+        self.audit.write("model_chosen", model=alias, context=chat_memory, by="user")
+        return {"downloading": False, "started": True}
+
+    def set_vision(self, alias: str, on: bool) -> dict[str, Any]:
+        """Turn a model's vision on or off right away (ADR-0030); its file must be here."""
+        row = next((r for r in vision_report(self.settings.model, None) if r["alias"] == alias),
+                   None)  # fmt: skip
+        if row is None:
+            raise ValueError("SPA does not know this model.")
+        if on and not row["have"]:
+            raise ValueError("Download the vision file first.")
+        with self.settings_lock:
+            data = self.settings.to_dict()
+            model = data["model"]
+            model["vision"] = {**model["vision"], alias: on}
+            if on and not model["projectors"].get(alias):
+                model["projectors"] = {**model["projectors"], alias: row["path"]}
+            self.apply_settings(Settings.from_dict(data))
+        return {"on": on}
+
+    def performance(self) -> dict[str, Any]:
+        """The stored speed test, whether it still fits this computer and model, and the
+        measurement running now, if any."""
+        m = self.settings.model
+        stored = benchmark.load(self.folder / "performance.json")
+        gpu_runtime = setup.available_vulkan(self.folder)
+        current = benchmark.fingerprint(detect(), m, gpu_runtime)
+        return {
+            "measured": stored or None,
+            "stale": bool(stored) and stored.get("fingerprint") != current,
+            "status": self.measure_status,
+            "can_measure": not m.external_url and Path(m.gguf_path).is_file(),
+            "gpu_runtime": gpu_runtime is not None or not setup.supported(),
+            "gpu_runtime_bytes": setup.RUNTIME_VULKAN.size,
+            "min_generate": benchmark.MIN_GENERATE,
+        }
+
+    def _measure_set(self, state: str, **details: Any) -> None:
+        self.measure_status = {"state": state, **details}
+        self.server.emit("model.measure_changed", self.measure_status)
+
+    def start_measure(self, by: str = "user") -> dict[str, Any]:
+        """Measure each candidate setup in turn, keep the results and use the fastest. The
+        model stops while measuring; the agent cannot work meanwhile."""
+        with self._measure_lock:
+            if self.measure_status["state"] == "measuring":
+                return {"started": False}
+            m = self.settings.model
+            if m.external_url:
+                raise ValueError("SPA measures only the model server it starts itself.")
+            if not m.gguf_path or not Path(m.gguf_path).is_file():
+                raise ValueError("Set up a model first.")
+            if self.agent.busy:
+                raise ValueError("Wait until the current task has finished.")
+            self._measure_cancel.clear()
+            self._measure_set("measuring", step="Looking at this computer")
+        self.audit.write("speed_test_started", by=by)
+        threading.Thread(target=self._measure, args=(m,), daemon=True).start()
+        return {"started": True}
+
+    def cancel_measure(self) -> None:
+        self._measure_cancel.set()
+
+    def _measure(self, m: ModelSettings) -> None:
+        stop = lambda: self._measure_cancel.is_set() or self._closing.is_set()  # noqa: E731
+        stopped_model = False
+        try:
+            # Stop the model first: the GPU's free memory, which sizes each candidate, must not
+            # count the model that is running now.
+            self.model.stop("measuring", "Paused while SPA measures its speed")
+            stopped_model = True
+            hw = detect()
+            found = benchmark.candidates(m, self.folder, hw)
+            if not found:
+                self._measure_set("error", detail="No llama-server was found to measure with.")
+                return
+            results: list[benchmark.Result] = []
+            for index, candidate in enumerate(found):
+                if stop():
+                    break
+                self._measure_set("measuring", step=candidate.label, index=index,
+                                  total=len(found))  # fmt: skip
+                log = self.folder / "speed-test.log"
+                results.append(benchmark.measure(candidate, log, cancelled=stop))
+            if stop():
+                self.audit.write("speed_test_finished", outcome="skipped")
+                self._measure_set("skipped")
+                return
+            chosen = benchmark.best(results)
+            record = {
+                "fingerprint": benchmark.fingerprint(hw, m, setup.available_vulkan(self.folder)),
+                "measured": time.strftime("%Y-%m-%d %H:%M"),
+                "model": Path(m.gguf_path).name,
+                "context": m.context,
+                "chosen": chosen.label if chosen else "",
+                "results": [asdict(r) for r in results],
+            }
+            benchmark.save(self.folder / "performance.json", record)
+            with self.settings_lock:
+                # Only if the user did not change the model meanwhile.
+                if chosen and self.settings.model.server_config() == m.server_config():
+                    data = self.settings.to_dict()
+                    data["model"].update(benchmark.settings_for(chosen, self.folder))
+                    new = Settings.from_dict(data)
+                    if new.model.server_config() != self.settings.model.server_config():
+                        self.apply_settings(new)
+            self.audit.write("speed_test_finished", outcome="done", chosen=record["chosen"])
+            self._measure_set("done", chosen=record["chosen"])
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._measure_set("error", detail=str(exc))
+        finally:
+            if (
+                stopped_model
+                and not self._closing.is_set()
+                and self.model.status["state"] == "measuring"
+            ):
+                self.model.start(self.settings.model)
+
+    def fetch_gpu_runtime(self) -> dict[str, Any]:
+        """Download the pinned Vulkan build after the user pressed its button."""
+        if not setup.supported() or setup.available_vulkan(self.folder) is not None:
+            return {"started": False}
+        spec = setup.RUNTIME_VULKAN
+        archive = self.folder / "runtime" / spec.local
+        emit = self.server.emit
+        shown = {"pct": -1}
+
+        def progress(done: int, total: int) -> None:
+            pct = done * 100 // max(total, 1)
+            if pct != shown["pct"]:
+                shown["pct"] = pct
+                emit("runtime.download", {"state": "downloading", "done": done, "total": total})
+
+        def done(path: Path) -> None:
+            setup.install_runtime(path, setup.vulkan_folder(self.folder))
+            path.unlink(missing_ok=True)
+            self.audit.write("download_finished", file=spec.local, ok=True)
+            emit("runtime.download", {"state": "done"})
+
+        def failed(error: str) -> None:
+            self.audit.write("download_finished", file=spec.local, ok=False, error=error)
+            emit("runtime.download", {"state": "failed", "error": error})
+
+        started = self.downloads.start(spec, archive, progress, done, failed)
+        if started:
+            self.audit.write("download_started", file=spec.local, source=spec.url, by="user")
+        return {"started": started}
 
     def vision_status(self) -> dict[str, Any]:
         """What the Model page shows about seeing screenshots, model by model."""

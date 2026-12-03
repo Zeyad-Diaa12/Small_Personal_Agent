@@ -36,6 +36,7 @@
   const status = $derived(!core.connected ? "Core disconnected" :
     core.model.state === "ready" ? "Model ready" :
     core.model.state === "starting" ? "Starting model" :
+    core.model.state === "measuring" ? "Measuring speed" :
     core.model.state === "missing" ? "Model setup" : "Model needs attention");
 
   async function select(next: Tab) {

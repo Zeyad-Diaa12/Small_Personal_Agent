@@ -4,6 +4,8 @@
 - **Question** Can the first preview install and start as one NSIS executable on Windows x64?
 - **Candidate** Tauri with a PyInstaller one-directory core and the llama.cpp b12870 Windows
   CPU runtime used in the model experiments. GGUF weights are obtained during first-run setup.
+  The pinned Vulkan build for GPUs is not bundled either: first-run setup downloads it with
+  the model, after the same confirmation (ADR-0033 implementation notes).
 - **Decision** [ADR-0020](../../docs/decisions/0020-packaging-distribution.md) requires
   comparing the freezer candidates before committing to a public release workflow.
 

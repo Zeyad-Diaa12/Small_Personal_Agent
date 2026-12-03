@@ -23,18 +23,58 @@ RUNTIME = FileSpec(
         "llama-b12870-bin-win-cpu-x64.zip"
     ),
 )
+# The same llama.cpp release built for Vulkan: any recent NVIDIA, AMD or Intel GPU (ADR-0033).
+# Size and SHA-256 as published with the release (checked 2026-12-03).
+RUNTIME_VULKAN = FileSpec(
+    "",
+    "llama-b12870-bin-win-vulkan-x64.zip",
+    39_466_617,
+    "7f24623bb33948e04ca9310343cb9da4bc7c4a46e3993a58ff011d02ff201ed0",
+    "llama-b12870-bin-win-vulkan-x64.zip",
+    release_url=(
+        "https://github.com/ggml-org/llama.cpp/releases/download/b12870/"
+        "llama-b12870-bin-win-vulkan-x64.zip"
+    ),
+)
+# Every model in the catalog, by alias: size, SHA-256 and revision as published on Hugging Face
+# (checked 2026-12-03 against the API and against local copies). All are Apache-2.0.
 WEIGHTS = {
-    "qwen": FileSpec(
+    "qwen3.5-2b": FileSpec(
         "unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-Q4_K_M.gguf", 1_280_835_840,
         "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
         "Qwen3.5-2B-Q4_K_M.gguf", revision="f6d5376be1edb4d416d56da11e5397a961aca8ae",
     ),
-    "gemma": FileSpec(
+    "qwen3.5-4b": FileSpec(
+        "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888,
+        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+        "Qwen3.5-4B-Q4_K_M.gguf", revision="e87f176479d0855a907a41277aca2f8ee7a09523",
+    ),
+    "qwen3.5-9b": FileSpec(
+        "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", 5_680_522_464,
+        "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+        "Qwen3.5-9B-Q4_K_M.gguf", revision="3885219b6810b007914f3a7950a8d1b469d598a5",
+    ),
+    "gemma-4-e2b": FileSpec(
         "ggml-org/gemma-4-E2B-it-GGUF", "gemma-4-E2B-it-Q4_0.gguf", 2_841_481_184,
         "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
         "gemma-4-E2B-it-Q4_0.gguf", revision="2a8538c2e2d4687953a86c422c7c623cfd022880",
     ),
+    "gemma-4-e4b": FileSpec(
+        "ggml-org/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q4_0.gguf", 4_590_807_392,
+        "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+        "gemma-4-E4B-it-Q4_0.gguf", revision="8903cb408c7df39cde2ed15fac397e6d7be92951",
+    ),
 }  # fmt: skip
+# Older companions ask for a family; each family's starter is its smallest model.
+STARTERS = {"qwen": "qwen3.5-2b", "gemma": "gemma-4-e2b"}
+
+
+def weight_alias(key: str) -> str:
+    """A catalog alias from an alias or a family name; ValueError if SPA knows neither."""
+    alias = STARTERS.get(key, key)
+    if alias not in WEIGHTS:
+        raise ValueError("SPA does not know this model.")
+    return alias
 
 
 def supported() -> bool:
@@ -52,6 +92,29 @@ def available_runtime(folder: Path, configured: str) -> Path | None:
 
 def runtime_folder(folder: Path) -> Path:
     return folder / "runtime" / "llama-b12870-cpu"
+
+
+def vulkan_folder(folder: Path) -> Path:
+    return folder / "runtime" / "llama-b12870-vulkan"
+
+
+def available_vulkan(folder: Path) -> Path | None:
+    """The Vulkan build: the installer's copy, or the one SPA downloaded."""
+    candidates = (
+        os.environ.get("SPA_BUNDLED_LLAMA_VULKAN", ""),
+        str(vulkan_folder(folder) / "llama-server.exe"),
+    )
+    return next((Path(p).absolute() for p in candidates if p and Path(p).is_file()), None)
+
+
+def is_vulkan(binary: Path) -> bool:
+    """Whether this llama-server is a Vulkan build (it ships its Vulkan backend next to it)."""
+    return (binary.parent / "ggml-vulkan.dll").is_file()
+
+
+def is_gpu_build(binary: Path) -> bool:
+    """Whether this llama-server can use a GPU at all (Vulkan, CUDA or ROCm backend)."""
+    return any((binary.parent / f"ggml-{kind}.dll").is_file() for kind in ("vulkan", "cuda", "hip"))
 
 
 def install_runtime(archive: Path, dest: Path) -> Path:

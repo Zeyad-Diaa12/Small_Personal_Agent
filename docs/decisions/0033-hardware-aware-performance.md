@@ -97,3 +97,39 @@ From the experiment on an RTX 4060 Laptop GPU:
   - CUDA becoming much faster at generation for SPA's models;
   - macOS and Linux targets (Metal; Vulkan on Linux);
   - users reporting that the test takes too long.
+
+## Implementation notes (2026-12-03)
+
+- **Vulkan is downloaded at first setup, not carried by the installer.** First-run setup
+  already downloads the model after the user confirms, so the pinned Vulkan build (39 MB) joins
+  that download and the installer stays at about 35 MB. Someone who points SPA at model files
+  they already have gets a "Download · 39 MB from GitHub" button on the Model page instead.
+- **What runs.** `runtime/benchmark.py` measures at most three setups: the CPU build with one
+  thread per physical core, SPA's Vulkan build on the best dedicated GPU (sized by
+  `runtime/sizing.py`, f16 cache), and the user's own llama-server when they set one (a CUDA
+  build, say). The model is paused first (model state `measuring`), so the GPU's free memory
+  does not count it. After the test the fastest setup is saved through the normal settings
+  path, and the model starts again.
+- **Results** are kept in `performance.json` in the data folder with a fingerprint of the
+  CPU, RAM, GPU, model file, context, vision and the Vulkan runtime. A changed fingerprint
+  shows "Measure again" on the Model page; nothing runs by itself.
+- **Light, Balanced and High were replaced by one model list** (2026-12-03, after user
+  testing). The profiles changed the model as a side effect: with vision on, Balanced
+  silently switched from the 4B to the 2B model. They also applied only after Save, and they
+  showed one family at a time. The Model page now has:
+  - **Your model:** its state, with one fix button when it cannot start (download the file,
+    install llama.cpp), plus Chat memory (8k, 16k or 32k tokens) and See the screen. These
+    apply at once.
+  - **A list of all five catalog models,** each pinned by SHA-256 and revision. Each shows
+    where it runs here (GPU, partly on the GPU, CPU or too big), its memory, whether it is
+    on this computer, and one button: Use, or Download with its size. Choosing one sizes it
+    from the file (runtime, `--device`, layers, cache), saves it and starts it in one step
+    (`model.use`). A missing file is downloaded after that button, then used.
+  - **A model on the CPU while the GPU could take it** gets a "Use the GPU" offer. A faster
+    setup is offered, never assumed.
+  - **One "Best fit" badge** for the family in use: the largest model the GPU holds
+    entirely, else the largest the memory holds on the CPU.
+  - **Only Long chats and Advanced** still need Save.
+- **Measured on the reference laptop** (i7-13700HX, RTX 4060 Laptop 8 GB, Qwen 3.5 4B,
+  16k context): CPU 138 / 17 tokens per second (reading / writing), Vulkan 2,041 / 63.5,
+  CUDA 2,731 / 70.6. The whole test took about 32 seconds.
