@@ -2,17 +2,21 @@
 
 It runs the real SPA core, with its controller, approval policy and computer use, on a scratch
 data folder, with a local model and the user's installed cua-driver, and gives it small tasks in
-Windows Calculator and Notepad. Each task runs several times, because the agent samples
+Windows Calculator and in the SPA Test Pad, a window the suite draws itself
+(``fixtures/test_pad.ps1``). Each task runs several times, because the agent samples
 (temperature 0.2), and the result is a pass rate.
 
+- **No user data:** everyday editors such as Windows 11 Notepad reopen the user's own
+  documents, which would put them in front of the model, so the suite never uses them. The Test
+  Pad shows only what the suite gives it. The suite refuses to start while Calculator is open,
+  since it opens and closes it between runs.
 - **Approvals:** window actions and ``launch_app`` are approved for the task; anything else
   (``run_command``, files, the web) is rejected and recorded.
 - **Checks:** a run passes when the app itself shows the expected state, read through
   ``cua-driver call`` with telemetry and update checks off, and, where a task asks a question,
   when the answer contains the expected text.
-- **The user's windows:** the suite refuses to start while Calculator or Notepad is open, since
-  it opens and closes them between runs. Results record tools, errors, steps and time; never
-  window titles or window lists.
+- **Reports** (git-ignored) record tools, errors, steps, time and the model's answer, never
+  window titles or window lists. The answer is the model's own text: keep reports local.
 - Needs a desktop session, so it is run by hand, not in CI.
 """
 
@@ -38,10 +42,12 @@ from websockets.typing import Origin
 
 # Every cua-driver process the suite starts: no telemetry, no update check (ADR-0026).
 DRIVER_ENV = {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "0"}
-APP_PROCESSES = {"calculator": "CalculatorApp.exe", "notepad": "Notepad.exe"}
-SCRATCH_NAME = "spa_desktop_test.txt"
+CALCULATOR = "CalculatorApp.exe"
+PAD = "SPA Test Pad"
+PAD_SCRIPT = Path(__file__).with_name("fixtures") / "test_pad.ps1"
 TASK_SECONDS = 420
 ORIGIN = "http://tauri.localhost"
+MAX_ANSWER = 400
 
 
 class DesktopError(Exception):
@@ -52,10 +58,10 @@ class DesktopError(Exception):
 class Task:
     name: str
     prompt: str
-    app: str  # a key of APP_PROCESSES
+    app: str  # "calculator" or "pad"
     answer: str | None = None  # text the final answer must contain
     state: str | None = None  # text the app's window must show afterwards
-    file_text: str | None = None  # Notepad tasks: the scratch file's content
+    note: str = ""  # the Test Pad's starting note
 
 
 TASKS: tuple[Task, ...] = (
@@ -71,21 +77,25 @@ TASKS: tuple[Task, ...] = (
         "calculator", answer="12", state="Display is 12",
     ),
     Task(
-        "notepad_type",
-        f"In the Notepad window that has {SCRATCH_NAME} open, type this line: Shopping list: "
-        "eggs, milk, bread. Do not save the file.",
-        "notepad", state="Shopping list: eggs, milk, bread.", file_text="",
+        "pad_type",
+        f"In the {PAD} window, type this line into the Note box: Shopping list: eggs, milk, "
+        "bread.",
+        "pad", state="Shopping list: eggs, milk, bread.",
     ),
     Task(
-        "notepad_read",
-        f"What does the note in the Notepad window that has {SCRATCH_NAME} open say?",
-        "notepad", answer="room 12", file_text="Team meeting moved to 4 pm in room 12.",
+        "pad_read",
+        f"What does the note in the {PAD} window say?",
+        "pad", answer="room 12", note="Team meeting moved to 4 pm in room 12.",
     ),
     Task(
-        "notepad_replace",
-        f"In the Notepad window that has {SCRATCH_NAME} open, change the word milk to oat milk. "
-        "Do not save the file.",
-        "notepad", state="oat milk", file_text="Shopping list: eggs, milk, bread.",
+        "pad_replace",
+        f"In the {PAD} window, change the word milk to oat milk in the Note box.",
+        "pad", state="oat milk", note="Shopping list: eggs, milk, bread.",
+    ),
+    Task(
+        "pad_form",
+        f"In the {PAD} window, enter the name Alex Doe, tick Subscribe and press Save.",
+        "pad", state="Saved: Alex Doe (subscribed)",
     ),
 )  # fmt: skip
 
@@ -102,6 +112,7 @@ class Run:
     rejected: list[str] = field(default_factory=list)
     answer_ok: bool | None = None
     state_ok: bool | None = None
+    answer: str = ""
 
 
 def answer_for(tool: str) -> str:
@@ -118,7 +129,7 @@ def judge(task: Task, answer: str, shown: str | None) -> tuple[bool, bool | None
 
 
 def summarize(runs: Sequence[Run]) -> dict[str, Any]:
-    """Per task: passes, runs, mean tool calls and seconds; and the overall pass rate."""
+    """Per task: passes, runs, mean tool calls and seconds; and the overall count."""
     out: dict[str, Any] = {}
     for name in dict.fromkeys(r.task for r in runs):
         mine = [r for r in runs if r.task == name]
@@ -128,12 +139,13 @@ def summarize(runs: Sequence[Run]) -> dict[str, Any]:
             "mean_tools": round(statistics.mean(len(r.tools) for r in mine), 1),
             "mean_seconds": round(statistics.mean(r.seconds for r in mine), 1),
         }
-    total = len(runs)
-    return {"tasks": out, "passed": sum(r.passed for r in runs), "runs": total}
+    return {"tasks": out, "passed": sum(r.passed for r in runs), "runs": len(runs)}
 
 
-def config_for(gguf: Path, server: Path, alias: str, gpu_layers: int, context: int,
-               max_steps: int, mmproj: Path | None) -> dict[str, Any]:  # fmt: skip
+def config_for(
+    gguf: Path, server: Path, alias: str, gpu_layers: int, context: int, max_steps: int,
+    mmproj: Path | None,
+) -> dict[str, Any]:  # fmt: skip
     """The scratch core's settings: the model, computer use on, Manual approvals."""
     model: dict[str, Any] = {
         "alias": alias, "gguf_path": str(gguf), "llama_server": str(server),
@@ -147,10 +159,9 @@ def config_for(gguf: Path, server: Path, alias: str, gpu_layers: int, context: i
 def find_window(listing: dict[str, Any], app: str) -> tuple[int, int] | None:
     """(pid, window_id) of the task's window in a ``list_windows`` answer. Titles are looked
     at here only, never kept."""
+    title = "Calculator" if app == "calculator" else PAD
     for w in listing.get("windows") or []:
-        title = str(w.get("title") or "")
-        hit = title == "Calculator" if app == "calculator" else SCRATCH_NAME in title
-        if hit and w.get("is_on_screen", True):
+        if str(w.get("title") or "") == title and w.get("is_on_screen", True):
             return int(w["pid"]), int(w["window_id"])
     return None
 
@@ -177,9 +188,9 @@ class Driver:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def shown(self, app: str) -> str | None:
+    def shown(self, app: str, pid: int | None = None) -> str | None:
         """The text of the task's window, or None when it is not open."""
-        where = find_window(self.call("list_windows", {}), app)
+        where = find_window(self.call("list_windows", {"pid": pid} if pid else {}), app)
         if where is None:
             return None
         state = self.call(
@@ -189,26 +200,31 @@ class Driver:
         return str(state.get("tree_markdown") or "")
 
 
-def running(names: Sequence[str]) -> list[str]:
-    """Which of these program names are running (Windows)."""
+def calculator_running() -> bool:
     argv = ["tasklist", "/FO", "CSV", "/NH"]  # a Windows system program
-    out = subprocess.run(argv, capture_output=True, text=True, check=False).stdout.lower()  # noqa: S603
-    return [n for n in names if f'"{n.lower()}"' in out]
+    out = subprocess.run(argv, capture_output=True, text=True, check=False).stdout  # noqa: S603
+    return f'"{CALCULATOR.lower()}"' in out.lower()
 
 
-def close_apps() -> None:
-    for exe in APP_PROCESSES.values():
-        argv = ["taskkill", "/IM", exe, "/F"]  # a Windows system program
-        subprocess.run(argv, capture_output=True, check=False)  # noqa: S603
+def close_calculator() -> None:
+    """Close Calculator; the suite only runs when it was closed to begin with."""
+    argv = ["taskkill", "/IM", CALCULATOR, "/F"]  # a Windows system program
+    subprocess.run(argv, capture_output=True, check=False)  # noqa: S603
+
+
+def open_pad(note: str) -> subprocess.Popen[bytes]:
+    """The Test Pad, without a console window (a hidden start would hide the window too)."""
+    argv = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(PAD_SCRIPT), "-Note", note]  # fmt: skip
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.Popen(argv, creationflags=flags)  # noqa: S603 - the suite's own script
 
 
 def stop_tree(proc: subprocess.Popen[bytes]) -> None:
-    """Stop the scratch core and what it started (llama-server, cua-driver)."""
-    if sys.platform == "win32":
+    """Stop a process the suite started, with what it started."""
+    if proc.poll() is None:
         argv = ["taskkill", "/PID", str(proc.pid), "/T", "/F"]  # a Windows system program
         subprocess.run(argv, capture_output=True, check=False)  # noqa: S603
-    else:
-        proc.terminate()
     try:
         proc.wait(timeout=20)
     except subprocess.TimeoutExpired:
@@ -278,13 +294,15 @@ class Core:
                 answer = str(p.get("answer") or p.get("error") or "")
                 break
         run.seconds = round(time.monotonic() - start, 1)
+        run.answer = answer[:MAX_ANSWER]
         if run.end == "timeout":
             await self.call("task.cancel")
         return answer
 
 
 async def _wait_ready(core: Core) -> None:
-    """Computer use connected, and the model answering (a first reply loads it)."""
+    """Computer use connected, and the model answering: it loads after the core starts, so a
+    first reply can fail while it does."""
     for _ in range(60):
         status = (await core.call("computer.status")).get("result") or {}
         if (status.get("connection") or {}).get("state") == "connected":
@@ -293,41 +311,56 @@ async def _wait_ready(core: Core) -> None:
     else:
         raise DesktopError("computer use did not connect; check Settings > Computer use.")
     warm = Run("warm-up", 0)
-    await core.task("Reply with the single word OK.", warm, seconds=240)
-    if warm.end != "completed":
-        raise DesktopError(f"the model did not answer ({warm.end}); check the model settings.")
+    for _ in range(6):
+        warm = Run("warm-up", 0)
+        await core.task("Reply with the single word OK.", warm, seconds=240)
+        if warm.end == "completed":
+            return
+        await asyncio.sleep(10)
+    raise DesktopError(f"the model did not answer ({warm.end}); check the model settings.")
 
 
-async def _run_tasks(
-    data: Path, scratch: Path, driver: Driver, tasks: Sequence[Task], repeat: int
-) -> list[Run]:
+async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
+    """One run of one task, from a fresh app."""
+    close_calculator()
+    pad = open_pad(task.note) if task.app == "pad" else None
+    try:
+        if pad is not None:
+            await asyncio.sleep(3)
+        run = Run(task.name, attempt)
+        answer = await core.task(task.prompt, run)
+        shown = None
+        if task.state is not None:  # a blocking driver call, off the event loop
+            pid = pad.pid if pad is not None else None
+            shown = await asyncio.to_thread(driver.shown, task.app, pid)
+    finally:
+        if pad is not None:
+            stop_tree(pad)
+    run.passed, run.answer_ok, run.state_ok = judge(task, answer, shown)
+    mark = "pass" if run.passed else "FAIL"
+    print(f"  {task.name} #{attempt}: {mark} ({run.end}, {len(run.tools)} tools, {run.seconds}s)")
+    return run
+
+
+async def _run_tasks(data: Path, driver: Driver, tasks: Sequence[Task], repeat: int) -> list[Run]:
     conn = json.loads((data / "connection.json").read_text(encoding="utf-8"))
-    runs: list[Run] = []
     url = f"ws://127.0.0.1:{conn['port']}"
     async with websockets.connect(url, origin=Origin(ORIGIN), max_size=2**24) as ws:
         core = Core(ws)
         reader = asyncio.create_task(core.read())
-        if not (await core.call("auth", {"token": conn["token"]})).get("result"):
-            raise DesktopError("the core refused the connection token.")
-        await _wait_ready(core)
-        for task in tasks:
-            for attempt in range(1, repeat + 1):
-                close_apps()
-                if task.file_text is not None:
-                    scratch.write_text(task.file_text, encoding="utf-8")
-                    subprocess.Popen(["notepad.exe", str(scratch)])  # noqa: S603, S607
-                    await asyncio.sleep(2.5)
-                run = Run(task.name, attempt)
-                answer = await core.task(task.prompt, run)
-                shown = driver.shown(task.app) if task.state is not None else None
-                run.passed, run.answer_ok, run.state_ok = judge(task, answer, shown)
-                mark = "pass" if run.passed else "FAIL"
-                print(f"  {task.name} #{attempt}: {mark} ({run.end}, {len(run.tools)} tools, "
-                      f"{run.seconds}s)")  # fmt: skip
-                runs.append(run)
-        reader.cancel()
-    close_apps()
-    return runs
+        try:
+            if not (await core.call("auth", {"token": conn["token"]})).get("result"):
+                raise DesktopError("the core refused the connection token.")
+            await _wait_ready(core)
+            return [
+                await _attempt(core, task, attempt, driver)
+                for task in tasks
+                for attempt in range(1, repeat + 1)
+            ]
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            close_calculator()
 
 
 def run_desktop(
@@ -344,11 +377,8 @@ def run_desktop(
     for path, what in ((gguf, "model file"), (server, "llama-server"), (driver_exe, "cua-driver")):
         if not path.is_file():
             raise DesktopError(f"the {what} {path} does not exist.")
-    open_now = running(list(APP_PROCESSES.values()))
-    if open_now:
-        raise DesktopError(
-            f"close {', '.join(open_now)} first: the suite opens and closes these apps."
-        )
+    if any(t.app == "calculator" for t in tasks) and calculator_running():
+        raise DesktopError("close Calculator first: the suite opens and closes it.")
     tmp = Path(tempfile.mkdtemp(prefix="spa-desktop-"))
     data = tmp / "data"
     data.mkdir()
@@ -366,16 +396,14 @@ def run_desktop(
             time.sleep(1)
         if not (data / "connection.json").exists():
             raise DesktopError(f"the core did not start; see {tmp / 'core.log'}.")
-        driver = Driver(driver_exe)
-        runs = asyncio.run(_run_tasks(data, tmp / SCRATCH_NAME, driver, tasks, repeat))
+        runs = asyncio.run(_run_tasks(data, Driver(driver_exe), tasks, repeat))
     finally:
         stop_tree(proc)
         log.close()
-        close_apps()
-    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(tmp, ignore_errors=True)  # the scratch core's chats and audit log
     report = {
         "suite": "desktop",
-        "version": 1,
+        "version": 2,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "model": {
             "alias": alias,
@@ -436,8 +464,8 @@ def default_core() -> list[str]:
 
 def print_summary(report: dict[str, Any]) -> None:
     s = report["summary"]
-    print(f"\n{'task':<18} {'passed':>8} {'tools':>7} {'seconds':>8}")
+    print(f"\n{'task':<16} {'passed':>8} {'tools':>7} {'seconds':>8}")
     for name, t in s["tasks"].items():
-        print(f"{name:<18} {t['passed']:>4}/{t['runs']:<3} {t['mean_tools']:>7} "
+        print(f"{name:<16} {t['passed']:>4}/{t['runs']:<3} {t['mean_tools']:>7} "
               f"{t['mean_seconds']:>8}")  # fmt: skip
-    print(f"{'all':<18} {s['passed']:>4}/{s['runs']:<3}")
+    print(f"{'all':<16} {s['passed']:>4}/{s['runs']:<3}")

@@ -10,8 +10,8 @@ from spa_eval.cli import build_parser
 from spa_eval.desktop import Run, Task
 
 CALC = Task("c", "multiply", "calculator", answer="888", state="Display is 888")
-NOTE = Task("n", "type", "notepad", state="eggs", file_text="")
-ASK = Task("q", "read", "notepad", answer="room 12", file_text="x")
+NOTE = Task("n", "type", "pad", state="eggs")
+ASK = Task("q", "read", "pad", answer="room 12", note="x")
 
 
 def test_only_window_actions_and_starting_apps_are_approved() -> None:
@@ -58,11 +58,11 @@ def test_the_task_window_is_found_by_title() -> None:
         "windows": [
             {"pid": 1, "window_id": 10, "title": "Settings", "is_on_screen": True},
             {"pid": 1, "window_id": 11, "title": "Calculator", "is_on_screen": True},
-            {"pid": 2, "window_id": 20, "title": "*spa_desktop_test.txt - Notepad"},
+            {"pid": 2, "window_id": 20, "title": "SPA Test Pad"},
         ]
     }
     assert desktop.find_window(listing, "calculator") == (1, 11)
-    assert desktop.find_window(listing, "notepad") == (2, 20)
+    assert desktop.find_window(listing, "pad") == (2, 20)
     assert desktop.find_window({"windows": []}, "calculator") is None
 
 
@@ -87,4 +87,7 @@ def test_the_cli_offers_the_desktop_suite() -> None:
         ["desktop", "--gguf", "m.gguf", "--llama-server", "s.exe", "--task", "calc_sqrt"]
     )
     assert args.command == "desktop" and args.task == ["calc_sqrt"] and args.repeat == 3
-    assert {t.name for t in desktop.TASKS} >= {"calc_multiply", "notepad_replace"}
+    assert {t.name for t in desktop.TASKS} >= {"calc_multiply", "pad_replace", "pad_form"}
+    # Everyday editors reopen the user's own documents: the suite uses its own window.
+    assert all(t.app in ("calculator", "pad") for t in desktop.TASKS)
+    assert desktop.PAD_SCRIPT.is_file()
