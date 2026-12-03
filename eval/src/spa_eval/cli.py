@@ -78,6 +78,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     compare.add_argument("report_a", type=Path)
     compare.add_argument("report_b", type=Path)
+
+    desk = sub.add_parser(
+        "desktop",
+        help="run the real core on Calculator and Notepad tasks (computer use, ADR-0035)",
+    )
+    desk.add_argument("--gguf", type=Path, required=True, help="the model file")
+    desk.add_argument("--llama-server", type=Path, required=True, help="llama-server executable")
+    desk.add_argument("--alias", default="qwen3.5-4b", help="the model's SPA name (recorded)")
+    desk.add_argument("--gpu-layers", type=int, default=99)
+    desk.add_argument("--context", type=int, default=16384)
+    desk.add_argument("--repeat", type=int, default=3, help="runs per task (the agent samples)")
+    desk.add_argument("--task", action="append", default=[], help="run only this task (repeat)")
+    desk.add_argument("--max-steps", type=int, default=20)
+    desk.add_argument("--mmproj", type=Path, help="vision projector: let the model see screens")
+    desk.add_argument("--cua-driver", type=Path, help="cua-driver executable (default: installed)")
+    desk.add_argument("--out-dir", type=Path, default=Path("eval/results/desktop"))
     return parser
 
 
@@ -103,6 +119,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "compare":
         return compare_reports(args.report_a, args.report_b)
+
+    if args.command == "desktop":
+        return run_desktop_command(args)
 
     try:
         suite = load_any(args.suite)
@@ -289,6 +308,26 @@ def format_prompt_table(reports: Sequence[RunReport]) -> str:
         gates = "not run" if g["ok"] is None else f"{g['passed']}/{g['total']}"
         lines.append(f"  {r.suite.get('prompt', 'default'):<14} {score:>8}  {gates}")
     return "\n".join(lines)
+
+
+def run_desktop_command(args: argparse.Namespace) -> int:
+    """``spa-eval desktop``: the real-app computer-use suite (ADR-0035 §5)."""
+    from spa_eval import desktop  # Windows desktop only; keeps the other commands light
+
+    try:
+        path, report = desktop.run_desktop(
+            args.gguf, args.llama_server, alias=args.alias, gpu_layers=args.gpu_layers,
+            context=args.context, repeat=max(1, args.repeat), names=args.task,
+            max_steps=args.max_steps, mmproj=args.mmproj,
+            driver_exe=args.cua_driver or desktop.default_driver(),
+            core_cmd=desktop.default_core(), out_dir=args.out_dir,
+        )  # fmt: skip
+    except desktop.DesktopError as exc:
+        print(f"spa-eval desktop: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    desktop.print_summary(report)
+    print(f"report: {path}")
+    return EXIT_OK
 
 
 def compare_reports(path_a: Path, path_b: Path) -> int:

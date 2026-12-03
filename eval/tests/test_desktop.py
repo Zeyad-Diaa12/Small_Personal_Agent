@@ -1,0 +1,90 @@
+"""The real-app suite's own logic (ADR-0035 §5); running it needs a desktop and a model."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from spa_eval import desktop
+from spa_eval.cli import build_parser
+from spa_eval.desktop import Run, Task
+
+CALC = Task("c", "multiply", "calculator", answer="888", state="Display is 888")
+NOTE = Task("n", "type", "notepad", state="eggs", file_text="")
+ASK = Task("q", "read", "notepad", answer="room 12", file_text="x")
+
+
+def test_only_window_actions_and_starting_apps_are_approved() -> None:
+    assert desktop.answer_for("computer__click") == "approve"
+    assert desktop.answer_for("launch_app") == "approve"
+    for tool in ("run_command", "write_file", "open_url", "mcp__x__y"):
+        assert desktop.answer_for(tool) == "reject"
+
+
+def test_a_run_passes_only_when_the_app_and_the_answer_agree() -> None:
+    shown = '- [8] Text "Display is 888"'
+    assert desktop.judge(CALC, "It shows 888.", shown) == (True, True, True)
+    assert desktop.judge(CALC, "It shows 888.", "Display is 3,510") == (False, True, False)
+    assert desktop.judge(CALC, "It shows 888.", None) == (False, True, False)  # window gone
+    assert desktop.judge(CALC, "I could not.", "Display is 888")[0] is False
+    assert desktop.judge(NOTE, "", 'value="Shopping list: eggs"') == (True, None, True)
+    assert desktop.judge(ASK, "It says: meeting in Room 12.", None) == (True, True, None)
+
+
+def test_the_summary_counts_passes_per_task() -> None:
+    runs = [
+        Run("a", 1, passed=True, seconds=10, tools=["x"] * 4),
+        Run("a", 2, passed=False, seconds=20, tools=["x"] * 20),
+        Run("b", 1, passed=True, seconds=3, tools=["x"]),
+    ]
+    s = desktop.summarize(runs)
+    assert s["passed"] == 2 and s["runs"] == 3
+    assert s["tasks"]["a"] == {"passed": 1, "runs": 2, "mean_tools": 12.0, "mean_seconds": 15.0}
+
+
+def test_the_scratch_config_turns_computer_use_on_with_manual_approvals() -> None:
+    c = desktop.config_for(Path("m.gguf"), Path("llama-server.exe"), "qwen3.5-4b", 99, 16384,
+                           20, None)  # fmt: skip
+    assert c["computer_use"] is True and c["approval_mode"] == "manual"
+    assert c["model"]["gguf_path"] == "m.gguf" and "vision" not in c["model"]
+    seeing = desktop.config_for(Path("m.gguf"), Path("s.exe"), "qwen3.5-4b", 99, 16384, 20,
+                                Path("mmproj.gguf"))  # fmt: skip
+    assert seeing["model"]["vision"] == {"qwen3.5-4b": True}
+    assert seeing["model"]["projectors"] == {"qwen3.5-4b": "mmproj.gguf"}
+
+
+def test_the_task_window_is_found_by_title() -> None:
+    listing = {
+        "windows": [
+            {"pid": 1, "window_id": 10, "title": "Settings", "is_on_screen": True},
+            {"pid": 1, "window_id": 11, "title": "Calculator", "is_on_screen": True},
+            {"pid": 2, "window_id": 20, "title": "*spa_desktop_test.txt - Notepad"},
+        ]
+    }
+    assert desktop.find_window(listing, "calculator") == (1, 11)
+    assert desktop.find_window(listing, "notepad") == (2, 20)
+    assert desktop.find_window({"windows": []}, "calculator") is None
+
+
+def test_the_driver_check_reads_the_task_window_with_privacy_kept() -> None:
+    calls: list[list[str]] = []
+
+    def fake(argv: list[str]) -> str:
+        calls.append(argv)
+        if argv[1] == "list_windows":
+            return json.dumps({"windows": [{"pid": 1, "window_id": 11, "title": "Calculator"}]})
+        return json.dumps({"tree_markdown": '- [8] Text "Display is 888"'})
+
+    shown = desktop.Driver(Path("cua-driver.exe"), run=fake).shown("calculator")
+    assert shown is not None and "Display is 888" in shown
+    assert json.loads(calls[1][2]) == {"pid": 1, "window_id": 11, "include_screenshot": False}
+    assert desktop.DRIVER_ENV["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
+    assert desktop.Driver(Path("x"), run=lambda a: "not json").shown("calculator") is None
+
+
+def test_the_cli_offers_the_desktop_suite() -> None:
+    args = build_parser().parse_args(
+        ["desktop", "--gguf", "m.gguf", "--llama-server", "s.exe", "--task", "calc_sqrt"]
+    )
+    assert args.command == "desktop" and args.task == ["calc_sqrt"] and args.repeat == 3
+    assert {t.name for t in desktop.TASKS} >= {"calc_multiply", "notepad_replace"}
