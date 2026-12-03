@@ -11,8 +11,6 @@ export class SettingsStore {
   original = $state("");
   tools = $state<any[]>([]);
   coreState = $state<any>(null);
-  hw = $state<any>(null);
-  family = $state<"qwen" | "gemma">("qwen");
   toast = $state("");
   error = $state("");
   loadError = $state("");
@@ -31,9 +29,8 @@ export class SettingsStore {
     try {
       const snap = await core.request("settings.snapshot");
       this.#accept(snap);
-      this.family = String(snap.settings.model.alias).startsWith("gemma") ? "gemma" : "qwen";
       this.coreState = await core.request("state.get");
-      await Promise.all([this.loadTools(), this.loadHardware()]);
+      await this.loadTools();
     } catch (e) {
       this.loadError = String((e as Error).message);
     } finally {
@@ -66,17 +63,6 @@ export class SettingsStore {
 
   async loadTools(): Promise<void> {
     this.tools = (await core.request("tools.list")).tools;
-  }
-
-  async loadHardware(): Promise<void> {
-    // The vision choices as edited, so the setups' memory needs follow them before saving.
-    const vision = $state.snapshot(this.s?.model?.vision ?? {});
-    this.hw = await core.request("system.profiles", { family: this.family, vision }).catch(() => null);
-  }
-
-  async setFamily(f: "qwen" | "gemma"): Promise<void> {
-    this.family = f;
-    await this.loadHardware();
   }
 
   async save(): Promise<void> {

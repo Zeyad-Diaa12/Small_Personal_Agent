@@ -17,7 +17,7 @@ from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
 from spa_core.config.settings import is_loopback_url
-from spa_core.runtime.setup import available_runtime
+from spa_core.runtime.setup import available_runtime, is_vulkan
 
 Status = dict[str, Any]
 
@@ -26,6 +26,41 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
+    """The llama-server command line for these settings (ADR-0024, ADR-0033)."""
+    args = [
+        str(binary), "-m", str(Path(m.gguf_path).absolute()), "--alias", m.alias,
+        "--host", "127.0.0.1", "--port", str(port),
+        "-ngl", str(m.gpu_layers), "-c", str(m.context), "--jinja",
+        "--reasoning", "on" if m.reasoning else "off",
+        "--parallel", "1",  # one task at a time: the whole context is the task's
+    ]  # fmt: skip
+    if m.device:
+        args += ["--device", m.device]
+    if is_vulkan(binary):
+        # Vulkan's Flash Attention changed the model's answers on this build (ADR-0033), and
+        # a quantized V cache needs Flash Attention, so the cache stays f16 here.
+        args += ["-fa", "off"]
+    elif m.cache_type == "q8_0":
+        args += ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
+    if m.threads:
+        args += ["-t", str(m.threads)]
+    if m.sees_images():
+        args += ["--mmproj", str(Path(m.projector()).absolute())]
+    return args
+
+
+def missing_detail(binary: Path | None, m: ModelSettings) -> str:
+    """What stops the model from starting, in words the Model page shows; "" if nothing."""
+    if not m.gguf_path:
+        return "No model is chosen yet. Choose one in Settings, Model."
+    if not Path(m.gguf_path).is_file():
+        return f"The model file {Path(m.gguf_path).name} is not on this computer."
+    if binary is None:
+        return "The llama.cpp runtime is not installed."
+    return ""
 
 
 class LlamaServer:
@@ -74,21 +109,13 @@ class LlamaServer:
                 self._connect(m, generation, m.external_url.rstrip("/"))
                 return
             binary = available_runtime(self._log_dir, m.llama_server)
-            if binary is None or not m.gguf_path or not Path(m.gguf_path).is_file():
-                self._publish(generation, "missing", m.alias, "Open Settings to set up a model.")
+            problem = missing_detail(binary, m)
+            if binary is None or problem:
+                self._publish(generation, "missing", m.alias, problem)
                 return
             port = free_port()
             key = secrets.token_urlsafe(32)
-            args = [
-                str(binary), "-m", str(Path(m.gguf_path).absolute()), "--alias", m.alias,
-                "--host", "127.0.0.1", "--port", str(port),
-                "-ngl", str(m.gpu_layers), "-c", str(m.context), "--jinja",
-                "--reasoning", "on" if m.reasoning else "off",
-            ]  # fmt: skip
-            if m.threads:
-                args += ["-t", str(m.threads)]
-            if m.sees_images():
-                args += ["--mmproj", str(Path(m.projector()).absolute())]
+            args = server_args(binary, m, port)
             with self._lock:
                 if self._generation != generation:
                     return
@@ -156,12 +183,13 @@ class LlamaServer:
             proc.kill()
             proc.wait()
 
-    def stop(self) -> None:
+    def stop(self, state: str = "stopped", detail: str = "") -> None:
+        """Stop the model. ``state`` "measuring" says it is paused for the speed test."""
         with self._lock:
             self._generation += 1
             child, self._proc = self._proc, None
             self.backend = None
-            self._set("stopped", None)
+            self._set(state, None, detail)
         self._terminate(child)
 
 

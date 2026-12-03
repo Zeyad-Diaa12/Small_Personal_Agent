@@ -1,0 +1,151 @@
+"""How much memory a model takes, from its own GGUF header (ADR-0033).
+
+Checked against llama.cpp b12870's own report on 2026-12-03 (16k context, one sequence):
+
+| Model | KV cache (f16) | Recurrent state |
+| --- | --- | --- |
+| Qwen 3.5 2B | 192 MiB, 6 attention layers | 19 MiB |
+| Qwen 3.5 4B | 512 MiB, 8 attention layers | 50 MiB |
+| Gemma 4 E2B | 96 MiB, 3 full-attention layers | none |
+
+The formulas below give those numbers exactly. Compute buffers are estimated (within about
+15% of the measured 310 to 590 MiB). llama.cpp keeps 1 GiB of the GPU free on its own and
+lowers the offload if needed, so an estimate that is slightly off cannot run out of memory.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from spa_core.runtime.gguf import GgufInfo
+
+MIB = 1 << 20
+# Bytes per cached value, relative to f16. q8_0 stores 32 values in 34 bytes.
+CACHE_FACTOR = {"f16": 1.0, "q8_0": 34 / 64}
+GPU_RESERVE = 1024 * MIB  # what llama.cpp leaves free on the GPU by default
+
+
+@dataclass(frozen=True)
+class Shape:
+    """What a model is made of, for sizing."""
+
+    layer_bytes: tuple[int, ...]  # weights per layer
+    output_bytes: int  # the output head, placed on the GPU with a full offload
+    cpu_bytes: int  # embeddings llama.cpp keeps in system memory
+    kv_per_token: tuple[int, ...]  # f16 bytes per cached token, per layer (0: no own cache)
+    window: tuple[int, ...]  # tokens a sliding-window layer keeps (0: the whole context)
+    state_bytes: int  # recurrent state per sequence (Qwen 3.5's linear-attention layers)
+
+    @property
+    def layers(self) -> int:
+        return len(self.layer_bytes)
+
+    @property
+    def weight_bytes(self) -> int:
+        return sum(self.layer_bytes)
+
+
+def _per_layer(value: object, n: int, default: int) -> list[int]:
+    if isinstance(value, list) and len(value) == n:
+        return [int(v) for v in value]
+    return [int(value) if isinstance(value, int) else default] * n
+
+
+def shape_of(info: GgufInfo) -> Shape:
+    n = info.block_count
+    layer_bytes = tuple(info.layer_bytes.get(i, 0) for i in range(n))
+    embd = int(info.get("embedding_length", 0) or 0)
+    heads = _per_layer(info.get("attention.head_count"), n, 1)
+    kv_heads = _per_layer(info.get("attention.head_count_kv"), n, heads[0])
+    head_dim = embd // max(1, heads[0])
+    key = int(info.get("attention.key_length", head_dim) or head_dim)
+    value = int(info.get("attention.value_length", key) or key)
+    key_swa = int(info.get("attention.key_length_swa", key) or key)
+    value_swa = int(info.get("attention.value_length_swa", value) or value)
+    window = int(info.get("attention.sliding_window", 0) or 0)
+    swa = info.get("attention.sliding_window_pattern")
+    swa = swa if isinstance(swa, list) and len(swa) == n else [False] * n
+    interval = int(info.get("full_attention_interval", 0) or 0)
+    shared = int(info.get("attention.shared_kv_layers", 0) or 0)
+
+    kv: list[int] = []
+    windows: list[int] = []
+    state = 0
+    for i in range(n):
+        if interval and (i + 1) % interval:  # a linear-attention layer: fixed-size state
+            inner = int(info.get("ssm.inner_size", 0) or 0)
+            state += inner * int(info.get("ssm.state_size", 0) or 0) * 4
+            kv.append(0)
+            windows.append(0)
+        elif shared and i >= n - shared:  # reuses an earlier layer's cache
+            kv.append(0)
+            windows.append(0)
+        elif swa[i] and window:
+            kv.append(kv_heads[i] * (key_swa + value_swa) * 2)
+            windows.append(window)
+        else:
+            kv.append(kv_heads[i] * (key + value) * 2)
+            windows.append(0)
+
+    # With tied embeddings the output head reuses token_embd, and the GPU gets its own copy.
+    embed = info.tensor_bytes.get("token_embd.weight", 0)
+    output = info.tensor_bytes.get("output.weight", embed)
+    return Shape(layer_bytes, output, info.other_bytes, tuple(kv), tuple(windows), state)
+
+
+def kv_bytes(shape: Shape, context: int, cache: str = "f16", layers: range | None = None) -> int:
+    """KV cache for ``context`` tokens, over all layers or the given ones."""
+    picked = layers if layers is not None else range(shape.layers)
+    total = sum(
+        shape.kv_per_token[i] * (min(context, shape.window[i]) if shape.window[i] else context)
+        for i in picked
+    )
+    return int(total * CACHE_FACTOR[cache])
+
+
+def compute_bytes(shape: Shape) -> int:
+    """llama.cpp's working buffers (512-token batches): about 18% of the layer weights plus
+    180 MiB, from the measurements above."""
+    return int(shape.weight_bytes * 0.18) + 180 * MIB
+
+
+@dataclass(frozen=True)
+class Placement:
+    gpu_layers: int  # for -ngl: 0 on the CPU; layers + 1 puts the output head there too
+    cache: str
+    gpu_bytes: int
+    ram_bytes: int
+
+
+def place(
+    shape: Shape, context: int, gpu_free: int, *, extra_gpu: int = 0, cache: str | None = None
+) -> Placement:
+    """How many layers fit on a GPU with ``gpu_free`` bytes free. ``extra_gpu`` is memory the
+    model needs there besides itself (a vision projector). Prefers an f16 cache; uses q8_0
+    when that fits more layers, never anything smaller."""
+    caches = [cache] if cache else ["f16", "q8_0"]
+    budget = gpu_free - GPU_RESERVE - extra_gpu - compute_bytes(shape) - shape.state_bytes
+    best = cpu_only(shape, context)
+    for kind in caches:
+        full = shape.weight_bytes + shape.output_bytes + kv_bytes(shape, context, kind)
+        if budget >= full:
+            return Placement(shape.layers + 1, kind, full, shape.cpu_bytes)
+        # Partial: llama.cpp offloads the last layers first; the output head stays behind.
+        used, n = 0, 0
+        for i in reversed(range(shape.layers)):
+            cost = shape.layer_bytes[i] + kv_bytes(shape, context, kind, range(i, i + 1))
+            if used + cost > budget:
+                break
+            used, n = used + cost, n + 1
+        rest = range(shape.layers - n)
+        ram = shape.cpu_bytes + shape.output_bytes + sum(shape.layer_bytes[i] for i in rest)
+        ram += kv_bytes(shape, context, kind, rest)
+        option = Placement(n, kind, used, ram)
+        if option.gpu_layers > best.gpu_layers:
+            best = option
+    return best
+
+
+def cpu_only(shape: Shape, context: int) -> Placement:
+    ram = shape.cpu_bytes + shape.weight_bytes + shape.output_bytes + kv_bytes(shape, context)
+    return Placement(0, "f16", 0, ram + compute_bytes(shape) + shape.state_bytes)
