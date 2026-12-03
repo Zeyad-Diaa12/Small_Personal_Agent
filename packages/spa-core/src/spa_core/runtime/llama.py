@@ -17,7 +17,7 @@ from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
 from spa_core.config.settings import is_loopback_url
-from spa_core.runtime.setup import available_runtime
+from spa_core.runtime.setup import available_runtime, is_vulkan
 
 Status = dict[str, Any]
 
@@ -26,6 +26,30 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
+    """The llama-server command line for these settings (ADR-0024, ADR-0033)."""
+    args = [
+        str(binary), "-m", str(Path(m.gguf_path).absolute()), "--alias", m.alias,
+        "--host", "127.0.0.1", "--port", str(port),
+        "-ngl", str(m.gpu_layers), "-c", str(m.context), "--jinja",
+        "--reasoning", "on" if m.reasoning else "off",
+        "--parallel", "1",  # one task at a time: the whole context is the task's
+    ]  # fmt: skip
+    if m.device:
+        args += ["--device", m.device]
+    if is_vulkan(binary):
+        # Vulkan's Flash Attention changed the model's answers on this build (ADR-0033), and
+        # a quantized V cache needs Flash Attention, so the cache stays f16 here.
+        args += ["-fa", "off"]
+    elif m.cache_type == "q8_0":
+        args += ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
+    if m.threads:
+        args += ["-t", str(m.threads)]
+    if m.sees_images():
+        args += ["--mmproj", str(Path(m.projector()).absolute())]
+    return args
 
 
 class LlamaServer:
@@ -79,16 +103,7 @@ class LlamaServer:
                 return
             port = free_port()
             key = secrets.token_urlsafe(32)
-            args = [
-                str(binary), "-m", str(Path(m.gguf_path).absolute()), "--alias", m.alias,
-                "--host", "127.0.0.1", "--port", str(port),
-                "-ngl", str(m.gpu_layers), "-c", str(m.context), "--jinja",
-                "--reasoning", "on" if m.reasoning else "off",
-            ]  # fmt: skip
-            if m.threads:
-                args += ["-t", str(m.threads)]
-            if m.sees_images():
-                args += ["--mmproj", str(Path(m.projector()).absolute())]
+            args = server_args(binary, m, port)
             with self._lock:
                 if self._generation != generation:
                     return
@@ -156,12 +171,13 @@ class LlamaServer:
             proc.kill()
             proc.wait()
 
-    def stop(self) -> None:
+    def stop(self, state: str = "stopped", detail: str = "") -> None:
+        """Stop the model. ``state`` "measuring" says it is paused for the speed test."""
         with self._lock:
             self._generation += 1
             child, self._proc = self._proc, None
             self.backend = None
-            self._set("stopped", None)
+            self._set(state, None, detail)
         self._terminate(child)
 
 

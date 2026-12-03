@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from spa_core.config.settings import ModelSettings
+from spa_core.runtime import setup
+from spa_core.runtime.devices import best_gpu, cached_devices
 from spa_core.runtime.downloads import FileSpec
+from spa_core.runtime.gguf import GgufError, read_gguf
 from spa_core.runtime.hardware import Hardware, detect
+from spa_core.runtime.sizing import place, shape_of
 
 
 @dataclass(frozen=True)
@@ -78,6 +83,11 @@ class Profile:
     memory_gb: float = 0.0  # what the setup takes, vision included when it is on
     vision: bool = False  # vision is on for this model
     vision_gb: float = 0.0  # of memory_gb, what vision takes (or would take, when off)
+    # Set by fit_to_runtime (ADR-0033): the runtime and GPU this setup uses on this computer.
+    llama_server: str = ""
+    device: str = ""
+    cache_type: str = "f16"
+    layers_total: int = 0  # what a full offload takes (layers + output); 0 when not sized
 
 
 # A vision projector takes about its file size plus this, in GB. Measured on 2026-12-02 with
@@ -187,14 +197,84 @@ def profiles(
     return out
 
 
+def fit_to_runtime(
+    found: list[Profile], hw: Hardware, models_dir: Path | None, current: ModelSettings,
+    data_folder: Path,
+) -> list[Profile]:  # fmt: skip
+    """Make each setup true for the runtimes on this computer (ADR-0033). With SPA's Vulkan
+    build and the model file at hand, the GPU layers come from the file itself and the GPU's
+    memory, partial offload included. Without a GPU-capable runtime a setup runs on the CPU,
+    whatever the GPU could hold."""
+    vulkan = setup.available_vulkan(data_folder)
+    own = Path(current.llama_server).absolute() if current.llama_server else None
+    # The user's own llama-server stays; SPA's Vulkan build is only kept by GPU setups.
+    keep = "" if own is not None and own == vulkan else current.llama_server
+    plain = setup.available_runtime(data_folder, keep)
+    gpu_capable = plain is not None and (sys.platform != "win32" or setup.is_gpu_build(plain))
+    # Sized for the user's own GPU build when they chose one (a CUDA build, say), else for
+    # SPA's Vulkan build.
+    own_gpu = plain is not None and plain != vulkan and setup.is_gpu_build(plain)
+    runtime = plain if own_gpu else vulkan
+    gpu = best_gpu(cached_devices(runtime)) if runtime else None
+    out = []
+    for p in found:
+        cpu = replace(p, llama_server=keep, device="", cache_type="f16", gpu_layers=0,
+                      threads=hw.threads_for_model, summary=_where(p, "on the CPU"))  # fmt: skip
+        path = models_dir / p.file if models_dir else None
+        if runtime is None or path is None or not path.is_file() or gpu is None or gpu.integrated:
+            # Not sized: the GPU setup stands only if the runtime in use can reach a GPU.
+            out.append(replace(p, llama_server=keep) if p.gpu_layers and gpu_capable else cpu)
+            continue
+        try:
+            shape = shape_of(read_gguf(path))
+        except (OSError, GgufError):
+            out.append(cpu)
+            continue
+        # The running model holds part of the GPU it uses; count that memory as available.
+        running_here = current.device == gpu.id and current.gpu_layers > 0
+        free = max(gpu.free, int(gpu.total * 0.9)) if running_here else gpu.free
+        extra = int(vision_gb(p.alias) * 1e9) if p.vision else 0
+        f16_only = setup.is_vulkan(runtime)  # Vulkan: no Flash Attention, so no q8_0 cache
+        fit = place(shape, p.context, free, extra_gpu=extra, cache="f16" if f16_only else None)
+        if fit.gpu_layers == 0:
+            out.append(cpu)
+            continue
+        whole = shape.layers + 1
+        where = "on the GPU" if fit.gpu_layers >= whole else "partly on the GPU"
+        out.append(
+            replace(
+                p,
+                llama_server=keep if own_gpu else str(runtime),
+                device=gpu.id,
+                cache_type=fit.cache,
+                gpu_layers=fit.gpu_layers,
+                layers_total=whole,
+                threads=hw.threads_for_model,
+                summary=_where(p, where),
+            )
+        )
+    return out
+
+
+def _where(p: Profile, where: str) -> str:
+    return f"{LABELS[p.id][1]} Runs {p.alias} {where}."
+
+
 def report(
-    family: str, models_dir: Path | None, vision: Mapping[str, bool] | None = None
+    family: str,
+    models_dir: Path | None,
+    vision: Mapping[str, bool] | None = None,
+    current: ModelSettings | None = None,
+    data_folder: Path | None = None,
 ) -> dict[str, Any]:
     hw = detect()
+    found = profiles(hw, family, models_dir, vision)
+    if current is not None and data_folder is not None:
+        found = fit_to_runtime(found, hw, models_dir, current, data_folder)
     return {
         "hardware": {**asdict(hw), "tier": hw.tier},
         "family": family,
-        "profiles": [asdict(p) for p in profiles(hw, family, models_dir, vision)],
+        "profiles": [asdict(p) for p in found],
     }
 
 

@@ -172,7 +172,8 @@ def test_first_run_selects_and_configures_verified_files(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "supported", lambda: True)
     app = Application(tmp_path)
     planned = app.inference_setup("qwen")
-    assert planned["runtime_bytes"] == setup.RUNTIME.size
+    # The CPU build, and the Vulkan build for GPUs (ADR-0033).
+    assert planned["runtime_bytes"] == setup.RUNTIME.size + setup.RUNTIME_VULKAN.size
     assert planned["model_bytes"] == setup.WEIGHTS["qwen"].size
 
     model_path = tmp_path / "models" / setup.WEIGHTS["qwen"].local
@@ -185,7 +186,9 @@ def test_first_run_selects_and_configures_verified_files(tmp_path, monkeypatch):
         return server_path
 
     def complete(files, on_progress, on_done, on_failed, *, on_verify):
-        assert [item for item, _ in files] == [setup.RUNTIME, setup.WEIGHTS["qwen"]]
+        assert [item for item, _ in files] == [
+            setup.RUNTIME, setup.RUNTIME_VULKAN, setup.WEIGHTS["qwen"],
+        ]  # fmt: skip
         for item, path in files:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"verified fixture")
@@ -196,7 +199,10 @@ def test_first_run_selects_and_configures_verified_files(tmp_path, monkeypatch):
     monkeypatch.setattr(app.downloads, "start_many", complete)
     monkeypatch.setattr(setup, "install_runtime", install)
     monkeypatch.setattr(app.model, "start", started.append)
+    measured = []
+    monkeypatch.setattr(app, "start_measure", lambda by="user": measured.append(by))
     assert app.start_inference_setup("qwen") == {"started": True}
     assert app.settings.model.gguf_path == str(model_path)
     assert app.settings.model.llama_server == str(server_path)
     assert len(started) == 1 and app.setup_status["state"] == "configured"
+    assert measured == ["setup"]  # the confirmed setup ends with the speed test

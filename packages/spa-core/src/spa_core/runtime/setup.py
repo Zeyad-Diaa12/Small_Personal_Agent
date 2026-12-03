@@ -23,6 +23,19 @@ RUNTIME = FileSpec(
         "llama-b12870-bin-win-cpu-x64.zip"
     ),
 )
+# The same llama.cpp release built for Vulkan: any recent NVIDIA, AMD or Intel GPU (ADR-0033).
+# Size and SHA-256 as published with the release (checked 2026-12-03).
+RUNTIME_VULKAN = FileSpec(
+    "",
+    "llama-b12870-bin-win-vulkan-x64.zip",
+    39_466_617,
+    "7f24623bb33948e04ca9310343cb9da4bc7c4a46e3993a58ff011d02ff201ed0",
+    "llama-b12870-bin-win-vulkan-x64.zip",
+    release_url=(
+        "https://github.com/ggml-org/llama.cpp/releases/download/b12870/"
+        "llama-b12870-bin-win-vulkan-x64.zip"
+    ),
+)
 WEIGHTS = {
     "qwen": FileSpec(
         "unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-Q4_K_M.gguf", 1_280_835_840,
@@ -52,6 +65,29 @@ def available_runtime(folder: Path, configured: str) -> Path | None:
 
 def runtime_folder(folder: Path) -> Path:
     return folder / "runtime" / "llama-b12870-cpu"
+
+
+def vulkan_folder(folder: Path) -> Path:
+    return folder / "runtime" / "llama-b12870-vulkan"
+
+
+def available_vulkan(folder: Path) -> Path | None:
+    """The Vulkan build: the installer's copy, or the one SPA downloaded."""
+    candidates = (
+        os.environ.get("SPA_BUNDLED_LLAMA_VULKAN", ""),
+        str(vulkan_folder(folder) / "llama-server.exe"),
+    )
+    return next((Path(p).absolute() for p in candidates if p and Path(p).is_file()), None)
+
+
+def is_vulkan(binary: Path) -> bool:
+    """Whether this llama-server is a Vulkan build (it ships its Vulkan backend next to it)."""
+    return (binary.parent / "ggml-vulkan.dll").is_file()
+
+
+def is_gpu_build(binary: Path) -> bool:
+    """Whether this llama-server can use a GPU at all (Vulkan, CUDA or ROCm backend)."""
+    return any((binary.parent / f"ggml-{kind}.dll").is_file() for kind in ("vulkan", "cuda", "hip"))
 
 
 def install_runtime(archive: Path, dest: Path) -> Path:
