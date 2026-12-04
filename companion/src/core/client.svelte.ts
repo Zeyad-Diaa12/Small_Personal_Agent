@@ -36,6 +36,8 @@ class CoreClient {
   chatTitle = $state<string | null>(null);
   approvals = $state<Approval[]>([]);
   status = $state("");
+  /** How full the model's memory is (ADR-0037): the last prompt's size, the window, the summary point. */
+  context = $state<{ tokens: number; window: number; point: number; estimated: boolean } | null>(null);
 
   #ws: WebSocket | null = null;
   #id = 1;
@@ -167,6 +169,7 @@ class CoreClient {
     this.stopped = s.agent.stopped;
     this.paused = s.agent.state === "paused";
     this.busy = s.agent.task !== null;
+    this.context = s.agent.context ?? null;
     this.approvals = s.agent.pending_approvals;
     this.chatId = chat.id;
     this.chatTitle = chat.title;
@@ -208,6 +211,9 @@ class CoreClient {
     for (const fn of this.#listeners) fn(method, p);
     if (record) applyEvent(this.chat, method, p);
     switch (method) {
+      case "context.usage":
+        this.context = { tokens: p.tokens, window: p.window, point: p.point, estimated: p.estimated };
+        break;
       case "model.status":
         this.model = { state: p.state, alias: p.alias, detail: p.detail };
         if (!this.busy) this.#idleAnim();

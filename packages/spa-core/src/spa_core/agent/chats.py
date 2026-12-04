@@ -22,6 +22,7 @@ RECORDED = frozenset(
         "instruction.received",
         "agent.message",
         "agent.compacted",
+        "agent.folded",
         "agent.recalled",
         "tool.started",
         "tool.finished",

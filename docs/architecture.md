@@ -29,7 +29,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | entry | `cli.py`, `__main__.py` | `spa-core` command: parses arguments, runs `Application` |
 | composition root | `app.py` | `Application`: builds every service once and wires them together |
 | transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
-| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget), `compaction.py` (summarizing long chats), `recall.py` (looking back at their summarized part, ADR-0034), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (the skill list and `/skill-name`, ADR-0032), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
+| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget, folding a long running task, ADR-0037), `pieces.py` (big input kept aside and read with `read_more`, ADR-0037), `compaction.py` (summarizing long chats), `recall.py` (looking back at their summarized part, ADR-0034), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (the skill list and `/skill-name`, ADR-0032), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching) |
 | capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `builtin/` (one module per tool family) |
 | | `integrations/` | `mcp.py`: tools from MCP servers, on this computer or remote; `mcp_oauth.py`: signing in to them (ADR-0031); `cua.py`, `cua_tools.py` and `cua_grounding.py`: computer use through cua-driver, its tool catalog, and grounding actions in what a window shows (ADR-0026, ADR-0029, ADR-0035); `private_windows.py`: windows that are off-limits; `win32_ui.py`: a window's classic controls as the window manager shows them, for dialogs that block the driver and classic tabs (ADR-0038) |
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |
@@ -43,7 +43,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
    calls the handler in `api/handlers.py`, which calls `Agent.submit`.
 2. `agent/controller.py` starts a task thread:
    - It builds the system prompt (`agent/prompt.py`).
-   - It fits the request into the context window (`agent/context.py`).
+   - It fits the request into the context window (`agent/context.py`), folding older steps of a long task and keeping big input aside (`agent/pieces.py`).
    - It asks the model (`spa_model` backend served by `runtime/llama.py`).
 3. For each tool call the model proposes, the controller:
    - checks the arguments against the tool's schema;
