@@ -9,12 +9,18 @@ def test_a_value_is_found_whatever_its_case() -> None:
     assert mentions("Meet in ALEXANDRIA", ("Alexandria",))
 
 
-def test_short_and_empty_values_are_ignored() -> None:
-    assert not mentions("I am Zed", ("Zed", "", "  "))
+def test_a_three_letter_name_is_found_as_a_whole_word() -> None:
+    assert mentions("I am Zed.", ("Zed",))
+    assert not mentions("Zedonk farm", ("Zed",))
+
+
+def test_very_short_and_empty_values_are_ignored() -> None:
+    assert not mentions("he is here", ("he", "", "  "))
 
 
 def test_a_value_is_matched_as_written_not_in_pieces() -> None:
     assert not mentions("Alex and Ria", ("Alexandria",))
+    assert mentions("he/him please", ("he/him",))
 
 
 def test_text_the_user_wrote_counts_as_their_own_words() -> None:

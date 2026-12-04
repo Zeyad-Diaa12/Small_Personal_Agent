@@ -127,6 +127,13 @@ def test_the_users_own_words_never_ask(check) -> None:
     assert d.action == "ask"
 
 
+def test_the_users_own_words_dont_cover_other_text_in_the_call(check) -> None:
+    words = "Reply to Sam: see you at 6"
+    args = {"text": "see you at 6", "subject": "my notes: bank is at 12 Main St"}
+    d = check(_sender(), args, mode="auto", tainted=True, private=True, user_words=words)
+    assert d.action == "ask"
+
+
 def test_an_upload_always_asks_after_outside_text(check) -> None:
     up = _sender("page__upload", to=None, uploads=lambda a: True)
     d = check(up, {"path": "C:/x.txt"}, mode="auto", tainted=True)
