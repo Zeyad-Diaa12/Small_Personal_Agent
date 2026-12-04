@@ -40,7 +40,7 @@ from typing import Any
 from spa_model import Image, ToolSpec
 
 from spa_core.config import McpServerSettings
-from spa_core.integrations import code_hosts, local_apps, private_windows
+from spa_core.integrations import code_hosts, local_apps, private_windows, win32_ui
 from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, HIDDEN_ARGS, OFFERS, Offer
 from spa_core.integrations.mcp import ManagedServer
@@ -74,6 +74,18 @@ VERBS = {
 }  # fmt: skip
 # Screenshot points (ADR-0035 §4).
 COORDS = ("x", "y", "from_x", "from_y", "to_x", "to_y")
+# Seconds a driver call may take. A dialog that an accessibility Invoke opened keeps the call,
+# and every later one, waiting until it closes; then SPA starts the driver again (ADR-0038).
+CALL_SECONDS = 20.0
+# How a click went in, for its report (ADR-0038).
+SPACE = " (pressed with Space)"
+# Rows of classic Win32 controls that accessibility does not choose, by role: the window
+# classes that hold them (ADR-0038).
+CLASSIC = {"TabItem": ("SYSTABCONTROL32",), "ListItem": ("LISTBOX",)}
+# Keyboard actions, which go to a window's focused control (ADR-0038).
+KEYS = ("type_text", "press_key", "hotkey")
+RENUMBERED = "\nControls were renumbered; use labels, or read the window for numbers."
+FRONT = " (with a real click, the window in front for a moment)"
 
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
 ARG_DOCS = {
@@ -146,8 +158,17 @@ class CuaDriver:
     last: tuple[int, int] | None = None
     # Seconds an action is given to show its effect before SPA reads what changed.
     settle: float = 0.25
+    # Whether SPA may bring a window forward for a click it ignores in the background (ADR-0038,
+    # Settings > Computer use).
+    foreground: Callable[[], bool] = lambda: True
+    # Starts the driver again after a call hangs (McpManager.restart); True when it is back.
+    on_hang: Callable[[], bool] | None = None
     # The driver's own window read, used for the read after an action.
     _read: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
+    # The driver's own press_key: a button is pressed with Space (ADR-0038).
+    _press: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
+    # Buttons where Space showed no change: the next click on them is a normal click.
+    _no_space: set[tuple[int, int, str]] = field(default_factory=set, repr=False)
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -171,7 +192,9 @@ class CuaDriver:
 
     def server(self) -> ManagedServer:
         settings = McpServerSettings(name=SERVER, command=str(self.exe), args=["mcp"])
-        return ManagedServer(settings, self.adapt, env=PRIVATE_ENV, structured=True)
+        return ManagedServer(
+            settings, self.adapt, env=PRIVATE_ENV, structured=True, timeout=CALL_SECONDS
+        )
 
     def adapt(self, tool: Tool) -> Tool | None:
         """SPA's version of one cua-driver tool, or None to keep it from the model."""
@@ -186,30 +209,51 @@ class CuaDriver:
         inner = tool.run
         if remote == "get_window_state":
             self._read = inner
+        if remote == "press_key":
+            self._press = inner
 
         def run(args: dict[str, Any]) -> str:
             args = prepare(remote, args, offer, driver_props, look=self.vision())
             if remote in WINDOW_TOOLS:
                 self._default_window(args)
+            how = self._to_waiting(remote, args)
             reason = _private_target(remote, args)
             if reason:
                 raise ToolFailed(f"SPA does not read or control this: {reason}.")
             self._point(remote, args, driver_props)
             hit: tuple[grounding.Row | None, str] = (None, "")
             if remote in ELEMENT_TOOLS:
-                hit = self._resolve(args, uses_token)
+                hit = self._resolve(args, uses_token, remote)
+            named = ("element_token", "element_index", *COORDS)
+            if remote == "set_value" and not any(args.get(k) is not None for k in named):
+                raise ToolFailed(self._name_a_field(args))
             if remote == "run_steps":
                 # Steps may name a control by its number too; run_steps came with tokens.
                 for _, target in _step_actions(args):
                     if "element_index" in target:
                         self._address(target, True, args)
-            raw = json.loads(inner(args))  # structured=True, see server()
+            if remote == "click":
+                how = self._delivery(args, hit[0], driver_props)
+            try:
+                pressed = self._space(args, hit[0]) if remote == "click" and not how else None
+                raw = pressed or json.loads(inner(args))  # structured=True, see server()
+            except Exception as exc:
+                if "timed out" not in str(exc).lower():
+                    raise
+                return ToolText(self._hung(remote, args, hit))
             out = str(raw.get("text") or "(no result)")
+            if pressed:
+                how = SPACE
             if remote == "get_window_state":
                 shot = bool(_images(raw.get("images")))
-                out = self._remember(args, raw.get("structured") or {}, out, shot)
+                structured = raw.get("structured") or {}
+                out = self._remember(args, structured, out, shot)
+                if _not_answering(out, structured):
+                    out += "\n\n" + self._waiting(args)
             elif remote in REPORTED:
-                out = self._report(remote, args, hit, out)
+                out = self._report(remote, args, hit, out, how)
+                if remote == "click" and hit[0] is not None:
+                    out = self._after_click(args, hit[0], driver_props, out, inner, how)
             if remote == "list_windows" and isinstance(args.get("app"), str) and NONE_FOUND in out:
                 out = _windows_named(args["app"], json.loads(inner({})).get("text") or "") or out
             if remote in ("list_windows", "list_apps", "get_accessibility_tree"):
@@ -272,6 +316,7 @@ class CuaDriver:
             query=args.get("query") if isinstance(args.get("query"), str) else None,
             max_elements=_int(args.get("max_elements")),
             capture_id=capture if shot and isinstance(capture, str) else None,
+            texts=grounding.texts(text),
         )
         self.views.pop(key, None)
         self.views[key] = view
@@ -304,7 +349,19 @@ class CuaDriver:
         key = (_int(args.get("pid")), _int(args.get("window_id")))
         return self.views.get(key)  # type: ignore[arg-type]
 
-    def _resolve(self, args: dict[str, Any], uses_token: bool) -> tuple[grounding.Row | None, str]:
+    def _name_a_field(self, args: dict[str, Any]) -> str:
+        """set_value without a control: the driver only says it needs a target, and a small
+        model then repeats the call, so SPA names the fields it could mean (ADR-0038)."""
+        view = self._view(args)
+        fields = [r for r in (view.rows if view else {}).values() if r.role in grounding.TYPED]
+        if not fields:
+            return "set_value needs the field to set: read the window, then give its label."
+        shown = ", ".join(f"label '{r.name}'" if r.name else r.describe() for r in fields[:8])
+        return f"set_value needs the field to set; this window has: {shown}."
+
+    def _resolve(
+        self, args: dict[str, Any], uses_token: bool, remote: str = ""
+    ) -> tuple[grounding.Row | None, str]:
         """The control an action names, by label or by number (ADR-0035 §1), addressed for the
         driver. A label that matches exactly one control wins over a number that disagrees."""
         label = args.pop("label", None)
@@ -321,8 +378,11 @@ class CuaDriver:
                     "Read this window again with computer__get_window_state: its controls "
                     "changed since the last read."
                 )
+            typed = remote in ("type_text", "set_value")
             try:
-                row = grounding.find_label(rows, label)
+                row = grounding.find_label(
+                    rows, label, grounding.TYPED if typed else grounding.PRESSED
+                )
             except ToolFailed:
                 if index is None:
                     raise
@@ -358,8 +418,147 @@ class CuaDriver:
             args["capture_id"] = view.capture_id
         view.capture_id = None
 
+    def _delivery(self, args: dict[str, Any], row: grounding.Row | None, props: set[str]) -> str:
+        """How a click goes in (ADR-0038). Classic Win32 controls (WinForms uses them too) are
+        not chosen by accessibility: a tab's header looks chosen but its page stays, and a later
+        real click on it does nothing; a list item is not selected at all. So their tabs and
+        items get a real click, in front, from the start."""
+        classes = CLASSIC.get(row.role) if row is not None else None
+        if not classes or "delivery_mode" not in props:
+            return ""
+        window = _int(args.get("window_id"))
+        if window is None or not win32_ui.has_class(window, *classes):
+            return ""
+        if not self.foreground():
+            raise ToolFailed(
+                "This control responds only to a real click, which brings the window forward "
+                "for a moment, and that is off in Settings > Computer use. Tell the user."
+            )
+        args["delivery_mode"] = "foreground"
+        return FRONT
+
+    def _to_waiting(self, remote: str, args: dict[str, Any]) -> str:
+        """Keys sent to a window that a dialog of the same app has disabled go to that dialog:
+        the main window cannot take them, and a small model keeps naming it (the Test Pad's
+        Save As, 2026-12-04, ADR-0038)."""
+        if remote not in KEYS or any(k in args for k in ("element_token", "element_index")):
+            return ""
+        window = _int(args.get("window_id"))
+        waiting = win32_ui.waiting_over(window) if window is not None else None
+        if waiting is None:
+            return ""
+        args["window_id"] = waiting[0]
+        self.last = (_int(args.get("pid")) or 0, waiting[0])
+        return f" (sent to the window '{waiting[1]}', which waits for an answer)"
+
+    def _space(self, args: dict[str, Any], row: grounding.Row | None) -> dict[str, Any] | None:
+        """A button pressed with Space instead of an accessibility Invoke, which waits for
+        whatever the button opens: a dialog it opens keeps the driver busy until it closes
+        (ADR-0038). None (click as usual) when Space has no route to the button or showed no
+        change on it before."""
+        if (
+            self._press is None
+            or row is None
+            or row.role != "Button"
+            or not isinstance(args.get("element_token"), str)
+            or any(k in args for k in ("count", "button", "modifier", "delivery_mode", *COORDS))
+            or self._button_key(args, row) in self._no_space
+        ):
+            return None
+        try:
+            raw = json.loads(self._press({"key": "space", "element_token": args["element_token"]}))
+        except Exception:  # no keyboard route (no window handle): a normal click
+            return None
+        return raw if isinstance(raw, dict) else None
+
+    @staticmethod
+    def _button_key(args: dict[str, Any], row: grounding.Row) -> tuple[int, int, str]:
+        pid, window = _int(args.get("pid")) or 0, _int(args.get("window_id")) or 0
+        return pid, window, f"{row.role}|{row.name}|{row.ident}"
+
+    def _after_click(
+        self,
+        args: dict[str, Any],
+        row: grounding.Row,
+        props: set[str],
+        out: str,
+        inner: Callable[[dict[str, Any]], str],
+        how: str,
+    ) -> str:
+        """A click that changed nothing: a button pressed with Space is clicked the usual way
+        next time; a tab is clicked again in front, once, when that is allowed (ADR-0038)."""
+        if grounding.NO_CHANGE not in out:
+            return out
+        if how == SPACE:
+            self._no_space.add(self._button_key(args, row))
+            return out + "\nIf it should have done something, click it again."
+        if row.role != "TabItem" or how or "delivery_mode" not in props or not self.foreground():
+            return out
+        snapshot = self.snapshots.get(
+            (_int(args.get("pid")) or 0, _int(args.get("window_id")) or 0)
+        )
+        if snapshot is None:
+            return out
+        again = {k: v for k, v in args.items() if k != "element_token"}
+        again |= {"element_token": f"{snapshot}:{row.index}", "delivery_mode": "foreground"}
+        try:
+            inner(again)
+        except Exception:
+            return out
+        return self._report("click", again, (row, ""), "", FRONT)
+
+    def _hung(
+        self, remote: str, args: dict[str, Any], hit: tuple[grounding.Row | None, str]
+    ) -> str:
+        """The driver did not answer: the app is most likely showing a dialog that keeps the
+        driver's call waiting. Start the driver again and say what is waiting (ADR-0038)."""
+        row = hit[0]
+        what = row.describe() if row is not None else "the window"
+        back = bool(self.on_hang and self.on_hang())
+        self.snapshots.clear()  # a new driver knows none of the old reads
+        self.views.clear()
+        self.last = None
+        verb = "Read" if remote == "get_window_state" else VERBS.get(remote, "Acted in")
+        text = (
+            f"{verb} {what}, but the app did not answer for {int(CALL_SECONDS)} seconds. It is "
+            "most likely showing a window that waits for an answer.\n" + self._waiting(args)
+        )
+        if not back:
+            text += "\nComputer use could not start again; tell the user."
+        return text
+
+    def _waiting(self, args: dict[str, Any]) -> str:
+        """A window of this app that waits for an answer, as the window manager shows it, with
+        how to answer it by keys. It becomes the window actions go to."""
+        pid, window = _int(args.get("pid")), _int(args.get("window_id"))
+        if pid is None:
+            return "Find its window with list_windows."
+        others = [(h, t) for h, t in win32_ui.windows_of(pid) if h != window]
+        if not others:
+            return "Its window does not answer right now. Wait a moment, then read it again."
+        hwnd, title = others[0]  # the frontmost
+        self.last = (pid, hwnd)
+        if private_windows.private_reason(pid, hwnd):
+            return "A private window opened (a sign-in or password prompt). Tell the user."
+        shown = [f"- {c.describe()}" for c in win32_ui.controls(hwnd)]
+        head = (
+            f"The window '{title}' (window_id {hwnd}) is open and waiting. Its controls cannot "
+            "be read one by one while it waits"
+        )
+        body = (":\n" + "\n".join(shown)) if shown else ", and it shows no controls SPA can name."
+        return (
+            head + body + "\nAnswer it with keys, in this window: type_text types into the field "
+            "that has the focus, press_key with key tab moves to the next control, return "
+            "presses the default button, escape cancels. Then read the main window again."
+        )
+
     def _report(
-        self, remote: str, args: dict[str, Any], hit: tuple[grounding.Row | None, str], out: str
+        self,
+        remote: str,
+        args: dict[str, Any],
+        hit: tuple[grounding.Row | None, str],
+        out: str,
+        how: str = "",
     ) -> str:
         """What the action hit and what changed in the window (ADR-0035 §2)."""
         row, note = hit
@@ -369,7 +568,7 @@ class CuaDriver:
             what = "a point of the window's screenshot"
         else:
             what = "the window"
-        head = f"{VERBS.get(remote, 'Acted in')} {what}.{note}"
+        head = f"{VERBS.get(remote, 'Acted in')} {what}{how}.{note}"
         first = out.strip().splitlines()[0] if out.strip() else ""
         if first and not first.startswith("Sent") and "Performed" not in first:
             head += f" Driver: {first[:200]}"
@@ -393,9 +592,13 @@ class CuaDriver:
             structured, text = self._reread(key, view, read)
             if structured is None:
                 return "Read the window to see what changed."
-            if structured.get("since_status") != "diff":  # the driver fell back to a full read
-                view.rows = grounding.parse_tree(text)
-                return "The window changed a lot; read it again to see it."
+            status = structured.get("since_status")
+            if status == "no_change":  # rows and numbers stay as they were
+                return grounding.report([])
+            if status != "diff":  # the driver fell back to a full read
+                # SPA compares the two reads itself, so the model still learns what the action
+                # did (a status line, a row gone) without another read (ADR-0038).
+                return self._compared(view, text)
             lines = grounding.diff_lines(text)
             if "reindexed" in text:
                 # Rows were renumbered: read the whole window once more, so labels and numbers
@@ -403,13 +606,25 @@ class CuaDriver:
                 read = {k: v for k, v in read.items() if k != "since"}
                 structured, full = self._reread(key, view, read)
                 view.rows = grounding.parse_tree(full) if structured is not None else {}
-                return grounding.report(lines) + (
-                    "\nControls were renumbered; use labels, or read the window for numbers."
-                )
+                view.texts = grounding.texts(full) if structured is not None else view.texts
+                return grounding.report(lines) + RENUMBERED
         except Exception:  # the action itself went through; say so and go on
             return "SPA could not read the window after this action; read it to check."
         view.rows = grounding.apply_diff(view.rows, lines)
+        view.texts += tuple(grounding.texts("\n".join(f"- {x[2:]}" for x in lines)))
         return grounding.report(lines)
+
+    @staticmethod
+    def _compared(view: grounding.View, tree: str) -> str:
+        new_rows, new_texts = grounding.parse_tree(tree), grounding.texts(tree)
+        if view.rows and not new_rows:  # an empty or unreadable read says nothing about the window
+            view.rows, view.texts = {}, ()
+            return "SPA could not read the window after this action; read it to check."
+        lines = grounding.compare(view.rows, new_rows, view.texts, new_texts)
+        view.rows, view.texts = new_rows, new_texts
+        if not lines:
+            return "The window changed a lot; read it again to see it."
+        return grounding.report(lines) + RENUMBERED
 
     def _reread(
         self, key: tuple[Any, Any], view: grounding.View, read: dict[str, Any]
@@ -454,6 +669,12 @@ class CuaDriver:
                 "element_index it shows."
             )
         return found[-1]
+
+
+def _not_answering(text: str, structured: dict[str, Any]) -> bool:
+    """A window read the app did not answer (its accessibility provider is waiting)."""
+    timed_out = structured.get("truncation_reason") == "timeout"
+    return "did not answer" in text or (timed_out and not structured.get("element_count"))
 
 
 def _unknown(description: str) -> Offer:

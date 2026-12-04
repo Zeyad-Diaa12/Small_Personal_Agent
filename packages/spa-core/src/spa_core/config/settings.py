@@ -353,6 +353,9 @@ class Settings:
     mcp_servers: list[McpServerSettings] = field(default_factory=list)
     # Computer use through cua-driver (ADR-0026); off until the user turns it on.
     computer_use: bool = False
+    # Whether SPA may bring a window forward for a moment when a control ignores background
+    # input, such as the tabs of older Windows apps (ADR-0038).
+    computer_foreground: bool = True
     # Apps the user says keep what is typed into them on this computer, besides SPA's own
     # list (ADR-0027 note): typing into them never counts as sending data off.
     local_apps: list[str] = field(default_factory=list)
@@ -366,6 +369,7 @@ class Settings:
     def __post_init__(self) -> None:
         self.max_steps = max(1, min(int(self.max_steps), 50))
         self.computer_use = self.computer_use is True
+        self.computer_foreground = self.computer_foreground is not False
         self.local_apps = clean_app_names(self.local_apps)
         self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]
         if self.approval_mode not in APPROVAL_MODES:
