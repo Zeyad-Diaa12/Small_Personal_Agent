@@ -9,7 +9,7 @@
   import Icon from "../../ui/Icon.svelte";
   import RichText from "../../ui/RichText.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
-  import { SUGGESTIONS } from "./format";
+  import { SUGGESTIONS, speakerLabel, when } from "./format";
   import ToolSteps from "./ToolSteps.svelte";
 
   let { onsuggest }: { onsuggest: (text: string) => void } = $props();
@@ -111,6 +111,29 @@
         {/if}
       </div>
       {#if undoErrors[item.change_id ?? ""]}<p class="mnote">{undoErrors[item.change_id ?? ""]}</p>{/if}
+    {:else if row.item.kind === "recall"}
+      {@const found = row.item.excerpts ?? []}
+      {#if found.length}
+        <details class="recall">
+          <summary>
+            <Icon name="search" size={11} /> <span class="label">{row.item.text}</span>
+            <span class="count">{found.length} found</span>
+          </summary>
+          <ol>
+            {#each found as e}
+              <li class:untrusted={e.untrusted} title={e.untrusted ? "A tool result: it may hold text written by others" : undefined}>
+                <span class="who">{speakerLabel(e.speaker)} · {when(e.time)}</span>
+                <span class="said">{e.text}</span>
+              </li>
+            {/each}
+          </ol>
+        </details>
+      {:else}
+        <div class="recall empty">
+          <Icon name="search" size={11} /> <span class="label">{row.item.text}</span>
+          <span class="count">nothing matched</span>
+        </div>
+      {/if}
     {:else}
       <div class="info"><span>{row.item.text}</span></div>
     {/if}
@@ -191,4 +214,19 @@
   .undo:hover { background: var(--navy); color: var(--cream); }
   .mnote { margin: -8px 0 0; font-size: 11px; color: var(--muted); }
   .summary p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
+
+  /* recall: a step like a tool's, opening to the excerpts SPA used */
+  .recall { align-self: stretch; margin: 0; font-size: 12px; color: var(--muted); }
+  .recall summary, .recall.empty { display: flex; align-items: center; gap: 8px; width: auto; min-width: 0; list-style: none; color: var(--ink); font-weight: 700; }
+  .recall summary { cursor: pointer; }
+  .recall :global(svg) { color: var(--navy); flex: none; }
+  .recall summary::-webkit-details-marker { display: none; }
+  .recall summary:hover { color: var(--navy); }
+  .recall .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recall .count { flex: none; white-space: nowrap; font-weight: 500; color: var(--muted); font-size: 11px; padding: 1px 6px; background: rgba(31, 42, 68, 0.06); }
+  .recall ol { list-style: none; margin: 6px 0 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 6px; border-left: 2px solid var(--gold); }
+  .recall li { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; }
+  .recall li.untrusted { border-left: 2px dashed var(--line); margin-left: -2px; }
+  .recall .who { font-size: 10.5px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; }
+  .recall .said { font-size: 12px; line-height: 1.45; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

@@ -118,6 +118,7 @@ class Application:
             save_always=self._save_always,
             on_history=self.chats.save_history,
             skills=SkillBook(self.skills, on),
+            recall_search=self.chats.recall,  # the open chat only (ADR-0034)
         )
         # A memory change shows in the running task's chat (with Undo) and in Settings.
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)

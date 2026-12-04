@@ -23,6 +23,9 @@ runtime files from the pinned Microsoft redistributable, and stages the frozen s
 an ignored Cargo target directory. It builds the branded, unsigned **SPA Preview** NSIS
 setup under `companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis`
 (a Cargo folder of its own, apart from `pnpm tauri build`) and prints its size and SHA-256.
+If bundling fails with "Access is denied" because Windows still holds that folder from an
+earlier build, build into a fresh one with `-TargetName preview2` (a full rebuild, about
+four minutes).
 
 - **Build inputs** are pinned by SHA-256 and cached in `src-tauri/target/installer-cache`,
   so a rebuild works offline; a dropped download is retried. Staging folders are cleared
@@ -32,6 +35,15 @@ setup under `companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/b
   once, which it must also do to download a model. `-WebView Offline` embeds the full
   WebView2 installer instead (about 180 MB more) for PCs with no internet at all.
 - `-PrepareOnly` stages and checks the frozen core and llama.cpp without building the setup.
+- **Third-party notices:** `notices.py` writes `THIRD_PARTY_NOTICES.txt` from what the build
+  uses (the frozen core's Python packages, the packages Vite bundles, the Rust crates for
+  Windows, and the bundled programs). The installer ships it and the bundle folder holds a copy.
+- **Smoke test:** `smoke-test.ps1` installs the setup silently, checks that the installed core
+  and llama.cpp start (the core on a scratch data folder), uninstalls it and checks that data
+  stays. It refuses to run where SPA Preview is installed, so run it on a clean machine or VM.
+- **Release build:** `.github/workflows/release.yml` runs the build and the smoke test on a clean
+  Windows runner (on `v*` tags, by hand, and on pull requests that change this build) and keeps
+  the installer, its checksum and the notices as a build artifact. It does not sign or publish.
 - The script runs in Windows PowerShell 5.1 and PowerShell 7, with or without its output
   redirected to a log.
 

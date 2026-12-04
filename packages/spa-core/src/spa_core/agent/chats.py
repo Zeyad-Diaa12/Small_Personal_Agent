@@ -22,6 +22,7 @@ RECORDED = frozenset(
         "instruction.received",
         "agent.message",
         "agent.compacted",
+        "agent.recalled",
         "tool.started",
         "tool.finished",
         "tool.failed",
@@ -55,6 +56,9 @@ class ChatSession:
         self._busy = busy
         self._tainted = tainted
         self.active: str | None = None
+        # Where the running task's events start in the open chat: recall searches only what
+        # came before, since the task's own messages are in front of the model already.
+        self._task_seq: int | None = None
 
     def restore(self) -> None:
         """Reopen the chat that was open when SPA last stopped."""
@@ -74,11 +78,20 @@ class ChatSession:
                 return
             chat_id = self._store.create(str(params.get("text", "")))
             self._set_active(chat_id, reload=False)
-        self._store.add_event(chat_id, method, params)
+        seq = self._store.add_event(chat_id, method, params)
+        if method == "instruction.received":
+            self._task_seq = seq
 
     def save_history(self, messages: list[Message]) -> None:
         if self.active is not None:
             self._store.save_history(self.active, messages, tainted=self._tainted())
+
+    def recall(self, query: str, limit: int) -> list[dict[str, Any]]:
+        """Indexed messages of the open chat, and only that chat, from before the running
+        task that match ``query`` (ADR-0034)."""
+        if self.active is None:
+            return []
+        return self._store.search(self.active, query, before=self._task_seq, limit=limit)
 
     # ---- commands from the companion -----------------------------------------------------------
     def current(self) -> dict[str, Any]:
@@ -131,6 +144,8 @@ class ChatSession:
             raise ChatBusy("Wait for the current task to finish, or cancel it, first.")
 
     def _set_active(self, chat_id: str | None, *, reload: bool) -> None:
+        if chat_id != self.active:
+            self._task_seq = None
         self.active = chat_id
         self._store.set_active(chat_id)
         self._changed(reload=reload)

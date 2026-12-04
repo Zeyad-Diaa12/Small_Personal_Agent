@@ -9,6 +9,11 @@ Each chat keeps two kinds of items:
 - ``history``: the model's own clipped history of the chat (one item, replaced after each task).
 - ``taint``: whether that history read text written by others (ADR-0027), saved with it.
 
+The messages a chat shows (the user's, SPA's and clipped tool results) are also indexed in an
+FTS5 table, ``recall``, so SPA can look back at the parts of a long chat it only has a summary of
+(ADR-0034). The index row of an event has the event's ``seq`` as its rowid. It is built from the
+stored events, so it is rebuilt when missing, and it goes when its chat goes.
+
 Nothing leaves this computer. The user can rename or delete one chat, or delete them all.
 """
 
@@ -27,6 +32,34 @@ from spa_model import Message, ToolCall
 
 MAX_STRING = 2_000  # characters kept of any string in a stored event
 MAX_TITLE = 80
+
+# Recall (ADR-0034): what of each stored event is indexed, as (speaker, field). A tool result's
+# speaker is ``tool:<name>``. Recall's own results are never indexed, so it can't find itself.
+INDEXED = {
+    "instruction.received": ("user", "text"),
+    "agent.message": ("assistant", "text"),
+    "task.completed": ("assistant", "answer"),
+    "tool.finished": ("tool", "preview"),
+}
+NOT_INDEXED_TOOLS = frozenset({"recall_chat"})
+RECALL_VERSION = "1"  # bump to rebuild every chat's index on the next start
+
+
+def index_entry(method: str, params: dict[str, Any]) -> tuple[str, str] | None:
+    """(speaker, text) to index for a stored event, or None."""
+    spec = INDEXED.get(method)
+    if spec is None:
+        return None
+    speaker, field = spec
+    if speaker == "tool":
+        name = str(params.get("tool") or "")
+        if not name or name in NOT_INDEXED_TOOLS:
+            return None
+        speaker = f"tool:{name}"
+    text = params.get(field)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return speaker, text
 
 
 def _now() -> str:
@@ -86,6 +119,53 @@ class ChatStore:
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);"
         )
         self._db.commit()
+        self.recall_ready = self._open_recall()
+
+    def _open_recall(self) -> bool:
+        """Create the recall index, filling it from the stored events when it is new or older
+        than this version (the migration on start). False if SQLite has no FTS5: recall is
+        then off, and everything else works."""
+        try:
+            existed = self._db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recall'"
+            ).fetchone()
+            self._db.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS recall USING fts5("
+                "text, chat_id UNINDEXED, speaker UNINDEXED, time UNINDEXED,"
+                " tokenize = 'unicode61 remove_diacritics 2')"
+            )
+        except sqlite3.OperationalError:
+            return False
+        row = self._db.execute("SELECT value FROM meta WHERE key = 'recall_version'").fetchone()
+        if not existed or not row or row[0] != RECALL_VERSION:
+            self._rebuild_recall()
+        return True
+
+    def _rebuild_recall(self) -> None:
+        self._db.execute("DELETE FROM recall")
+        rows = self._db.execute(
+            "SELECT seq, chat_id, payload FROM items WHERE kind = 'event' ORDER BY seq"
+        ).fetchall()
+        for seq, chat_id, payload in rows:
+            event = json.loads(payload)
+            method, params = event.get("method", ""), event.get("params") or {}
+            self._index(seq, chat_id, method, params, int(event.get("time") or 0))
+        self._db.execute(
+            "INSERT INTO meta (key, value) VALUES ('recall_version', ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (RECALL_VERSION,),
+        )
+        self._db.commit()
+
+    def _index(
+        self, seq: int, chat_id: str, method: str, params: dict[str, Any], time_ms: int
+    ) -> None:
+        entry = index_entry(method, params)
+        if entry is not None:
+            self._db.execute(
+                "INSERT INTO recall (rowid, text, chat_id, speaker, time) VALUES (?, ?, ?, ?, ?)",
+                (seq, entry[1], chat_id, entry[0], time_ms),
+            )
 
     # ---- chats ---------------------------------------------------------------------------------
     def create(self, title: str) -> str:
@@ -130,12 +210,16 @@ class ChatStore:
     def delete(self, chat_id: str) -> bool:
         with self._lock:
             cur = self._db.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+            if self.recall_ready:
+                self._db.execute("DELETE FROM recall WHERE chat_id = ?", (chat_id,))
             self._db.commit()
         return cur.rowcount > 0
 
     def delete_all(self) -> int:
         with self._lock:
             cur = self._db.execute("DELETE FROM chats")
+            if self.recall_ready:
+                self._db.execute("DELETE FROM recall")
             self._db.commit()
         return cur.rowcount
 
@@ -144,19 +228,53 @@ class ChatStore:
             return int(self._db.execute("SELECT COUNT(*) FROM chats").fetchone()[0])
 
     # ---- items ---------------------------------------------------------------------------------
-    def add_event(self, chat_id: str, method: str, params: dict[str, Any]) -> None:
+    def add_event(self, chat_id: str, method: str, params: dict[str, Any]) -> int:
+        """Store one event (and index its text for recall); returns its ``seq``."""
         payload = {
             "method": method,
             "params": clip_strings(params),
             "time": int(time.time() * 1000),
         }
         with self._lock:
-            self._db.execute(
+            cur = self._db.execute(
                 "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'event', ?)",
                 (chat_id, json.dumps(payload, ensure_ascii=False)),
             )
+            seq = int(cur.lastrowid or 0)
+            if self.recall_ready:
+                self._index(seq, chat_id, method, payload["params"], payload["time"])
             self._db.execute("UPDATE chats SET updated = ? WHERE id = ?", (_now(), chat_id))
             self._db.commit()
+        return seq
+
+    def search(
+        self, chat_id: str, query: str, *, before: int | None = None, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        """The indexed messages of one chat that match an FTS5 ``query`` (built by the caller
+        from plain words, never raw user text), best first. ``before`` keeps only events stored
+        before that ``seq``. Long messages come back as a snippet around the match."""
+        if not self.recall_ready or not query:
+            return []
+        # snippet(): up to 48 words around the match in a long message.
+        sql = (
+            "SELECT rowid, speaker, time, text, snippet(recall, 0, '', '', ' … ', 48)"
+            " FROM recall WHERE recall MATCH ? AND chat_id = ?"
+        )
+        args: list[Any] = [query, chat_id]
+        if before is not None:
+            sql += " AND rowid < ?"
+            args.append(before)
+        sql += " ORDER BY bm25(recall) LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            try:
+                rows = self._db.execute(sql, args).fetchall()
+            except sqlite3.OperationalError:
+                return []  # a query FTS5 cannot parse finds nothing
+        return [
+            {"seq": r[0], "speaker": r[1], "time": r[2], "text": r[3], "snippet": r[4]}
+            for r in rows
+        ]
 
     def events(self, chat_id: str) -> list[dict[str, Any]]:
         with self._lock:

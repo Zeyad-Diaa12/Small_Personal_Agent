@@ -11,10 +11,16 @@ also must to download a model. "Offline" embeds the full WebView2 installer (abo
 
 .PARAMETER PrepareOnly
 Stage and check the frozen core and llama.cpp, then stop before building the installer.
+
+.PARAMETER TargetName
+The Cargo output folder under companion/src-tauri/target (default "preview"). Use another
+name when Windows holds a folder of an earlier build (a scan or a pending delete), which
+makes bundling fail with "Access is denied".
 #>
 param(
     [ValidateSet('Bootstrapper', 'Offline')][string]$WebView = 'Bootstrapper',
-    [switch]$PrepareOnly
+    [switch]$PrepareOnly,
+    [ValidatePattern('^[A-Za-z0-9-]{1,32}$')][string]$TargetName = 'preview'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -146,7 +152,7 @@ $stage = Join-Path $work ('installer-stage-' + (Get-Date -Format 'yyyyMMdd-HHmms
 New-Item -ItemType Directory -Path $stage | Out-Null
 # Installer builds get their own Cargo folder, apart from `pnpm tauri build`: its copied
 # resources (the frozen core) are then never mixed with another build's files.
-$cargoTarget = Join-Path $work 'preview'
+$cargoTarget = Join-Path $work $TargetName
 $env:CARGO_TARGET_DIR = $cargoTarget
 
 Push-Location $repo
@@ -185,6 +191,23 @@ try {
         return
     }
 
+    Write-Host 'Writing the third-party notices...'
+    # The web view's packages come from a real build: the companion's Vite config lists the
+    # package folders it bundled when SPA_NOTICES_PACKAGES names a file.
+    $jsPackages = Join-Path $stage 'js-packages.json'
+    $env:SPA_NOTICES_PACKAGES = $jsPackages
+    try {
+        Push-Location $companion
+        Invoke-Native -Quiet -Failure 'Unable to build the web view.' { node node_modules/vite/bin/vite.js build } | Out-Null
+    } finally {
+        Pop-Location
+        Remove-Item Env:SPA_NOTICES_PACKAGES -ErrorAction SilentlyContinue
+    }
+    $notices = Join-Path $stage 'THIRD_PARTY_NOTICES.txt'
+    Invoke-Native -Quiet -Failure 'Unable to write the third-party notices.' {
+        uv run --locked --no-sync python (Join-Path $PSScriptRoot 'notices.py') --js-packages $jsPackages `
+            --llama-license $notice --cargo-manifest (Join-Path $companion 'src-tauri/Cargo.toml') --out $notices
+    } | Out-Null
     Write-Host "Building the installer (WebView2: $WebView)..."
     $icons = Join-Path $companion 'src-tauri/icons'
     New-InstallerBranding -Directory $stage -Mascot (Join-Path $icons 'icon.png')
@@ -206,6 +229,7 @@ try {
         ((Join-Path $stage 'spa-core') + '/') = 'runtime/spa-core/'
         ($runtime + '/') = 'runtime/llama/'
         (Join-Path $repo 'LICENSE') = 'LICENSE.txt'
+        $notices = 'THIRD_PARTY_NOTICES.txt'
     }
     # The preview has its own install and Start menu name. Core data stays in LocalAppData/SPA.
     $overlay = @{ productName = 'SPA Preview'; bundle = @{ resources = $resources; windows = $windows } }
@@ -238,6 +262,7 @@ try {
     $checksum = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$installer.sha256", "$checksum  $installerName`n", [Text.UTF8Encoding]::new($false))
     Copy-Item -LiteralPath (Join-Path $repo 'docs/windows-quick-start.md') -Destination $bundleDirectory
+    Copy-Item -LiteralPath $notices -Destination $bundleDirectory
     # Best effort: a scan may still hold PyInstaller's work files; the next build clears them.
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 
