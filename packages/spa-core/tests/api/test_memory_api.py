@@ -38,6 +38,12 @@ def test_the_old_name_setting_moves_into_the_profile_once(make_app, tmp_path: Pa
     assert make_app().memory.profile()["name"] == ""  # not moved again
 
 
+def test_a_name_the_profile_refuses_stays_in_settings(make_app, tmp_path: Path) -> None:
+    (tmp_path / "config.json").write_text(json.dumps({"user_name": "Pin Example"}))
+    app = make_app()
+    assert app.memory.profile()["name"] == "" and app.settings.user_name == "Pin Example"
+
+
 def test_settings_edit_the_profile_and_facts(make_app) -> None:
     app = make_app()
     events: list[tuple[str, dict[str, Any]]] = []
@@ -56,7 +62,8 @@ def test_settings_edit_the_profile_and_facts(make_app) -> None:
     with pytest.raises(RpcError):
         _call(app, "memory.update", id=note, text="my password is x")
     assert _call(app, "memory.delete", id=note)["deleted"]
-    assert any(m == "memory.changed" for m, _ in events)
+    changes = [p for m, p in events if m == "memory.changed"]
+    assert changes and not any("change_id" in p for p in changes)  # the user's, no chat Undo
 
     _call(app, "memory.add", text="Has a cat")
     _call(app, "memory.forget_everything")

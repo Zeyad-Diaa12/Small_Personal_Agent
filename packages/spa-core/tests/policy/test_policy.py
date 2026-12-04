@@ -63,3 +63,12 @@ def test_memory_changes_run_with_undo_until_the_chat_read_outside_text(check, to
 def test_the_user_can_still_make_memory_changes_ask(check, tools) -> None:
     d = check(tools["remember"], {"text": "x"}, overrides={"remember": "sensitive"})
     assert d.action == "ask"
+
+
+def test_a_raised_risk_never_skips_the_outside_text_check(check, tools) -> None:
+    raised = {"remember": "sensitive"}
+    d = check(tools["remember"], {"text": "x"}, overrides=raised, mode="auto", tainted=True)
+    assert (d.action, d.scopes) == ("ask", ("once",))
+    d = check(tools["remember"], {"text": "x"}, overrides=raised, tainted=True,
+              grants=Grants(always={"remember"}))  # fmt: skip
+    assert (d.action, d.scopes) == ("ask", ("once",))
