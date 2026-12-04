@@ -51,10 +51,13 @@ headers and OAuth sign-in kept in a DPAPI-encrypted secret store and never in co
 end of the prompt and loaded with `use_skill`, whose scripts always ask (ADR-0032),
 CPU and Vulkan llama.cpp runtimes with model memory sized from the GGUF file and a
 user-started on-device speed test (ADR-0033), rolling chat summaries plus on-device recall
-of summarized messages through SQLite full-text search (ADR-0034), computer use grounded in what a window
-shows: controls named by label, every action reporting what changed, screenshot points only for a
-screenshot the model saw, and a real-app suite (ADR-0035), long running tasks folded step by
-step and big input read in pieces with `read_more`, plus a context meter (ADR-0037).
+of summarized messages through SQLite full-text search (ADR-0034), computer use grounded in
+what a window shows: controls named by label, every action reporting what changed, screenshot
+points only for a screenshot the model saw, and a real-app suite (ADR-0035), an About you
+profile always in the prompt plus facts SPA saves when asked, shown with Undo and asking first
+once a chat read outside text, where only the user edits the free-text fields (ADR-0036), long
+running tasks folded step by step and big input read in pieces with `read_more`, plus a context
+meter (ADR-0037).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

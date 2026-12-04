@@ -52,6 +52,7 @@ Every significant technical or design decision is recorded here as an
 | [0033](0033-hardware-aware-performance.md) | Hardware-aware model performance | Accepted |
 | [0034](0034-long-chat-recall.md) | Rolling summaries and recall for long chats | Accepted |
 | [0035](0035-grounded-computer-use.md) | Grounded computer use: labels, action reports, screenshot fallback and a real-app suite | Accepted |
+| [0036](0036-about-you-and-saved-facts.md) | About you and saved facts | Accepted |
 | [0037](0037-long-tasks-and-big-input.md) | Long tasks, big input and a context meter | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

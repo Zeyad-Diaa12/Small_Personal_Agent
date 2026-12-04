@@ -31,12 +31,15 @@ export interface Excerpt {
 }
 
 export interface ChatItem {
-  kind: "user" | "agent" | "tool" | "error" | "info" | "summary" | "recall";
+  kind: "user" | "agent" | "tool" | "error" | "info" | "summary" | "recall" | "memory";
   text: string;
   detail?: string;
   raw?: string; // technical text behind a "Details" fold
   status?: "running" | "ok" | "failed";
   excerpts?: Excerpt[];
+  /** A memory change SPA made (ADR-0036): what Undo reverts, and whether it was undone. */
+  change_id?: string;
+  undone?: boolean;
   time: number;
 }
 
