@@ -79,3 +79,37 @@ Python SQLite SPA already uses) needs no model and no new dependency.
     small embedding model;
   - users wanting to see and edit kept facts (Option C);
   - models with much larger contexts making compaction rare.
+
+## Implementation note (2026-12-04)
+
+- **Index.** `storage/chats.py` indexes stored events as they are written. Each row's rowid is
+  the event's `seq`.
+  - What goes in: the user's message, SPA's messages and answers, and tool results. A tool
+    result is its 300-character preview, and any stored text is cut at 2,000 characters.
+  - What stays out: tool starts, and recall's own results, so recall never finds itself.
+  - The `recall_version` key in `meta` is the migration. A missing table or an older version
+    rebuilds the index from the stored events on start.
+  - If SQLite has no FTS5, recall is off and chats work as before.
+- **"The summarized part".** A search covers the open chat's events from before the running
+  task. It drops any hit still word for word in the history the model sees.
+  - This also covers turns that `fit()` dropped without a summary.
+  - The search is built from the plain words of the text: each word is quoted and the words
+    are joined with OR, so typed text is never read as FTS5 syntax. Common words are dropped,
+    and results are ranked with `bm25`.
+- **Automatic recall** runs once per task, after any compaction of that step. The excerpts go
+  into the task's user message, so the system prompt keeps its cache. The saved history keeps
+  the plain message.
+- **`recall_chat`** is built per step, like `find_tools`, and only when the chat has a summary.
+  It goes through the policy as a read-only tool and leaves the chat's taint unchanged.
+- **Text inside blocks.** An excerpt cannot open or close a `<skill>`, `<earlier_messages>` or
+  `<earlier_chat>` block. The summary block now uses the same guard.
+- **Exact counts.** `OpenAICompatBackend.count_tokens` asks llama-server for the chat-templated
+  prompt (`/apply-template`, tools included) and tokenizes it (`/tokenize`). It is optional, so
+  the model interface (ADR-0007) is unchanged.
+  - It is called only once the estimate passes 85% of the compaction point.
+  - It is skipped for requests with images.
+  - The count corrects the characters-per-token estimate.
+- **UI.** Both ways of recall send `agent.recalled`, which is stored with the chat. The
+  companion shows it as "Looked back at earlier messages": the count, then the excerpts with
+  speaker and time. A tool result is marked as possibly written by others. When nothing
+  matched, the step says so.

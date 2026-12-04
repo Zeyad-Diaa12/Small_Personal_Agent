@@ -22,12 +22,21 @@ export interface Approval {
   description?: string;
 }
 
+/** An earlier message of the chat that SPA looked back at (ADR-0034). */
+export interface Excerpt {
+  speaker: string; // "user", "assistant" or "tool:<name>"
+  time: number;
+  text: string;
+  untrusted?: boolean; // a tool result: may hold text written by others
+}
+
 export interface ChatItem {
-  kind: "user" | "agent" | "tool" | "error" | "info" | "summary";
+  kind: "user" | "agent" | "tool" | "error" | "info" | "summary" | "recall";
   text: string;
   detail?: string;
   raw?: string; // technical text behind a "Details" fold
   status?: "running" | "ok" | "failed";
+  excerpts?: Excerpt[];
   time: number;
 }
 

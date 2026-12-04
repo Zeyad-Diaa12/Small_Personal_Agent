@@ -118,6 +118,7 @@ class Application:
             save_always=self._save_always,
             on_history=self.chats.save_history,
             skills=SkillBook(self.skills, on),
+            recall_search=self.chats.recall,  # the open chat only (ADR-0034)
         )
         self.chats.restore()
         RpcHandlers(self).register(self.server)
