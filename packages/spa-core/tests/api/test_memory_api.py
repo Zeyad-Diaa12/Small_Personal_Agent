@@ -51,6 +51,7 @@ def test_settings_edit_the_profile_and_facts(make_app) -> None:
     fields = _call(app, "profile.get")["fields"]
     assert [f["key"] for f in fields][:2] == ["name", "preferred_name"]
     assert {f["key"]: f["agent"] for f in fields}["reply_style"] is False
+    assert {f["key"]: f["choices"] for f in fields}["pronouns"] == ["he/him", "she/her"]
     _call(app, "profile.set", key="reply_style", value="Short answers, please.")
     assert app.memory.profile()["reply_style"] == "Short answers, please."
     with pytest.raises(RpcError):

@@ -188,6 +188,7 @@ class RpcHandlers:
                     "limit": f.limit,
                     "agent": f.agent,
                     "hint": f.hint,
+                    "choices": list(f.choices),
                     "value": values[f.key],
                 }
                 for f in PROFILE

@@ -35,12 +35,14 @@ class Field:
     limit: int
     agent: bool  # whether SPA may set it (short, one-line fields only)
     hint: str = ""
+    # When set, the only values allowed (besides empty, for not set).
+    choices: tuple[str, ...] = ()
 
 
 PROFILE: tuple[Field, ...] = (
     Field("name", "Name", 80, True, "Your full name."),
     Field("preferred_name", "What SPA calls you", 80, True, "A first name or nickname."),
-    Field("pronouns", "Pronouns", 80, True),
+    Field("pronouns", "Pronouns", 80, True, choices=("he/him", "she/her")),
     Field("job_title", "Job title", 80, True),
     Field("location", "Where you are", 80, True, "A city or country, for time and places."),
     Field("languages", "Languages", 80, True),
@@ -257,6 +259,11 @@ class Memory:
         if by_agent and not spec.agent:
             raise MemoryRefused(f"Only the user can change {spec.label!r}, in Settings.")
         value = check_text(value, spec.limit, one_line=spec.agent)
+        if spec.choices and value:
+            match = next((c for c in spec.choices if c == value.casefold()), None)
+            if match is None:
+                raise MemoryRefused(f"{spec.label} can be {' or '.join(spec.choices)}.")
+            value = match
         previous = self._write_profile(key, value)
         if by_agent:
             self._changed(
