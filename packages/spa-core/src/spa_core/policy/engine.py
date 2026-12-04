@@ -117,7 +117,7 @@ def decide(
     if key in grants.always and not may_always_allow(tool, overrides):
         grants = Grants(always=grants.always - {key}, task=grants.task)
 
-    if "money" in tool.side_effects:
+    if "money" in tool.side_effects or tool.pays(args):
         return Decision("ask", risk, "payments always need approval", ("once",))
     if tool.executes(args):
         return Decision("ask", risk, "it can run programs or code, so it always asks", ("once",))
