@@ -105,6 +105,8 @@ def test_a_summarized_chat_recalls_and_offers_recall_chat(harness, tmp_path: Pat
     recalled = [p for m, p in h.events if m == "agent.recalled"]
     assert [p["source"] for p in recalled] == ["auto", "tool"]
     assert recalled[0]["excerpts"][0]["speaker"] == "user"
+    texts = [e["text"] for p in recalled for e in p["excerpts"]]
+    assert "What was my locker code?" not in texts  # the running task is never "earlier"
     # The excerpts were for that request only; the chat's taint is unchanged.
     users = [m.content for m in saved[-1] if m.role == "user"]
     assert users[-1] == "What was my locker code?"
