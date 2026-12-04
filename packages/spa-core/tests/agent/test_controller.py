@@ -210,6 +210,26 @@ def test_loading_a_chat_sets_the_private_mark(harness) -> None:
     assert h.agent.private is True
 
 
+def test_a_site_grant_names_the_site_on_the_card(harness) -> None:
+    from spa_core.tools.base import Tool
+    from spa_model import ToolSpec
+
+    spec = ToolSpec("page_type", "Type.", {"type": "object", "properties": {}})
+    typing = Tool(
+        spec=spec, risk="sensitive", run=lambda a: "typed", sends=lambda a: True,
+        sends_to=lambda a: "site:google.com",
+    )  # fmt: skip
+    h = harness(
+        [ModelResponse.of_call("page_type", {}), ModelResponse.of_text("OK.")], extra=[typing]
+    )
+    h.agent.load_history([Message("user", "x")], tainted=True, private=True)
+    h.agent.submit("reply")
+    card = h.wait_for("approval.requested")
+    assert card["for_site"] == "google.com" and "for_app" not in card
+    h.agent.respond(card["approval_id"], "reject")
+    h.wait_for("task.completed")
+
+
 def test_the_summary_is_shown_as_notes_not_instructions() -> None:
     from spa_core.agent import compaction
     from spa_core.agent.controller import Agent

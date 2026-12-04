@@ -31,3 +31,9 @@ export const when = (t: string) => {
   const d = new Date(t);
   return isNaN(+d) ? t : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 };
+
+/** What each approval mode asks for (ADR-0027, ADR-0041), worded the same everywhere. */
+export const MODE_TEXT = {
+  manual: "Asks before anything risky, by risk level.",
+  auto: "Works without asking. Still asks before payments, deleting and running programs, and before sending your own data off this computer after reading something written by others.",
+} as const;

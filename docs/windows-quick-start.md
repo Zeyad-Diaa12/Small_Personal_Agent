@@ -26,7 +26,7 @@ On its first start, SPA opens a short welcome. Each step can be skipped, and if 
 2. **About you:** what SPA should call you, your pronouns, what you do, where you are, your languages and likes, and how it should reply. Everything is optional. SPA reads it at the start of every chat. Change it later in **Settings → About you**.
 3. **Your model:** start with **Qwen 3.5 · 2B** for the smaller download, or choose another one. Read the source and download size, then select **Download and set up**. SPA shows the progress, checks the files and starts the model. You can go on while it downloads.
    - If you already have a compatible model, choose **Use existing files**, enter the full path to the `.gguf` file, leave **llama-server program** blank and select **Save changes**. For a fully offline setup, bring the GGUF file separately.
-4. **You're in charge:** how approvals, the stop key, allowed folders and the activity log work. You can also turn on **Let me use your app windows** here (see section 5).
+4. **You're in charge:** choose how often SPA asks. **Manual** asks before anything risky. **Auto** just does the work, but still asks before payments, deleting and running programs, and before sending your own data off the PC after reading something written by others. The step also shows the stop key, allowed folders and the activity log. You can turn on **Let me use your app windows** here too (see section 5).
 5. **Ready:** a summary of what is set up. When the model is ready, select **Open my first chat**.
 
 Later, **Settings → Getting started** shows a checklist of what is left, and **See the welcome again** replays the welcome.

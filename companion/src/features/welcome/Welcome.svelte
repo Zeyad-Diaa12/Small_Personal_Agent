@@ -10,6 +10,7 @@
   import Icon from "../../ui/Icon.svelte";
   import Sprite from "../character/Sprite.svelte";
   import Switch from "../settings/controls/Switch.svelte";
+  import { MODE_TEXT } from "../settings/format";
   import ModelPage from "../settings/pages/ModelPage.svelte";
   import type { SettingsStore } from "../settings/store.svelte";
   import { FIRST_CHAT_EXAMPLE, markFirstChatTried, setWelcomeStep, welcomeStep } from "../settings/walkthrough";
@@ -94,6 +95,23 @@
     if (store.error) {
       computerError = store.error;
       store.discard();
+    }
+  }
+
+  // Nothing is picked until the user picks here (ADR-0041 §5); the default stays Manual.
+  let picked = $state<"manual" | "auto" | null>(null);
+  let pickingMode = $state(false);
+  let modeError = $state("");
+  async function pickMode(mode: "manual" | "auto"): Promise<void> {
+    pickingMode = true;
+    modeError = "";
+    try {
+      await core.setApprovalMode(mode);
+      picked = mode;
+    } catch {
+      modeError = "Could not change how SPA asks. Try again, or use the mode button in the chat.";
+    } finally {
+      pickingMode = false;
     }
   }
 
@@ -215,8 +233,16 @@
         <p class="kicker">Step 3 of 4</p>
         <h1 bind:this={heading} tabindex="-1">You're in charge</h1>
         <p class="lead">Here's how you keep the wheel. You can change all of it later in Settings.</p>
+        <h2 class="ask-title" id="ask-title">How often should I ask?</h2>
+        <div class="modes" role="radiogroup" aria-labelledby="ask-title">
+          {#each [["manual", "Manual", "I ask before I change, send or click anything risky."], ["auto", "Auto", "I just do it. " + MODE_TEXT.auto.replace("Works without asking. Still asks", "I still ask")]] as [v, title, text]}
+            <button type="button" role="radio" aria-checked={picked === v} class:on={picked === v} disabled={!core.connected || pickingMode} onclick={() => void pickMode(v as "manual" | "auto")}>
+              <b>{title}</b><span>{text}</span>
+            </button>
+          {/each}
+        </div>
+        {#if modeError}<p class="err" role="alert">{modeError}</p>{/if}
         <ul class="points">
-          <li><span class="ic"><Icon name="chat" size={16} /></span><div><b>I ask first</b><span>Before I change a file outside your allowed folders, send something or click in an app, I show you exactly what I want to do and wait for your OK.</span></div></li>
           <li><span class="ic"><Icon name="stop" size={16} /></span><div><b>Stop me anytime</b><span>Use the stop button in the chat, or press <kbd>Ctrl+Alt+Shift+K</kbd> anywhere.</span></div></li>
           <li><span class="ic"><Icon name="folder" size={16} /></span><div><b>Allowed folders</b><span>{(store.s?.allowed_folders ?? []).length ? `I may write here without asking: ${store.s.allowed_folders.map((f: string) => f.split(/[\\/]/).pop()).join(", ")}.` : "No folders are open to me yet; I ask before writing anywhere."}</span></div></li>
           <li><span class="ic"><Icon name="list" size={16} /></span><div><b>Everything is logged</b><span>Settings → Activity log shows every action and every approval.</span></div></li>
@@ -295,6 +321,14 @@
   .err { margin: 12px 0 0; color: var(--dest); font-size: 13px; }
   .points { list-style: none; margin: 22px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
   .points.stack { grid-template-columns: minmax(0, 620px); }
+  .ask-title { margin: 22px 0 0; color: var(--navy); font-size: 15px; }
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 10px; max-width: 760px; }
+  .modes button { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; text-align: left; padding: 14px; background: #fffdf7; border: 2px solid var(--line); color: var(--ink); font: inherit; cursor: pointer; }
+  .modes button:hover:not(:disabled):not(.on) { border-color: var(--navy); background: var(--gold-soft); }
+  .modes button.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
+  .modes button:disabled { cursor: default; opacity: .6; }
+  .modes b { display: block; font-size: 14px; color: inherit; }
+  .modes span { display: block; margin-top: 4px; font-size: 12.5px; line-height: 1.5; color: inherit; opacity: .85; }
   .points li { display: flex; gap: 12px; padding: 14px; background: #fffdf7; border: 1px solid var(--line); }
   .points .ic { display: grid; place-items: center; width: 34px; height: 34px; flex: none; background: var(--cream); color: var(--navy); border: 2px solid var(--gold-soft); }
   .points b { display: block; color: var(--navy); font-size: 14px; }

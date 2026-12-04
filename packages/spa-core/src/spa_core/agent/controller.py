@@ -777,6 +777,8 @@ class Agent:
         details = {"data_egress": tool.data_egress, "description": tool.spec.description[:300]}
         if decision.grant and decision.grant.startswith("typing:"):
             details["for_app"] = decision.grant.removeprefix("typing:")
+        elif decision.grant and decision.grant.startswith("site:"):
+            details["for_site"] = decision.grant.removeprefix("site:")
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled
