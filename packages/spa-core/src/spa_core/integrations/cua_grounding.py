@@ -22,6 +22,12 @@ _ROW = re.compile(
 )
 _TREE_ROW = re.compile(r"^\s*-\s+(?=\[\d+\])")
 _DIFF_ROW = re.compile(r"^(?P<mark>[+~-])\s+(?=\[\d+\])")
+# A changed row without a number: plain text such as a status line ("~ Text \"Saved\"").
+_DIFF_TEXT = re.compile(r'^[+~]\s+(?:Text|StatusBar|Static)\s+"')
+# Roles an action means, when one label names several controls (a "Note" tab and a "Note" box).
+PRESSED = ("Button", "TabItem", "MenuItem", "ListItem", "CheckBox", "RadioButton", "Hyperlink",
+           "SplitButton", "TreeItem")  # fmt: skip
+TYPED = ("Edit", "Document", "ComboBox")
 _ID = re.compile(r"(?:^|\s)id=(?P<id>[^\s\]]+)")
 _ACTIONS = re.compile(r"actions=\[(?P<a>[^\]]*)\]")
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
@@ -60,6 +66,8 @@ class View:
     max_elements: int | None = None
     # The screenshot the model last saw of this window (ADR-0035 §4); used once.
     capture_id: str | None = None
+    # Its plain text without numbers (a status line), to see what an action changed there.
+    texts: tuple[str, ...] = ()
 
 
 def parse_row(text: str) -> Row | None:
@@ -91,8 +99,38 @@ def parse_tree(text: str) -> dict[int, Row]:
 
 
 def diff_lines(text: str) -> list[str]:
-    """The ``+``/``~``/``-`` rows of a diff read, in the driver's order."""
-    return [line.strip() for line in text.splitlines() if _DIFF_ROW.match(line.strip())]
+    """The ``+``/``~``/``-`` rows of a diff read, in the driver's order, with new or changed
+    plain text (a status line often says what an action did)."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if _DIFF_ROW.match(line.strip()) or _DIFF_TEXT.match(line.strip())
+    ]
+
+
+_TEXT_ROW = re.compile(r'^\s*-\s+((?:Text|StatusBar|Static)\s+"(?:[^"\\]|\\.)*")')
+
+
+def texts(tree: str) -> tuple[str, ...]:
+    """The plain text rows (no number) of a full window read, such as a status line."""
+    return tuple(m[1] for line in tree.splitlines() if (m := _TEXT_ROW.match(line)))
+
+
+def compare(
+    old: dict[int, Row], new: dict[int, Row], old_texts: tuple[str, ...], new_texts: tuple[str, ...]
+) -> list[str]:
+    """What changed between two full reads of a window whose rows were renumbered, in the diff
+    format: controls gone and new (by role and name), and new plain text (ADR-0038)."""
+
+    def key(r: Row) -> tuple[str, str]:
+        return r.role, r.name
+
+    before = {key(r) for r in old.values()}
+    after = {key(r) for r in new.values()}
+    gone = [f"- {r.describe()}" for r in old.values() if key(r) not in after]
+    added = [f"+ {r.describe()}" for r in new.values() if key(r) not in before]
+    said = [f"~ {t}" for t in new_texts if t not in old_texts]
+    return said + gone + added
 
 
 def apply_diff(rows: dict[int, Row], lines: list[str]) -> dict[int, Row]:
@@ -112,13 +150,15 @@ def apply_diff(rows: dict[int, Row], lines: list[str]) -> dict[int, Row]:
     return out
 
 
+NO_CHANGE = "Nothing in the window changed"
+
+
 def report(lines: list[str]) -> str:
     """What changed, for the model: at most a dozen rows."""
     if not lines:
-        # The diff covers numbered rows only: plain text (an expression line) may have changed.
         return (
-            "No numbered control changed. Text without a number may have; if you need to know, "
-            "or the window is still updating, read it again."
+            f"{NO_CHANGE} that SPA can see. If the window is still updating, read it again in a "
+            "moment."
         )
     shown = lines[:MAX_REPORT_LINES]
     more = len(lines) - len(shown)
@@ -136,11 +176,12 @@ def _words(text: str) -> list[str]:
     return [w.lower() for w in _WORDS.findall(text)]
 
 
-def find_label(rows: dict[int, Row], label: str) -> Row:
+def find_label(rows: dict[int, Row], label: str, prefer: tuple[str, ...] = ()) -> Row:
     """The control a label names: an exact name, then an exact id, then a control whose name or
     id holds all the label's words ("7" finds ``num7Button``), then a name it starts.
-    Several matches prefer controls that can be acted on; still several is an error that lists
-    them, and so is none."""
+    Several matches prefer controls that can be acted on, then the roles the action means
+    (``prefer``: a click means the "Note" tab, typing means the "Note" box); still several is an
+    error that lists them, and so is none."""
     want = _norm(label)
     if not want:
         raise ToolFailed("label is empty. Give a control's name as the window shows it.")
@@ -156,6 +197,8 @@ def find_label(rows: dict[int, Row], label: str) -> Row:
         if not hits:
             continue
         acting = [r for r in hits if r.actionable] or hits
+        if len(acting) > 1 and prefer:
+            acting = [r for r in acting if r.role in prefer] or acting
         if len(acting) == 1:
             return acting[0]
         listed = "; ".join(r.describe() for r in acting[:6])

@@ -192,6 +192,38 @@ def test_user_servers_cannot_take_the_reserved_name() -> None:
     assert manager.tools == []
 
 
+def test_a_hung_managed_server_starts_again_on_its_own() -> None:
+    """ADR-0038: a dialog keeps cua-driver's call waiting, and every later call with it; SPA
+    gives its calls a short limit and starts the driver again."""
+    import sys
+
+    echo = str(Path(__file__).with_name("echo_server.py"))
+    events: list[tuple[str, dict]] = []
+    manager = McpManager(lambda m, p: events.append((m, p)))
+    managed = ManagedServer(
+        McpServerSettings(name="computer", command=sys.executable, args=[echo]),
+        lambda t: t, timeout=cua.CALL_SECONDS,
+    )  # fmt: skip
+    user = McpServerSettings(name="mine", command=sys.executable, args=[echo])
+    try:
+        manager.start([user], [managed])
+        before = {t.name for t in manager.tools}
+        assert any(n.startswith("computer__") for n in before)
+        assert manager.restart("computer") is True
+        assert {t.name for t in manager.tools} == before  # the same tools, a new process
+        assert manager.restart("mine") is False  # only SPA's own servers restart this way
+        assert sum(1 for m, p in events if m == "mcp.connected" and p["server"] == "computer") == 2
+    finally:
+        manager.stop()
+    assert cua.CuaDriver(Path("x.exe")).server().timeout == cua.CALL_SECONDS < 60
+
+
+def test_bringing_windows_forward_is_on_unless_turned_off() -> None:
+    assert Settings().computer_foreground is True
+    assert Settings.from_dict({"computer_foreground": False}).computer_foreground is False
+    assert Settings.from_dict({"computer_foreground": "no"}).computer_foreground is True
+
+
 def test_computer_use_setting_is_strictly_boolean() -> None:
     assert Settings.from_dict({"computer_use": "yes"}).computer_use is False
     assert Settings.from_dict({"computer_use": True}).computer_use is True

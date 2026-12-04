@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 import pytest
-from spa_core.integrations import cua
+from spa_core.integrations import cua, private_windows, win32_ui
 from spa_core.integrations import cua_grounding as g
 from spa_core.tools.base import Tool, ToolFailed
 from spa_model import ToolSpec
@@ -40,6 +40,9 @@ DIFF = """since s00000001: 1 added, 1 changed, 1 removed. Use element_tokens s00
 + [26] Button "Clear entry" [id=clearEntryButton actions=[invoke]]
 ~ [8] Text "Display is 7" [id=CalculatorResults actions=[invoke]]
 - [26] Button "Clear" [id=clearButton actions=[invoke]]"""  # noqa: E501
+UNCHANGED = """window_id=2 pid=1 elements=12 snapshot_id=s00000002
+
+no change since s00000001. Rows and indices are as before; use snapshot_id s00000002 in element_tokens (s00000002:N)."""  # noqa: E501
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -48,7 +51,7 @@ SCHEMA = {
             "pid": "integer", "window_id": "integer", "element_token": "string",
             "include_screenshot": "boolean", "since": "string", "query": "string",
             "max_elements": "integer", "text": "string", "x": "number", "y": "number",
-            "capture_id": "string",
+            "capture_id": "string", "key": "string", "delivery_mode": "string",
         }.items()
     },
     "required": ["pid", "window_id"],
@@ -62,10 +65,13 @@ class FakeDriver:
         self.sent: dict[str, list[dict]] = {}
         self.tree, self.diff, self.status = tree, diff, status
         self.reads = 0
+        self.fail: dict[str, Exception] = {}  # a tool name -> what calling it raises
 
     def tool(self, name: str) -> Tool:
         def run(args: dict) -> str:
             self.sent.setdefault(name, []).append(dict(args))
+            if name in self.fail:
+                raise self.fail[name]
             if name != "get_window_state":
                 return json.dumps({"text": "Sent, effect not verified: Performed UIA Invoke"})
             self.reads += 1
@@ -74,7 +80,7 @@ class FakeDriver:
             images = []
             if "since" in args:
                 structured["since_status"] = self.status
-                text = self.diff if self.status == "diff" else self.tree
+                text = {"diff": self.diff, "no_change": UNCHANGED}.get(self.status, self.tree)
             else:
                 text = self.tree
                 if args.get("include_screenshot"):
@@ -181,6 +187,26 @@ def test_a_renumbered_or_rebuilt_window_asks_for_a_new_read() -> None:
     assert d.views[(1, 2)].rows[54].name == "Seven"  # the full read's rows are kept
 
 
+def test_an_action_that_changed_nothing_keeps_the_rows() -> None:
+    # The driver answers "no_change" without rows; they and their numbers stay as they were.
+    same = FakeDriver(status="no_change")
+    _, t = adapted(same, "click")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Seven"}))
+    assert g.NO_CHANGE in out and "gone" not in out
+    t["click"].run({"label": "Eight"})
+    assert same.sent["click"][-1]["element_token"] == "s00000002:55"  # noqa: S105
+
+
+def test_an_empty_full_read_is_not_reported_as_every_control_gone() -> None:
+    empty = FakeDriver(tree=TREE, status="full")
+    _, t = adapted(empty, "click")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    empty.tree = "window_id=2 pid=1 elements=0 snapshot_id=s00000002"
+    out = str(t["click"].run({"label": "Seven"}))
+    assert "could not read the window" in out and "- [" not in out
+
+
 def test_a_failed_read_after_the_action_does_not_fail_the_action(fake: FakeDriver) -> None:
     d, t = adapted(fake, "click")
     t["get_window_state"].run({"pid": 1, "window_id": 2})
@@ -243,4 +269,232 @@ def test_the_report_is_short() -> None:
     lines = [f'~ [{i}] Text "row {i}"' for i in range(40)]
     out = g.report(lines)
     assert len(out) <= g.MAX_REPORT_CHARS and "28 more changes" in out
-    assert g.report([]).startswith("No numbered control changed.")
+    assert g.report([]).startswith(g.NO_CHANGE)
+
+
+def test_a_changed_status_line_is_reported_with_the_controls() -> None:
+    """ADR-0038: a status line has no number, but it is often what says an action worked."""
+    diff = (
+        "since s1: 0 added, 2 changed, 1 removed.\n"
+        '~ Text "Removed Cherries, 6 left" [id=4850]\n'
+        '~ MenuBar "Removed Cherries, 6 left" [id=1579]\n'
+        '- [2] ListItem "Cherries" [actions=[invoke,select]]\n'
+    )
+    lines = g.diff_lines(diff)
+    assert lines == ['~ Text "Removed Cherries, 6 left" [id=4850]', lines[1]]
+    assert lines[1].startswith("- [2] ListItem")
+    rows = {2: g.Row(2, "ListItem", "Cherries"), 3: g.Row(3, "Button", "Remove")}
+    assert set(g.apply_diff(rows, lines)) == {3}  # a row without a number changes no rows
+
+
+# ---- windows that are hard to drive in the background (ADR-0038) ------------------------------
+PAD = """window_id=2 pid=1 elements=4 snapshot_id=s00000001
+- Window "SPA Test Pad"
+  - [0] Edit "Note" [id=11 actions=[set_value]]
+  - [4] Button "Clear" [id=12 actions=[invoke]]
+  - [5] TabItem "Note" [actions=[select]]
+  - [6] TabItem "Order" [actions=[select]]
+  - [8] ListItem "Cherries" [actions=[invoke,select]]
+"""
+SAME = "since s00000001: no change since s00000001. Rows and indices are as before."
+SAVED = 'since s00000001: 0 added, 1 changed, 0 removed.\n~ Text "Note cleared" [id=40]'
+
+
+def test_setting_a_value_without_a_field_names_the_fields_it_could_be() -> None:
+    # The driver says only "requires an admitted element target"; a 4B model repeated that call
+    # 16 times (2026-12-04).
+    pad = FakeDriver(tree=PAD, diff=SAVED)
+    _, t = adapted(pad, "set_value")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    with pytest.raises(ToolFailed, match="this window has: label 'Note'"):
+        t["set_value"].run({"value": "Alex Doe"})
+    assert "set_value" not in pad.sent
+    t["set_value"].run({"value": "Alex Doe", "label": "Note"})
+    assert pad.sent["set_value"][-1]["element_token"].endswith(":0")
+
+
+def test_a_button_is_pressed_with_space_so_a_dialog_cannot_block_the_driver() -> None:
+    """An accessibility Invoke waits for the dialog the button opens, and the driver with it
+    (the Test Pad's Clear, 2026-12-04); Space opens it and returns."""
+    pad = FakeDriver(tree=PAD, diff=SAVED)
+    _, t = adapted(pad, "click", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Clear"}))
+    assert "click" not in pad.sent
+    assert pad.sent["press_key"][-1] == {"key": "space", "element_token": "s00000001:4"}
+    assert out.startswith('Clicked [4] Button "Clear" (pressed with Space).')
+    assert '~ Text "Note cleared"' in out  # the status line says what happened
+
+
+def test_a_button_that_opened_a_dialog_is_not_taken_for_one_that_ignores_space(
+    monkeypatch,
+) -> None:
+    # Behind a message box the main window looks unchanged; that is not "Space did nothing",
+    # and the next press must not fall back to an Invoke that the dialog would block.
+    monkeypatch.setattr(win32_ui, "waiting_over", lambda hwnd: (78, "Confirm"))
+    monkeypatch.setattr(private_windows, "private_reason", lambda pid, hwnd: None)
+    pad = FakeDriver(tree=PAD, status="no_change")
+    d, t = adapted(pad, "click", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Clear"}))
+    assert "It opened the window 'Confirm' (window_id 78)" in out
+    assert g.NO_CHANGE not in out and "click it again" not in out
+    assert d.last == (1, 78) and not d._no_space
+
+
+def test_a_button_that_ignores_space_is_clicked_the_usual_way_next_time() -> None:
+    pad = FakeDriver(tree=PAD, diff=SAME)
+    _, t = adapted(pad, "click", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Clear"}))
+    assert g.NO_CHANGE in out and "click it again" in out and "click" not in pad.sent
+    t["click"].run({"label": "Clear"})
+    assert pad.sent["click"][-1]["element_token"].endswith(":4")
+    # No keyboard route at all (a control without its own window): a normal click at once.
+    other = FakeDriver(tree=PAD, diff=SAVED)
+    other.fail["press_key"] = ToolFailed("background_unavailable: no native keyboard target")
+    _, t = adapted(other, "click", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    assert "(pressed with Space)" not in str(t["click"].run({"label": "Clear"}))
+    assert len(other.sent["click"]) == 1
+
+
+def test_a_renumbered_window_still_says_what_the_action_did() -> None:
+    """The driver sends a full read when rows were renumbered; SPA compares the two itself. A
+    run removed three fruits when "changed a lot" hid the status line (2026-12-04)."""
+    before = """window_id=2 pid=1 elements=3 snapshot_id=s00000001
+- Window "SPA Test Pad"
+    - [1] ListItem "Bananas" [actions=[invoke,select]]
+    - [2] ListItem "Cherries" [actions=[invoke,select]]
+    - [3] Button "Remove" [id=12 actions=[invoke]]
+  - Text "Ready" [id=40]
+"""
+    after = """window_id=2 pid=1 elements=2 snapshot_id=s00000002
+- Window "SPA Test Pad"
+    - [1] ListItem "Bananas" [actions=[invoke,select]]
+    - [2] Button "Remove" [id=12 actions=[invoke]]
+  - Text "Removed Cherries, 6 left" [id=40]
+"""
+    pad = FakeDriver(tree=before, status="too_much_changed")
+    d, t = adapted(pad, "click")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    pad.tree = after
+    out = str(t["click"].run({"label": "Remove"}))
+    assert '~ Text "Removed Cherries, 6 left"' in out
+    assert '- [2] ListItem "Cherries"' in out and "renumbered" in out
+    assert d.views[(1, 2)].rows[2].name == "Remove"  # the new numbers are kept
+
+
+def test_a_classic_tab_gets_a_real_click_when_that_is_allowed(monkeypatch) -> None:
+    """A classic tab control shows the tab as chosen after an accessibility Select but keeps
+    the old page, and then ignores a real click on that tab too (WinForms, 2026-12-04)."""
+    monkeypatch.setattr(win32_ui, "has_class", lambda hwnd, *names: hwnd == 2)
+    pad = FakeDriver(tree=PAD, diff=SAVED)
+    d, t = adapted(pad, "click", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Order"}))
+    assert pad.sent["click"][-1]["delivery_mode"] == "foreground"
+    assert "real click" in out and "press_key" not in pad.sent
+    t["click"].run({"label": "Cherries"})  # a classic list box's item too
+    assert pad.sent["click"][-1]["delivery_mode"] == "foreground"
+    d.foreground = lambda: False
+    with pytest.raises(ToolFailed, match="Settings > Computer use"):
+        t["click"].run({"label": "Note"})
+
+
+def test_another_tab_that_does_not_switch_is_clicked_again_in_front_once(monkeypatch) -> None:
+    monkeypatch.setattr(win32_ui, "has_class", lambda hwnd, *names: False)
+    pad = FakeDriver(tree=PAD, diff=SAME)
+    d, t = adapted(pad, "click")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Order"}))
+    first, again = pad.sent["click"]
+    assert "delivery_mode" not in first and again["delivery_mode"] == "foreground"
+    assert "real click" in out
+    d.foreground = lambda: False  # not allowed: the report says nothing changed, no retry
+    t["click"].run({"label": "Order"})
+    assert len(pad.sent["click"]) == 3
+
+
+def test_a_call_that_hangs_restarts_the_driver_and_says_what_waits(monkeypatch) -> None:
+    from spa_core.integrations.win32_ui import Control
+
+    monkeypatch.setattr(win32_ui, "windows_of", lambda pid: [(77, "Save As"), (2, "Pad")])
+    monkeypatch.setattr(
+        win32_ui, "controls",
+        lambda hwnd: [Control("Field", "Untitled.txt", focused=True),
+                      Control("Button", "Save", default=True), Control("Button", "Cancel")],
+    )  # fmt: skip
+    monkeypatch.setattr(private_windows, "private_reason", lambda pid, hwnd: None)
+    pad = FakeDriver(tree=PAD, diff=SAVED)
+    d, t = adapted(pad, "click")
+    restarts: list[bool] = []
+    d.on_hang = lambda: restarts.append(True) or True
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    pad.fail["click"] = RuntimeError("MCPError: Request 'tools/call' timed out")
+    out = str(t["click"].run({"label": "Clear"}))
+    assert restarts == [True] and "did not answer" in out
+    assert "'Save As' (window_id 77) is open and waiting" in out
+    assert 'Field "Untitled.txt" (has the focus)' in out and 'Button "Save" (default)' in out
+    assert d.last == (1, 77) and not d.snapshots  # keys now go to the dialog
+    pad.fail["click"] = RuntimeError("some other failure")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    with pytest.raises(RuntimeError, match="other failure"):
+        t["click"].run({"label": "Clear"})
+
+
+def test_keys_for_a_window_a_dialog_disabled_go_to_the_dialog(monkeypatch) -> None:
+    """The model typed the file name into the main window, which a Save As dialog had
+    disabled, five times (2026-12-04)."""
+    monkeypatch.setattr(
+        win32_ui, "waiting_over", lambda hwnd: (77, "Save As") if hwnd == 2 else None
+    )
+    pad = FakeDriver(tree=PAD, diff=SAVED)
+    d, t = adapted(pad, "type_text", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["type_text"].run({"pid": 1, "window_id": 2, "text": "notes.txt"}))
+    assert pad.sent["type_text"][-1]["window_id"] == 77
+    assert "sent to the window 'Save As'" in out and d.last == (1, 77)
+    t["press_key"].run({"key": "return", "window_id": 5})  # a window that takes input: as given
+    assert pad.sent["press_key"][-1]["window_id"] == 5
+
+
+def test_a_read_the_app_does_not_answer_says_what_waits(monkeypatch) -> None:
+    monkeypatch.setattr(win32_ui, "windows_of", lambda pid: [(78, "Confirm"), (2, "Pad")])
+    monkeypatch.setattr(win32_ui, "controls", lambda hwnd: [])
+    monkeypatch.setattr(private_windows, "private_reason", lambda pid, hwnd: None)
+    stuck = FakeDriver(tree="window_id=2 pid=1 elements=0 snapshot_id=s00000001\n(The UIA "
+                       "provider for hwnd 0x2, class 'X', did not answer.)")  # fmt: skip
+    d, t = adapted(stuck)
+    out = str(t["get_window_state"].run({"pid": 1, "window_id": 2}))
+    assert "'Confirm' (window_id 78) is open and waiting" in out and "escape cancels" in out
+    assert d.last == (1, 78)
+
+
+def test_a_waiting_private_window_is_not_described(monkeypatch) -> None:
+    monkeypatch.setattr(win32_ui, "windows_of", lambda pid: [(79, "Sign in")])
+    monkeypatch.setattr(private_windows, "private_reason", lambda pid, hwnd: "a sign-in")
+    d = cua.CuaDriver(Path("cua-driver.exe"), run=lambda a: "")
+    out = d._waiting({"pid": 1, "window_id": 2})
+    assert "private window" in out and "Sign in" not in out
+
+
+def test_the_window_manager_names_classic_controls() -> None:
+    from spa_core.integrations import win32_ui as w
+
+    assert w._kind("Button", 0x0) == "Button" and w._kind("Button", 0x3) == "Check box"
+    assert w._kind("WindowsForms10.EDIT.app.0.1b", 0) == "Field"
+    assert w._kind("SysTreeView32", 0) is None
+    shown = w.Control("Field", "secret", password=True).describe()
+    assert "secret" not in shown and "password" in shown
+
+
+def test_a_label_on_a_tab_and_a_box_means_what_the_action_does() -> None:
+    rows = {
+        0: g.Row(0, "Edit", "Note", actions=("set_value",)),
+        5: g.Row(5, "TabItem", "Note", actions=("select",)),
+    }
+    assert g.find_label(rows, "Note", g.PRESSED).index == 5
+    assert g.find_label(rows, "Note", g.TYPED).index == 0
+    with pytest.raises(ToolFailed, match="Several controls"):
+        g.find_label(rows, "Note")

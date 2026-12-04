@@ -19,6 +19,11 @@ def test_only_window_actions_and_starting_apps_are_approved() -> None:
     assert desktop.answer_for("launch_app") == "approve"
     for tool in ("run_command", "write_file", "open_url", "mcp__x__y"):
         assert desktop.answer_for(tool) == "reject"
+    # A Test Pad task: only actions on the Test Pad's process (2026-12-04, ADR-0038).
+    assert desktop.answer_for("computer__click", 7, {7}) == "approve"
+    assert desktop.answer_for("computer__type_text", 8, {7}) == "reject"
+    assert desktop.answer_for("computer__type_text", None, {7}) == "reject"
+    assert desktop.answer_for("launch_app", 7, {7}) == "reject"
 
 
 def test_a_run_passes_only_when_the_app_and_the_answer_agree() -> None:
@@ -42,10 +47,12 @@ def test_the_summary_counts_passes_per_task() -> None:
     assert s["tasks"]["a"] == {"passed": 1, "runs": 2, "mean_tools": 12.0, "mean_seconds": 15.0}
 
 
-def test_the_scratch_config_turns_computer_use_on_with_manual_approvals() -> None:
+def test_the_scratch_config_starts_with_computer_use_off_and_manual_approvals() -> None:
+    # Computer use is turned on after the warm-up, so the warm-up cannot reach a window.
     c = desktop.config_for(Path("m.gguf"), Path("llama-server.exe"), "qwen3.5-4b", 99, 16384,
                            20, None)  # fmt: skip
-    assert c["computer_use"] is True and c["approval_mode"] == "manual"
+    assert c["computer_use"] is False and c["approval_mode"] == "manual"
+    assert c["allowed_folders"] == []
     assert c["model"]["gguf_path"] == "m.gguf" and "vision" not in c["model"]
     seeing = desktop.config_for(Path("m.gguf"), Path("s.exe"), "qwen3.5-4b", 99, 16384, 20,
                                 Path("mmproj.gguf"))  # fmt: skip
@@ -91,3 +98,25 @@ def test_the_cli_offers_the_desktop_suite() -> None:
     # Everyday editors reopen the user's own documents: the suite uses its own window.
     assert all(t.app in ("calculator", "pad") for t in desktop.TASKS)
     assert desktop.PAD_SCRIPT.is_file()
+
+
+def test_the_harder_tasks_use_the_full_test_pad(monkeypatch) -> None:
+    """ADR-0038: menus, a second window, tabs, a list, a message box and a late control."""
+    full = {t.name for t in desktop.TASKS if t.scene == "full"}
+    assert full >= {"pad_tab_order", "pad_save_as", "pad_late_install", "pad_confirm_clear"}
+    assert all(t.scene in ("simple", "full") and t.app == "pad" for t in desktop.TASKS
+               if t.scene == "full")  # fmt: skip
+    assert all(t.state for t in desktop.TASKS if t.scene == "full")  # the app shows the result
+    script = desktop.PAD_SCRIPT.read_text(encoding="utf-8")
+    assert "'simple', 'full'" in script and "WriteAll" not in script  # nothing goes to disk
+    started: list[list[str]] = []
+    monkeypatch.setattr(desktop.subprocess, "Popen", lambda argv, **kw: started.append(argv))
+    desktop.open_pad("hello", "full")
+    assert started[0][-4:] == ["-Note", "hello", "-Scene", "full"]
+
+
+def test_a_test_pad_left_open_is_noticed() -> None:
+    """A Test Pad left open made the model work in the wrong window (2026-12-04)."""
+    listing = {"windows": [{"pid": 9, "window_id": 3, "title": "SPA Test Pad"}]}
+    assert desktop.pad_open(desktop.Driver(Path("x"), run=lambda a: json.dumps(listing)))
+    assert not desktop.pad_open(desktop.Driver(Path("x"), run=lambda a: '{"windows": []}'))
