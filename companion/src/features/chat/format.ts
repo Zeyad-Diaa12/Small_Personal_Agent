@@ -22,6 +22,22 @@ export const label = (tool: string) => tool.replace(/^[^_]+__/, "").replaceAll("
 /** The end of a long value (paths are most telling at the end). */
 export const tailOf = (s: string, n = 34) => (s.length > n ? `…${s.slice(-n)}` : s);
 
+/** Who wrote a recalled excerpt (ADR-0034). A tool result may hold text written by others. */
+export function speakerLabel(speaker: string): string {
+  if (speaker === "user") return "You";
+  if (speaker === "assistant") return "SPA";
+  return `${label(speaker.replace(/^tool:/, ""))} result`;
+}
+
+/** When a recalled message was written: the time today, else the date and time. */
+export function when(ms: number): string {
+  if (!ms) return "earlier";
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+
 /** An approval's arguments as [name, value] rows. */
 export function argRows(args: Record<string, unknown>): [string, string][] {
   return Object.entries(args).map(([k, v]) => [k.replaceAll("_", " "), typeof v === "string" ? v : JSON.stringify(v)]);
