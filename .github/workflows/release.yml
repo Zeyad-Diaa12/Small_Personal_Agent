@@ -1,0 +1,57 @@
+# Release build (ADR-0020): build the Windows installer on a clean runner, install it, check
+# that its core and llama.cpp start, uninstall it, and keep the installer, its checksum and the
+# third-party notices as a build artifact. Publishing a GitHub release and signing stay manual
+# steps until signing is decided.
+name: Release build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  # A change to the installer build is checked the same way before it merges.
+  pull_request:
+    paths:
+      - "experiments/2026-12-03-windows-installer/**"
+      - "companion/vite.config.ts"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-installer:
+    name: Windows installer (build, install, uninstall)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.12"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: companion/pnpm-lock.yaml
+      - run: uv sync --locked
+      - run: pnpm install --frozen-lockfile
+        working-directory: companion
+      - name: Build the installer
+        shell: pwsh
+        run: ./experiments/2026-12-03-windows-installer/build.ps1
+      - name: Install, start and uninstall it
+        shell: pwsh
+        run: ./experiments/2026-12-03-windows-installer/smoke-test.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spa-preview-windows-x64
+          path: companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis/
+          if-no-files-found: error
+          retention-days: 30
