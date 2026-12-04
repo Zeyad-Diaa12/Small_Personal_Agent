@@ -103,3 +103,5 @@ with the names of the skills the chat used.
 ## Note (2026-12-03)
 
 [ADR-0034](0034-long-chat-recall.md) extends this decision: summaries are updated rather than redone, token counts come from the model's tokenizer, and summarized messages stay reachable through on-device recall. The compaction point, cuts and divider described here are unchanged.
+
+**Note (2026-12-04): the running task (ADR-0037).** Summaries cover earlier chats only. A long running task is folded step by step instead, and text too big for a request is kept aside and read in pieces with `read_more`.
