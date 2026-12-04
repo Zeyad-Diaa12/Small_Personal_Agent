@@ -100,6 +100,9 @@ conversation, so ten reads of a window cost ten trees, though only the newest is
 7. **Superseded reads.** A tool may name a *supersede key* for a call. Within a task, a newer
    result with the same key replaces the older result with a one-line note. For cua-driver,
    reads of the same window (`get_window_state`) and of the browser page supersede each other.
+   (Note, 2026-12-05: cua-driver's browser group is now held back, since web pages go through
+   SPA's own browser, [ADR-0040](0040-browser-use.md) §5. Its deferred tools are in the
+   `browser` group, and `browser_read` supersedes older page reads.)
 8. **Element tokens.** cua-driver 0.71 addresses a control as `element_token`
    (`"<snapshot_id>:<N>"`). The model still passes a plain `element_index`; SPA builds the
    token from the newest snapshot of that window. With an older driver SPA passes

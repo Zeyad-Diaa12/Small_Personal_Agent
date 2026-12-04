@@ -133,7 +133,7 @@
       {#each status.core as name (name)}<li>{pretty(name)}</li>{/each}
     </ul>
     <p class="note">
-      The other {Math.max(0, (status.offered ?? 0) - status.core.length)} (browser, screen, clipboard, menus,
+      The other {Math.max(0, (status.offered ?? 0) - status.core.length)} (screen, clipboard, menus,
       windows, sessions and more) wait in a catalog. The model loads the ones it needs for a task with
       <code>find_tools</code>, which keeps the context small. Running scripts or starting a shell asks you
       every time, in Auto mode too.
