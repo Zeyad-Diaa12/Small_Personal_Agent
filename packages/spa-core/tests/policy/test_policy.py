@@ -47,6 +47,19 @@ def test_secret_folders_cannot_be_reached_by_odd_spellings(check, tools) -> None
         assert check(tools["read_file"], {"path": str(raw)}).action == "deny", raw
 
 
-def test_memory_writes_always_ask_once(check, tools) -> None:
-    d = check(tools["remember"], {"text": "x"}, grants=Grants(always={"remember"}))
-    assert (d.action, d.scopes) == ("ask", ("once",))
+def test_memory_changes_run_with_undo_until_the_chat_read_outside_text(check, tools) -> None:
+    """ADR-0036: no card in a clean chat (the chat shows Undo); once the chat read text written
+    by others, every memory change asks once, in both modes and even with a grant."""
+    for name, args in (("remember", {"text": "x"}), ("forget", {"id": 1}),
+                       ("set_profile", {"field": "preferred_name", "value": "Z"})):  # fmt: skip
+        for mode in ("manual", "auto"):
+            assert check(tools[name], args, mode=mode).action == "allow"
+            d = check(tools[name], args, mode=mode, tainted=True,
+                      grants=Grants(always={name}, task={name}))  # fmt: skip
+            assert (d.action, d.scopes) == ("ask", ("once",)), (name, mode)
+    assert check(tools["recall"], {"query": "x"}, tainted=True).action == "allow"
+
+
+def test_the_user_can_still_make_memory_changes_ask(check, tools) -> None:
+    d = check(tools["remember"], {"text": "x"}, overrides={"remember": "sensitive"})
+    assert d.action == "ask"

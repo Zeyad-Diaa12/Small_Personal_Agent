@@ -81,10 +81,12 @@ def decide(
     2. ask, once only: payments, anything that can run code, and, once the chat has read
        text written by others, anything that sends data off the computer (both modes, even
        with a grant: such text could have the model send what it read elsewhere);
-    3. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
+    3. memory changes: allow (the chat shows Undo), but ask once the chat read text written
+       by others (ADR-0036);
+    4. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
        things that cannot be undone (or always-ask tools) after the chat read text written
        by others;
-    4. Manual mode: by risk, folders and the user's grants (ADR-0012).
+    5. Manual mode: by risk, folders and the user's grants (ADR-0012).
     """
     forbidden = off_limits_folders() if forbidden is None else forbidden
     risk = effective_risk(tool, args, overrides)
@@ -132,6 +134,16 @@ def decide(
             "this chat read text from outside SPA, and this sends data off the computer",
             ("once",),
         )  # fmt: skip
+    # Memory changes (ADR-0036): shown in the chat with Undo, so no card, until the chat read
+    # text written by others, which could try to plant a lasting fact.
+    if "memory" in tool.side_effects and risk == "reversible":
+        if tainted:
+            return Decision(
+                "ask", risk,
+                "this chat read text from outside SPA, so changes to memory ask first",
+                ("once",),
+            )  # fmt: skip
+        return Decision("allow", risk, "a memory change the user can undo")
     if mode == "auto":
         untrusted_unknown = (
             risk == "unknown"
