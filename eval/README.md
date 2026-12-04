@@ -95,6 +95,27 @@ the summary adds mean prompt time and prompt/generation tokens per second from l
 per-response timings. Peaks are sampled once a second, and energy is not measured yet. Anything
 that cannot be measured is `null`.
 
+## Real apps (desktop suite)
+
+`spa-eval desktop` runs the real core (controller, approvals and computer use) on a scratch data
+folder with a local model and the installed cua-driver, and gives it small tasks in Windows
+Calculator and in the SPA Test Pad, a window the suite draws itself (`fixtures/test_pad.ps1`)
+([ADR-0035](../docs/decisions/0035-grounded-computer-use.md)). Each task
+runs `--repeat` times (default 3), because the agent samples; a run passes when the app itself
+shows the expected state (read with `cua-driver call`, telemetry off) and the answer has the
+expected text.
+
+```powershell
+uv run spa-eval desktop --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server models\llama.cpp\b12870-cuda\llama-server.exe
+```
+
+- Close Calculator first: the suite opens and closes it, and refuses to start while it is
+  open. It never uses an everyday editor such as Notepad, which reopens your own documents.
+- Only window actions and `launch_app` are approved; anything else is rejected and recorded.
+- Reports go to `eval/results/desktop/` (git-ignored) and hold tools, errors, steps, time and
+  the model's answer, never window titles. Keep them local. `--mmproj` lets the model see screenshots; `--task` picks tasks.
+- It needs a desktop session, so it runs by hand before a release, not in CI.
+
 ## Working models
 
 Phase 1 keeps two families, used side by side until the final choice (Q-002). GGUF files go in
@@ -138,4 +159,4 @@ calls and results, and checks the next action. Episodes (above) test whole tasks
 - Transformers reference backend and quantization-loss comparison (ADR-0007)
 - Energy and time-to-first-token measurements
 - Public benchmarks (BFCL first) through the same harness
-- The full Windows computer-use suite against real apps (Phase 4)
+- More real apps in the desktop suite (File Explorer, Settings, a browser) and a release gate on its pass rate

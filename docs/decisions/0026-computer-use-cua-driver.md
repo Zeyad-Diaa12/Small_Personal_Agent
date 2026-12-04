@@ -136,3 +136,8 @@ set of about 10 is sent every step; the rest are loaded through `find_tools`. Th
 §4 above became the catalog in `integrations/cua_tools.py`. Actions in 0.71 take an
 `element_token`, which SPA builds from the newest snapshot, so the model still passes an
 element number. Telemetry and update checks are still forced off.
+
+**Note (2026-12-03, ADR-0035):** a real-app test showed a 4B model mixing up row numbers with
+labels. Actions now also take a control's label, report what they hit and what changed (a diff
+read), default to the window read last, and take screenshot points only for a screenshot the
+model saw. See [ADR-0035](0035-grounded-computer-use.md).
