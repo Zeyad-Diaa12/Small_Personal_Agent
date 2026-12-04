@@ -155,3 +155,8 @@ What remains open:
   same way.
 - An app on the list could change what it does in a later version. The list is kept short for
   that reason.
+
+**Note (2026-12-04): memory changes (ADR-0036).** Memory tools no longer always ask. In a chat
+that read only the user's words they run in both modes and the chat shows Undo. Once the chat
+read text written by others, they ask with "Allow once", in Manual and in Auto mode, even with
+a grant. The policy recognises them by their `memory` side effect.

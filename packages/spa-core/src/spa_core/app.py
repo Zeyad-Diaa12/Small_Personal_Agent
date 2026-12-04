@@ -120,8 +120,24 @@ class Application:
             skills=SkillBook(self.skills, on),
             recall_search=self.chats.recall,  # the open chat only (ADR-0034)
         )
+        # A memory change shows in the running task's chat (with Undo) and in Settings.
+        self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
+        self._move_name_to_profile()
         self.chats.restore()
         RpcHandlers(self).register(self.server)
+
+    def _move_name_to_profile(self) -> None:
+        """The old "Your name" setting becomes the profile's name, once (ADR-0036)."""
+        name = self.settings.user_name.strip()
+        if not name:
+            return
+        if not self.memory.profile()["name"]:
+            with contextlib.suppress(ValueError):
+                self.memory.set_profile("name", name)
+        if not self.memory.profile()["name"]:
+            return  # refused (the secret filter): keep the setting rather than lose the name
+        self.settings.user_name = ""
+        save_settings(self.settings)
 
     # ---- state and settings ----------------------------------------------------------------
     def state(self) -> dict[str, Any]:
