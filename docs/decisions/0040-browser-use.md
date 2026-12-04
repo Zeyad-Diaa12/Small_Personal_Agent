@@ -1,6 +1,6 @@
 # ADR-0040: Browser use in SPA's own Edge window
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
 - **Deciders:** project owner
 - **Related:** [ADR-0016](0016-agent-loop-architecture.md) (no agent frameworks),
