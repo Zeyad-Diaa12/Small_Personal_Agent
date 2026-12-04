@@ -88,3 +88,10 @@ SQLite file (`chats.db` in SPA's data folder), so the user can go back to a conv
   - Nothing is sent anywhere.
 - **Switching:** a chat starts with its first message, so empty chats never appear in the
   list. Switching chats is refused while a task runs.
+
+**Note (2026-12-04): ADR-0036 changes how facts are written and found.** The user's profile
+("About you") and facts live in `memory.db`. `remember`, `forget` and `set_profile` run without
+a card in a chat that read only the user's words, and the chat shows Undo. Once the chat read
+text written by others, they ask first. All facts go to the model while they fit 1,500
+characters; past that, SQLite FTS5 ranks them. `sqlite-vec` and an embedding model are not
+added for now (see ADR-0036's revisit triggers).
