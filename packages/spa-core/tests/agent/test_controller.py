@@ -166,6 +166,51 @@ def test_auto_mode_keeps_asking_for_the_rest_of_a_chat_that_read_outside_text(
     assert h.agent.tainted
 
 
+def test_reading_a_file_marks_the_chat_private(harness, tmp_path: Path) -> None:
+    (tmp_path / "ok").mkdir()
+    (tmp_path / "ok" / "a.txt").write_text("hello")
+    h = harness(
+        [
+            ModelResponse.of_call("read_file", {"path": str(tmp_path / "ok" / "a.txt")}),
+            ModelResponse.of_text("It says hello."),
+        ],
+    )
+    h.agent.submit("What is in a.txt?")
+    h.wait_for("task.completed")
+    assert h.agent.private is True
+    assert h.agent.tainted is False  # a file inside the allowed folders is the user's own
+
+
+def test_a_plain_chat_is_not_private(harness) -> None:
+    h = harness([ModelResponse.of_text("Hi.")])
+    h.agent.submit("hello")
+    h.wait_for("task.completed")
+    assert h.agent.private is False
+
+
+def test_a_tool_can_say_its_result_is_the_users_data(harness) -> None:
+    from spa_core.tools.base import Tool
+    from spa_model import ToolSpec
+
+    spec = ToolSpec("inbox", "Read the inbox.", {"type": "object", "properties": {}})
+    inbox = Tool(spec=spec, risk="read_only", run=lambda a: "mail", private=lambda a: True)
+    h = harness([ModelResponse.of_call("inbox", {}), ModelResponse.of_text("OK.")], extra=[inbox])
+    h.agent.submit("check mail")
+    h.wait_for("task.completed")
+    assert h.agent.private is True
+
+
+def test_loading_a_chat_sets_the_private_mark(harness) -> None:
+    h = harness([])
+    h.agent.load_history([Message("user", "x")], tainted=False, private=True)
+    assert h.agent.private is True
+    h.agent.load_history([], False, False)
+    assert h.agent.private is False
+    # Unknown origin with tool results fails safe, like the outside-text mark.
+    h.agent.load_history([Message("user", "x"), Message("tool", "text", tool_call_id="c1")])
+    assert h.agent.private is True
+
+
 def test_the_summary_is_shown_as_notes_not_instructions() -> None:
     from spa_core.agent import compaction
     from spa_core.agent.controller import Agent

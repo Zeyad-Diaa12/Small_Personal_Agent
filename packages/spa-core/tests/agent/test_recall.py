@@ -62,7 +62,7 @@ def _wire(h, tmp_path: Path) -> ChatSession:
     session = ChatSession(
         ChatStore(tmp_path / "chats.db"),
         emit=lambda m, p: None,
-        load_history=lambda history, tainted: None,
+        load_history=lambda history, tainted, private: None,
         busy=lambda: False,
     )
     emit = h.agent._emit

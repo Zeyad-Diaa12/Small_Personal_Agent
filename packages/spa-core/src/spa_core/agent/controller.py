@@ -150,6 +150,8 @@ class Agent:
         # whole chat: that text stays in the history (or its summary) the model sees in later
         # tasks. Only another chat (``load_history``) changes it.
         self._tainted = False
+        # Whether this chat has read the user's own data (ADR-0041); kept like `_tainted`.
+        self._private = False
         # Deferred tools the model loaded in this chat, in load order (ADR-0029). They stay
         # for the chat: the tool list opens every request, so changing it back after each
         # task would make the server read the whole chat again.
@@ -220,15 +222,19 @@ class Agent:
     def busy(self) -> bool:
         return self._task is not None
 
-    def load_history(self, messages: list[Message], tainted: bool | None = None) -> None:
+    def load_history(
+        self, messages: list[Message], tainted: bool | None = None, private: bool | None = None
+    ) -> None:
         """Replace the conversation the model remembers (a new or another chat). ``tainted``
-        says whether that chat read text written by others; unknown (None) counts any tool
-        result or summary as such, so an old chat fails safe."""
+        says whether that chat read text written by others, ``private`` whether it read the
+        user's own data; unknown (None) counts any tool result or summary as both, so an old
+        chat fails safe."""
         with self._lock:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with a task.")
             self._history = list(messages)
             self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
+            self._private = may_hold_untrusted(messages) if private is None else private
             self._loaded = {}
             self._pieces.clear()
             self._skills_used = {
@@ -242,6 +248,10 @@ class Agent:
     @property
     def tainted(self) -> bool:
         return self._tainted
+
+    @property
+    def private(self) -> bool:
+        return self._private
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -686,6 +696,8 @@ class Agent:
         )  # fmt: skip
         if tool.untrusted or self._reads_outside(tool, args, s.allowed_folders):
             self._tainted = True
+        if tool.private(args) or tool.reads(args):
+            self._private = True
         try:
             self._checkpoint()
             result = tool.run(args)

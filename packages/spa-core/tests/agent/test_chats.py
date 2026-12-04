@@ -23,7 +23,7 @@ class Fixture:
         return ChatSession(
             self.store,
             emit=lambda m, p: self.events.append((m, p)),
-            load_history=lambda history, tainted: self.loaded.append(history),
+            load_history=lambda history, tainted, private: self.loaded.append(history),
             busy=lambda: self.busy,
         )
 
