@@ -123,6 +123,14 @@
     return "";
   }
 
+  // The name of the form's submit button, so a click inside a checkout form counts as paying.
+  function submitOf(el) {
+    const form = el.form || (el.closest && el.closest("form"));
+    if (!form) return "";
+    const btn = form.querySelector('button[type=submit], button:not([type]), input[type=submit]');
+    return btn ? nameOf(btn) : "";
+  }
+
   function valueOf(el, kind) {
     const tag = el.tagName.toLowerCase();
     if (kind === "password" || kind === "card") return el.value ? "(filled)" : "";
@@ -151,7 +159,7 @@
           el.setAttribute(ATTR, epoch + ":" + n);
         }
         const kind = kindOf(el);
-        out.push({ n, role: roleOf(el), name: nameOf(el), value: valueOf(el, kind), kind, token: epoch + ":" + n });
+        out.push({ n, role: roleOf(el), name: nameOf(el), value: valueOf(el, kind), kind, submit: submitOf(el), token: epoch + ":" + n });
         if (whole.has(tag)) continue;
       }
       if (el.shadowRoot) walk(el.shadowRoot);

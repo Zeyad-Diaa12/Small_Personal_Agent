@@ -33,6 +33,7 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
+from spa_core.integrations.browser.session import BrowserSession
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime import benchmark, setup
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
@@ -53,6 +54,7 @@ from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skills import Skill, SkillError, SkillStore
 from spa_core.tools import builtin_tools
+from spa_core.tools.builtin.browser import browser_tools
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
@@ -95,10 +97,21 @@ class Application:
         self.skills = SkillStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
         self._skill_tools = skill_tools(self.skills, on)
+        # SPA's own Edge window (ADR-0040); it starts on the first browser tool call.
+        self.browser = BrowserSession(folder / "browser", on_user_site=self._add_user_site)
+        self._browser_tools = browser_tools(
+            self.browser,
+            lambda: list(self.settings.user_sites),
+            lambda: list(self.settings.allowed_folders),
+        )
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
             # The skill tools only while a skill is on (ADR-0032).
-            external=lambda: self.mcp.tools + (self._skill_tools if on() else []),
+            external=lambda: [
+                *self.mcp.tools,
+                *(self._skill_tools if on() else []),
+                *(self._browser_tools if self.settings.browser_use else []),
+            ],
             settings=lambda: self.settings,
         )
         self.chats = ChatSession(
@@ -183,6 +196,8 @@ class Application:
             self._drop_unused_secrets(new)
             if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
                 self._start_mcp()
+            if old.browser_use and not new.browser_use:
+                threading.Thread(target=self.browser.close, daemon=True).start()
             self.server.emit("settings.changed", {"revision": self.settings_revision})
 
     # ---- MCP keys and sign-in (ADR-0031) --------------------------------------------------------
@@ -696,8 +711,19 @@ class Application:
     def _agent_event(self, method: str, params: dict[str, Any]) -> None:
         """An agent event: kept with the open chat, then sent to the companion."""
         event = {**params, "event_id": uuid.uuid4().hex}
+        if method in ("task.completed", "task.failed", "agent.stopped"):
+            # Pages loaded from now on were opened by the user (ADR-0040 §2).
+            self.browser.task_running = False
         self.chats.record(method, event)
         self.server.emit(method, event)
+
+    def _add_user_site(self, domain: str) -> None:
+        """A site the user used themselves in SPA's browser (ADR-0040 §2)."""
+        with self.settings_lock:
+            if domain and domain not in self.settings.user_sites:
+                data = self.settings.to_dict()
+                data["user_sites"].append(domain)
+                self.apply_settings(Settings.from_dict(data))
 
     def _save_always(self, tool: str) -> None:
         with self.settings_lock:
@@ -788,7 +814,11 @@ class Application:
             with self._mcp_lock:
                 self.mcp.stop()
 
-        await asyncio.gather(asyncio.to_thread(self.model.stop), asyncio.to_thread(stop_mcp))
+        await asyncio.gather(
+            asyncio.to_thread(self.model.stop),
+            asyncio.to_thread(stop_mcp),
+            asyncio.to_thread(self.browser.close),
+        )
         await self.server.close()
         if not self.agent.busy:
             self.memory.close()

@@ -35,6 +35,7 @@ class Element:
     value: str
     frame: str  # "" for the page itself, else the frame's title or address
     kind: str  # "password", "card", "captcha" or ""
+    submit: str = ""  # the name of its form's submit button, if it is in a form
     token: str = ""  # the element's data-spa-n value; "" when read from the snapshot
     frame_index: int = 0
 
@@ -83,7 +84,7 @@ def read(page: Page, query: str | None = None, since: PageView | None = None) ->
     except Error:
         return _from_snapshot(page, start)
     view = PageView(epoch, page.url, page.title(), elements, "\n".join(texts), start, payment)
-    return _only(view, query) if query else view
+    return only(view, query) if query else view
 
 
 def _from_snapshot(page: Page, start: int) -> PageView:
@@ -98,7 +99,7 @@ def _from_snapshot(page: Page, start: int) -> PageView:
     return PageView("", page.url, page.title(), elements, snapshot, start)
 
 
-def _only(view: PageView, query: str) -> PageView:
+def only(view: PageView, query: str) -> PageView:
     """The elements and text lines that mention ``query``."""
     q = query.casefold()
     elements = [e for e in view.elements if q in f"{e.role} {e.name} {e.value}".casefold()]

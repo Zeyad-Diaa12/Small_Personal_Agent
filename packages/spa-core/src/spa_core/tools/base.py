@@ -21,6 +21,11 @@ class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
 
 
+class NeedsUser(Exception):
+    """The user must do this step themselves (sign in, a card number, a CAPTCHA); the task waits
+    for them (ADR-0040 §2). The message says what to do."""
+
+
 class ToolText(str):
     """A tool result with images attached (ADR-0030). Everywhere else it is just its text, so
     the audit log, events and saved chats never see the images."""
