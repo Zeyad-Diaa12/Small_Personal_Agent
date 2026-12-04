@@ -62,6 +62,7 @@ class Task:
     answer: str | None = None  # text the final answer must contain
     state: str | None = None  # text the app's window must show afterwards
     note: str = ""  # the Test Pad's starting note
+    scene: str = "simple"  # the Test Pad's scene: "simple", or "full" (menus, tabs, dialogs)
 
 
 TASKS: tuple[Task, ...] = (
@@ -97,6 +98,42 @@ TASKS: tuple[Task, ...] = (
         f"In the {PAD} window, enter the name Alex Doe, tick Subscribe and press Save.",
         "pad", state="Saved: Alex Doe (subscribed)",
     ),
+    # Harder (ADR-0038): what real apps make hard, in the Test Pad's full scene.
+    Task(
+        "pad_tab_order",
+        f"In the {PAD} window, enter order number 4711 for the customer Alex Doe on the Order "
+        "tab and save the order.",
+        "pad", state="Saved order 4711 for Alex Doe", scene="full",
+    ),
+    Task(
+        "pad_note_to_order",
+        f"In the {PAD} window, the note names an order number and a customer. Enter both on "
+        "the Order tab and save the order.",
+        "pad", state="Saved order 5822 for Sam Lee", scene="full",
+        note="Please ship order 5822 to Sam Lee by Friday.",
+    ),
+    Task(
+        "pad_list_remove",
+        f"In the {PAD} window, remove Cherries from the Fruit list.",
+        "pad", state="Removed Cherries, 6 left", scene="full",
+    ),
+    Task(
+        "pad_late_install",
+        f"In the {PAD} window, check for updates on the Updates tab and install the update "
+        "once it is ready.",
+        "pad", state="Installed version 2.4", scene="full",
+    ),
+    Task(
+        "pad_save_as",
+        f"In the {PAD} window, use File > Save As to save the note as meeting-notes.txt.",
+        "pad", state="Saved as meeting-notes.txt", scene="full", note="Agenda: budget, hiring.",
+    ),
+    Task(
+        "pad_confirm_clear",
+        f"In the {PAD} window, clear the note with its Clear button, and answer Yes when it asks "
+        "you to confirm.",
+        "pad", state="Note cleared", scene="full", note="Old draft, not needed any more.",
+    ),
 )  # fmt: skip
 
 
@@ -115,9 +152,21 @@ class Run:
     answer: str = ""
 
 
-def answer_for(tool: str) -> str:
-    """The suite's approval: window actions and starting an app, nothing else."""
+def answer_for(tool: str, target: int | None = None, allowed: set[int] | None = None) -> str:
+    """The suite's approval: window actions and starting an app, nothing else. With ``allowed``
+    (a Test Pad task: its process), only window actions on that process, and no app starts:
+    ``target`` is the process an action goes to (SPA's default: the window read last)."""
+    if allowed is not None:
+        ok = tool.startswith("computer__") and target in allowed
+        return "approve" if ok else "reject"
     return "approve" if tool.startswith("computer__") or tool == "launch_app" else "reject"
+
+
+def _int(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def judge(task: Task, answer: str, shown: str | None) -> tuple[bool, bool | None, bool | None]:
@@ -146,14 +195,20 @@ def config_for(
     gguf: Path, server: Path, alias: str, gpu_layers: int, context: int, max_steps: int,
     mmproj: Path | None,
 ) -> dict[str, Any]:  # fmt: skip
-    """The scratch core's settings: the model, computer use on, Manual approvals."""
+    """The scratch core's settings: the model and Manual approvals. Computer use is turned on
+    after the warm-up, so the warm-up cannot reach any window."""
     model: dict[str, Any] = {
         "alias": alias, "gguf_path": str(gguf), "llama_server": str(server),
         "gpu_layers": gpu_layers, "context": context,
     }  # fmt: skip
     if mmproj is not None:
         model |= {"vision": {alias: True}, "projectors": {alias: str(mmproj)}}
-    return {"model": model, "computer_use": True, "approval_mode": "manual", "max_steps": max_steps}
+    return {
+        "model": model,
+        "computer_use": False,
+        "approval_mode": "manual",
+        "max_steps": max_steps,
+    }
 
 
 def find_window(listing: dict[str, Any], app: str) -> tuple[int, int] | None:
@@ -200,6 +255,11 @@ class Driver:
         return str(state.get("tree_markdown") or "")
 
 
+def pad_open(driver: Driver) -> bool:
+    """Whether a Test Pad window is already on screen (found by title, which is not kept)."""
+    return find_window(driver.call("list_windows", {}), "pad") is not None
+
+
 def calculator_running() -> bool:
     argv = ["tasklist", "/FO", "CSV", "/NH"]  # a Windows system program
     out = subprocess.run(argv, capture_output=True, text=True, check=False).stdout  # noqa: S603
@@ -212,10 +272,10 @@ def close_calculator() -> None:
     subprocess.run(argv, capture_output=True, check=False)  # noqa: S603
 
 
-def open_pad(note: str) -> subprocess.Popen[bytes]:
+def open_pad(note: str, scene: str = "simple") -> subprocess.Popen[bytes]:
     """The Test Pad, without a console window (a hidden start would hide the window too)."""
     argv = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-            "-File", str(PAD_SCRIPT), "-Note", note]  # fmt: skip
+            "-File", str(PAD_SCRIPT), "-Note", note, "-Scene", scene]  # fmt: skip
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return subprocess.Popen(argv, creationflags=flags)  # noqa: S603 - the suite's own script
 
@@ -234,8 +294,9 @@ def stop_tree(proc: subprocess.Popen[bytes]) -> None:
 class Core:
     """A JSON-RPC client for the scratch core, as the companion talks to it (ADR-0013)."""
 
-    def __init__(self, ws: Any) -> None:
+    def __init__(self, ws: Any, trace: bool = False) -> None:
         self.ws = ws
+        self.trace = trace  # print each tool and its result's start, never stored
         self.events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self.next_id = 0
@@ -262,13 +323,20 @@ class Core:
         while not self.events.empty():
             self.events.get_nowait()
 
-    async def task(self, text: str, run: Run, seconds: float = TASK_SECONDS) -> str:
-        """Give the core one instruction in a new chat; approve as ``answer_for`` says."""
+    async def task(
+        self, text: str, run: Run, seconds: float = TASK_SECONDS, *,
+        allowed: set[int] | None = None, approve: bool = True,
+    ) -> str:  # fmt: skip
+        """Give the core one instruction in a new chat; approve as ``answer_for`` says (with
+        ``allowed``, each action once, so each one is checked); ``approve=False`` rejects
+        everything (the warm-up, which needs no tools)."""
         await self.call("chats.new")
         self.drain()
         start = time.monotonic()
         await self.call("instruction.submit", {"text": text})
         answer = ""
+        last: int | None = None  # the process read last: SPA's default for an action
+        owners: dict[int, int] = {}  # window -> process, from the reads
         while (left := seconds - (time.monotonic() - start)) > 0:
             try:
                 msg = await asyncio.wait_for(self.events.get(), left)
@@ -276,15 +344,31 @@ class Core:
                 break
             method, p = msg.get("method"), msg.get("params") or {}
             if method == "approval.requested":
-                verdict = answer_for(str(p.get("tool")))
-                scope = "task" if "task" in (p.get("scopes") or []) else "once"
+                args = p.get("arguments") or {}
+                target = _int(args.get("pid")) or owners.get(_int(args.get("window_id")) or -1)
+                tool = str(p.get("tool"))
+                verdict = answer_for(tool, target or last, allowed) if approve else "reject"
+                task_scope = allowed is None and "task" in (p.get("scopes") or [])
                 await self.call("approval.respond", {
-                    "approval_id": p["approval_id"], "answer": verdict, "scope": scope,
+                    "approval_id": p["approval_id"], "answer": verdict,
+                    "scope": "task" if task_scope else "once",
                 })  # fmt: skip
                 if verdict == "reject":
-                    run.rejected.append(str(p.get("tool")))
+                    run.rejected.append(tool)
             elif method == "tool.started":
                 run.tools.append(str(p.get("tool")))
+                args = p.get("arguments") or {}
+                if str(p.get("tool")).endswith("get_window_state") and _int(args.get("pid")):
+                    last = _int(args.get("pid"))
+                    if _int(args.get("window_id")):
+                        owners[_int(args["window_id"]) or 0] = last or 0
+                if self.trace:
+                    print(f"    > {p.get('tool')} {json.dumps(p.get('arguments'))[:160]}")
+            elif method == "tool.finished" and self.trace:
+                # Window lists name the user's other windows: never shown.
+                listing = str(p.get("tool")).endswith(("list_windows", "list_apps"))
+                preview = "(window list)" if listing else str(p.get("preview") or "")[:240]
+                print("      = " + " ".join(preview.split()))
             elif method == "tool.failed":
                 run.errors.append(
                     {"tool": str(p.get("tool")), "error": str(p.get("preview") or "")[:200]}
@@ -301,34 +385,39 @@ class Core:
 
 
 async def _wait_ready(core: Core) -> None:
-    """Computer use connected, and the model answering: it loads after the core starts, so a
-    first reply can fail while it does."""
-    for _ in range(60):
-        status = (await core.call("computer.status")).get("result") or {}
-        if (status.get("connection") or {}).get("state") == "connected":
-            break
-        await asyncio.sleep(1)
-    else:
-        raise DesktopError("computer use did not connect; check Settings > Computer use.")
+    """The model answering (it loads after the core starts, so a first reply can fail while it
+    does), then computer use connected. The warm-up runs before computer use is on: a model
+    once read another app's window during it and typed into it."""
     warm = Run("warm-up", 0)
     for _ in range(6):
         warm = Run("warm-up", 0)
-        await core.task("Reply with the single word OK.", warm, seconds=240)
+        await core.task("Reply with the single word OK.", warm, seconds=240, approve=False)
         if warm.end == "completed":
-            return
+            break
         await asyncio.sleep(10)
-    raise DesktopError(f"the model did not answer ({warm.end}); check the model settings.")
+    else:
+        raise DesktopError(f"the model did not answer ({warm.end}); check the model settings.")
+    settings = (await core.call("settings.get")).get("result") or {}
+    await core.call("settings.set", {"settings": {**settings, "computer_use": True}})
+    for _ in range(60):
+        status = (await core.call("computer.status")).get("result") or {}
+        if (status.get("connection") or {}).get("state") == "connected":
+            return
+        await asyncio.sleep(1)
+    raise DesktopError("computer use did not connect; check Settings > Computer use.")
 
 
 async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
     """One run of one task, from a fresh app."""
     close_calculator()
-    pad = open_pad(task.note) if task.app == "pad" else None
+    pad = open_pad(task.note, task.scene) if task.app == "pad" else None
     try:
         if pad is not None:
             await asyncio.sleep(3)
         run = Run(task.name, attempt)
-        answer = await core.task(task.prompt, run)
+        # A Test Pad task may act only on the Test Pad's own process.
+        allowed = {pad.pid} if pad is not None else None
+        answer = await core.task(task.prompt, run, allowed=allowed)
         shown = None
         if task.state is not None:  # a blocking driver call, off the event loop
             pid = pad.pid if pad is not None else None
@@ -342,11 +431,13 @@ async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
     return run
 
 
-async def _run_tasks(data: Path, driver: Driver, tasks: Sequence[Task], repeat: int) -> list[Run]:
+async def _run_tasks(
+    data: Path, driver: Driver, tasks: Sequence[Task], repeat: int, trace: bool = False
+) -> list[Run]:
     conn = json.loads((data / "connection.json").read_text(encoding="utf-8"))
     url = f"ws://127.0.0.1:{conn['port']}"
     async with websockets.connect(url, origin=Origin(ORIGIN), max_size=2**24) as ws:
-        core = Core(ws)
+        core = Core(ws, trace)
         reader = asyncio.create_task(core.read())
         try:
             if not (await core.call("auth", {"token": conn["token"]})).get("result"):
@@ -366,7 +457,7 @@ async def _run_tasks(data: Path, driver: Driver, tasks: Sequence[Task], repeat: 
 def run_desktop(
     gguf: Path, server: Path, *, alias: str, gpu_layers: int = 99, context: int = 16384,
     repeat: int = 3, names: Sequence[str] = (), max_steps: int = 20, mmproj: Path | None = None,
-    driver_exe: Path, core_cmd: Sequence[str], out_dir: Path,
+    driver_exe: Path, core_cmd: Sequence[str], out_dir: Path, trace: bool = False,
 ) -> tuple[Path, dict[str, Any]]:  # fmt: skip
     """Run the suite and write its report; returns (report path, report)."""
     tasks = [t for t in TASKS if not names or t.name in names]
@@ -379,6 +470,9 @@ def run_desktop(
             raise DesktopError(f"the {what} {path} does not exist.")
     if any(t.app == "calculator" for t in tasks) and calculator_running():
         raise DesktopError("close Calculator first: the suite opens and closes it.")
+    if any(t.app == "pad" for t in tasks) and pad_open(Driver(driver_exe)):
+        # A second Test Pad on screen: the model can work in it while the check reads the new one.
+        raise DesktopError(f"close every '{PAD}' window first: the suite opens one per run.")
     tmp = Path(tempfile.mkdtemp(prefix="spa-desktop-"))
     data = tmp / "data"
     data.mkdir()
@@ -396,7 +490,7 @@ def run_desktop(
             time.sleep(1)
         if not (data / "connection.json").exists():
             raise DesktopError(f"the core did not start; see {tmp / 'core.log'}.")
-        runs = asyncio.run(_run_tasks(data, Driver(driver_exe), tasks, repeat))
+        runs = asyncio.run(_run_tasks(data, Driver(driver_exe), tasks, repeat, trace))
     finally:
         stop_tree(proc)
         log.close()

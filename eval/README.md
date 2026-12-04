@@ -100,7 +100,10 @@ that cannot be measured is `null`.
 `spa-eval desktop` runs the real core (controller, approvals and computer use) on a scratch data
 folder with a local model and the installed cua-driver, and gives it small tasks in Windows
 Calculator and in the SPA Test Pad, a window the suite draws itself (`fixtures/test_pad.ps1`)
-([ADR-0035](../docs/decisions/0035-grounded-computer-use.md)). Each task
+([ADR-0035](../docs/decisions/0035-grounded-computer-use.md)). The Test Pad has two scenes:
+`simple` (a note and a form) and `full`, with what real apps make hard: a File menu whose Save As
+opens a second window, tabs, a list, a Yes/No message box and a button that appears late
+([ADR-0038](../docs/decisions/0038-harder-computer-use.md)). Each task
 runs `--repeat` times (default 3), because the agent samples; a run passes when the app itself
 shows the expected state (read with `cua-driver call`, telemetry off) and the answer has the
 expected text.
@@ -109,11 +112,16 @@ expected text.
 uv run spa-eval desktop --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server models\llama.cpp\b12870-cuda\llama-server.exe
 ```
 
-- Close Calculator first: the suite opens and closes it, and refuses to start while it is
-  open. It never uses an everyday editor such as Notepad, which reopens your own documents.
-- Only window actions and `launch_app` are approved; anything else is rejected and recorded.
+- Close Calculator and every Test Pad first: the suite opens and closes them, and refuses to
+  start while one is open. It never uses an everyday editor such as Notepad, which reopens your
+  own documents.
+- Only window actions and `launch_app` are approved; anything else is rejected and recorded. In
+  a Test Pad task only actions on the Test Pad's own process are approved, one at a time, and
+  the warm-up runs before computer use is turned on, so it cannot reach any window.
 - Reports go to `eval/results/desktop/` (git-ignored) and hold tools, errors, steps, time and
   the model's answer, never window titles. Keep them local. `--mmproj` lets the model see screenshots; `--task` picks tasks.
+- `--trace` prints each tool call and the start of its result while it runs (window lists are
+  left out); nothing of it is stored.
 - It needs a desktop session, so it runs by hand before a release, not in CI.
 
 ## Working models

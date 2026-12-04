@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     desk = sub.add_parser(
         "desktop",
-        help="run the real core on Calculator and Notepad tasks (computer use, ADR-0035)",
+        help="run the real core on Calculator and Test Pad tasks (computer use, ADR-0035/0038)",
     )
     desk.add_argument("--gguf", type=Path, required=True, help="the model file")
     desk.add_argument("--llama-server", type=Path, required=True, help="llama-server executable")
@@ -94,6 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
     desk.add_argument("--mmproj", type=Path, help="vision projector: let the model see screens")
     desk.add_argument("--cua-driver", type=Path, help="cua-driver executable (default: installed)")
     desk.add_argument("--out-dir", type=Path, default=Path("eval/results/desktop"))
+    desk.add_argument(
+        "--trace", action="store_true",
+        help="print each tool call and the start of its result (window lists left out)",
+    )  # fmt: skip
     return parser
 
 
@@ -320,7 +324,7 @@ def run_desktop_command(args: argparse.Namespace) -> int:
             context=args.context, repeat=max(1, args.repeat), names=args.task,
             max_steps=args.max_steps, mmproj=args.mmproj,
             driver_exe=args.cua_driver or desktop.default_driver(),
-            core_cmd=desktop.default_core(), out_dir=args.out_dir,
+            core_cmd=desktop.default_core(), out_dir=args.out_dir, trace=args.trace,
         )  # fmt: skip
     except desktop.DesktopError as exc:
         print(f"spa-eval desktop: {exc}", file=sys.stderr)
