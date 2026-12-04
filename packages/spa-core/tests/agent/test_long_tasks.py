@@ -249,6 +249,16 @@ def test_the_earlier_steps_lines_stay_small() -> None:
     assert request_size(system, [], turn, []) <= 6000 and _paired(turn)
 
 
+def test_a_paste_without_line_breaks_stays_one_piece_at_any_size() -> None:
+    """CI on Linux (2026-12-04): a slightly different piece size cut the end mid-number, the
+    fragment matched a line far back, and with no line break the part stretched over 20,000
+    characters, so the request could not fit."""
+    paste = "".join(f"Line {i}: the quick brown fox. " for i in range(2000))
+    for size in range(2000, 12_001, 7):
+        shown = pieces.Pieces().shorten(paste, size, with_end=True)
+        assert len(shown) < size + 600, size
+
+
 def test_a_pasted_text_shows_the_parts_that_match_its_question() -> None:
     lines = [f"Entry {i}: routine maintenance log, nothing unusual today." for i in range(900)]
     lines[850] = "Entry 850: the spare key for the storage room is kept in the blue toolbox."
