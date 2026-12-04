@@ -43,6 +43,11 @@
       done: !!store.s?.computer_use, optional: true, action: ["Open", () => onopen("computer")],
     },
     {
+      title: "Let SPA use websites",
+      text: store.s?.browser_use ? "SPA uses websites in its own Edge window. Sign in there to the sites you want it to use." : "Off. SPA can read pages, click and type in its own Edge window once you turn this on.",
+      done: !!store.s?.browser_use, optional: true, action: ["Open", () => onopen("browser")],
+    },
+    {
       title: "Try your first chat",
       text: tried ? "You've chatted with SPA. Double-click the character any time." : `Ask something like "${FIRST_CHAT_EXAMPLE}"`,
       done: tried, action: ["Open chat", tryChat], disabled: !ready || opening,

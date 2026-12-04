@@ -111,6 +111,10 @@ class BrowserSession:
             self._jobs.put(None)
             thread.join(15)
 
+    def show(self) -> None:
+        """Open SPA's browser window for the user (to sign in), or bring it to the front."""
+        self.call(lambda ctx: self.page().bring_to_front(), timeout=60)
+
     def clear_data(self) -> None:
         """Close the browser and delete SPA's profile: its sign-ins and history (§2)."""
         self.close()

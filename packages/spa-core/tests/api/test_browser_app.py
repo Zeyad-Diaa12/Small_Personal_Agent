@@ -47,3 +47,35 @@ def test_the_users_sites_are_cleaned() -> None:
     s = Settings.from_dict({"user_sites": ["HTTPS://www.Mail.Google.com/x", "a b", 7, "bbc.co.uk"]})
     assert s.user_sites == ["mail.google.com", "bbc.co.uk"]
     assert Settings().browser_use is False
+
+
+def _call(app: Application, method: str, **params: object) -> object:
+    return app.server._handlers[method](params)
+
+
+def test_clearing_browser_data_deletes_only_the_browser_profile(tmp_path: Path) -> None:
+    app = Application(tmp_path)
+    (tmp_path / "browser" / "Default").mkdir(parents=True)
+    (tmp_path / "browser" / "Default" / "Cookies").write_text("x")
+    (tmp_path / "notes.txt").write_text("keep")
+    app._add_user_site("example.org")
+    assert _call(app, "browser.clear_data") == {"cleared": True}
+    assert not (tmp_path / "browser").exists()
+    assert (tmp_path / "notes.txt").read_text() == "keep"
+    assert app.settings.user_sites == ["example.org"]  # the list is the user's, kept
+
+
+def test_browser_status_says_whether_it_runs_and_lists_the_sites(tmp_path: Path) -> None:
+    app = Application(tmp_path)
+    app._add_user_site("example.org")
+    assert _call(app, "browser.status") == {
+        "running": False, "channel": None, "user_sites": ["example.org"],
+    }  # fmt: skip
+
+
+def test_opening_the_window_needs_browser_use_on(tmp_path: Path) -> None:
+    from spa_core.api.server import RpcError
+
+    app = Application(tmp_path)
+    with pytest.raises(RpcError, match="Turn on"):
+        _call(app, "browser.open_window")

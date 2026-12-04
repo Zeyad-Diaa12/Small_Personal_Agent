@@ -12,6 +12,7 @@
   import AppearancePage from "../features/settings/pages/AppearancePage.svelte";
   import CompanionPage from "../features/settings/pages/CompanionPage.svelte";
   import ComputerPage from "../features/settings/pages/ComputerPage.svelte";
+  import BrowserPage from "../features/settings/pages/BrowserPage.svelte";
   import FoldersPage from "../features/settings/pages/FoldersPage.svelte";
   import McpPage from "../features/settings/pages/McpPage.svelte";
   import SkillsPage from "../features/settings/pages/SkillsPage.svelte";
@@ -26,7 +27,7 @@
 
   const PAGES: Record<Exclude<Tab, "start">, Component<{ store: SettingsStore }>> = {
     companion: CompanionPage, appearance: AppearancePage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
-    computer: ComputerPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
+    computer: ComputerPage, browser: BrowserPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
   };
 
   const store = new SettingsStore();

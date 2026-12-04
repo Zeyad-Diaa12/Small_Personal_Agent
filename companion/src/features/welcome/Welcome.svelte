@@ -88,9 +88,9 @@
     core.model.state === "missing" ? "Not set up yet" : "Needs a look in Settings → Model",
   );
   let computerError = $state("");
-  async function setComputer(on: boolean): Promise<void> {
+  async function setUse(key: "computer_use" | "browser_use", on: boolean): Promise<void> {
     computerError = "";
-    store.s.computer_use = on;
+    store.s[key] = on;
     await store.save();
     if (store.error) {
       computerError = store.error;
@@ -252,7 +252,14 @@
             <b>Let me use your app windows</b>
             <span>I can read windows as text and click or type in them, for example "in Calculator, work out 37 × 24". The helper for this, cua-driver, comes with SPA. It's off until you turn it on.</span>
           </div>
-          <Switch on={!!store.s?.computer_use} set={(v) => void setComputer(v)} label="Let SPA use app windows" disabled={!store.s || store.saving} />
+          <Switch on={!!store.s?.computer_use} set={(v) => void setUse("computer_use", v)} label="Let SPA use app windows" disabled={!store.s || store.saving} />
+        </div>
+        <div class="apps">
+          <div>
+            <b>Let me use websites</b>
+            <span>I open pages in my own Edge window, separate from yours, and never type passwords or card details. Sign in there from Settings → Browser.</span>
+          </div>
+          <Switch on={!!store.s?.browser_use} set={(v) => void setUse("browser_use", v)} label="Let SPA use websites" disabled={!store.s || store.saving} />
         </div>
         {#if computerError}<p class="err" role="alert">{computerError}</p>{/if}
       {:else}
@@ -263,6 +270,7 @@
           <li><span class="mark" class:ok={aboutSaved}><Icon name={aboutSaved ? "check" : "minus"} size={10} /></span><b>About you</b><span>{aboutSaved ? "Saved" : "Skipped. Add it in Settings → About you"}</span></li>
           <li><span class="mark" class:ok={ready}><Icon name={ready ? "check" : "minus"} size={10} /></span><b>Model</b><span>{modelLine}</span></li>
           <li><span class="mark" class:ok={!!store.s?.computer_use}><Icon name={store.s?.computer_use ? "check" : "minus"} size={10} /></span><b>App windows</b><span>{store.s?.computer_use ? "On" : "Off. Turn it on in Settings → Computer use"}</span></li>
+          <li><span class="mark" class:ok={!!store.s?.browser_use}><Icon name={store.s?.browser_use ? "check" : "minus"} size={10} /></span><b>Websites</b><span>{store.s?.browser_use ? "On" : "Off. Turn it on in Settings → Browser"}</span></li>
         </ul>
         {#if ready}
           <div class="try"><span>Try asking</span><q>{FIRST_CHAT_EXAMPLE}</q></div>
