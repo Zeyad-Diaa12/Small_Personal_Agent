@@ -187,6 +187,28 @@ def test_check_fails_fast_on_a_silent_port(silent_port: int) -> None:
         backend.check(timeout_s=0.5)
 
 
+def test_count_tokens_uses_the_servers_template_and_tokenizer(fake_server) -> None:
+    def handler(payload: dict) -> tuple[int, object]:
+        if "messages" in payload:  # /apply-template
+            return 200, {"prompt": "<|im_start|>user\nhi<|im_end|>"}
+        return 200, {"tokens": [1, 2, 3, 4, 5]}  # /tokenize
+
+    fake_server.handler = handler
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    assert backend.count_tokens([Message(role="user", content="hi")], [TOOL]) == 5
+    template, tokenize = fake_server.requests
+    assert template["messages"] == [{"role": "user", "content": "hi"}]
+    assert template["tools"][0]["function"]["name"] == "read_file"
+    assert tokenize == {"content": "<|im_start|>user\nhi<|im_end|>"}
+
+
+def test_count_tokens_fails_cleanly_where_the_server_cannot_count(fake_server) -> None:
+    fake_server.handler = lambda payload: (404, {"error": "not found"})
+    backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)
+    with pytest.raises(BackendError):
+        backend.count_tokens([Message(role="user", content="hi")], [])
+
+
 def test_unreachable_server_raises_backend_error() -> None:
     backend = OpenAICompatBackend(model="m", base_url="http://127.0.0.1:9/v1", timeout_s=2)
     with pytest.raises(BackendError, match="Cannot reach"):
