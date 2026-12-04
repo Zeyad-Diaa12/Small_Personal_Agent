@@ -27,6 +27,7 @@ RECORDED = frozenset(
         "tool.finished",
         "tool.failed",
         "tool.blocked",
+        "memory.changed",
         "approval.resolved",
         "task.completed",
         "task.failed",

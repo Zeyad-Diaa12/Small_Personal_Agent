@@ -34,7 +34,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | | `integrations/` | `mcp.py`: tools from MCP servers, on this computer or remote; `mcp_oauth.py`: signing in to them (ADR-0031); `cua.py`, `cua_tools.py` and `cua_grounding.py`: computer use through cua-driver, its tool catalog, and grounding actions in what a window shows (ADR-0026, ADR-0029, ADR-0035); `private_windows.py`: windows that are off-limits; `win32_ui.py`: a window's classic controls as the window manager shows them, for dialogs that block the driver and classic tabs (ADR-0038) |
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py` |
 | infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `hardware.py` (probes), `profiles.py` (the model catalog, where each model runs here, vision projectors and their memory cost), `downloads.py` (checked downloads the user asked for, ADR-0030), `gguf.py`, `sizing.py`, `devices.py` and `benchmark.py` (model sizing from the file, GPUs, the speed test, ADR-0033) |
-| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (saved notes), `chats.py` (`ChatStore`: past chats and their recall index, ADR-0034), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031), `skills.py` (`SkillStore`: the user's skills, ADR-0032) |
+| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (the user's profile and saved facts, ADR-0036), `chats.py` (`ChatStore`: past chats and their recall index, ADR-0034), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031), `skills.py` (`SkillStore`: the user's skills, ADR-0032) |
 | foundation | `config/` | `settings.py` (typed settings), `store.py` (data folder, `config.json`) |
 
 ### A request, end to end

@@ -46,7 +46,6 @@ _STOP_WORDS = (
 )
 STOP = frozenset(_STOP_WORDS.split())
 _WORD = re.compile(r"\w+", re.UNICODE)
-_BLOCKS = re.compile(r"<\s*(/?)\s*(earlier_messages|earlier_chat)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -89,8 +88,9 @@ def search_terms(text: str) -> str | None:
 
 
 def inert(text: str) -> str:
-    """``text`` that cannot open or close a skill, summary or recall block."""
-    return _BLOCKS.sub(lambda m: f"<{m.group(1)}​{m.group(2)}", shield(text))
+    """``text`` that cannot open or close any of SPA's prompt blocks (``shield`` covers them
+    all)."""
+    return shield(text)
 
 
 def _flat(text: str) -> str:

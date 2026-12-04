@@ -1,80 +1,180 @@
 <script lang="ts">
-  // Notes SPA saved, and past chats, which the user can delete (ADR-0018).
+  // Facts SPA keeps about the user, and past chats (ADR-0018, ADR-0036). The user can add,
+  // edit and delete facts, pause memory, or forget everything.
   import { onMount } from "svelte";
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
+  import Switch from "../controls/Switch.svelte";
   import { when } from "../format";
   import type { SettingsStore } from "../store.svelte";
 
-  // Every page gets the store; notes and chats are not settings, so this page loads its own.
-  let _props: { store: SettingsStore } = $props();
+  let { store }: { store: SettingsStore } = $props();
+  const s = $derived(store.s);
 
-  let notes = $state<any[]>([]);
+  type Note = { id: number; text: string; created: string; source: "you" | "chat" };
+  let notes = $state<Note[]>([]);
   let chats = $state<number | null>(null);
-  let confirmAll = $state(false);
+  let confirmChats = $state(false);
+  let confirmForget = $state(false);
+  let draft = $state("");
+  let filter = $state("");
+  let editing = $state<{ id: number; text: string } | null>(null);
   let error = $state("");
 
+  const shown = $derived(filter.trim()
+    ? notes.filter((n) => n.text.toLowerCase().includes(filter.trim().toLowerCase()))
+    : notes);
+
+  async function loadNotes(): Promise<void> {
+    notes = (await core.request("memory.list")).notes;
+  }
   async function loadChats(): Promise<void> {
     chats = (await core.request("chats.list")).chats.length;
   }
 
   $effect(() => {
     if (core.connected) {
-      core.request("memory.list").then((r) => (notes = r.notes));
-      loadChats();
+      void loadNotes();
+      void loadChats();
     }
   });
-  onMount(() => core.onEvent((m) => { if (m === "chats.changed") loadChats(); }));
+  onMount(() => core.onEvent((m) => {
+    if (m === "chats.changed") void loadChats();
+    if (m === "memory.changed") void loadNotes();
+  }));
 
-  async function deleteAll(): Promise<void> {
-    confirmAll = false;
+  async function run(call: () => Promise<unknown>): Promise<boolean> {
     error = "";
     try {
-      await core.request("chats.delete_all");
-      await loadChats();
+      await call();
+      return true;
     } catch (e) {
       error = String((e as Error).message);
+      return false;
     }
+  }
+
+  async function add(): Promise<void> {
+    if (!draft.trim()) return;
+    if (await run(() => core.request("memory.add", { text: draft }))) {
+      draft = "";
+      await loadNotes();
+    }
+  }
+
+  async function saveEdit(): Promise<void> {
+    const e = editing;
+    if (!e) return;
+    if (await run(() => core.request("memory.update", { id: e.id, text: e.text }))) {
+      editing = null;
+      await loadNotes();
+    }
+  }
+
+  async function remove(id: number): Promise<void> {
+    if (await run(() => core.request("memory.delete", { id }))) notes = notes.filter((x) => x.id !== id);
+  }
+
+  async function deleteChats(): Promise<void> {
+    confirmChats = false;
+    if (await run(() => core.request("chats.delete_all"))) await loadChats();
+  }
+
+  async function forgetEverything(): Promise<void> {
+    confirmForget = false;
+    if (await run(() => core.request("memory.forget_everything"))) await loadNotes();
   }
 </script>
 
-<p class="note top">Deleting chats removes their transcripts. Activity log entries remain in the local log.</p>
+<p class="note top">Everything here stays on this computer. Passwords, keys and card numbers are never saved.</p>
+
+<section class="panel">
+  <div class="field">
+    <div class="lbl">
+      <b>Use memory</b>
+      <small>SPA saves facts when you ask (“remember that…”) and uses them in later chats. When off, it does neither; About you still counts.</small>
+    </div>
+    {#if s}<Switch on={!s.memory_paused} set={(v) => (s.memory_paused = !v)} label="Use memory" />{/if}
+  </div>
+  <p class="note how">In a chat with only your words, SPA saves right away and shows Undo. Once a chat has read a web page, another app or the clipboard, it asks you first.</p>
+</section>
+
+<section class="panel flush">
+  <div class="panel-top pad">
+    <h2><Icon name="brain" size={14} /> Facts about you <span class="count">{notes.length}</span></h2>
+    {#if notes.length > 6}
+      <input class="filter" bind:value={filter} placeholder="Filter" aria-label="Filter facts" />
+    {/if}
+  </div>
+  <ul class="rows">
+    {#each shown as n (n.id)}
+      <li>
+        {#if editing?.id === n.id}
+          <input class="edit" bind:value={editing.text} maxlength="300" aria-label="Edit fact"
+            onkeydown={(e) => { if (e.key === "Enter") void saveEdit(); if (e.key === "Escape") editing = null; }} />
+          <button class="ghost" onclick={() => (editing = null)}>Cancel</button>
+          <button class="primary" onclick={saveEdit}>Save</button>
+        {:else}
+          <span class="mtext">{n.text}<small>{n.source === "you" ? "Added by you" : "Saved in a chat"} · {when(n.created)}</small></span>
+          <button class="ghost icon" onclick={() => (editing = { id: n.id, text: n.text })} aria-label="Edit">Edit</button>
+          <button class="ghost icon" onclick={() => remove(n.id)} aria-label="Delete"><Icon name="trash" size={12} /></button>
+        {/if}
+      </li>
+    {:else}
+      <li class="empty">{filter ? "No fact matches." : "No facts yet. Add one below, or tell SPA “remember that I'm vegetarian”."}</li>
+    {/each}
+  </ul>
+  <form class="add pad" onsubmit={(e) => { e.preventDefault(); void add(); }}>
+    <input bind:value={draft} maxlength="300" placeholder="Add a fact, e.g. I'm allergic to peanuts" aria-label="New fact" />
+    <button class="ghost" type="submit" disabled={!draft.trim()}><Icon name="plus" size={11} /> Add</button>
+  </form>
+</section>
 
 <section class="panel">
   <h2><Icon name="chat" size={14} /> Chats</h2>
   <div class="field">
     <div class="lbl">
       <b>{chats === null ? "…" : chats === 1 ? "1 chat" : `${chats} chats`}</b>
-      <small>What you and SPA said, and the steps it took, so you can go back to a conversation from the chat's list. Long tool output is cut short. Kept only on this computer.</small>
+      <small>What you and SPA said, and the steps it took, so you can go back to a conversation from the chat's list. Long tool output is cut short.</small>
     </div>
-    {#if confirmAll}
+    {#if confirmChats}
       <span class="confirm">
-        <button class="ghost" onclick={() => (confirmAll = false)}>Keep</button>
-        <button class="danger" onclick={deleteAll}>Delete all</button>
+        <button class="ghost" onclick={() => (confirmChats = false)}>Keep</button>
+        <button class="danger" onclick={deleteChats}>Delete all</button>
       </span>
     {:else}
-      <button class="ghost" onclick={() => (confirmAll = true)} disabled={!chats}><Icon name="trash" size={12} /> Delete all chats</button>
+      <button class="ghost" onclick={() => (confirmChats = true)} disabled={!chats}><Icon name="trash" size={12} /> Delete all chats</button>
     {/if}
   </div>
-  {#if confirmAll}<p class="note warn">This deletes every chat for good. Saved notes below stay.</p>{/if}
-  {#if error}<p class="note err">{error}</p>{/if}
-</section>
-
-<section class="panel flush">
-  <h2 class="pad"><Icon name="brain" size={14} /> Saved notes</h2>
-  <ul class="rows">
-    {#each notes as n (n.id)}
-      <li><span class="mtext">{n.text}<small>{when(n.created)}</small></span>
-        <button class="ghost" onclick={async () => { await core.request("memory.delete", { id: n.id }); notes = notes.filter((x) => x.id !== n.id); }}><Icon name="trash" size={12} /> Delete</button></li>
+  {#if confirmChats}<p class="note warn">This deletes every chat for good. Facts and About you stay.</p>{/if}
+  <div class="field">
+    <div class="lbl">
+      <b>Forget everything</b>
+      <small>Deletes every fact and everything under About you. Chats stay.</small>
+    </div>
+    {#if confirmForget}
+      <span class="confirm">
+        <button class="ghost" onclick={() => (confirmForget = false)}>Keep</button>
+        <button class="danger" onclick={forgetEverything}>Forget</button>
+      </span>
     {:else}
-      <li class="empty">Nothing remembered yet. Ask SPA to “remember that…”, and it will ask you before saving. Secrets are never stored.</li>
-    {/each}
-  </ul>
+      <button class="ghost" onclick={() => (confirmForget = true)}><Icon name="trash" size={12} /> Forget everything</button>
+    {/if}
+  </div>
+  {#if confirmForget}<p class="note warn">This can't be undone.</p>{/if}
+  {#if error}<p class="note err" role="alert">{error}</p>{/if}
 </section>
 
 <style>
-  .mtext { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .mtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
   .mtext small { color: var(--muted); font-size: 11px; }
+  .count { font-size: 11px; font-weight: 700; color: var(--muted); padding: 0 6px; box-shadow: inset 0 0 0 2px var(--line); }
+  .filter { width: 160px; }
+  .edit { flex: 1; min-width: 0; }
+  .icon { padding: 4px 8px; }
+  .add { margin-top: 0; padding-top: 10px; padding-bottom: 12px; }
+  .pad { padding-left: 14px; padding-right: 14px; }
+  .how { margin: 10px 0 0; }
   .confirm { display: flex; gap: 6px; }
   .note.warn { color: #6e2a1f; }
   .note.err { color: var(--dest); }
