@@ -77,6 +77,9 @@ class Tool:
     sends_to: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
     # The text a call would type or send, so text the user wrote themselves never asks.
     typed: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # Whether the call pays for something (a page's "Place order"); asks every time, like a
+    # tool with the "money" side effect (ADR-0041).
+    pays: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the call uploads a file from this computer (asks after outside text).
     uploads: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the result can carry text written by someone else (web pages, the clipboard,
