@@ -834,11 +834,9 @@ def _typed_into(remote: str, args: dict[str, Any], extra: list[str]) -> list[str
 def _sends(
     remote: str, extra: Callable[[], list[str]] = lambda: []
 ) -> Callable[[dict[str, Any]], bool]:
-    """Calls that send data off the computer (ADR-0027 notes): opening a web address, typing
-    into a web page, and typing into any app that is not local (local_apps). The driver itself
+    """Calls that send data off the computer (ADR-0027 notes): opening a web address in an
+    app, and typing into any app that is not local (local_apps). The driver itself
     sends nothing; telemetry and updates are off."""
-    if remote in ("browser_navigate", "browser_type"):
-        return lambda a: True
     if remote == "launch_app":
         return lambda a: any(
             str(u).lower().startswith(("http://", "https://")) for u in a.get("urls") or []
@@ -889,16 +887,12 @@ def _executes(remote: str) -> Callable[[dict[str, Any]], bool]:
 
 def _reads(remote: str) -> Callable[[dict[str, Any]], list[str]]:
     """Local files a call reads (checked against secrets and protected folders)."""
-    if remote == "browser_set_input_files":
-        return lambda a: [str(f) for f in a.get("files") or []]
     if remote == "clipboard_write":
         return lambda a: [str(a[k]) for k in ("image_path", "file_path") if a.get(k)]
     return lambda a: []
 
 
 def _writes(remote: str) -> Callable[[dict[str, Any]], list[str]]:
-    if remote == "browser_download":
-        return lambda a: [str(a["destination_root"])] if a.get("destination_root") else []
     return lambda a: []
 
 
@@ -906,8 +900,6 @@ def _supersedes(remote: str) -> Callable[[dict[str, Any]], str | None]:
     """A newer read of the same window replaces older ones in the running task (ADR-0029)."""
     if remote == "get_window_state":
         return lambda a: f"window {a.get('pid')}:{a.get('window_id')}"
-    if remote == "get_browser_state":
-        return lambda a: f"browser {a.get('pid')}:{a.get('window_id')}:{a.get('tab_id')}"
     return lambda a: None
 
 

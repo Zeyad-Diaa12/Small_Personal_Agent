@@ -76,6 +76,13 @@ def driver() -> cua.CuaDriver:
     return cua.CuaDriver(Path("cua-driver.exe"), run=lambda args: "", settle=0)
 
 
+def test_cua_drivers_own_browser_tools_are_not_offered(driver: cua.CuaDriver) -> None:
+    """SPA's own browser does web pages (ADR-0040 §5); the driver's browser tools are held."""
+    for name in ("browser_navigate", "get_browser_state", "page", "browser_set_input_files"):
+        assert driver.adapt(remote(name)) is None, name
+        assert "SPA's browser" in driver.held_back[name]
+
+
 def test_every_tool_is_offered_except_the_held_back_ones(driver: cua.CuaDriver) -> None:
     for held in OFFERS_HELD:
         assert driver.adapt(remote(held)) is None, held
@@ -425,11 +432,9 @@ def test_window_screenshots_only_when_asked_and_the_model_can_see() -> None:
     assert quiet["include_screenshot"] is False
 
 
-def test_opening_a_web_address_or_typing_into_a_page_sends_data_off() -> None:
+def test_opening_a_web_address_in_an_app_sends_data_off() -> None:
     from spa_core.integrations.cua import _sends
 
-    assert _sends("browser_navigate")({"url": "https://example.org"})
-    assert _sends("browser_type")({"ref": "e1", "text": "hello"})
     assert _sends("launch_app")({"name": "msedge", "urls": ["https://example.org/?q=x"]})
     assert not _sends("launch_app")({"name": "Calculator"})
     assert not _sends("click")({"pid": 1, "window_id": 2, "element_index": 3})
