@@ -71,7 +71,9 @@ another app's window and typed into it, which the suite approved.
 Option C, in `integrations/cua.py`, `integrations/cua_grounding.py`, the new
 `integrations/win32_ui.py` and `integrations/mcp.py`.
 
-1. **A real click for classic tabs and list items** (the user chose this on 2026-12-04):
+1. **A real click for classic tabs and list items.** On 2026-12-04 the user chose a real click
+   in front when a background action visibly changes nothing. Classic tabs and lists get it at
+   once, because a background try first makes the later real click do nothing:
    - A click on a `TabItem` or `ListItem` in a window that holds a classic tab control or list
      box (`SysTabControl32`, `LISTBOX`, read from the window manager) is sent as a real click,
      in front, from the start.
@@ -82,7 +84,8 @@ Option C, in `integrations/cua.py`, `integrations/cua_grounding.py`, the new
      vain.
    - Approvals do not change: the same action, approved the same way.
 2. **Buttons are pressed with Space,** posted to the button's own window, instead of an
-   Invoke. A dialog the button opens then opens without blocking the driver. When a button
+   Invoke. A dialog the button opens then opens without blocking the driver; when the window
+   looks unchanged because a dialog now waits in front of it, SPA names that dialog. When a button
    has no window of its own (modern XAML apps), or Space showed no change on it before, SPA
    clicks it the usual way.
 3. **A driver call that hangs restarts the driver:**

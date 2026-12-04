@@ -206,6 +206,7 @@ def config_for(
     return {
         "model": model,
         "computer_use": False,
+        "allowed_folders": [],  # the file tools reach none of the user's folders
         "approval_mode": "manual",
         "max_steps": max_steps,
     }

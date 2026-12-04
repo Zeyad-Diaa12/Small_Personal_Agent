@@ -489,6 +489,9 @@ class CuaDriver:
         next time; a tab is clicked again in front, once, when that is allowed (ADR-0038)."""
         if grounding.NO_CHANGE not in out:
             return out
+        opened = self._opened(args)
+        if opened:  # the window waits behind a dialog the click opened, so it looks unchanged
+            return out.split(grounding.NO_CHANGE, 1)[0] + opened
         if how == SPACE:
             self._no_space.add(self._button_key(args, row))
             return out + "\nIf it should have done something, click it again."
@@ -526,6 +529,22 @@ class CuaDriver:
         if not back:
             text += "\nComputer use could not start again; tell the user."
         return text
+
+    def _opened(self, args: dict[str, Any]) -> str:
+        """The window an action opened that now waits for an answer (a message box, Save As),
+        or "". It becomes the window actions go to."""
+        pid, window = _int(args.get("pid")), _int(args.get("window_id"))
+        waiting = win32_ui.waiting_over(window) if window is not None else None
+        if pid is None or waiting is None:
+            return ""
+        hwnd, title = waiting
+        self.last = (pid, hwnd)
+        if private_windows.private_reason(pid, hwnd):
+            return "A private window opened (a sign-in or password prompt). Tell the user."
+        return (
+            f"It opened the window '{title}' (window_id {hwnd}), which waits for an answer. "
+            "Read it with get_window_state and answer it there."
+        )
 
     def _waiting(self, args: dict[str, Any]) -> str:
         """A window of this app that waits for an answer, as the window manager shows it, with
