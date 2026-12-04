@@ -11,7 +11,8 @@ components that use them. Sources, all from what the build actually uses:
   (``SPA_NOTICES_PACKAGES``, see ``companion/vite.config.ts``).
 - **Rust:** the companion's crates for the Windows target (``cargo metadata``), without
   build-time and development-only dependencies.
-- **Other files:** llama.cpp, the Microsoft C++ runtime, the WebView2 bootstrapper and NSIS.
+- **Other files:** llama.cpp, cua-driver (ADR-0039), the Microsoft C++ runtime, the WebView2
+  bootstrapper and NSIS.
 
 Run from the repository root:
 ``uv run --locked --no-sync python experiments/2026-12-03-windows-installer/notices.py
@@ -196,16 +197,24 @@ def rust_components(manifest: Path, target: str = "x86_64-pc-windows-msvc") -> l
 # ---- Other files --------------------------------------------------------------------------------
 
 
-def other_components(llama_license: Path | None) -> list[Component]:
-    llama = (
-        [("LICENSE", llama_license.read_text(encoding="utf-8"))]
-        if llama_license and llama_license.is_file()
-        else []
-    )
+def _read(name: str, path: Path | None) -> list[tuple[str, str]]:
+    return [(name, path.read_text(encoding="utf-8"))] if path and path.is_file() else []
+
+
+def other_components(
+    llama_license: Path | None,
+    cua_license: Path | None = None,
+    cua_notices: Path | None = None,
+) -> list[Component]:
+    llama = _read("LICENSE", llama_license)
+    # cua-driver embeds other MIT projects; its own notices file names them (ADR-0039).
+    cua = _read("LICENSE", cua_license) + _read("THIRD_PARTY_NOTICES.md", cua_notices)
     microsoft = "Microsoft Software License"
     return [
         Component("Program", "llama.cpp (llama-server)", "b12870", "MIT", llama,
                   note="https://github.com/ggml-org/llama.cpp"),
+        Component("Program", "cua-driver", "0.71.1", "MIT", cua,
+                  note="https://github.com/trycua/cua"),
         Component("Program", "Microsoft Visual C++ runtime", "14.52", microsoft,
                   note="Redistributable files from Microsoft's Visual C++ Redistributable, "
                   "shipped under its license terms: "
@@ -264,13 +273,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cargo-manifest", type=Path,
                         default=Path("companion/src-tauri/Cargo.toml"))  # fmt: skip
     parser.add_argument("--llama-license", type=Path)
+    parser.add_argument("--cua-license", type=Path)
+    parser.add_argument("--cua-notices", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     comps = (
         python_components()
         + js_components(args.js_packages)
         + rust_components(args.cargo_manifest)
-        + other_components(args.llama_license)
+        + other_components(args.llama_license, args.cua_license, args.cua_notices)
     )
     args.out.write_text(render(comps), encoding="utf-8", newline="\n")
     counts = {g: sum(c.group == g for c in comps) for g in dict.fromkeys(c.group for c in comps)}

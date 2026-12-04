@@ -5,7 +5,8 @@
 - **Candidate** Tauri with a PyInstaller one-directory core and the llama.cpp b12870 Windows
   CPU runtime used in the model experiments. GGUF weights are obtained during first-run setup.
   The pinned Vulkan build for GPUs is not bundled either: first-run setup downloads it with
-  the model, after the same confirmation (ADR-0033 implementation notes).
+  the model, after the same confirmation (ADR-0033 implementation notes). cua-driver 0.71.1,
+  for computer use, is bundled ([ADR-0039](../../docs/decisions/0039-bundle-cua-driver.md)).
 - **Decision** [ADR-0020](../../docs/decisions/0020-packaging-distribution.md) requires
   comparing the freezer candidates before committing to a public release workflow.
 
@@ -18,7 +19,9 @@ pnpm --dir companion install --frozen-lockfile
 ./experiments/2026-12-03-windows-installer/build.ps1
 ```
 
-The script verifies the pinned llama.cpp archive, extracts Microsoft-signed desktop x64 C++
+The script verifies the pinned llama.cpp archive and the pinned cua-driver release (its SHA-256,
+its Cua AI, Inc. signature and its version; only `cua-driver.exe`, its license and notices are
+kept), extracts Microsoft-signed desktop x64 C++
 runtime files from the pinned Microsoft redistributable, and stages the frozen sidecar in
 an ignored Cargo target directory. It builds the branded, unsigned **SPA Preview** NSIS
 setup under `companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis`
@@ -34,12 +37,13 @@ four minutes).
   Windows 11 and current Windows 10 already have WebView2; a PC without it downloads it
   once, which it must also do to download a model. `-WebView Offline` embeds the full
   WebView2 installer instead (about 180 MB more) for PCs with no internet at all.
-- `-PrepareOnly` stages and checks the frozen core and llama.cpp without building the setup.
+- `-PrepareOnly` stages and checks the frozen core, llama.cpp and cua-driver without building
+  the setup.
 - **Third-party notices:** `notices.py` writes `THIRD_PARTY_NOTICES.txt` from what the build
   uses (the frozen core's Python packages, the packages Vite bundles, the Rust crates for
   Windows, and the bundled programs). The installer ships it and the bundle folder holds a copy.
-- **Smoke test:** `smoke-test.ps1` installs the setup silently, checks that the installed core
-  and llama.cpp start (the core on a scratch data folder), uninstalls it and checks that data
+- **Smoke test:** `smoke-test.ps1` installs the setup silently, checks that the installed core,
+  llama.cpp and cua-driver start (the core on a scratch data folder), uninstalls it and checks that data
   stays. It refuses to run where SPA Preview is installed, so run it on a clean machine or VM.
 - **Release build:** `.github/workflows/release.yml` runs the build and the smoke test on a clean
   Windows runner (on `v*` tags, by hand, and on pull requests that change this build) and keeps
