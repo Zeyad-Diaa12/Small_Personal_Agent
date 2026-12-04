@@ -120,3 +120,10 @@ ADR-0026, ADR-0027).
 - **Revisit triggers:** the real-app suite falls below its last score after a driver update; the
   driver adds its own label addressing for single actions; a fine-tuned model (Q-002) addresses
   rows reliably on its own.
+
+## Note (2026-12-04)
+
+[ADR-0038](0038-harder-computer-use.md) extends §2 and §5: reports also show changed plain text
+(a status line) and compare two full reads when rows were renumbered; classic tabs and list items get a
+real click; buttons are pressed with Space; a driver call that hangs restarts the driver; and the suite
+has six harder Test Pad tasks.

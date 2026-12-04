@@ -75,6 +75,15 @@
     </div>
     <Switch on={s.computer_use} set={(v) => (s.computer_use = v)} label="Use app windows" disabled={!status?.installed && !s.computer_use} />
   </div>
+  {#if s.computer_use}
+    <div class="field">
+      <div class="lbl">
+        <b>Bring a window forward when needed</b>
+        <small>Some controls ignore clicks in the background, such as the tabs of older Windows apps. SPA then clicks for real: the window comes forward for a moment, and your window gets the focus back.</small>
+      </div>
+      <Switch on={s.computer_foreground !== false} set={(v) => (s.computer_foreground = v)} label="Bring a window forward when needed" />
+    </div>
+  {/if}
   <div class="field">
     <div class="lbl"><b>cua-driver</b><small>The open-source program that reads and drives windows.</small></div>
     {#if !status}

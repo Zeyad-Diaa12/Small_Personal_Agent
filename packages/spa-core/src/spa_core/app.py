@@ -715,12 +715,22 @@ class Application:
                 exe,
                 vision=lambda: self.settings.model.sees_images(),
                 local_apps=lambda: self.settings.local_apps,
+                foreground=lambda: self.settings.computer_foreground,
+                on_hang=self._restart_computer,
             )
             driver.ensure_private()
         except (cua.CuaUnavailable, OSError, subprocess.SubprocessError) as exc:
             return [], str(exc)[:300]
         self.audit.write("computer_use_started", driver=str(exe), telemetry="disabled")
         return [driver.server()], None
+
+    def _restart_computer(self) -> bool:
+        """Computer use hung on a call (a dialog keeps the driver waiting): start a new driver
+        process, recorded in the audit log (ADR-0038)."""
+        with self._mcp_lock:
+            back = self.mcp.restart(cua.SERVER)
+        self.audit.write("computer_use_restarted", reason="a call did not answer", ok=back)
+        return back
 
     def _start_mcp(self) -> None:
         def start() -> None:
