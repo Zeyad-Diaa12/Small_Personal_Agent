@@ -78,6 +78,11 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # Whether the result can carry the user's own data (the clipboard, recall, an MCP server
+    # reaching the user's accounts, a page of the user's own sites). A call that reads files
+    # counts without this (``reads``). Once a chat read both this and outside text, sending
+    # data off the computer asks (ADR-0041).
+    private: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Internal arguments resolved once, before policy and approval.
     prepare: Callable[[dict[str, Any]], dict[str, Any]] = field(default=lambda a: a)
     # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so

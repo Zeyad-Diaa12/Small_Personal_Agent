@@ -48,6 +48,17 @@ def test_titles_are_one_short_line() -> None:
     assert len(title_from("x" * 500)) == 80
 
 
+def test_the_private_mark_survives_a_restart(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chats.db")
+    chat = store.create("hello")
+    assert store.private(chat) is None  # saved before SPA recorded it: unknown
+    store.save_history(chat, [Message("user", "hi")], tainted=False, private=True)
+    assert store.private(chat) is True
+    assert ChatStore(tmp_path / "chats.db").private(chat) is True
+    store.save_history(chat, [Message("user", "hi")])
+    assert store.private(chat) is False
+
+
 def test_the_chat_remembers_whether_it_read_outside_text(tmp_path: Path) -> None:
     from spa_core.agent.chats import ChatSession
 
@@ -62,7 +73,7 @@ def test_the_chat_remembers_whether_it_read_outside_text(tmp_path: Path) -> None
     store.save_history(chat, [Message("user", "hi")], tainted=True)
     loaded: list[tuple[int, bool | None]] = []
     session = ChatSession(
-        store, emit=lambda m, p: None, load_history=lambda h, t: loaded.append((len(h), t)),
+        store, emit=lambda m, p: None, load_history=lambda h, t, p: loaded.append((len(h), t)),
         busy=lambda: False,
     )  # fmt: skip
     session.open(chat)
