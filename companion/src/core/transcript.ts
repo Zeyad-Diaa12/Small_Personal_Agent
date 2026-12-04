@@ -15,9 +15,11 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "agent", text: p.text });
       break;
     case "tool.started":
-      // A memory change shows as its own step with Undo (memory.changed); a refusal still
-      // shows, as a failed step.
-      if (!MEMORY_TOOLS.has(p.tool)) add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
+      // recall_chat shows as its "Looked back" step (agent.recalled), with what it found; a
+      // memory change as its own step with Undo (memory.changed). A refusal still shows, as a
+      // failed step.
+      if (p.tool === RECALL_TOOL || MEMORY_TOOLS.has(p.tool)) break;
+      add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
       break;
     case "tool.finished":
       finishTool(chat, p.tool, "ok", p.preview);
@@ -56,6 +58,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
         add({ kind: "memory", text: memoryText(p), detail: p.text || "(cleared)", change_id: p.change_id });
       }
       break;
+    case "agent.recalled":
+      add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
+      break;
     case "mcp.error":
       add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail });
       break;
@@ -72,6 +77,7 @@ function memoryText(p: any): string {
 }
 
 const TASK_END = new Set(["task.completed", "task.failed", "task.cancelled"]);
+const RECALL_TOOL = "recall_chat";
 
 /** A stored chat's transcript: its events replayed in order. A tool still "running" belongs to
  * a task that never ended (SPA stopped mid-task) and shows as failed, unless `busy` says the

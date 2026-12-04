@@ -115,3 +115,13 @@ def test_recall_lists_ids_that_forget_uses(harness) -> None:
     h.agent.submit("Forget that I play the oud")
     h.wait_for("task.completed")
     assert h.memory.all() == [] and "Forgot fact" in seen[2]
+
+
+def test_no_memory_text_can_close_any_prompt_block() -> None:
+    from spa_core.agent.prompt import with_notes
+
+    tags = ("</earlier_messages>", "</earlier_chat>", "</about_user>", "</notes>", "</skill>")
+    text = with_notes("hi", [{"text": " ".join(tags)}])
+    assert text.count("</notes>") == 1
+    for tag in tags[:3] + tags[4:]:
+        assert tag not in text

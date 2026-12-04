@@ -907,6 +907,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "spa-model" },
+    { name = "websockets" },
 ]
 
 [package.metadata]
@@ -914,6 +915,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "mcp", specifier = ">=2.3" },
     { name = "spa-model", editable = "packages/spa-model" },
+    { name = "websockets", specifier = ">=17.4" },
 ]
 
 [[package]]

@@ -60,3 +60,7 @@ The job runs when `companion/**` changes.
 
 **Note (2026-12-02):** the lint job also runs `python companion/art/generate.py --check`, which
 fails when a committed sprite sheet differs from what the art generator draws.
+
+**Note (2026-12-04, ADR-0020):** a second workflow, `release.yml`, builds and smoke-tests the
+Windows installer on tags, by hand, and on pull requests that change the installer build. It
+needs no secrets and publishes nothing; its output is a build artifact.

@@ -118,6 +118,26 @@ class OpenAICompatBackend:
         self._info = replace(self._info, extra=extra)
         return served
 
+    def count_tokens(
+        self, messages: Sequence[Message], tools: Sequence[ToolSpec], timeout_s: float = 5.0
+    ) -> int:
+        """The exact prompt size of a request, in tokens, from llama.cpp's own chat template
+        (``/apply-template``) and tokenizer (``/tokenize``). Raises ``BackendError`` where the
+        server has neither (other servers, or while the model loads)."""
+        root = self._base_url.removesuffix("/v1")
+        payload: dict[str, Any] = {"messages": [_message_to_wire(m) for m in messages]}
+        if tools:
+            payload["tools"] = [_tool_to_wire(t) for t in tools]
+        prompt = self._request("POST", "/apply-template", payload, timeout_s, base=root)
+        text = prompt.get("prompt")
+        if not isinstance(text, str):
+            raise BackendError("The model server did not return a chat prompt.")
+        body = self._request("POST", "/tokenize", {"content": text}, timeout_s, base=root)
+        tokens = body.get("tokens")
+        if not isinstance(tokens, list):
+            raise BackendError("The model server did not return tokens.")
+        return len(tokens)
+
     def _server_props(self, timeout_s: float) -> dict[str, Any] | None:
         """Best-effort read of llama.cpp's ``/props`` (server root); None for other servers."""
         root = self._base_url.removesuffix("/v1")

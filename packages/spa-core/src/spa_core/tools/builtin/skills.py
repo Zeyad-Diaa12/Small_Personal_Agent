@@ -22,13 +22,16 @@ BODY_CAP = 12_000  # characters of a skill's instructions use_skill returns at o
 SCRIPT_TIMEOUT_S = 120
 SCRIPT_OUTPUT = 8000
 MAX_ARGS = 20
-_TAG = re.compile(r"<\s*(/?)\s*(skill|about_user|notes)", re.IGNORECASE)
+_TAG = re.compile(
+    r"<\s*(/?)\s*(skill|about_user|notes|earlier_messages|earlier_chat)", re.IGNORECASE
+)
 
 
 def shield(text: str) -> str:
-    """``text`` with any ``<skill``, ``<about_user`` or ``<notes`` tag (opening or closing) made
-    inert (a zero-width space after ``<``), so only SPA's own blocks count: use_skill's skill,
-    the user's profile and their saved facts (ADR-0032, ADR-0036)."""
+    """``text`` with any tag of SPA's own prompt blocks (opening or closing) made inert (a
+    zero-width space after ``<``), so only SPA's own blocks count: use_skill's skill, the
+    user's profile and saved facts, recalled messages and the chat summary (ADR-0032, ADR-0034,
+    ADR-0036)."""
     return _TAG.sub(lambda m: f"<{m.group(1)}​{m.group(2)}", text)
 
 
