@@ -30,7 +30,7 @@ from spa_model import (
     ToolSpec,
 )
 
-from spa_core.agent import compaction
+from spa_core.agent import compaction, recall
 from spa_core.agent.approvals import ApprovalBroker
 from spa_core.agent.context import (
     ContextBudget,
@@ -69,6 +69,11 @@ HISTORY_MESSAGES = 200
 HISTORY_KEEP = 150
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
 MAX_LOADED = 16
+# Past this share of the compaction point the estimate is checked with the server's exact token
+# count (ADR-0034); below it the estimate is close enough.
+EXACT_FROM = 0.85
+# Recall searches more hits than it keeps: some are still in the history word for word.
+RECALL_SEARCH = 12
 
 
 def may_hold_untrusted(messages: list[Message]) -> bool:
@@ -108,6 +113,7 @@ class Agent:
         save_always: Callable[[str], None],
         on_history: Callable[[list[Message]], None] = lambda history: None,
         skills: SkillBook | None = None,
+        recall_search: Callable[[str, int], list[dict[str, Any]]] = lambda query, limit: [],
     ) -> None:
         self._settings = settings
         self._backend = backend
@@ -118,6 +124,8 @@ class Agent:
         self._save_always = save_always
         self._on_history = on_history
         self._skills = skills
+        # Searches the open chat's stored messages from before the running task (ADR-0034).
+        self._recall_search = recall_search
         # Skills used in this chat (ADR-0032), so a summary can say which to load again.
         self._skills_used: dict[str, None] = {}
         self._lock = threading.Lock()
@@ -292,6 +300,7 @@ class Agent:
             turn += self._start_skill(started)
         latest: dict[str, int] = {}  # supersede key -> index in ``turn`` of the newest result
         calls_left = s.max_steps
+        recalled = False  # automatic recall runs once per task, in a summarized chat
         for step in range(1, s.max_steps + 1):
             self._checkpoint()
             if self._task is not None:
@@ -300,6 +309,8 @@ class Agent:
             if any(t.deferred for t in tools.values()):
                 finder = tool_finder(tools, self._loaded, MAX_LOADED)
                 tools[finder.name] = finder
+            if summary:  # only a summarized chat has an earlier part to look back at
+                tools[recall.NAME] = self._recall_tool(history)
             # Loaded tools go last, in load order, so loading one changes the list as late as
             # possible and the next task's list is the same as this one's.
             specs = [t.spec for t in tools.values() if not t.deferred]
@@ -307,6 +318,13 @@ class Agent:
             self._set_state("thinking")
             self._event("agent.thinking", {"step": step})
             summary = self._compact(backend, base, summary, history, turn, specs)
+            if summary and not recalled:
+                recalled = True
+                hits = self._find(instruction, history)
+                found = recall.pick(hits, recall.AUTO_COUNT, recall.AUTO_CHARS)
+                if found:
+                    self._shown(found, "auto", instruction)
+                    turn[0] = Message("user", recall.with_recall(turn[0].content, found))
             system = self._system(base, summary)
             response = self._generate(backend, system, history, turn, specs, config)
             self._checkpoint()
@@ -382,8 +400,52 @@ class Agent:
         return Message(
             "system",
             f"{base}\n\n{compaction.SUMMARY_HEAD} {compaction.SUMMARY_IS_DATA}\n"
-            f"<earlier_chat>\n{shield(summary)}\n</earlier_chat>",
+            f"<earlier_chat>\n{recall.inert(summary)}\n</earlier_chat>",
         )
+
+    def _find(self, query: str, history: list[Message]) -> list[recall.Excerpt]:
+        """Messages of the open chat's summarized part that match ``query``, best first,
+        leaving out any the model still sees word for word in ``history``."""
+        terms = recall.search_terms(query)
+        if terms is None:
+            return []
+        try:
+            rows = self._recall_search(terms, RECALL_SEARCH)
+        except Exception as exc:  # recall only helps: a failure never stops the task
+            self._audit.write("recall_failed", error=str(exc))
+            return []
+        return recall.unseen(rows, history)
+
+    def _shown(self, excerpts: list[recall.Excerpt], source: str, query: str) -> None:
+        """Show the user what SPA looked back at (ADR-0034 §5); the audit log gets the count."""
+        self._audit.write("recalled", source=source, excerpts=len(excerpts))
+        self._event("agent.recalled", recall.payload(excerpts, source, query))
+
+    def _recall_tool(self, history: list[Message]) -> Tool:
+        return recall.recall_tool(
+            lambda query, count: self._find(query, history)[:count],
+            lambda found, query: self._shown(found, "tool", query),
+        )
+
+    def _exact_tokens(
+        self,
+        backend: ModelBackend,
+        system: Message,
+        history: list[Message],
+        turn: list[Message],
+        specs: list[ToolSpec],
+    ) -> bool:
+        """Calibrate the size estimate with the server's exact count of this request, where the
+        server can count (llama-server) and no image is in it (ADR-0034). False if it can't."""
+        count = getattr(backend, "count_tokens", None)
+        if count is None or any(m.images for m in (*history, *turn)):
+            return False
+        try:
+            exact = int(count([system, *history, *turn], specs))
+        except (BackendError, ValueError, TypeError):
+            return False
+        self._budget.observe(request_size(system, history, turn, specs), exact)
+        return True
 
     def _compact(
         self,
@@ -404,9 +466,16 @@ class Agent:
             s.model.compact_at, s.model.context, s.model.max_tokens, tool_tokens
         )
         # The conversation only: the point already leaves room for the tool definitions.
-        before = budget.tokens(request_size(self._system(base, summary), history, turn, []))
-        if before <= limit and len(history) <= COMPACT_MESSAGES:
-            return summary
+        system = self._system(base, summary)
+        before = budget.tokens(request_size(system, history, turn, []))
+        if len(history) <= COMPACT_MESSAGES:
+            if before <= limit * EXACT_FROM:
+                return summary
+            # Near the point: count exactly before deciding (the estimate can be off by 10%).
+            if self._exact_tokens(backend, system, history, turn, specs):
+                before = budget.tokens(request_size(system, history, turn, []))
+            if before <= limit:
+                return summary
         older, recent = compaction.split_turns(history, compaction.KEEP_TURNS)
         if not older:
             older, recent = compaction.split_turns(history, 0)

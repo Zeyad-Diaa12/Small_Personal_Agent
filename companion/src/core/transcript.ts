@@ -15,6 +15,8 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "agent", text: p.text });
       break;
     case "tool.started":
+      // recall_chat shows as its "Looked back" step (agent.recalled), with what it found.
+      if (p.tool === RECALL_TOOL) break;
       add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
       break;
     case "tool.finished":
@@ -46,6 +48,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
     case "agent.compacted":
       add({ kind: "summary", text: "Earlier messages summarized to save memory", detail: p.summary });
       break;
+    case "agent.recalled":
+      add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
+      break;
     case "mcp.error":
       add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail });
       break;
@@ -53,6 +58,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
 }
 
 const TASK_END = new Set(["task.completed", "task.failed", "task.cancelled"]);
+const RECALL_TOOL = "recall_chat";
 
 /** A stored chat's transcript: its events replayed in order. A tool still "running" belongs to
  * a task that never ended (SPA stopped mid-task) and shows as failed, unless `busy` says the
