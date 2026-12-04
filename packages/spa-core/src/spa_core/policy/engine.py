@@ -218,7 +218,10 @@ def _may_carry_own_data(
     profile_values: tuple[str, ...],
 ) -> bool:
     """Whether a sending call could carry the user's own data (ADR-0041)."""
-    if own_words(tool.typed(args), user_words):
-        return False
     shown = {k: v for k, v in args.items() if not k.startswith("_")}
+    typed = tool.typed(args)
+    # The user's own words are exempt only when they are all the text the call carries.
+    texts = [v for v in shown.values() if isinstance(v, str) and v.strip()]
+    if texts == [typed] and own_words(typed, user_words):
+        return False
     return private or mentions(json.dumps(shown, ensure_ascii=False, default=str), profile_values)

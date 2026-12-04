@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-MIN_VALUE = 4  # shorter values ("Zed", "he") match too much ordinary text
+MIN_VALUE = 3  # a three-letter name counts; "he" would match too much ordinary text
 
 
 def _flat(text: str) -> str:
@@ -16,9 +16,13 @@ def _flat(text: str) -> str:
 
 
 def mentions(text: str, values: tuple[str, ...]) -> bool:
-    """Whether ``text`` contains one of ``values`` as written, ignoring case and spacing."""
+    """Whether ``text`` contains one of ``values`` as whole words, ignoring case and spacing."""
     flat = _flat(text)
-    return any(len(v) >= MIN_VALUE and v in flat for v in map(_flat, values))
+    return any(
+        re.search(rf"(?<!\w){re.escape(v)}(?!\w)", flat)
+        for v in map(_flat, values)
+        if len(v) >= MIN_VALUE
+    )
 
 
 def own_words(text: str | None, user_words: str) -> bool:
