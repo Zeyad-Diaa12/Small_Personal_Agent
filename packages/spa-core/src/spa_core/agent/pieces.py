@@ -44,8 +44,9 @@ def best_parts(text: str, query: str, width: int, skip: int) -> list[tuple[int, 
         if len(picked) == 2:
             break
     parts = []
-    for at in sorted(picked):  # whole lines: widen to the line breaks around the part
-        start = max(skip, text.rfind("\n", max(skip, at - 200), at) + 1)
+    for at in sorted(picked):  # whole lines: widen to a line break up to 200 characters away
+        before = text.rfind("\n", max(skip, at - 200), at)
+        start = before + 1 if before >= 0 else at
         stop = text.find("\n", at + width, at + width + 200)
         stop = len(text) if stop < 0 and at + width + 200 >= len(text) else stop
         stop = at + width if stop < 0 else stop
@@ -91,7 +92,9 @@ class Pieces:
         tail = text[-end:]
         # The parts of the middle that share the most words with the end (the question), so
         # a small model gets the likely answer without having to look for it.
-        found = best_parts(text[: len(text) - end], tail, size // 8, skip=size // 2)
+        # The end starts mid-word; that fragment ("872" of "1872") must not count as a word.
+        query = tail.split(None, 1)[-1]
+        found = best_parts(text[: len(text) - end], query, size // 8, skip=size // 2)
         first = size - end - sum(len(p) for _, p in found)
         shown = "".join(
             f"\n[Characters {at + 1:,}-{at + len(p):,} of text {ref}, which match your words:]\n{p}"
