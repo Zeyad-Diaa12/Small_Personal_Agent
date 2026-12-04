@@ -11,13 +11,13 @@ export const NAV: { group: string; items: [Tab, string, string][] }[] = [
 ];
 
 export const TITLES: Record<Tab, [string, string]> = {
-  start: ["Getting started", "Set up SPA and try your first local chat."],
+  start: ["Getting started", "What makes SPA yours, and what is left to set up."],
   companion: ["Companion", "How the character behaves on your desktop."],
   appearance: ["Appearance", "Make the character yours: hair, outfit, colours and accessories."],
   model: ["Model", "Set up local inference, manage model performance, and choose when SPA can see the screen."],
   folders: ["Allowed folders", "SPA may create, move and write files here without asking. Anywhere else it asks first."],
   tools: ["Tools", "What SPA can use, and when it has to ask you first."],
-  computer: ["Computer use", "Let SPA read and use the windows of your apps, through cua-driver on this computer."],
+  computer: ["Computer use", "Let SPA read and use the windows of your apps, through cua-driver, which comes with SPA."],
   mcp: ["MCP servers", "Extra tools from MCP servers on this computer or remote. Each tool starts at unknown risk, so SPA asks before using it."],
   skills: ["Skills", "Instructions SPA follows when a task fits: yours, or imported from a folder. Turn each one on or off."],
   you: ["About you", "What SPA knows about you and how you like replies. Stored only on this computer."],

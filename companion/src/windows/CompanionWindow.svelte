@@ -13,7 +13,7 @@
   import { look } from "../features/character/look.svelte";
   import SpeechBubble from "../features/character/SpeechBubble.svelte";
   import ChatPanel from "../features/chat/ChatPanel.svelte";
-  import { FIRST_CHAT_EXAMPLE, walkthroughState } from "../features/settings/walkthrough";
+  import { FIRST_CHAT_EXAMPLE, walkthroughState, welcomeDone } from "../features/settings/walkthrough";
   import { openSettings, placeWindow, primaryButtonDown, quitApp, sleepMove, wakeMove } from "../platform/window";
 
   // ---- layout: the window is only as big as the character, plus the chat when it is open ---
@@ -219,7 +219,8 @@
     if (!core.connected || setupShown) return;
     const state = walkthroughState();
     const model = core.model.state;
-    if ((state === null && model === "missing") || (state === "in-progress" && model !== "starting")) {
+    // A new install opens the welcome; then, as before, setup until a model runs.
+    if (!welcomeDone() || (state === null && model === "missing") || (state === "in-progress" && model !== "starting")) {
       setupShown = true;
       void openSettings().catch(() => {});
     }
