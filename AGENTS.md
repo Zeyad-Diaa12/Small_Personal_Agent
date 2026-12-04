@@ -55,7 +55,9 @@ of summarized messages through SQLite full-text search (ADR-0034), computer use 
 what a window shows: controls named by label, every action reporting what changed, screenshot
 points only for a screenshot the model saw, and a real-app suite (ADR-0035), an About you
 profile always in the prompt plus facts SPA saves when asked, shown with Undo and asking first
-once a chat read outside text, where only the user edits the free-text fields (ADR-0036).
+once a chat read outside text, where only the user edits the free-text fields (ADR-0036), long
+running tasks folded step by step and big input read in pieces with `read_more`, plus a context
+meter (ADR-0037).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

@@ -50,6 +50,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
     case "agent.compacted":
       add({ kind: "summary", text: "Earlier messages summarized to save memory", detail: p.summary });
       break;
+    case "agent.folded":
+      add({ kind: "info", text: `Folded ${p.steps} earlier ${p.steps === 1 ? "step" : "steps"} to save room` });
+      break;
     case "memory.changed":
       if (p.action === "undone") {
         const item = chat.find((c) => c.change_id === p.change_id);
