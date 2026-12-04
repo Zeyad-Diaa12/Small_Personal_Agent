@@ -210,6 +210,17 @@ def decide(
     return Decision("ask", risk, reasons.get(risk, risk), scopes)
 
 
+def _texts(value: Any) -> list[str]:
+    """Every non-blank string in a call's arguments, however deep (lists of steps, objects)."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list | tuple):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
 def _may_carry_own_data(
     tool: Tool,
     args: dict[str, Any],
@@ -221,7 +232,6 @@ def _may_carry_own_data(
     shown = {k: v for k, v in args.items() if not k.startswith("_")}
     typed = tool.typed(args)
     # The user's own words are exempt only when they are all the text the call carries.
-    texts = [v for v in shown.values() if isinstance(v, str) and v.strip()]
-    if texts == [typed] and own_words(typed, user_words):
+    if _texts(shown) == [typed] and own_words(typed, user_words):
         return False
     return private or mentions(json.dumps(shown, ensure_ascii=False, default=str), profile_values)
