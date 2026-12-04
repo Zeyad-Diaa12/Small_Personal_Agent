@@ -120,11 +120,17 @@ def _default_paths() -> list[Path]:
     return [Path(local) / "Programs/Cua/cua-driver/bin/cua-driver.exe"] if local else []
 
 
+def bundled_driver() -> Path | None:
+    """The cua-driver the installer brought (ADR-0039), as the desktop app names it."""
+    named = os.environ.get("SPA_BUNDLED_CUA_DRIVER", "")
+    return Path(named) if named else None
+
+
 def find_driver() -> Path | None:
     """The installer's own cua-driver (ADR-0039), else the one the user installed, or None."""
-    bundled = os.environ.get("SPA_BUNDLED_CUA_DRIVER", "")
-    if bundled and Path(bundled).is_file():
-        return Path(bundled)
+    bundled = bundled_driver()
+    if bundled is not None and bundled.is_file():
+        return bundled
     found = shutil.which("cua-driver")
     if found:
         return Path(found)
@@ -911,7 +917,7 @@ def status() -> dict[str, Any]:
     if exe is None:
         return {"installed": False}
     d = CuaDriver(exe)
-    bundled = str(exe) == os.environ.get("SPA_BUNDLED_CUA_DRIVER")  # came with SPA (ADR-0039)
+    bundled = exe == bundled_driver()  # came with SPA (ADR-0039); paths, not strings
     try:
         return {
             "installed": True,
