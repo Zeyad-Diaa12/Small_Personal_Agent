@@ -38,7 +38,8 @@ def test_large_tool_results_are_cut_to_fit_and_kept_short_in_history(
     big = tmp_path / "ok" / "big.txt"
     big.write_text("word " * 6000)
     h = harness([])
-    h.settings.model.context, h.settings.model.max_tokens = 4096, 512
+    # 6k tokens: the tool definitions alone take most of a 4k request since ADR-0036/0037.
+    h.settings.model.context, h.settings.model.max_tokens = 6144, 512
     rec = _Recorder([
         ModelResponse.of_call("read_file", {"path": str(big)}),
         ModelResponse.of_text("It is a long file."),
@@ -47,7 +48,7 @@ def test_large_tool_results_are_cut_to_fit_and_kept_short_in_history(
     h.agent._backend = lambda: rec  # type: ignore[assignment]
     h.agent.submit("Read big.txt")
     h.wait_for("task.completed")
-    budget = (4096 - 512 - 384) * 3
+    budget = (6144 - 512 - 384) * 3
     assert max(rec.sizes) <= budget
     tool_msgs = [m for m in h.agent._history if m.role == "tool"]
     assert tool_msgs and all(len(m.content) < 800 for m in tool_msgs)

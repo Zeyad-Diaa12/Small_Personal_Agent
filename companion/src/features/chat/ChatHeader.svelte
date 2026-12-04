@@ -24,6 +24,14 @@
     : core.model.state === "missing" ? "no model set up"
     : core.model.state === "error" ? "model problem" : core.model.state,
   );
+  // How full the model's memory is (ADR-0037), with the summary point as a tick.
+  const ctx = $derived(core.context);
+  const fill = $derived(ctx ? Math.min(1, ctx.tokens / ctx.window) : 0);
+  const pastPoint = $derived(!!ctx && ctx.tokens > ctx.point);
+  const n = (v: number) => v.toLocaleString("en-US");
+  const meterTitle = $derived(ctx
+    ? `Model memory: ${ctx.estimated ? "about " : ""}${n(ctx.tokens)} of ${n(ctx.window)} tokens. Older messages are summarized past ${n(ctx.point)}.`
+    : "");
   const statusLine = $derived(
     core.stopped ? "Stopped" : core.approvals.length ? "Waiting for you" : core.busy ? (core.status || "Working") : `${modelLine} · local`,
   );
@@ -43,6 +51,13 @@
     <button class="ic" title="Quit SPA" aria-label="Quit SPA" onclick={() => (confirmQuit = true)}><Icon name="close" size={14} /></button>
   </span>
 </header>
+{#if ctx}
+  <div class="meter" class:past={pastPoint} role="meter" aria-label="Model memory" aria-valuemin={0}
+    aria-valuemax={ctx.window} aria-valuenow={ctx.tokens} aria-valuetext={meterTitle} title={meterTitle}>
+    <span class="fill" style="width:{fill * 100}%"></span>
+    <span class="tick" style="left:{Math.min(1, ctx.point / ctx.window) * 100}%"></span>
+  </div>
+{/if}
 
 {#if confirmQuit}
   <div class="quit" role="alertdialog" aria-label="Quit SPA?">
@@ -75,6 +90,10 @@
   .ic:disabled { opacity: 0.35; }
   .ic.on { background: rgba(244, 236, 216, 0.2); color: var(--gold); }
 
+  .meter { position: relative; height: 4px; flex: none; background: #2c3b5e; }
+  .meter .fill { position: absolute; inset: 0 auto 0 0; background: #8fd18f; transition: width 300ms ease-out; }
+  .meter.past .fill { background: var(--gold); }
+  .meter .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cream); opacity: 0.7; }
   .quit {
     display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; font-size: 12.5px;
     background: #fbe9e5; border-bottom: 2px solid var(--dest); color: #6e2a1f;
@@ -83,5 +102,6 @@
 
   @media (prefers-reduced-motion: reduce) {
     .dot.busy { animation: none !important; }
+    .meter .fill { transition: none; }
   }
 </style>
