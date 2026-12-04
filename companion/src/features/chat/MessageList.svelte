@@ -34,6 +34,20 @@
     return out;
   });
 
+  // Undo a memory change SPA made (ADR-0036). The core forgets undo steps when it restarts;
+  // then the change is edited in Settings > Memory instead.
+  let undoErrors = $state<Record<string, string>>({});
+  async function undo(item: ChatItem): Promise<void> {
+    const id = item.change_id ?? "";
+    try {
+      const r = await core.request("memory.undo", { change_id: id });
+      if (r.undone) item.undone = true;
+      else undoErrors[id] = "This can't be undone any more. Change it in Settings › Memory.";
+    } catch (e) {
+      undoErrors[id] = String((e as Error).message);
+    }
+  }
+
   $effect(() => {
     core.chat.length;
     core.approvals.length;
@@ -87,6 +101,16 @@
         <summary><Icon name="list" size={11} /> {row.item.text}</summary>
         <p>{row.item.detail}</p>
       </details>
+    {:else if row.item.kind === "memory"}
+      {@const item = row.item}
+      <div class="memory" class:undone={item.undone}>
+        <Icon name="brain" size={11} />
+        <span class="mlabel"><b>{item.undone ? "Undone" : item.text}</b> <span class="mtext">{item.detail}</span></span>
+        {#if !item.undone && !undoErrors[item.change_id ?? ""]}
+          <button class="undo" onclick={() => undo(item)} title="Undo this change">Undo</button>
+        {/if}
+      </div>
+      {#if undoErrors[item.change_id ?? ""]}<p class="mnote">{undoErrors[item.change_id ?? ""]}</p>{/if}
     {:else}
       <div class="info"><span>{row.item.text}</span></div>
     {/if}
@@ -153,5 +177,18 @@
   .summary summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; list-style: none; color: var(--muted); }
   .summary summary:hover { color: var(--ink); }
   .summary summary::-webkit-details-marker { display: none; }
+  .memory {
+    align-self: stretch; display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink);
+    padding: 5px 6px 5px 8px; background: var(--gold-soft); box-shadow: inset 3px 0 0 var(--gold);
+  }
+  .memory > :global(svg) { color: var(--navy); flex: none; }
+  .mlabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mlabel b { font-weight: 700; color: var(--navy); }
+  .mtext { color: var(--ink); }
+  .memory.undone { background: transparent; box-shadow: inset 3px 0 0 var(--line); color: var(--muted); }
+  .memory.undone .mtext { text-decoration: line-through; color: var(--muted); }
+  .undo { flex: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border: 2px solid var(--navy); background: #fff; color: var(--navy); }
+  .undo:hover { background: var(--navy); color: var(--cream); }
+  .mnote { margin: -8px 0 0; font-size: 11px; color: var(--muted); }
   .summary p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
 </style>
