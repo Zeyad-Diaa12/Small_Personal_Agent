@@ -143,7 +143,7 @@
         <p class="lead">I'm a small AI agent that lives on your desktop. I can answer questions, draft text, sort out files and work in your apps, and the AI runs right here on your PC.</p>
         <ul class="points stack">
           <li><span class="ic"><Icon name="shield" size={16} /></span><div><b>Private by default</b><span>Your chats, files and notes stay on this computer. Nothing goes online unless you ask for something on the web.</span></div></li>
-          <li><span class="ic"><Icon name="check" size={16} /></span><div><b>You decide</b><span>I ask before I change files, send anything or click in your apps. You can stop me at any moment.</span></div></li>
+          <li><span class="ic"><Icon name="check" size={16} /></span><div><b>You decide</b><span>I ask before I change files outside the folders you allow, send anything or click in your apps. You can stop me at any moment.</span></div></li>
           <li><span class="ic"><Icon name="person" size={16} /></span><div><b>I learn only what you share</b><span>Tell me a little about yourself and I'll keep it in mind. You can see and erase it any time.</span></div></li>
         </ul>
         <p class="hint">Setup takes about two minutes, plus the model download.</p>

@@ -442,8 +442,12 @@ def test_the_installers_own_driver_is_used_first(monkeypatch, tmp_path: Path) ->
     bundled.write_bytes(b"MZ")
     users = tmp_path / "users" / "cua-driver.exe"
     monkeypatch.setattr("spa_core.integrations.cua.shutil.which", lambda name: str(users))
-    monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", str(bundled))
+    # The desktop app joins "runtime/cua-driver/cua-driver.exe" with forward slashes.
+    monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", f"{tmp_path}/runtime/cua-driver.exe")
     assert cua.find_driver() == bundled
+    monkeypatch.setattr(cua.CuaDriver, "version", lambda self: "0.71.1")
+    monkeypatch.setattr(cua.CuaDriver, "telemetry", lambda self: "disabled")
+    assert cua.status()["bundled"] is True
     # A path to a missing file (a development run) falls back to the user's copy.
     monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", str(tmp_path / "missing.exe"))
     assert cua.find_driver() == users
