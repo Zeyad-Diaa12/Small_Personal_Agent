@@ -197,6 +197,30 @@ def rust_components(manifest: Path, target: str = "x86_64-pc-windows-msvc") -> l
 # ---- Other files --------------------------------------------------------------------------------
 
 
+BROWSER_USE_LICENSE = """MIT License
+
+Copyright (c) 2024 Gregor Zunic
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+
 def _read(name: str, path: Path | None) -> list[tuple[str, str]]:
     return [(name, path.read_text(encoding="utf-8"))] if path and path.is_file() else []
 
@@ -215,6 +239,10 @@ def other_components(
                   note="https://github.com/ggml-org/llama.cpp"),
         Component("Program", "cua-driver", "0.71.1", "MIT", cua,
                   note="https://github.com/trycua/cua"),
+        Component("Adapted code", "browser-use page reader", "0.1.48", "MIT",
+                  [("LICENSE", BROWSER_USE_LICENSE)],
+                  note="SPA's page reader (spa_core/integrations/browser/reader.js) adapts "
+                  "browser_use/dom/buildDomTree.js: https://github.com/browser-use/browser-use"),
         Component("Program", "Microsoft Visual C++ runtime", "14.52", microsoft,
                   note="Redistributable files from Microsoft's Visual C++ Redistributable, "
                   "shipped under its license terms: "
