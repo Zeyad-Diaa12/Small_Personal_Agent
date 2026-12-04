@@ -12,6 +12,7 @@ error texts are masked before anyone sees them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -65,6 +66,7 @@ class ManagedServer:
     adapt: Adapter
     env: dict[str, str] = field(default_factory=dict)
     structured: bool = False
+    timeout: float = CALL_TIMEOUT  # seconds per request; ``McpManager.restart`` after a hang
 
 
 class McpManager:
@@ -80,6 +82,9 @@ class McpManager:
         self._portal: Any = None
         self._stop: anyio.Event | None = None
         self._futures: list[Any] = []
+        # Each server's own stop signal, and SPA's own servers by name, so one can restart.
+        self._stops: dict[str, Any] = {}
+        self._managed: dict[str, tuple[ManagedServer, Any]] = {}
         self.tools: list[Tool] = []
         self.status: dict[str, dict[str, Any]] = {}
 
@@ -118,8 +123,12 @@ class McpManager:
         plan += [(m.settings, m) for m in managed]
         for server, own in plan:
             try:
-                future, server_tools = self._portal.start_task(self._serve, server, own)
+                stop = self._portal.call(anyio.Event)
+                self._stops[server.name] = stop
+                future, server_tools = self._portal.start_task(self._serve, server, own, stop)
                 self._futures.append(future)
+                if own is not None:
+                    self._managed[server.name] = (own, future)
                 tools += server_tools
             except Exception as exc:
                 if _caused_by(exc, mcp_oauth.SignInNeeded):
@@ -160,10 +169,38 @@ class McpManager:
         except Exception as exc:
             raise mcp_oauth.SignInFailed(self.secrets.mask(_message(exc))[:300]) from exc
 
+    def restart(self, name: str) -> bool:
+        """Start one of SPA's own servers again as a new process: a request that hangs keeps a
+        server busy for every later one (computer use, ADR-0038). True when it is back."""
+        portal, entry = self._portal, self._managed.get(name)
+        if portal is None or entry is None:
+            return False
+        own, old = entry
+        stop = self._stops.get(name)
+        if stop is not None:
+            portal.call(stop.set)
+        with contextlib.suppress(Exception):  # the old process closes with its client anyway
+            old.result(timeout=10)
+        self.tools = [t for t in self.tools if t.source != name]
+        try:
+            stop = portal.call(anyio.Event)
+            self._stops[name] = stop
+            future, tools = portal.start_task(self._serve, own.settings, own, stop)
+        except Exception as exc:
+            detail = self.secrets.mask(_message(exc))[:300]
+            self.status[name] = {"state": "error", "detail": detail}
+            self._on_event("mcp.error", {"server": name, "detail": detail})
+            return False
+        self._futures.append(future)
+        self._managed[name] = (own, future)
+        self.tools = [*self.tools, *tools]
+        return True
+
     async def _serve(
         self,
         server: McpServerSettings,
         own: ManagedServer | None,
+        stop: Any = None,
         *,
         task_status: Any = anyio.TASK_STATUS_IGNORED,
     ) -> None:
@@ -189,7 +226,8 @@ class McpManager:
         host = server.host() if server.is_remote() else ""
         # The client's own timeout covers the handshake and every request. A cancel scope must
         # not wrap the connection itself: it stays open in this task until ``stop``.
-        async with stack, Client(target, read_timeout_seconds=CALL_TIMEOUT) as client:
+        timeout = own.timeout if own is not None else CALL_TIMEOUT
+        async with stack, Client(target, read_timeout_seconds=timeout) as client:
             listed = await client.list_tools()
             prefix = _safe(server.name)
             structured = own is not None and own.structured
@@ -207,7 +245,9 @@ class McpManager:
                 "mcp.connected", {"server": server.name, "tools": [t.name for t in tools]}
             )
             task_status.started(tools)
-            if self._stop is not None:
+            if stop is not None:
+                await stop.wait()
+            elif self._stop is not None:
                 await self._stop.wait()
 
     def _wrap(
@@ -261,6 +301,8 @@ class McpManager:
     def stop(self) -> None:
         if self._portal is not None and self._stop is not None:
             self._portal.call(self._stop.set)
+            for stop in self._stops.values():
+                self._portal.call(stop.set)
             for future in self._futures:
                 try:
                     future.result(timeout=10)
@@ -270,6 +312,8 @@ class McpManager:
             self._portal_cm.__exit__(None, None, None)
         self._portal = self._portal_cm = self._stop = None
         self._futures = []
+        self._stops = {}
+        self._managed = {}
         self.tools = []
         self.status = {}
 

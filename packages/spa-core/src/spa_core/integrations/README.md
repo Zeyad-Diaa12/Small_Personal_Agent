@@ -5,11 +5,12 @@ the policy can check.
 
 | File | What it does |
 |---|---|
-| `mcp.py` | `McpManager`: the user's MCP servers (programs, URLs on this computer, remote `https` URLs, with their keys and headers), plus `ManagedServer`s that SPA runs itself (ADR-0031) |
+| `mcp.py` | `McpManager`: the user's MCP servers (programs, URLs on this computer, remote `https` URLs, with their keys and headers), plus `ManagedServer`s that SPA runs itself (ADR-0031), which can start again after a call hangs (ADR-0038) |
 | `mcp_oauth.py` | Signing in to an MCP server through the browser (OAuth), started only by the user; tokens kept in the secret store (ADR-0031) |
-| `cua.py` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots |
+| `cua.py` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots; buttons pressed with Space, classic tabs clicked in front, and a dialog that blocks the driver described from the window manager (ADR-0038) |
 | `cua_grounding.py` | What SPA knows of a window it read (ADR-0035): its rows, finding a control by label, and the report of what an action changed |
 | `cua_tools.py` | The catalog of cua-driver tools (ADR-0029): risk, short description, arguments, group, core or deferred, and the held-back list |
 | `code_hosts.py` | Programs that run what they are given (shells, interpreters, Run, Start search, File Explorer): typing into them counts as running code (ADR-0027, ADR-0029) |
 | `local_apps.py` | Apps that keep what is typed into them on this computer, and which app keyboard input goes to: typing anywhere else counts as sending data off (ADR-0027 note) |
 | `private_windows.py` | Windows SPA never reads or controls: password managers, sign-in prompts, private browsing (ADR-0017 §3) |
+| `win32_ui.py` | What the window manager itself says about a window's classic controls (text, focus, default button, classic tabs), read without UI Automation, never input (ADR-0038) |
