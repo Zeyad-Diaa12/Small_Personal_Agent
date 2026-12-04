@@ -55,7 +55,7 @@ from spa_core.policy import Decision, Grants, decide
 from spa_core.policy.paths import is_inside, normalize
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import Tool, ToolFailed, ToolText, images_of
+from spa_core.tools.base import NeedsUser, Tool, ToolFailed, ToolText, images_of
 from spa_core.tools.builtin.skills import shield
 
 SUPERSEDED = "[An older read of this window; a newer one follows below.]"
@@ -144,6 +144,9 @@ class Agent:
         self._running.set()
         self.stopped = False  # kill switch (ADR-0012 §6)
         self._approvals = ApprovalBroker()
+        # A step only the user can do (ADR-0040 §2): what it is, and set once they continue.
+        self._waiting: str | None = None
+        self._user_done = threading.Event()
         self._task_grants: set[str] = set()
         self._deadline = 0.0
         # Whether this chat has read text written by others (ADR-0027). It stays set for the
@@ -198,11 +201,18 @@ class Agent:
             self._set_state("thinking")
             self._event("task.resumed", {})
 
+    def continue_task(self) -> None:
+        """The user finished the step a tool left to them; the task goes on (ADR-0040 §2)."""
+        with self._lock:
+            if self._waiting is not None:
+                self._user_done.set()
+
     def cancel(self) -> None:
         with self._lock:
             if self._task is not None:
                 self._cancel.set()
                 self._running.set()
+                self._user_done.set()
                 self._approvals.reject_all()
 
     def stop(self) -> None:
@@ -259,6 +269,7 @@ class Agent:
             "stopped": self.stopped,
             "task": dict(self._task) if self._task else None,
             "pending_approvals": self._approvals.describe(),
+            "waiting": self._waiting,
             "context": self.usage,
         }
 
@@ -703,7 +714,10 @@ class Agent:
             self._private = True
         try:
             self._checkpoint()
-            result = tool.run(args)
+            try:
+                result = tool.run(args)
+            except NeedsUser as need:
+                result = self._wait_for_user(need)
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
                 result = _shielded(result)
             ok = True
@@ -772,6 +786,36 @@ class Agent:
         self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)
         self._event("tool.failed", {"tool": call.name, "preview": message})
         return message
+
+    def _wait_for_user(self, need: NeedsUser) -> str:
+        """Hold the task while the user does a step SPA never does itself (a password, card
+        details, a CAPTCHA), then tell the model it was done. The call is not run again: the
+        step is the user's, so the model looks at the page anew (ADR-0040 §2)."""
+        reason = str(need)
+        with self._lock:
+            if self._cancel.is_set():
+                raise Cancelled
+            self._user_done.clear()
+            self._waiting = reason
+            self._set_state("waiting_for_user")
+        self._audit.write("waiting_for_user", reason=reason)
+        self._event("task.waiting", {"reason": reason})
+        waiting_at = time.monotonic()
+        try:
+            self._user_done.wait()
+        finally:
+            self._waiting = None
+        self._deadline += time.monotonic() - waiting_at
+        if self._cancel.is_set():
+            raise Cancelled
+        self._audit.write("user_continued", by="user")
+        self._event("task.continued", {})
+        self._set_state("tool_use")
+        need.on_continue()
+        return (
+            f"The user did this step themselves and pressed Continue: {reason} "
+            "Look at the result again before going on."
+        )
 
     def _ask(self, tool: Tool, args: dict[str, Any], decision: Decision) -> str:
         details = {"data_egress": tool.data_egress, "description": tool.spec.description[:300]}

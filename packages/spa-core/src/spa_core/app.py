@@ -711,7 +711,7 @@ class Application:
     def _agent_event(self, method: str, params: dict[str, Any]) -> None:
         """An agent event: kept with the open chat, then sent to the companion."""
         event = {**params, "event_id": uuid.uuid4().hex}
-        if method in ("task.completed", "task.failed", "agent.stopped"):
+        if method in ("task.completed", "task.failed", "task.cancelled", "agent.stopped"):
             # Pages loaded from now on were opened by the user (ADR-0040 §2).
             self.browser.task_running = False
         self.chats.record(method, event)
