@@ -33,7 +33,7 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
-from spa_core.integrations.browser.session import BrowserSession
+from spa_core.integrations.browser.session import BrowserSession, BrowserUnavailable
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime import benchmark, setup
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
@@ -724,6 +724,35 @@ class Application:
                 data = self.settings.to_dict()
                 data["user_sites"].append(domain)
                 self.apply_settings(Settings.from_dict(data))
+
+    def browser_status(self) -> dict[str, Any]:
+        """SPA's browser for the Browser page in Settings (ADR-0040 §7)."""
+        running = self.browser.running
+        return {
+            "running": running,
+            "channel": self.browser.channel if running else None,
+            "user_sites": list(self.settings.user_sites),
+        }
+
+    def browser_open_window(self) -> dict[str, Any]:
+        """Open SPA's browser so the user can sign in to their sites (ADR-0040 §2)."""
+        if not self.settings.browser_use:
+            raise ValueError("Turn on browser use first.")
+        try:
+            self.browser.show()
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        self.audit.write("browser_opened", by="user")
+        return self.browser_status()
+
+    def browser_clear_data(self) -> dict[str, Any]:
+        """Delete SPA's browser profile: its sign-ins, cookies and history. The list of the
+        user's sites stays; the user edits it on its own."""
+        if self.agent.busy:
+            raise ValueError("SPA is using its browser for a task. Try again when it is done.")
+        self.browser.clear_data()
+        self.audit.write("browser_data_cleared", by="user")
+        return {"cleared": True}
 
     def _save_always(self, tool: str) -> None:
         with self.settings_lock:

@@ -234,7 +234,8 @@ class CoreClient {
         break;
       case "tool.started":
         this.anim = "tool_use";
-        this.prop = PROPS.has(p.companion_state) ? p.companion_state : null;
+        // SPA's browser (ADR-0040) is drawn with the searching prop: both are the web.
+        this.prop = p.companion_state === "browsing" ? "searching" : PROPS.has(p.companion_state) ? p.companion_state : null;
         this.status = `Using ${p.tool}`;
         break;
       case "tool.failed":

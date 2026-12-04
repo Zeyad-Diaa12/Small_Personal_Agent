@@ -1,11 +1,11 @@
 // Shared labels and formatting for the settings pages.
 
-export type Tab = "start" | "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "mcp" | "skills" | "you" | "memory" | "activity" | "about";
+export type Tab = "start" | "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "browser" | "mcp" | "skills" | "you" | "memory" | "activity" | "about";
 
 export const NAV: { group: string; items: [Tab, string, string][] }[] = [
   { group: "", items: [["start", "Getting started", "face"], ["companion", "Companion", "face"], ["appearance", "Appearance", "shirt"], ["model", "Model", "cpu"]] },
   { group: "Permissions", items: [["folders", "Allowed folders", "folder"], ["tools", "Tools", "tools"]] },
-  { group: "Connections", items: [["computer", "Computer use", "monitor"], ["mcp", "MCP servers", "plug"], ["skills", "Skills", "bolt"]] },
+  { group: "Connections", items: [["computer", "Computer use", "monitor"], ["browser", "Browser", "search"], ["mcp", "MCP servers", "plug"], ["skills", "Skills", "bolt"]] },
   { group: "Your data", items: [["you", "About you", "person"], ["memory", "Memory & chats", "brain"], ["activity", "Activity log", "list"]] },
   { group: "", items: [["about", "About", "info"]] },
 ];
@@ -18,6 +18,7 @@ export const TITLES: Record<Tab, [string, string]> = {
   folders: ["Allowed folders", "SPA may create, move and write files here without asking. Anywhere else it asks first."],
   tools: ["Tools", "What SPA can use, and when it has to ask you first."],
   computer: ["Computer use", "Let SPA read and use the windows of your apps, through cua-driver, which comes with SPA."],
+  browser: ["Browser", "Let SPA use websites in its own Edge window."],
   mcp: ["MCP servers", "Extra tools from MCP servers on this computer or remote. Each tool starts at unknown risk, so SPA asks before using it."],
   skills: ["Skills", "Instructions SPA follows when a task fits: yours, or imported from a folder. Turn each one on or off."],
   you: ["About you", "What SPA knows about you and how you like replies. Stored only on this computer."],
