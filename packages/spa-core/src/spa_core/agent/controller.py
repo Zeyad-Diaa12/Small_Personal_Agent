@@ -30,17 +30,23 @@ from spa_model import (
     ToolSpec,
 )
 
-from spa_core.agent import compaction, recall
+from spa_core.agent import compaction, pieces, recall
 from spa_core.agent.approvals import ApprovalBroker
 from spa_core.agent.context import (
+    EARLIER,
+    FOLD_FROM,
+    FOLD_TO,
     ContextBudget,
     clip_message,
     fit,
+    fold,
+    message_size,
     parse_overflow,
     request_size,
     whole_turns,
 )
 from spa_core.agent.events import Emit
+from spa_core.agent.pieces import Pieces
 from spa_core.agent.prompt import system_prompt, with_notes
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.tool_finder import tool_finder
@@ -148,6 +154,10 @@ class Agent:
         # for the chat: the tool list opens every request, so changing it back after each
         # task would make the server read the whole chat again.
         self._loaded: dict[str, None] = {}
+        # Big texts kept aside for this chat, read in pieces (ADR-0037).
+        self._pieces = Pieces()
+        # The last context.usage sent (ADR-0037), so a reconnecting companion gets it.
+        self.usage: dict[str, Any] | None = None
         self._ids = itertools.count(1)
         self.state = "idle"
 
@@ -220,12 +230,14 @@ class Agent:
             self._history = list(messages)
             self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
             self._loaded = {}
+            self._pieces.clear()
             self._skills_used = {
                 str((c.arguments or {}).get("name")): None
                 for m in messages
                 for c in m.tool_calls or ()
                 if c.name == "use_skill"
             }
+        self._report_usage(None)
 
     @property
     def tainted(self) -> bool:
@@ -237,7 +249,27 @@ class Agent:
             "stopped": self.stopped,
             "task": dict(self._task) if self._task else None,
             "pending_approvals": self._approvals.describe(),
+            "context": self.usage,
         }
+
+    def _report_usage(self, tokens: int | None, specs: list[ToolSpec] | None = None) -> None:
+        """Send ``context.usage`` (ADR-0037): the prompt's size in tokens (as the server counted
+        it, or an estimate of the chat when ``tokens`` is None), the window and the summary
+        point."""
+        s = self._settings()
+        tool_tokens = self._budget.tokens(len(json.dumps([t.to_mcp() for t in specs or []])))
+        point = compaction.point(
+            s.model.compact_at, s.model.context, s.model.max_tokens, tool_tokens
+        )
+        estimated = tokens is None
+        if tokens is None:
+            tokens = self._budget.tokens(sum(message_size(m) for m in self._history))
+        # The point counts the conversation only; the gauge shows the whole prompt.
+        self.usage = {
+            "tokens": tokens, "window": s.model.context, "point": point + tool_tokens,
+            "estimated": estimated,
+        }  # fmt: skip
+        self._emit("context.usage", dict(self.usage))
 
     # ---- the loop -------------------------------------------------------------------------
     def _set_state(self, state: str) -> None:
@@ -294,11 +326,15 @@ class Agent:
         base = system_prompt(s, self._skills.catalog() if self._skills else None)
         summary, history = compaction.split_summary(list(self._history))
         instruction = text  # ``text`` is reused for tool results below
-        turn: list[Message] = [Message("user", with_notes(text, self._notes(text)))]
+        # Text bigger than one piece is kept aside and read on with read_more (ADR-0037).
+        fixed = len(base) + len(json.dumps([t.spec.to_mcp() for t in self._tools()]))
+        piece = pieces.piece_size(self._budget.chars(s.model.context, s.model.max_tokens) - fixed)
+        shown = self._pieces.shorten(text, piece, with_end=True)
+        turn: list[Message] = [Message("user", with_notes(shown, self._notes(text)))]
         started = self._skills.started(text) if self._skills else None
         if started:
             turn += self._start_skill(started)
-        latest: dict[str, int] = {}  # supersede key -> index in ``turn`` of the newest result
+        latest: dict[str, str] = {}  # supersede key -> call id of the newest result
         calls_left = s.max_steps
         recalled = False  # automatic recall runs once per task, in a summarized chat
         for step in range(1, s.max_steps + 1):
@@ -311,6 +347,8 @@ class Agent:
                 tools[finder.name] = finder
             if summary:  # only a summarized chat has an earlier part to look back at
                 tools[recall.NAME] = self._recall_tool(history)
+            if self._pieces:  # some text was kept aside: offer reading on, last in the list
+                tools[pieces.NAME] = self._pieces.tool(piece)
             # Loaded tools go last, in load order, so loading one changes the list as late as
             # possible and the next task's list is the same as this one's.
             specs = [t.spec for t in tools.values() if not t.deferred]
@@ -326,6 +364,7 @@ class Agent:
                     self._shown(found, "auto", instruction)
                     turn[0] = Message("user", recall.with_recall(turn[0].content, found))
             system = self._system(base, summary)
+            self._fold(system, history, turn, specs)
             response = self._generate(backend, system, history, turn, specs, config)
             self._checkpoint()
             if response.finish_reason == "length":
@@ -335,7 +374,11 @@ class Agent:
                 if not answer:
                     raise RuntimeError("The model returned no answer. Try again.")
                 turn.append(Message("assistant", answer))
-                turn[0] = Message("user", instruction)  # the notes were for this task only
+                # The notes and recalled messages were for this task only; the lines of folded
+                # steps stay, since those steps are gone from the turn.
+                head = turn[0].content
+                earlier = head[head.index(EARLIER) :] if EARLIER in head else ""
+                turn[0] = Message("user", shown + earlier)
                 kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not _screenshot(m)]
                 recent = history + kept
                 if len(recent) > HISTORY_MESSAGES:
@@ -365,6 +408,8 @@ class Agent:
                 text = (
                     str(result) if not images or s.model.sees_images() else f"{result}\n{NO_VISION}"
                 )
+                if not images and call.name not in ("use_skill", pieces.NAME):
+                    text = self._pieces.shorten(text, piece)  # a skill pages on its own
                 turn.append(Message("tool", text, tool_call_id=call.id))
                 self._supersede(turn, latest, tools.get(call.name), call, text)
                 if s.model.sees_images():
@@ -538,8 +583,36 @@ class Agent:
                 self._budget.observe(
                     request_size(system, history, turn, specs), response.usage.prompt_tokens
                 )
+            used = response.usage.prompt_tokens or self._budget.tokens(
+                request_size(system, history, turn, specs)
+            )
+            self._report_usage(used, specs)
             return response
         raise AssertionError("unreachable")
+
+    def _fold(
+        self, system: Message, history: list[Message], turn: list[Message], specs: list[ToolSpec]
+    ) -> None:
+        """Fold older steps of the running task once it fills ``FOLD_FROM`` of what the
+        conversation may hold next to the tools and the answer, down to ``FOLD_TO`` of it
+        (ADR-0037). Earlier chats were summarized first, at the lower summary point: the running
+        task is the work at hand, so it may use more of the window."""
+        s = self._settings()
+        budget = self._budget
+        tool_tokens = budget.tokens(len(json.dumps([t.to_mcp() for t in specs])))
+        limit = compaction.ceiling(s.model.context, s.model.max_tokens, tool_tokens)
+        before = budget.tokens(request_size(system, history, turn, []))
+        if before <= limit * FOLD_FROM:
+            return
+        target = int(limit * FOLD_TO * budget.chars_per_token)
+        steps = fold(system, history, turn, [], target)
+        if not steps:
+            return
+        after = budget.tokens(request_size(system, history, turn, []))
+        self._audit.write("folded", steps=steps, tokens_before=before, tokens_after=after)
+        self._event(
+            "agent.folded", {"steps": steps, "tokens_before": before, "tokens_after": after}
+        )
 
     def _call(self, call: ToolCall, tools: dict[str, Tool]) -> str:
         task_id = self._task["id"] if self._task else None
@@ -637,19 +710,21 @@ class Agent:
 
     @staticmethod
     def _supersede(
-        turn: list[Message], latest: dict[str, int], tool: Tool | None, call: ToolCall, result: str
+        turn: list[Message], latest: dict[str, str], tool: Tool | None, call: ToolCall, result: str
     ) -> None:
         """A newer read of the same thing (a window) replaces the older one with a short note,
-        so a task that reads a window ten times holds one copy, not ten (ADR-0029)."""
+        so a task that reads a window ten times holds one copy, not ten (ADR-0029). Results are
+        found by their call id: folding (ADR-0037) moves and removes messages."""
         if tool is None or call.arguments is None or result.startswith(("Error", "SPA does not")):
             return
         key = tool.supersedes(call.arguments)
-        if not key:
+        if not key or call.id is None:
             return
         old = latest.get(key)
-        if old is not None:
-            turn[old] = Message("tool", SUPERSEDED, tool_call_id=turn[old].tool_call_id)
-        latest[key] = len(turn) - 1
+        for i, m in enumerate(turn):
+            if old is not None and m.role == "tool" and m.tool_call_id == old:
+                turn[i] = Message("tool", SUPERSEDED, tool_call_id=old)
+        latest[key] = call.id
 
     @staticmethod
     def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
