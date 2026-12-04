@@ -1,6 +1,6 @@
 # ADR-0041: Fewer approvals: Auto asks for payments, deleting and the user's data
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
 - **Deciders:** project owner
 - **Related:** amends [ADR-0027](0027-approval-modes.md) (approval modes) and principle 3 of
