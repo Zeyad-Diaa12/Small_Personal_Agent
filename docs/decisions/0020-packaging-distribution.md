@@ -62,3 +62,19 @@ model locally and can resume an interrupted model download.
 **Note (2026-12-02, ADR-0030):** the first download inside SPA is a model's vision projector:
 only after the user presses its button, only from huggingface.co, checked against a SHA-256
 in SPA's catalog, and written to the audit log.
+
+**Note (2026-12-04): notices and a release build.** The installer now ships
+`THIRD_PARTY_NOTICES.txt`, generated at build time from what the build really uses: the frozen
+core's Python packages, the packages Vite bundles into the web view, the companion's Rust crates
+for Windows, and llama.cpp, the Microsoft C++ runtime, the WebView2 bootstrapper and NSIS. A
+first review found no licenses that conflict with Apache-2.0:
+- Tauri pulls in four MPL-2.0 crates (`cssparser`, `selectors`, `dtoa-short`, `option-ext`),
+  shipped unmodified, with their source on crates.io.
+- pywin32 includes an LGPL-2.1 part (`adodbapi`) that SPA does not use.
+- PyInstaller's bootloader is GPL with an exception that covers programs built with it.
+
+A `Release build` workflow builds the installer on a clean Windows runner, installs it
+silently, checks that the installed core and llama.cpp start, uninstalls it, checks that data
+stays, and keeps the installer, its checksum and the notices as a build artifact. It stands in
+for the clean-VM test. Signing, publishing and the user-controlled updater are still open: they
+need a code-signing certificate and an updater key that the maintainer holds.
