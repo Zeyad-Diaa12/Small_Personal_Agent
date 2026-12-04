@@ -361,10 +361,14 @@ class Settings:
     # Manual or Auto approvals (ADR-0027); only the user changes it.
     approval_mode: str = "manual"
     max_steps: int = 12
+    # While paused, SPA neither saves nor uses facts; the profile is still used (ADR-0036).
+    memory_paused: bool = False
+    # Moved into the profile in memory.db (ADR-0036); read once at start to move it there.
     user_name: str = ""
 
     def __post_init__(self) -> None:
         self.max_steps = max(1, min(int(self.max_steps), 50))
+        self.memory_paused = self.memory_paused is True
         self.computer_use = self.computer_use is True
         self.local_apps = clean_app_names(self.local_apps)
         self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]

@@ -26,9 +26,17 @@ class ToolRegistry:
         return self._builtin + self._external()
 
     def enabled(self) -> list[Tool]:
-        """The tools the model is offered: everything the user has not switched off."""
-        off = set(self._settings().disabled_tools)
-        return [t for t in self.all() if t.name not in off]
+        """The tools the model is offered: everything the user has not switched off. While
+        memory is paused, SPA's memory tools are not offered (ADR-0036)."""
+        s = self._settings()
+        off = set(s.disabled_tools)
+        paused = s.memory_paused
+        return [
+            t
+            for t in self.all()
+            if t.name not in off
+            and not (paused and t.source == "builtin" and "memory" in t.side_effects)
+        ]
 
     def by_name(self) -> dict[str, Tool]:
         return {t.name: t for t in self.all()}

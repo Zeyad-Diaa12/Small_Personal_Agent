@@ -15,8 +15,10 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "agent", text: p.text });
       break;
     case "tool.started":
-      // recall_chat shows as its "Looked back" step (agent.recalled), with what it found.
-      if (p.tool === RECALL_TOOL) break;
+      // recall_chat shows as its "Looked back" step (agent.recalled), with what it found; a
+      // memory change as its own step with Undo (memory.changed). A refusal still shows, as a
+      // failed step.
+      if (p.tool === RECALL_TOOL || MEMORY_TOOLS.has(p.tool)) break;
       add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
       break;
     case "tool.finished":
@@ -48,6 +50,14 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
     case "agent.compacted":
       add({ kind: "summary", text: "Earlier messages summarized to save memory", detail: p.summary });
       break;
+    case "memory.changed":
+      if (p.action === "undone") {
+        const item = chat.find((c) => c.change_id === p.change_id);
+        if (item) item.undone = true;
+      } else if (p.task_id && p.change_id) {
+        add({ kind: "memory", text: memoryText(p), detail: p.text || "(cleared)", change_id: p.change_id });
+      }
+      break;
     case "agent.recalled":
       add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
       break;
@@ -55,6 +65,15 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail });
       break;
   }
+}
+
+/** SPA's memory tools (ADR-0036); their changes show through memory.changed. */
+export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile"]);
+
+function memoryText(p: any): string {
+  if (p.action === "saved") return "Saved to memory";
+  if (p.action === "forgot") return "Forgot";
+  return p.text ? `Updated ${p.label}` : `Cleared ${p.label}`;
 }
 
 const TASK_END = new Set(["task.completed", "task.failed", "task.cancelled"]);
