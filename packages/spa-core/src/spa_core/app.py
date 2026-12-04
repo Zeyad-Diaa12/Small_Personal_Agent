@@ -131,8 +131,10 @@ class Application:
         if not name:
             return
         if not self.memory.profile()["name"]:
-            with contextlib.suppress(ValueError):  # a name the secret filter refuses stays out
+            with contextlib.suppress(ValueError):
                 self.memory.set_profile("name", name)
+        if not self.memory.profile()["name"]:
+            return  # refused (the secret filter): keep the setting rather than lose the name
         self.settings.user_name = ""
         save_settings(self.settings)
 

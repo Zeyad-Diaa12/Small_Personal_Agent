@@ -136,14 +136,16 @@ def decide(
         )  # fmt: skip
     # Memory changes (ADR-0036): shown in the chat with Undo, so no card, until the chat read
     # text written by others, which could try to plant a lasting fact.
-    if "memory" in tool.side_effects and risk == "reversible":
+    # Taint is checked first, so a risk the user raised can't open a way around it.
+    if "memory" in tool.side_effects and risk != "read_only":
         if tainted:
             return Decision(
                 "ask", risk,
                 "this chat read text from outside SPA, so changes to memory ask first",
                 ("once",),
             )  # fmt: skip
-        return Decision("allow", risk, "a memory change the user can undo")
+        if risk == "reversible":
+            return Decision("allow", risk, "a memory change the user can undo")
     if mode == "auto":
         untrusted_unknown = (
             risk == "unknown"

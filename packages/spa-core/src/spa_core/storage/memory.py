@@ -78,9 +78,22 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+_COMMON_WORDS = (
+    "the and for are but not you your with this that what which who how why when where was "
+    "were has have had can could would should will did does about from they them their its "
+    "into than then there here some any all just also very mine"
+)
+_COMMON = frozenset(_COMMON_WORDS.split())
+
+
 def _fts_query(text: str) -> str | None:
-    """Plain words as quoted FTS5 terms joined with OR, so typed text is never FTS syntax."""
-    words = [w for w in re.findall(r"\w+", text.casefold()) if len(w) > 2 or w.isdigit()]
+    """Plain words as quoted FTS5 terms joined with OR, so typed text is never FTS syntax.
+    Common words are left out, so they don't bring up every fact."""
+    words = [
+        w
+        for w in re.findall(r"\w+", text.casefold())
+        if (len(w) > 2 or w.isdigit()) and w not in _COMMON
+    ]
     return " OR ".join(f'"{w}"' for w in dict.fromkeys(words[:16])) or None
 
 
@@ -137,7 +150,10 @@ class Memory:
                     "INSERT INTO notes_fts(rowid, text) VALUES (?, ?)", (note_id, text)
                 )
             self._db.commit()
-        self._changed("saved", note_id=note_id, text=text, undo=lambda: self.delete(note_id))
+        if source == "chat":
+            self._changed("saved", note_id=note_id, text=text, undo=lambda: self.delete(note_id))
+        else:  # the user's own entry in Settings: nothing for a chat to show or undo
+            self._notify({"action": "added", "id": note_id})
         return note_id
 
     def update(self, note_id: int, text: str) -> bool:
