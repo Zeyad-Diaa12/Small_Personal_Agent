@@ -52,6 +52,7 @@ def test_the_scratch_config_starts_with_computer_use_off_and_manual_approvals() 
     c = desktop.config_for(Path("m.gguf"), Path("llama-server.exe"), "qwen3.5-4b", 99, 16384,
                            20, None)  # fmt: skip
     assert c["computer_use"] is False and c["approval_mode"] == "manual"
+    assert c["allowed_folders"] == []
     assert c["model"]["gguf_path"] == "m.gguf" and "vision" not in c["model"]
     seeing = desktop.config_for(Path("m.gguf"), Path("s.exe"), "qwen3.5-4b", 99, 16384, 20,
                                 Path("mmproj.gguf"))  # fmt: skip

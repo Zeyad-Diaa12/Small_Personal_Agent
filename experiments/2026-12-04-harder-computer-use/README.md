@@ -90,7 +90,15 @@ The ten failed runs:
 So the ADR-0035 tasks moved from 18/18 to 48/54 over these runs. The traces show sampling
 failures of the 4B model rather than a mechanism that breaks a task, but three runs per task
 cannot rule a small effect in or out.
-What the runs showed on the way:
+
+After run C, a review found that fixing the `no_change` read made one path reachable: a button
+pressed with Space that opens a dialog leaves its window looking unchanged, and SPA would have
+called that "Space did nothing" and used an Invoke, which the dialog blocks, on the next press.
+SPA now checks for a dialog first and names it. A targeted run (`pad_confirm_clear` and
+`pad_save_as`, 2 runs each) passed 4 of 4. In the Test Pad the message box shows in the main
+window's tree, so this guard did not fire there; a unit test covers it. The suite's settings now
+also give the file tools no folders: in run C the model looked for the saved file with them and
+found nothing to read.What the runs showed on the way:
 
 - **Classic tabs do not switch in the background.** The driver chose the Order tab through UI
   Automation; the tab header showed as chosen, the page stayed on Note, and a click on the tab

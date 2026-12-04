@@ -326,6 +326,22 @@ def test_a_button_is_pressed_with_space_so_a_dialog_cannot_block_the_driver() ->
     assert '~ Text "Note cleared"' in out  # the status line says what happened
 
 
+def test_a_button_that_opened_a_dialog_is_not_taken_for_one_that_ignores_space(
+    monkeypatch,
+) -> None:
+    # Behind a message box the main window looks unchanged; that is not "Space did nothing",
+    # and the next press must not fall back to an Invoke that the dialog would block.
+    monkeypatch.setattr(win32_ui, "waiting_over", lambda hwnd: (78, "Confirm"))
+    monkeypatch.setattr(private_windows, "private_reason", lambda pid, hwnd: None)
+    pad = FakeDriver(tree=PAD, status="no_change")
+    d, t = adapted(pad, "click", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["click"].run({"label": "Clear"}))
+    assert "It opened the window 'Confirm' (window_id 78)" in out
+    assert g.NO_CHANGE not in out and "click it again" not in out
+    assert d.last == (1, 78) and not d._no_space
+
+
 def test_a_button_that_ignores_space_is_clicked_the_usual_way_next_time() -> None:
     pad = FakeDriver(tree=PAD, diff=SAME)
     _, t = adapted(pad, "click", "press_key")
