@@ -73,7 +73,12 @@ class Tool:
     sends: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # The one app a sending call types into, when the user may allow typing into it for the
     # rest of a task (ADR-0027 note); None = ask every time.
+    # or, for a web page, "site:<domain>" (ADR-0041).
     sends_to: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # The text a call would type or send, so text the user wrote themselves never asks.
+    typed: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # Whether the call uploads a file from this computer (asks after outside text).
+    uploads: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the result can carry text written by someone else (web pages, the clipboard,
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).

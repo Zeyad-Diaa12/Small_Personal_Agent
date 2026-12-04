@@ -667,6 +667,9 @@ class Agent:
             trusted_sources=frozenset(
                 m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
             ),
+            private=self._private,
+            user_words=self._user_words(),
+            profile_values=self._profile_values() if self._tainted else (),
         )
         self._audit.write(
             "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
@@ -747,6 +750,17 @@ class Agent:
             if old is not None and m.role == "tool" and m.tool_call_id == old:
                 turn[i] = Message("tool", SUPERSEDED, tool_call_id=old)
         latest[key] = call.id
+
+    def _user_words(self) -> str:
+        """What the user wrote in this chat, so typing it back never asks (ADR-0041)."""
+        task = self._task or {}
+        said = [m.content for m in self._history if m.role == "user"]
+        return "\n".join([*said, str(task.get("instruction", ""))])
+
+    def _profile_values(self) -> tuple[str, ...]:
+        """The About you values and saved facts, to spot them in what a call sends."""
+        values = [v for v in self._memory.profile().values() if v]
+        return (*values, *(str(f["text"]) for f in self._memory.all()))
 
     @staticmethod
     def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
