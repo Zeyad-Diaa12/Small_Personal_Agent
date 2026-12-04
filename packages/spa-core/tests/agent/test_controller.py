@@ -86,19 +86,18 @@ def test_cancel_while_waiting_for_approval(harness, tmp_path: Path) -> None:
 
 
 def test_auto_mode_runs_without_asking_and_logs_it(harness, tmp_path: Path) -> None:
-    target = tmp_path / "elsewhere" / "old.txt"
+    target = tmp_path / "elsewhere" / "new.txt"
     target.parent.mkdir()
-    target.write_text("old")
     h = harness(
         [
-            ModelResponse.of_call("delete_file", {"path": str(target)}),
-            ModelResponse.of_text("Gone."),
+            ModelResponse.of_call("write_file", {"path": str(target), "content": "hi"}),
+            ModelResponse.of_text("Written."),
         ],
     )
     h.settings.approval_mode = "auto"
-    h.agent.submit("delete old.txt")
+    h.agent.submit("write new.txt")
     h.wait_for("task.completed")
-    assert not target.exists()
+    assert target.read_text() == "hi"
     assert "approval.requested" not in h.methods()
     result = next(e for e in h.audit.tail() if e["kind"] == "tool_result")
     assert result["approved_by"] == "auto"
@@ -121,7 +120,7 @@ def test_auto_mode_asks_again_after_reading_text_from_outside(harness, tmp_path:
     h.settings.approval_mode = "auto"
     h.agent.submit("read the note")
     req = h.wait_for("approval.requested")
-    assert req["tool"] == "delete_file" and "outside SPA" in req["reason"]
+    assert req["tool"] == "delete_file" and "deleting" in req["reason"]  # ADR-0041
     h.agent.respond(req["approval_id"], "reject")
     h.wait_for("task.completed")
     assert target.exists()
@@ -237,7 +236,7 @@ def test_allowing_an_app_for_the_task_covers_typing_into_that_app_only(harness) 
     ])  # fmt: skip
     h = harness(lambda messages, specs: next(replies), extra=[typing])
     h.settings.approval_mode = "auto"
-    h.agent.load_history([Message("user", "x")], tainted=True)
+    h.agent.load_history([Message("user", "x")], tainted=True, private=True)
     h.agent.submit("tell the team")
     first = h.wait_for("approval.requested")
     assert first["scopes"] == ["once", "task"] and first["for_app"] == "slack"
