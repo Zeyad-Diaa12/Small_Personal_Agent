@@ -1,9 +1,10 @@
-"""Computer use through cua-driver (ADR-0026, ADR-0029; implements ADR-0017).
+"""Computer use through cua-driver (ADR-0026, ADR-0029, ADR-0039; implements ADR-0017).
 
 cua-driver (MIT, trycua/cua) drives Windows apps through UI Automation in the background. SPA
 runs it as an MCP server it manages itself, named ``computer``. Its rules:
 
-- **Install:** the user installs and updates it with its own installer; SPA never downloads it.
+- **Install:** the Windows installer bundles a pinned, signature-checked copy (ADR-0039), which
+  SPA uses first; otherwise a copy the user installed. SPA never downloads or updates it.
 - **Privacy:** every cua-driver process SPA starts gets ``PRIVATE_ENV`` (no telemetry, no update
   check). Before each start SPA also turns telemetry off in cua-driver's saved settings and
   confirms it is off; if that cannot be confirmed, computer use does not start.
@@ -120,7 +121,10 @@ def _default_paths() -> list[Path]:
 
 
 def find_driver() -> Path | None:
-    """The installed cua-driver, or None."""
+    """The installer's own cua-driver (ADR-0039), else the one the user installed, or None."""
+    bundled = os.environ.get("SPA_BUNDLED_CUA_DRIVER", "")
+    if bundled and Path(bundled).is_file():
+        return Path(bundled)
     found = shutil.which("cua-driver")
     if found:
         return Path(found)
@@ -907,15 +911,17 @@ def status() -> dict[str, Any]:
     if exe is None:
         return {"installed": False}
     d = CuaDriver(exe)
+    bundled = str(exe) == os.environ.get("SPA_BUNDLED_CUA_DRIVER")  # came with SPA (ADR-0039)
     try:
         return {
             "installed": True,
+            "bundled": bundled,
             "path": str(exe),
             "version": d.version(),
             "telemetry": d.telemetry(),
         }
     except (OSError, subprocess.SubprocessError) as exc:
-        return {"installed": True, "path": str(exe), "error": str(exc)[:200]}
+        return {"installed": True, "bundled": bundled, "path": str(exe), "error": str(exc)[:200]}
 
 
 def prepare(

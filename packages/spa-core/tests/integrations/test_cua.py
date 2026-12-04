@@ -433,3 +433,17 @@ def test_opening_a_web_address_or_typing_into_a_page_sends_data_off() -> None:
     assert _sends("launch_app")({"name": "msedge", "urls": ["https://example.org/?q=x"]})
     assert not _sends("launch_app")({"name": "Calculator"})
     assert not _sends("click")({"pid": 1, "window_id": 2, "element_index": 3})
+
+
+def test_the_installers_own_driver_is_used_first(monkeypatch, tmp_path: Path) -> None:
+    # ADR-0039: the bundled, pinned copy wins over one the user installed.
+    bundled = tmp_path / "runtime" / "cua-driver.exe"
+    bundled.parent.mkdir()
+    bundled.write_bytes(b"MZ")
+    users = tmp_path / "users" / "cua-driver.exe"
+    monkeypatch.setattr("spa_core.integrations.cua.shutil.which", lambda name: str(users))
+    monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", str(bundled))
+    assert cua.find_driver() == bundled
+    # A path to a missing file (a development run) falls back to the user's copy.
+    monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", str(tmp_path / "missing.exe"))
+    assert cua.find_driver() == users
