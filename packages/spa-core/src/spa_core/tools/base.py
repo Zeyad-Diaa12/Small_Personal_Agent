@@ -23,7 +23,12 @@ class ToolFailed(Exception):
 
 class NeedsUser(Exception):
     """The user must do this step themselves (sign in, a card number, a CAPTCHA); the task waits
-    for them (ADR-0040 §2). The message says what to do."""
+    for them (ADR-0040 §2). The message says what to do. ``on_continue`` runs once the user
+    presses Continue (the browser records the site they signed in to)."""
+
+    def __init__(self, reason: str, on_continue: Callable[[], None] = lambda: None) -> None:
+        super().__init__(reason)
+        self.on_continue = on_continue
 
 
 class ToolText(str):

@@ -87,6 +87,9 @@ license; cua-driver handles what is outside the page.
    - SPA never types into password fields, card number or security code fields, and never
      solves CAPTCHAs. When a page needs one of these, the task pauses with "Sign in (or finish
      this step) in SPA's browser, then press Continue", and the companion shows it is waiting.
+     The core sends `task.waiting {reason}` and its snapshot carries `waiting`; the companion
+     answers with `task.continue` (then `task.continued`) or `task.cancel`. The call is not run
+     again after Continue: the model is told the user did the step and looks at the page anew.
    - **The user's sites.** A site (its registrable domain, e.g. `google.com`) counts as the
      user's once the user has used it themselves in SPA's window:
      - any site visited while no task runs, for example after **Open SPA's browser** (this

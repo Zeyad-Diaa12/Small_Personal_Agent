@@ -297,3 +297,62 @@ def test_stop_prevents_next_call_from_same_reply(harness):
     h.agent.submit("Run the fixture batch")
     h.wait_for("task.cancelled")
     assert ran == []
+
+
+def _needs_user_tool(done: list[str]):
+    from spa_core.tools.base import NeedsUser, Tool
+    from spa_model import ToolSpec
+
+    def run(args):
+        raise NeedsUser(
+            "[3] asks for a password. Fill it in yourself, then press Continue.",
+            on_continue=lambda: done.append("continued"),
+        )
+
+    spec = ToolSpec("sign_in", "Sign in.", {"type": "object", "properties": {}})
+    return Tool(spec=spec, risk="read_only", run=run)
+
+
+def test_a_step_only_the_user_can_do_waits_until_they_continue(harness) -> None:
+    done: list[str] = []
+    seen: list[Message] = []
+    replies = iter([ModelResponse.of_call("sign_in", {}), ModelResponse.of_text("Signed in.")])
+
+    def script(messages, specs) -> ModelResponse:
+        seen.append(messages[-1])
+        return next(replies)
+
+    h = harness(script, extra=[_needs_user_tool(done)])
+    h.agent.submit("sign in")
+    waiting = h.wait_for("task.waiting")
+    assert "password" in waiting["reason"]
+    assert h.agent.state == "waiting_for_user"
+    assert h.agent.snapshot()["waiting"] == waiting["reason"]
+    assert done == []
+    h.agent.continue_task()
+    h.wait_for("task.continued")
+    h.wait_for("task.completed")
+    assert done == ["continued"]
+    assert seen[-1].role == "tool" and "did this step themselves" in seen[-1].content
+    assert h.agent.snapshot()["waiting"] is None
+
+
+def test_stop_ends_a_wait_for_the_user(harness) -> None:
+    done: list[str] = []
+    h = harness([ModelResponse.of_call("sign_in", {})], extra=[_needs_user_tool(done)])
+    h.agent.submit("sign in")
+    h.wait_for("task.waiting")
+    h.agent.stop()
+    h.wait_for("task.cancelled")
+    assert done == []
+
+
+def test_continue_without_a_wait_does_nothing_and_cancel_ends_a_wait(harness) -> None:
+    done: list[str] = []
+    h = harness([ModelResponse.of_call("sign_in", {})], extra=[_needs_user_tool(done)])
+    h.agent.continue_task()  # nothing waits: no effect on the next wait
+    h.agent.submit("sign in")
+    h.wait_for("task.waiting")
+    h.agent.cancel()
+    h.wait_for("task.cancelled")
+    assert done == []

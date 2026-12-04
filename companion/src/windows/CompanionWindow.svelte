@@ -107,7 +107,7 @@
   }
 
   async function sleep() {
-    if (sleeping || dragging || core.busy || core.approvals.length || confirmQuit) return;
+    if (sleeping || dragging || core.busy || core.approvals.length || core.waiting !== null || confirmQuit) return;
     menu = false;
     reopenAfterWake = open;
     await closeChat();
@@ -309,7 +309,7 @@
     {#if menu}
       <CharacterMenu
         chatOpen={open}
-        canSleep={!core.busy && core.approvals.length === 0}
+        canSleep={!core.busy && core.approvals.length === 0 && core.waiting === null}
         onchat={() => { menu = false; toggleChat(); }}
         onsleep={() => { menu = false; sleep(); }}
         onsettings={() => { menu = false; openSettings(); }}
@@ -318,7 +318,7 @@
     {/if}
     <SpeechBubble {said} />
     {#if showPeek}
-      <ChatBadge alert={core.approvals.length > 0} {unread} onclick={() => openChat()} />
+      <ChatBadge alert={core.approvals.length > 0 || core.waiting !== null} {unread} onclick={() => openChat()} />
     {/if}
     <Character
       {anim}

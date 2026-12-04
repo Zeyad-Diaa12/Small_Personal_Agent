@@ -52,11 +52,19 @@ def test_page_text_is_wrapped_and_shielded(kit, local_site: str) -> None:
 
 
 @pytest.mark.browser
-def test_typing_into_a_password_field_is_refused(kit, local_site: str) -> None:
-    _, tools, _ = kit
-    page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
-    with pytest.raises(NeedsUser, match="password"):
-        tools["browser_type"].run({"n": _n(page, "Password"), "text": "hunter2"})
+def test_typing_into_a_password_field_is_left_to_the_user(tmp_path: Path, local_site: str) -> None:
+    seen: list[str] = []
+    s = BrowserSession(tmp_path / "profile", on_user_site=seen.append, headless=True)
+    tools = {t.name: t for t in browser_tools(s, list, list)}
+    try:
+        page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
+        with pytest.raises(NeedsUser, match="password") as need:
+            tools["browser_type"].run({"n": _n(page, "Password"), "text": "hunter2"})
+        assert seen == []  # opened by a task: not the user's site yet
+        need.value.on_continue()  # the user signed in and pressed Continue
+        assert seen == ["127.0.0.1"]
+    finally:
+        s.close()
 
 
 @pytest.mark.browser
@@ -69,6 +77,18 @@ def test_clicking_a_delete_button_is_destructive_and_place_order_pays(kit, local
     assert click.pays(order) and click.risk_for(order) is None
     coupon = {"n": _n(page, "Coupon")}
     assert click.pays(coupon)  # inside the order form: its submit button says Place order
+
+
+@pytest.mark.browser
+def test_typing_with_enter_counts_like_pressing_the_forms_button(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/danger.html"})
+    typing = tools["browser_type"]
+    coupon, repo = _n(page, "Coupon"), _n(page, "Repository name")
+    assert typing.pays({"n": coupon, "text": "SAVE10", "submit": True})
+    assert not typing.pays({"n": coupon, "text": "SAVE10"})  # no Enter: nothing is submitted
+    assert typing.risk_for({"n": repo, "text": "spa", "submit": True}) == "destructive"
+    assert typing.risk_for({"n": repo, "text": "spa"}) is None
 
 
 @pytest.mark.browser

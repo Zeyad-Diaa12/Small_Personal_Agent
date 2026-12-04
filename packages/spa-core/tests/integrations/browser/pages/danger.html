@@ -4,6 +4,7 @@
 <h1>Your account</h1>
 <button onclick="document.getElementById('gone').hidden = false">Delete account</button>
 <form onsubmit="event.preventDefault()"><input aria-label="Coupon"><button>Place order</button></form>
+<form onsubmit="event.preventDefault()"><input aria-label="Repository name"><button>Delete this repository</button></form>
 <button onclick="if (confirm('Really leave?')) document.title = 'Left'">Leave</button>
 <p id="gone" hidden>Account deleted.</p>
 </body></html>

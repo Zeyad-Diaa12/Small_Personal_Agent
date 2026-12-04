@@ -232,7 +232,8 @@ def browser_tools(
             what = "a password" if el.kind == "password" else "card details"
             raise NeedsUser(
                 f"[{el.n}] asks for {what}. SPA never types those. Fill it in yourself in SPA's "
-                "browser, then press Continue."
+                "browser, then press Continue.",
+                on_continue=b.session.user_signed_in if el.kind == "password" else lambda: None,
             )
         if el.kind == "captcha":
             raise NeedsUser(
@@ -250,6 +251,13 @@ def browser_tools(
         if el is None or b.current is None:
             return None
         return danger.kind(el.name, el.submit, b.current.payment_fields)
+
+    def enter_kind(a: dict[str, Any]) -> str | None:
+        """What typing with Enter does: it submits the field's form, like its button."""
+        el = b.element(a.get("n"))
+        if not a.get("submit") or el is None or b.current is None:
+            return None
+        return danger.kind(el.submit, "", b.current.payment_fields)
 
     def type_text(a: dict[str, Any]) -> str:
         _guard(a)
@@ -364,7 +372,9 @@ def browser_tools(
             object_schema(["n", "text"], n=_number(), text=text_param("What to type."),
                           submit={"type": "boolean", "description": "Press Enter after."}),
             risk="sensitive", run=type_text, sends=lambda a: True, sends_to=site,
-            typed=lambda a: str(a.get("text", "")), **common,
+            typed=lambda a: str(a.get("text", "")),
+            risk_for=lambda a: "destructive" if enter_kind(a) == "delete" else None,
+            pays=lambda a: enter_kind(a) == "payment", **common,
         ),
         tool(
             "browser_select", "Pick an option of a page list by its number.",

@@ -108,6 +108,7 @@ class RpcHandlers:
         h("task.pause", lambda p: agent.pause())
         h("task.resume", lambda p: agent.resume())
         h("task.cancel", lambda p: agent.cancel())
+        h("task.continue", lambda p: agent.continue_task())
         h("agent.stop", lambda p: agent.stop())
         h("agent.resume", lambda p: agent.unstop())
         h("chat.clear", lambda p: self._chat(chats.new))  # older companions: same as a new chat

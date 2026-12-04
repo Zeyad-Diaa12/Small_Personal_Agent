@@ -187,6 +187,17 @@ class BrowserSession:
         self._active = page
         page.on("framenavigated", lambda frame: self._navigated(page, frame))
 
+    def user_signed_in(self) -> None:
+        """The user signed in to the site in SPA's tab and pressed Continue: it counts as one
+        of their sites (§2). A closed browser records nothing."""
+        try:
+            url = self.call(lambda ctx: self.page().url, timeout=10)
+        except (Error, BrowserUnavailable, TimeoutError):
+            return
+        domain = registrable_domain(url)
+        if domain:
+            self._on_user_site(domain)
+
     def _navigated(self, page: Page, frame: Frame) -> None:
         if frame is page.main_frame and not self.task_running:
             domain = registrable_domain(frame.url)

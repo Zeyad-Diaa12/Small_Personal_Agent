@@ -35,6 +35,8 @@ class CoreClient {
   chatId = $state<string | null>(null);
   chatTitle = $state<string | null>(null);
   approvals = $state<Approval[]>([]);
+  /** A step only the user can do (a password, a CAPTCHA); the task waits for Continue. */
+  waiting = $state<string | null>(null);
   status = $state("");
   /** How full the model's memory is (ADR-0037): the last prompt's size, the window, the summary point. */
   context = $state<{ tokens: number; window: number; point: number; estimated: boolean } | null>(null);
@@ -171,11 +173,12 @@ class CoreClient {
     this.busy = s.agent.task !== null;
     this.context = s.agent.context ?? null;
     this.approvals = s.agent.pending_approvals;
+    this.waiting = s.agent.waiting ?? null;
     this.chatId = chat.id;
     this.chatTitle = chat.title;
     this.chat = replay(chat.events, this.busy);
     this.#idleAnim();
-    if (this.approvals.length) this.anim = "requesting_approval";
+    if (this.approvals.length || this.waiting) this.anim = "requesting_approval";
     else if (this.paused) this.anim = "waiting";
     else if (this.busy) this.anim = "thinking";
     const replayed = new Set(chat.events.map((event: any) => event.params.event_id).filter(Boolean));
@@ -246,6 +249,17 @@ class CoreClient {
       case "approval.resolved":
         this.approvals = this.approvals.filter((a) => a.approval_id !== p.approval_id);
         break;
+      case "task.waiting":
+        this.waiting = String(p.reason ?? "");
+        this.anim = "requesting_approval";
+        this.prop = null;
+        this.status = "Waiting for you";
+        break;
+      case "task.continued":
+        this.waiting = null;
+        this.anim = "thinking";
+        this.status = "Thinking";
+        break;
       case "task.paused":
         this.paused = true;
         this.anim = "waiting";
@@ -257,6 +271,7 @@ class CoreClient {
         break;
       case "task.completed":
         this.busy = false;
+        this.waiting = null;
         this.anim = "success";
         this.prop = null;
         this.status = "";
@@ -264,6 +279,7 @@ class CoreClient {
         break;
       case "task.failed":
         this.busy = false;
+        this.waiting = null;
         this.anim = "error_recovery";
         this.prop = null;
         this.status = "";
@@ -273,10 +289,12 @@ class CoreClient {
         this.busy = false;
         this.status = "";
         this.approvals = [];
+        this.waiting = null;
         this.#idleAnim();
         break;
       case "agent.stopped":
         this.stopped = true;
+        this.waiting = null;
         this.anim = "sleeping";
         this.prop = null;
         break;

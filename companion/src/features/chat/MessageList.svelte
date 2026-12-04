@@ -9,6 +9,7 @@
   import Icon from "../../ui/Icon.svelte";
   import RichText from "../../ui/RichText.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
+  import WaitingCard from "./WaitingCard.svelte";
   import { SUGGESTIONS, speakerLabel, when } from "./format";
   import ToolSteps from "./ToolSteps.svelte";
 
@@ -51,6 +52,7 @@
   $effect(() => {
     core.chat.length;
     core.approvals.length;
+    core.waiting;
     core.busy;
     tick().then(() => log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" }));
   });
@@ -143,7 +145,9 @@
     <ApprovalCard approval={a} />
   {/each}
 
-  {#if core.busy && core.approvals.length === 0}
+  {#if core.waiting !== null}
+    <WaitingCard reason={core.waiting} />
+  {:else if core.busy && core.approvals.length === 0}
     <div class="msg agent thinking" aria-label={core.status}>
       <Dots /><span>{core.status || "Working"}</span>
     </div>
