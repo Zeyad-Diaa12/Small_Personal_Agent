@@ -48,6 +48,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
     case "agent.compacted":
       add({ kind: "summary", text: "Earlier messages summarized to save memory", detail: p.summary });
       break;
+    case "agent.folded":
+      add({ kind: "info", text: `Folded ${p.steps} earlier ${p.steps === 1 ? "step" : "steps"} to save room` });
+      break;
     case "agent.recalled":
       add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
       break;
