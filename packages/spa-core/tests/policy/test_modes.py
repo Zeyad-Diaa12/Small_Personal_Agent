@@ -134,6 +134,16 @@ def test_the_users_own_words_dont_cover_other_text_in_the_call(check) -> None:
     assert d.action == "ask"
 
 
+def test_the_users_own_words_dont_cover_nested_text(check) -> None:
+    words = "Reply to Sam: see you at 6"
+    args = {"text": "see you at 6", "steps": [{"tool": "type_text", "text": "my notes"}]}
+    d = check(_sender(), args, mode="auto", tainted=True, private=True, user_words=words)
+    assert d.action == "ask"
+    ok = {"text": "see you at 6", "n": 4, "submit": True}
+    d = check(_sender(), ok, mode="auto", tainted=True, private=True, user_words=words)
+    assert d.action == "allow"
+
+
 def test_an_upload_always_asks_after_outside_text(check) -> None:
     up = _sender("page__upload", to=None, uploads=lambda a: True)
     d = check(up, {"path": "C:/x.txt"}, mode="auto", tainted=True)
