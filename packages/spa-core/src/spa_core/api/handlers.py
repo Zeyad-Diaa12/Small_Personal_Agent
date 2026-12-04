@@ -16,6 +16,7 @@ from spa_core.integrations.mcp import McpManager, server_name_problem
 from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime.llama import LlamaServer
 from spa_core.storage import AuditLog, Memory
+from spa_core.storage.memory import PROFILE
 from spa_core.tools.base import RISKS
 from spa_core.tools.registry import ToolRegistry
 
@@ -122,8 +123,19 @@ class RpcHandlers:
         h("settings.set", self.settings_set)
         h("approvals.set_mode", self.set_approval_mode)
         h("tools.list", lambda p: self.tools_list())
-        h("memory.list", lambda p: {"notes": app.memory.all()})
-        h("memory.delete", lambda p: {"deleted": app.memory.delete(int(p["id"]))})
+        # Memory (ADR-0036): the user's own edits, from Settings.
+        mem = app.memory
+        h("memory.list", lambda p: {"notes": mem.all()})
+        h("memory.add", lambda p: self._checked(
+            lambda: {"id": mem.remember(str(p["text"]), source="you")}))  # fmt: skip
+        h("memory.update", lambda p: self._checked(
+            lambda: {"updated": mem.update(int(p["id"]), str(p["text"]))}))  # fmt: skip
+        h("memory.delete", lambda p: {"deleted": mem.delete(int(p["id"])) is not None})
+        h("memory.undo", lambda p: {"undone": mem.undo(str(p["change_id"]))})
+        h("memory.forget_everything", lambda p: mem.forget_everything() or {})
+        h("profile.get", lambda p: self.profile())
+        h("profile.set", lambda p: self._checked(lambda: {
+            "value": mem.set_profile(str(p["key"]), str(p.get("value", "")))}))  # fmt: skip
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: app.model.start(app.settings.model))
         h("model.vision", lambda p: app.vision_status())
@@ -163,6 +175,25 @@ class RpcHandlers:
         h("skills.import", lambda p: self._checked(lambda: app.skill_import(str(p["path"]))))
         h("skills.set_enabled", lambda p: self._checked(lambda: app.skill_set_enabled(
             str(p["name"]), p.get("enabled") is True)))  # fmt: skip
+
+    def profile(self) -> dict[str, Any]:
+        """The profile's fields with their labels and limits, so Settings draws them from the
+        core's one list (ADR-0036 §1)."""
+        values = self._app.memory.profile()
+        return {
+            "fields": [
+                {
+                    "key": f.key,
+                    "label": f.label,
+                    "limit": f.limit,
+                    "agent": f.agent,
+                    "hint": f.hint,
+                    "choices": list(f.choices),
+                    "value": values[f.key],
+                }
+                for f in PROFILE
+            ]
+        }
 
     @staticmethod
     def _checked(call: Any) -> Any:

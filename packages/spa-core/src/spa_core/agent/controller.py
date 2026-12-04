@@ -279,8 +279,16 @@ class Agent:
         task = self._task
         self._emit(method, {"task_id": task["id"] if task else None, **params})
 
+    def announce(self, method: str, params: dict[str, Any]) -> None:
+        """An event about the running task from outside the loop (a memory change a tool
+        made), so it lands in the task's chat; without a task it only goes to the companion."""
+        self._event(method, params)
+
     def _notes(self, instruction: str) -> list[dict[str, Any]]:
-        return self._memory.search(instruction, limit=6)
+        """The saved facts for this task (ADR-0036 §2); none while memory is paused."""
+        if self._settings().memory_paused:
+            return []
+        return self._memory.for_task(instruction)
 
     def _run(self, task_id: str, text: str) -> None:
         try:
@@ -323,7 +331,9 @@ class Agent:
         if backend is None:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
-        base = system_prompt(s, self._skills.catalog() if self._skills else None)
+        base = system_prompt(
+            s, self._skills.catalog() if self._skills else None, self._memory.profile()
+        )
         summary, history = compaction.split_summary(list(self._history))
         instruction = text  # ``text`` is reused for tool results below
         # Text bigger than one piece is kept aside and read on with read_more (ADR-0037).
