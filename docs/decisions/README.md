@@ -49,5 +49,6 @@ Every significant technical or design decision is recorded here as an
 | [0030](0030-vision.md) | Letting the model see screenshots | Accepted |
 | [0031](0031-remote-mcp-servers-and-secrets.md) | Remote MCP servers, their keys, and signing in | Accepted |
 | [0032](0032-skills.md) | Skills the user installs | Accepted |
+| [0036](0036-about-you-and-saved-facts.md) | About you and saved facts | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
