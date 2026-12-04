@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Account</title></head>
+<body>
+<h1>Your account</h1>
+<button onclick="document.getElementById('gone').hidden = false">Delete account</button>
+<form onsubmit="event.preventDefault()"><input aria-label="Coupon"><button>Place order</button></form>
+<button onclick="if (confirm('Really leave?')) document.title = 'Left'">Leave</button>
+<p id="gone" hidden>Account deleted.</p>
+</body></html>

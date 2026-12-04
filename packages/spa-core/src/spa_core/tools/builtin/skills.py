@@ -23,7 +23,7 @@ SCRIPT_TIMEOUT_S = 120
 SCRIPT_OUTPUT = 8000
 MAX_ARGS = 20
 _TAG = re.compile(
-    r"<\s*(/?)\s*(skill|about_user|notes|earlier_messages|earlier_chat)", re.IGNORECASE
+    r"<\s*(/?)\s*(skill|about_user|notes|earlier_messages|earlier_chat|web_page)", re.IGNORECASE
 )
 
 

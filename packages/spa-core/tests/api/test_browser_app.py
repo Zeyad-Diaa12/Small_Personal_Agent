@@ -1,0 +1,49 @@
+"""Browser use in the application (ADR-0040 §7): off by default, the user's sites saved."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from spa_core.app import Application
+from spa_core.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _own_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings load from and save to the test's folder, never the user's."""
+    monkeypatch.setenv("SPA_DATA_DIR", str(tmp_path))
+
+
+def _names(app: Application) -> set[str]:
+    return {t.name for t in app.tools.enabled()}
+
+
+def test_browser_tools_are_offered_only_when_browser_use_is_on(tmp_path: Path) -> None:
+    app = Application(tmp_path)
+    assert "browser_open" not in _names(app)
+    data = app.settings.to_dict()
+    data["browser_use"] = True
+    app.apply_settings(Settings.from_dict(data))
+    assert {"browser_open", "browser_read", "browser_click", "browser_type"} <= _names(app)
+
+
+def test_a_site_the_user_visits_is_saved_once(tmp_path: Path) -> None:
+    app = Application(tmp_path)
+    app._add_user_site("google.com")
+    app._add_user_site("google.com")
+    assert app.settings.user_sites == ["google.com"]
+    assert Application(tmp_path).settings.user_sites == ["google.com"]
+
+
+def test_a_finished_task_ends_the_browsers_task_mode(tmp_path: Path) -> None:
+    app = Application(tmp_path)
+    app.browser.task_running = True
+    app._agent_event("task.completed", {"task_id": "t1"})
+    assert app.browser.task_running is False
+
+
+def test_the_users_sites_are_cleaned() -> None:
+    s = Settings.from_dict({"user_sites": ["HTTPS://www.Mail.Google.com/x", "a b", 7, "bbc.co.uk"]})
+    assert s.user_sites == ["mail.google.com", "bbc.co.uk"]
+    assert Settings().browser_use is False
