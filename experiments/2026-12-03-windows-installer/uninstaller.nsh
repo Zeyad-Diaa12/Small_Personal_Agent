@@ -140,3 +140,16 @@ UninstPage custom un.SpaDataPage un.SpaDataLeave
     ${EndIf}
   ${EndIf}
 !macroend
+
+; SPA's welcome and finish pages: what the setup installs, what happens next (ADR-0039 bundles
+; cua-driver; models download only after the user confirms, ADR-0020).
+!macro SPA_WELCOME_TEXT
+  !define MUI_WELCOMEPAGE_TITLE "Welcome to SPA, your small personal agent"
+  !define MUI_WELCOMEPAGE_TITLE_3LINES
+  !define MUI_WELCOMEPAGE_TEXT "SPA is a little character that lives on your desktop and helps with questions, writing, files and apps. Its AI runs on this PC.$\r$\n$\r$\nThis setup installs everything SPA needs:$\r$\n  - the SPA companion and its agent$\r$\n  - llama.cpp, which runs the AI model$\r$\n  - cua-driver, so SPA can work in your app windows$\r$\n$\r$\nWhen SPA starts, it welcomes you and helps you download a starter model (1.3 GB or more), only after you confirm.$\r$\n$\r$\nSelect Next to continue."
+!macroend
+
+!macro NSIS_HOOK_PREFINISHPAGE
+  !define MUI_FINISHPAGE_TITLE "SPA is installed"
+  !define MUI_FINISHPAGE_TEXT "Look for the little character on your desktop.$\r$\n$\r$\nOn its first start, SPA walks you through a short welcome: a few words about you, a starter model, and how you stay in control.$\r$\n$\r$\nYour chats and files stay on this PC."
+!macroend
