@@ -8,7 +8,8 @@
 
   let _props: { store: SettingsStore } = $props();
 
-  type Field = { key: string; label: string; limit: number; agent: boolean; hint: string; value: string };
+  type Field = { key: string; label: string; limit: number; agent: boolean; hint: string; choices: string[]; value: string };
+  const CHOICE_LABELS: Record<string, string> = { "he/him": "He / him (male)", "she/her": "She / her (female)" };
   let fields = $state<Field[]>([]);
   let saved = $state<Record<string, string>>({}); // what the core holds
   let status = $state<Record<string, "saved" | string>>({});
@@ -17,7 +18,7 @@
   const short = $derived(fields.filter((f) => f.agent));
   const long = $derived(fields.filter((f) => !f.agent));
   const PLACEHOLDERS: Record<string, string> = {
-    name: "Sam Example", preferred_name: "Sam", pronouns: "they/them", job_title: "Product designer",
+    name: "Sam Example", preferred_name: "Sam", job_title: "Product designer",
     location: "Cairo, Egypt", languages: "Arabic, English", interests: "Coffee, cycling, sci-fi books",
     about: "I work late, and I'm learning Rust. I keep my projects in Documents\\Code.",
     reply_style: "Short and friendly. Use bullet points for steps.",
@@ -67,8 +68,15 @@
     {#each short as f (f.key)}
       <label class:span2={f.key === "interests"}>
         <span class="head">{f.label}{#if status[f.key] === "saved"}<span class="ok"><Icon name="check" size={10} /> Saved</span>{/if}</span>
-        <input bind:value={f.value} maxlength={f.limit} placeholder={PLACEHOLDERS[f.key] ?? ""}
-          onblur={() => save(f)} onkeydown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }} />
+        {#if f.choices.length}
+          <select bind:value={f.value} onchange={() => save(f)}>
+            <option value="">Not set</option>
+            {#each f.choices as c}<option value={c}>{CHOICE_LABELS[c] ?? c}</option>{/each}
+          </select>
+        {:else}
+          <input bind:value={f.value} maxlength={f.limit} placeholder={PLACEHOLDERS[f.key] ?? ""}
+            onblur={() => save(f)} onkeydown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }} />
+        {/if}
         {#if status[f.key] && status[f.key] !== "saved"}<small class="err">{status[f.key]}</small>{:else if f.hint}<small>{f.hint}</small>{/if}
       </label>
     {/each}

@@ -76,6 +76,16 @@ def test_spa_sets_only_the_short_profile_fields(memory: Memory) -> None:
     assert memory.profile()["preferred_name"] == ""
 
 
+def test_pronouns_are_he_or_she_only(memory: Memory) -> None:
+    assert memory.set_profile("pronouns", "She/Her", by_agent=True) == "she/her"
+    assert memory.set_profile("pronouns", "he/him") == "he/him"
+    for other in ("they/them", "xe/xem", "male"):
+        with pytest.raises(MemoryRefused, match="he/him or she/her"):
+            memory.set_profile("pronouns", other)
+    assert memory.profile()["pronouns"] == "he/him"
+    assert memory.set_profile("pronouns", "") == ""  # not set
+
+
 def test_changes_spa_made_can_be_undone(memory: Memory) -> None:
     changes: list[dict[str, Any]] = []
     memory.listener = changes.append

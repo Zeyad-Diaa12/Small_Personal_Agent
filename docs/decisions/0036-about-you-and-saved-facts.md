@@ -54,7 +54,7 @@ Option A.
 - **Short fields** (at most 80 characters, one line each):
   - Name
   - What SPA calls you
-  - Pronouns
+  - Pronouns: "he/him" or "she/her" only, or not set (the user's choice, 2026-12-04)
   - Job title
   - Where you are
   - Languages
