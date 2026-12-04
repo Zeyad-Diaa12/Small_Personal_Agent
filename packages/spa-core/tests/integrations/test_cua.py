@@ -41,11 +41,21 @@ TOKEN_SCHEMA = {
 }
 
 
+# What each fake driver tool was sent, by tool name, newest last.
+SENT: dict[str, list[dict]] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_log() -> None:
+    SENT.clear()
+
+
 def remote(name: str, schema: dict | None = None, images: int = 0) -> Tool:
     """A cua-driver tool as the MCP manager wraps it for a structured managed server: the text
     echoes the arguments; window snapshots also return a snapshot id."""
 
     def run(args: dict) -> str:
+        SENT.setdefault(name, []).append(json.loads(json.dumps(args)))
         structured = {"snapshot_id": "s00000007", **args} if name == "get_window_state" else None
         text = json.dumps(args, sort_keys=True)
         shots = [{"mime": "image/png", "data": PNG}] * images + [{"mime": "text/html", "data": PNG}]
@@ -63,7 +73,7 @@ def remote(name: str, schema: dict | None = None, images: int = 0) -> Tool:
 
 @pytest.fixture
 def driver() -> cua.CuaDriver:
-    return cua.CuaDriver(Path("cua-driver.exe"), run=lambda args: "")
+    return cua.CuaDriver(Path("cua-driver.exe"), run=lambda args: "", settle=0)
 
 
 def test_every_tool_is_offered_except_the_held_back_ones(driver: cua.CuaDriver) -> None:
@@ -77,7 +87,8 @@ def test_every_tool_is_offered_except_the_held_back_ones(driver: cua.CuaDriver) 
     assert risks["kill_app"] == "destructive" and risks["run_script"] == "destructive"
     assert "unknown" not in risks.values()
     core = {n for n, t in tools.items() if t and not t.deferred}
-    assert {"get_window_state", "click", "run_steps", "list_windows"} <= core
+    assert {"get_window_state", "click", "list_windows"} <= core
+    assert "run_steps" not in core  # loaded through find_tools (ADR-0035 note)
     assert len(core) <= 12 and tools["zoom"].deferred  # type: ignore[union-attr]
     assert all(len(t.spec.description) <= 220 for t in tools.values() if t)
 
@@ -92,8 +103,9 @@ def test_schema_keeps_only_listed_arguments_with_short_docs(driver: cua.CuaDrive
     tool = driver.adapt(remote("type_text"))
     assert tool is not None and tool.spec.description == OFFERS["type_text"].description
     schema = tool.spec.input_schema
-    assert list(schema["properties"]) == ["pid", "window_id", "element_index", "text"]
-    assert schema["required"] == ["pid"]  # "target" is not offered, so not required
+    assert list(schema["properties"]) == ["pid", "window_id", "label", "element_index", "text"]
+    # "target" is not offered, and SPA fills in the window read last (ADR-0035 §3).
+    assert schema["required"] == []
     assert schema["properties"]["pid"]["description"] == cua.ARG_DOCS["pid"]
     assert schema["properties"]["text"]["description"] == "Text to type."
     assert "format" not in schema["properties"]["window_id"]
@@ -105,18 +117,16 @@ def test_arguments_are_filtered_and_snapshots_never_include_screenshots(
 ) -> None:
     tool = driver.adapt(remote("get_window_state"))
     assert tool is not None
-    sent = json.loads(
-        tool.run({"pid": 1, "window_id": 2, "include_screenshot": True, "screenshot_out_file": "x",
-                  "max_elements": 99_999, "session": "s"})
-    )  # fmt: skip
+    tool.run({"pid": 1, "window_id": 2, "include_screenshot": True, "screenshot_out_file": "x",
+              "max_elements": 99_999, "session": "s"})  # fmt: skip
+    sent = SENT["get_window_state"][-1]
     assert sent["include_screenshot"] is False and sent["include_accessibility_tree"] is True
     assert sent["max_elements"] == cua.MAX_ELEMENTS and sent["max_depth"] == cua.MAX_DEPTH
     assert "screenshot_out_file" not in sent and "session" not in sent
     click = driver.adapt(remote("click"))
     assert click is not None
-    assert json.loads(click.run({"pid": 1, "target": {"kind": "desktop"}, "scope": "desktop"})) == {
-        "pid": 1
-    }
+    click.run({"pid": 1, "target": {"kind": "desktop"}, "scope": "desktop"})
+    assert SENT["click"][-1] == {"pid": 1, "window_id": 2}  # the window read last (ADR-0035)
 
 
 def test_long_results_are_clipped() -> None:
@@ -214,7 +224,8 @@ def test_private_windows_are_hidden_and_refused(
     monkeypatch.setattr(pw, "window_owner_and_title", lambda h: windows.get(h, (0, "")))
     click = driver.adapt(remote("click"))
     assert click is not None
-    assert json.loads(click.run({"pid": 10, "window_id": 100})) == {"pid": 10, "window_id": 100}
+    click.run({"pid": 10, "window_id": 100})
+    assert SENT["click"][-1] == {"pid": 10, "window_id": 100}
     for args in ({"pid": 11}, {"pid": 12, "window_id": 102}, {"window_id": 100, "pid": 11}):
         with pytest.raises(ToolFailed, match="does not read or control"):
             click.run(args)
@@ -227,7 +238,8 @@ def test_actions_use_the_latest_snapshot_of_their_window(driver: cua.CuaDriver) 
     with pytest.raises(ToolFailed, match="get_window_state first"):
         click.run({"pid": 1, "window_id": 2, "element_index": 5})
     state.run({"pid": 1, "window_id": 2})
-    sent = json.loads(click.run({"pid": 1, "window_id": 2, "element_index": 5}))
+    click.run({"pid": 1, "window_id": 2, "element_index": 5})
+    sent = SENT["click"][-1]
     assert sent["snapshot_id"] == "s00000007"
     with pytest.raises(ToolFailed):  # another window of the same app was never read
         click.run({"pid": 1, "window_id": 3, "element_index": 5})
@@ -240,7 +252,8 @@ def test_actions_send_an_element_token_to_newer_drivers(driver: cua.CuaDriver) -
     assert "element_index" in click.spec.input_schema["properties"]
     assert "element_token" not in click.spec.input_schema["properties"]
     state.run({"pid": 1, "window_id": 2})
-    sent = json.loads(click.run({"pid": 1, "window_id": 2, "element_index": 5}))
+    click.run({"pid": 1, "window_id": 2, "element_index": 5})
+    sent = SENT["click"][-1]
     assert sent["element_token"] == "s00000007:5" and "element_index" not in sent  # noqa: S105
 
 

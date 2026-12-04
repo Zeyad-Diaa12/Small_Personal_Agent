@@ -9,6 +9,7 @@ dependencies = [
     "spa-model",
     "jsonschema>=4.23",
     "mcp>=2.3",
+    "websockets>=17.4",
 ]
 
 [project.scripts]

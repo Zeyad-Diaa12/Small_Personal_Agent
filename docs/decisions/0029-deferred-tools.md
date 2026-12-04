@@ -140,3 +140,7 @@ read the whole request again (about 4,500 tokens). So:
 - Replacing an older window snapshot with a stub costs a re-read of what follows it (about 1,600
   tokens in the probe). It stays, because a stale snapshot can mislead the model about which
   control is which.
+
+**Note (2026-12-03, ADR-0035):** `computer__run_steps` left the core set. A 4B model looped on
+its step format in the real-app suite; it is loaded through `find_tools` like the other
+deferred tools.
