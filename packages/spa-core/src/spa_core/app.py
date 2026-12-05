@@ -764,7 +764,12 @@ class Application:
         user's sites stays; the user edits it on its own."""
         if self.agent.busy:
             raise ValueError("SPA is using its browser for a task. Try again when it is done.")
-        self.browser.clear_data()
+        if not self.browser.clear_data():
+            self.audit.write("browser_data_clear_failed", by="user")
+            raise ValueError(
+                "Some of SPA's browser data is still in use, so not all of it was deleted. "
+                "Close SPA's browser window and try again."
+            )
         self.audit.write("browser_data_cleared", by="user")
         return {"cleared": True}
 
