@@ -166,3 +166,10 @@ a grant. The policy recognises them by their `memory` side effect.
   may ask again. A small model kept asking with new arguments after each Reject.
 - Creating a file or folder asks, in both modes, unless the user's own messages give both its
   name and its folder. SPA had made a `.txt` with a name and place it chose itself.
+
+**Note (2026-12-05): the new-file question comes in chat first.** The card for a file SPA
+named itself came before the model had asked anything, so users met a card about a name they
+never discussed. Now the first such call returns no card: the model is told it was not created
+and to ask the user for a name and a folder, suggesting its own. If the same call comes back
+(the user said "you choose"), the card asks as before. The question is asked once per path,
+for the whole chat; a call the policy denies is never turned into a question.

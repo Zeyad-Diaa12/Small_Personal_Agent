@@ -73,6 +73,11 @@ class Tool:
     writes: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # New files or folders the call would make: one the user did not name asks (ADR-0027 note).
     creates: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
+    # A one-time hint from the user's own words, as (message, key), when the call likely is
+    # not what they meant; the same call again goes ahead (ADR-0042 note).
+    steer: Callable[[dict[str, Any], str], tuple[str, str] | None] = field(
+        default=lambda a, words: None
+    )
     # Paths the call would read (checked against off-limits folders).
     reads: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # A higher risk for particular arguments, e.g. overwriting an existing file.
@@ -131,6 +136,7 @@ class Tool:
                 "companion_state": self.companion_state,
                 "source": self.source,
                 "permission_key": self.permission_key,
+                "always_ask": self.always_ask,
             },
         }
 

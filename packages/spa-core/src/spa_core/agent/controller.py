@@ -157,6 +157,9 @@ class Agent:
         # The last two results of each exact call in this task: a third call after two equal
         # results is a loop.
         self._results: dict[str, list[str]] = {}
+        # Questions the model was told to ask the user in chat; the same call again shows a
+        # card. Kept across tasks: the user's answer comes as the next task.
+        self._clarified: set[str] = set()
         self._deadline = 0.0
         # Whether this chat has read text written by others (ADR-0027). It stays set for the
         # whole chat: that text stays in the history (or its summary) the model sees in later
@@ -719,6 +722,16 @@ class Agent:
             user_words=self._user_words(),
             profile_values=self._profile_values() if self._tainted else (),
         )
+        key = decision.clarify_key
+        if decision.action != "deny" and decision.clarify and key and key not in self._clarified:
+            # A question for the user in chat before any card (ADR-0027 note), or a hint
+            # from their own words (ADR-0042 note): once, then the call goes its way.
+            self._clarified.add(key)
+            self._audit.write(
+                "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
+                decision="clarify", risk=decision.risk, reason=decision.reason,
+            )  # fmt: skip
+            return decision.clarify
         if decision.action == "ask" and tool.permission_key in self._rejected:
             # A small model retries a rejected action with new arguments; the user's no
             # stands for the rest of the task (ADR-0012 note, 2026-12-05).
