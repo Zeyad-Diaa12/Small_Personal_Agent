@@ -170,6 +170,19 @@ def test_download_refuses_local_addresses(tools, tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Start-menu lookup is Windows only")
+def test_launching_a_browser_says_how_to_open_a_site_in_it(
+    tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    """Asked to play a song on YouTube Music in Brave, Qwen 3.5 4B and 9B started Brave with
+    launch_app and had no page to work in (routing check, 2026-12-05). Brave still starts, and
+    the result names the call that opens the site in it."""
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: {"brave": Path("Brave.lnk")})
+    monkeypatch.setattr(sys, "platform", "win32")
+    out = tools["launch_app"].run({"name": "Brave"})
+    assert opened == ["Brave.lnk"]
+    assert out.startswith("Started Brave.") and "open_url" in out and "'Brave'" in out
+
+
 def test_launch_app_suggests_names_when_nothing_matches(tools) -> None:
     with pytest.raises(ToolFailed, match="no app called"):
         tools["launch_app"].run({"name": "definitely-not-an-installed-app-xyz"})

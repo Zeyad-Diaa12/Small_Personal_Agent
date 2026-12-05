@@ -35,7 +35,8 @@ def test_the_prompt_says_which_way_to_act() -> None:
     (reported 2026-12-05): one short rule names each way (ADR-0042 §6)."""
     full = system_prompt(Settings(browser_use=True, computer_use=True, browser="brave"))
     rule = full[full.index("Which way to act") :]
-    assert "SPA's browser (Brave" in rule and "open_url with browser" in rule
+    assert "SPA's browser (Brave" in rule and "browser the user names other than Brave" in rule
+    assert "open_url with the site's address and browser set to it, never launch_app" in rule
     assert "research" in rule
     assert "get_window_state" in rule and "get_desktop_state" in rule and "run_command" in rule
     assert "cannot see images" in rule  # this model has no vision
