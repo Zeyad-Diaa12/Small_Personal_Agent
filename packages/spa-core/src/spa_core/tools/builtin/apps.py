@@ -133,19 +133,37 @@ NAMED_BROWSERS = [(k.id, k.name, k.program) for k in installed.KINDS.values()] +
 ]
 
 
+# A web address in the user's words: a scheme, "www.", or a common top-level domain (not a
+# file name like notes.txt).
+WEB_ADDRESS = re.compile(
+    r"https?://|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|app|dev|co|edu|gov"
+    r"|me|tv|info|xyz|uk|de|fr|eg|sa|ae|in|us|ca|au)\b"
+)
+# Words that ask for a site rather than an app ("موقع" is Arabic for site).
+WEBSITE_WORDS = frozenset({"website", "websites", "site", "webpage", "web", "موقع"})
+
+
 def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
-    """The user named a browser and the model starts some other app: Qwen 3.5 2B started a
-    YouTube Music app for "on YouTube Music in Brave" (routing check, 2026-12-05)."""
-    words = set(re.findall(r"[a-z]+", user_words.lower()))
+    """The user asked for a website (named a browser, gave an address, or said "website") and
+    the model starts some other app: Qwen 3.5 2B started a desktop app of the same name as the
+    site (routing check, 2026-12-05). Any site, not one example."""
+    said = user_words.lower()
+    words = set(re.findall(r"\w+", said))
     app = " ".join(str(a.get("name", "")).lower().split())
+    if any(bid in app for bid, _, _ in NAMED_BROWSERS) or "browser" in app:
+        return None  # starting a browser is fine: its result names open_url
     named = next((bid for bid, _, _ in NAMED_BROWSERS if bid in words), None)
-    if named is None or named in app:
+    if named:
+        short = named.capitalize()
+        where = f" and browser '{short}'"
+        why = f"the user asked for {short}"
+    elif WEB_ADDRESS.search(said) or words & WEBSITE_WORDS:
+        where, why = "", "the user asked for a website"
+    else:
         return None
-    short = named.capitalize()
     return (
-        f"Not started: the user asked for {short}. To open a website there, call open_url "
-        f"with the site's address and browser '{short}'. If they really meant the "
-        f"{a.get('name')} app, call launch_app again.",
+        f"Not started: {why}. To open the site, call open_url with its address{where}. If they "
+        f"really meant the {a.get('name')} desktop app, call launch_app again.",
         f"launch:{app}",
     )
 
@@ -225,8 +243,8 @@ def _launch_app(a: dict[str, Any]) -> str:
     browser = next((full for bid, full, _ in NAMED_BROWSERS if bid in match.stem.lower()), None)
     if browser is None:
         return started
-    # Models started the browser for "play X on YouTube Music in Brave" (routing check,
-    # 2026-12-05) and then had no page: name the call that opens the site in it.
+    # Models started the browser for a site in it (routing check, 2026-12-05) and then had
+    # no page: name the call that opens the site in it.
     return (
         f"{started} To open a website in it, call open_url with the site's address and "
         f"browser '{match.stem}' ({browser})."
@@ -252,8 +270,8 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "open_url",
-            "Open a website (e.g. Gmail, YouTube Music) in the user's own browser, or in the "
-            "browser they name: 'in Brave' sets browser to 'Brave'.",
+            "Open any website by its address in the user's own browser, or in the browser "
+            "they name: 'in Brave' sets browser to 'Brave'.",
             object_schema(
                 ["url"],
                 url=text_param("http or https address."),
@@ -269,8 +287,8 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "launch_app",
-            "Start an installed desktop app by its Start-menu name, e.g. 'Spotify' or "
-            "'Notepad'. Not for websites: a site, in any browser, goes to open_url.",
+            "Start an installed desktop app by its Start-menu name, e.g. 'Notepad' or "
+            "'Word'. Not for websites: a site, in any browser, goes to open_url.",
             object_schema(["name"], name=text_param("The app's name.")),
             risk="sensitive",
             run=_launch_app,

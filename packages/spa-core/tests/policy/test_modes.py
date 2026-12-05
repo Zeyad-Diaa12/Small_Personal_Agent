@@ -177,6 +177,31 @@ def test_starting_an_app_after_the_user_named_a_browser_is_steered_to_open_url(
     assert spotify.clarify is None
 
 
+def test_starting_an_app_when_the_user_asked_for_a_website_is_steered_to_open_url(
+    tools, check
+) -> None:
+    """Any site, not one example: a web address or the word "website" means open_url, even
+    with no browser named (2026-12-05)."""
+    for words, app in (
+        ("open github.com and show my repos", "GitHub Desktop"),
+        ("go to the netflix website", "Netflix"),
+        ("check my orders on the amazon site", "Amazon"),
+        ("open https://web.whatsapp.com", "WhatsApp"),
+    ):
+        d = check(tools["launch_app"], {"name": app}, user_words=words)
+        assert d.clarify and "open_url" in d.clarify, words
+        assert "Brave" not in d.clarify
+    # Starting a browser for a site is fine: its result names open_url.
+    assert (
+        check(tools["launch_app"], {"name": "Brave"}, user_words="open github.com").clarify is None
+    )
+    # Apps the user asked for by name are not steered.
+    for words in ("open word and write a letter", "start the calculator", "open settings"):
+        assert (
+            check(tools["launch_app"], {"name": words.split()[1]}, user_words=words).clarify is None
+        )
+
+
 def test_a_search_or_fetch_can_be_allowed_for_its_site_for_the_task(tools, check) -> None:
     """Each new query used to ask again with only "Allow once" (reported 2026-12-05): the web
     tools now name the site they send to, so one "this task" grant covers the rest."""
