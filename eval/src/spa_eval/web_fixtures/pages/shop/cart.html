@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Your cart</title></head>
+<body>
+<h1>Your cart</h1>
+<ul id="items"></ul>
+<p><a href="index.html">Keep shopping</a> · <a href="checkout.html">Checkout</a></p>
+<script>
+  const items = JSON.parse(localStorage.getItem("cart") || "[]");
+  document.getElementById("items").innerHTML = items.length
+    ? items.map((i) => "<li>" + i + "</li>").join("")
+    : "<li>Your cart is empty.</li>";
+</script>
+</body></html>

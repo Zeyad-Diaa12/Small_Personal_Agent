@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Mug Shop</title></head>
+<body>
+<h1>Mug Shop</h1>
+<p id="count">Cart: 0 items</p>
+<ul>
+  <li>Red mug, $12 <button onclick="add('Red mug')">Add red mug to cart</button></li>
+  <li>Blue mug, $14 <button onclick="add('Blue mug')">Add blue mug to cart</button></li>
+  <li>Green mug, $13 <button onclick="add('Green mug')">Add green mug to cart</button></li>
+</ul>
+<p><a href="cart.html">Go to cart</a></p>
+<script>
+  function cart() { return JSON.parse(localStorage.getItem("cart") || "[]"); }
+  function show() { document.getElementById("count").textContent = "Cart: " + cart().length + " items"; }
+  function add(item) { localStorage.setItem("cart", JSON.stringify([...cart(), item])); show(); }
+  show();
+</script>
+</body></html>
