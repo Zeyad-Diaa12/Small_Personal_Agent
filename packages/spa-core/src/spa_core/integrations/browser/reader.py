@@ -42,6 +42,7 @@ class Element:
     # many there were, so a click finds this one and refuses when the page changed.
     nth: int = 0
     twins: int = 1
+    frame_url: str = ""  # the frame's address; "" for the page itself
 
 
 @dataclass
@@ -53,6 +54,7 @@ class PageView:
     text: str
     next_n: int = 1
     payment_fields: bool = False
+    frame_urls: list[str] = field(default_factory=list)  # every frame's address, for the policy
     _by_n: dict[int, Element] = field(default_factory=dict, repr=False, compare=False)
 
     def element(self, n: int) -> Element | None:
@@ -69,6 +71,7 @@ def read(page: Page, query: str | None = None, since: PageView | None = None) ->
     texts: list[str] = []
     payment = False
     epoch = ""
+    frame_urls = [f.url for f in page.frames[1:]]
     try:
         for index, frame in enumerate(page.frames):
             try:
@@ -79,15 +82,19 @@ def read(page: Page, query: str | None = None, since: PageView | None = None) ->
                 continue
             label = "" if index == 0 else (got.get("title") or frame.url)
             epoch = epoch or got["epoch"]
+            url = "" if index == 0 else frame.url
             for e in got["elements"]:
-                elements.append(Element(**e, frame=label, frame_index=index))
+                elements.append(Element(**e, frame=label, frame_index=index, frame_url=url))
             start = max(start, int(got["next"]))
             payment = payment or bool(got["payment"])
             if got["text"].strip():
                 texts.append(got["text"] if index == 0 else f"[frame: {label}]\n{got['text']}")
     except Error:
-        return _from_snapshot(page, start)
-    view = PageView(epoch, page.url, page.title(), elements, "\n".join(texts), start, payment)
+        view = _from_snapshot(page, start)
+        view.frame_urls = frame_urls
+        return view
+    text = "\n".join(texts)
+    view = PageView(epoch, page.url, page.title(), elements, text, start, payment, frame_urls)
     return only(view, query) if query else view
 
 
@@ -134,7 +141,7 @@ def only(view: PageView, query: str) -> PageView:
     lines = [line for line in view.text.splitlines() if q in line.casefold()]
     return PageView(
         view.epoch, view.url, view.title, elements, "\n".join(lines), view.next_n,
-        view.payment_fields,
+        view.payment_fields, view.frame_urls,
     )  # fmt: skip
 
 

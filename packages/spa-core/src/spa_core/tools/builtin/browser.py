@@ -220,11 +220,24 @@ def browser_tools(
     b = _Browser(session, user_sites, allowed_folders, downloads, on_download)
 
     def page_private(a: dict[str, Any]) -> bool:
-        return b.is_user_site(b.domain())
+        """The page or any of its frames is one of the user's sites."""
+        frames = b.current.frame_urls if b.current else []
+        return b.is_user_site(b.domain()) or any(
+            b.is_user_site(registrable_domain(u)) for u in frames
+        )
 
     def site(a: dict[str, Any]) -> str | None:
-        host = host_of(b.current.url) if b.current else ""
+        """Where typing or a click sends: the element's own frame when it is in one."""
+        el = b.element(a.get("n")) if "n" in a else None
+        url = (el.frame_url if el else "") or (b.current.url if b.current else "")
+        host = host_of(url)
         return f"site:{host}" if host else None
+
+    def pays_page() -> bool:
+        """Card fields, or a payment provider's frame (ADR-0041 §2)."""
+        if b.current is None:
+            return False
+        return b.current.payment_fields or any(danger.payment_host(u) for u in b.current.frame_urls)
 
     # ---- open -------------------------------------------------------------------------------
     def _url(a: dict[str, Any]) -> str:
@@ -326,7 +339,7 @@ def browser_tools(
         el = b.element(a.get("n"))
         if el is None or b.current is None:
             return None
-        return danger.kind(el.name, el.submit, b.current.payment_fields)
+        return danger.kind(el.name, el.submit, pays_page())
 
     def click_kind(a: dict[str, Any]) -> str | None:
         """What a click does: its element, or accepting the confirm SPA dismissed before."""
@@ -347,7 +360,7 @@ def browser_tools(
         el = b.element(a.get("n"))
         if not a.get("submit") or el is None or b.current is None:
             return None
-        return danger.kind(el.submit, "", b.current.payment_fields)
+        return danger.kind(el.submit, "", pays_page())
 
     def type_text(a: dict[str, Any]) -> str:
         _guard(a)

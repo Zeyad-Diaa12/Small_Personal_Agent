@@ -316,6 +316,52 @@ def test_an_alert_between_tasks_is_not_told_at_the_next_task(kit, local_site: st
     assert "Saved at noon" not in tools["browser_read"].run({})
 
 
+def _open_with_frame(s: BrowserSession, tools: dict, local_site: str) -> str:
+    tools["browser_open"].run({"url": f"{local_site}/xframe.html"})
+
+    def framed(ctx) -> None:
+        page = s.page()
+        page.wait_for_function("document.getElementById('f').src !== ''")
+        for _ in range(50):
+            if len(page.frames) > 1 and page.frames[1].url.startswith("http://localhost"):
+                page.frames[1].wait_for_load_state()
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError("the frame did not load")
+
+    s.call(framed)
+    return tools["browser_read"].run({})
+
+
+@pytest.mark.browser
+def test_typing_into_another_sites_frame_is_judged_by_that_site(kit, local_site: str) -> None:
+    """A field in a frame belongs to the frame's site: the grant and the private mark follow
+    it, not the top page's (review, 2026-12-05)."""
+    s, tools, sites = kit
+    page = _open_with_frame(s, tools, local_site)
+    typing = tools["browser_type"]
+    inner, outer = {"n": _n(page, "Message"), "text": "x"}, {"n": _n(page, "Name"), "text": "x"}
+    assert typing.sends_to(inner) == "site:localhost"
+    assert typing.sends_to(outer) == "site:127.0.0.1"
+    assert not tools["browser_read"].private({})
+    sites.append("localhost")  # the frame is one of the user's sites
+    assert tools["browser_read"].private({})
+
+
+@pytest.mark.browser
+def test_a_payment_providers_frame_makes_the_page_a_payment_page(
+    kit, local_site: str, monkeypatch
+) -> None:
+    from spa_core.policy import danger
+
+    s, tools, _ = kit
+    page = _open_with_frame(s, tools, local_site)
+    go = {"n": _n(page, "Continue")}
+    assert not tools["browser_click"].pays(go)
+    monkeypatch.setattr(danger, "PAYMENT_HOSTS", ("localhost",))
+    assert tools["browser_click"].pays(go)
+
+
 @pytest.mark.browser
 def test_a_number_from_an_old_page_is_refused(kit, local_site: str) -> None:
     from spa_core.tools.base import ToolFailed
