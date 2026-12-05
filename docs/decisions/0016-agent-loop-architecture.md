@@ -51,3 +51,12 @@ checkable decisions and make failures visible.
 - Prompts for each bounded question become versioned assets evaluated like code.
 - Revisit triggers: evaluation shows freer loops perform better at T2/T3, or the controller's
   complexity outgrows a simple state machine.
+
+**Note (2026-12-05): guards against loops, and research.** Small models of every size repeated
+a failing action with small changes until the step budget ran out. The controller now counts
+each tool's failures by their error: the second identical failure tells the model to stop and
+explain, the third ends the task with that error. A built-in `research` tool does in one call
+what small models could not chain: up to three searches, the best five pages read at once,
+and only the passages that share words with the question, each with its address, as web page
+data. A message written mostly in a non-Latin script carries a note for that task naming the
+language to reply in; the prompt asks for the user's language too.

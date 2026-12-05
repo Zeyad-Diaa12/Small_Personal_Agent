@@ -160,3 +160,9 @@ What remains open:
 that read only the user's words they run in both modes and the chat shows Undo. Once the chat
 read text written by others, they ask with "Allow once", in Manual and in Auto mode, even with
 a grant. The policy recognises them by their `memory` side effect.
+
+**Note (2026-12-05): a Reject stands, and new files are named by the user.**
+- A Reject refuses that tool for the rest of the task, without another card; the next task
+  may ask again. A small model kept asking with new arguments after each Reject.
+- Creating a file or folder asks, in both modes, unless the user's own messages give both its
+  name and its folder. SPA had made a `.txt` with a name and place it chose itself.
