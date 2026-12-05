@@ -58,6 +58,8 @@ from spa_core.tools.builtin.browser import browser_tools
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
+SITES_PER_MINUTE = 10  # new sites the user's own browsing may add (ADR-0041 note)
+
 
 def _name_known_model(settings: Settings) -> None:
     """Give a model file SPA knows its catalog name, which picks its vision projector (a
@@ -98,6 +100,7 @@ class Application:
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
         self._skill_tools = skill_tools(self.skills, on)
         # SPA's own Edge window (ADR-0040); it starts on the first browser tool call.
+        self._site_times: list[float] = []
         self.browser = BrowserSession(folder / "browser", on_user_site=self._add_user_site)
         self._browser_tools = browser_tools(
             self.browser,
@@ -718,9 +721,16 @@ class Application:
         self.server.emit(method, event)
 
     def _add_user_site(self, domain: str) -> None:
-        """A site the user used themselves in SPA's browser (ADR-0040 §2)."""
+        """A site the user used themselves in SPA's browser (ADR-0040 §2). At most
+        ``SITES_PER_MINUTE`` new ones a minute, so a page hopping through sites can't fill
+        the list."""
         with self.settings_lock:
             if domain and domain not in self.settings.user_sites:
+                now = time.monotonic()
+                self._site_times = [t for t in self._site_times if now - t < 60]
+                if len(self._site_times) >= SITES_PER_MINUTE:
+                    return
+                self._site_times.append(now)
                 data = self.settings.to_dict()
                 data["user_sites"].append(domain)
                 self.apply_settings(Settings.from_dict(data))
