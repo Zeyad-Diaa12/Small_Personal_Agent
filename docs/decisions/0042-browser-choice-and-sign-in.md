@@ -101,3 +101,16 @@ every `web_search` and `research` call said "No results". SPA now searches DuckD
 page (`lite.duckduckgo.com/lite/`), its official page for simple clients. A check page is
 reported as such, with the way on for the user (search in SPA's browser and answer it there);
 SPA never takes it for no results and does not try to get past it.
+
+## Note (2026-12-05): named browsers, and downloads in the same step
+
+- **A browser the user named.** When the user's words name Brave, Chrome, Edge or Firefox and
+  the model calls `launch_app` for another app (Qwen 3.5 2B started the YouTube Music app for
+  "play … on YouTube Music in Brave"), the first such call is not run. The model is told to
+  open the site with `open_url` in that browser, or to call `launch_app` again if the user
+  really meant the app. Tools can give this kind of one-time hint from the user's own words
+  (`steer`); the policy adds it only to calls it would allow or ask about, never to one it
+  denies.
+- **Download links.** Clicking a link marked as a download now waits up to 30 s for the file
+  to be saved before the click returns, so the result says what was downloaded. Before, the
+  note arrived one step late, with the next call.
