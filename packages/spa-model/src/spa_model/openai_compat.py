@@ -47,7 +47,11 @@ class OpenAICompatBackend:
         engine: str | None = "llama.cpp",
         engine_version: str | None = None,
         quantization: str | None = None,
+        extra_body: dict[str, Any] | None = None,
     ) -> None:
+        """``extra_body`` is merged into every chat request (e.g. OpenRouter's routing rules).
+        With ``allow_remote`` the llama.cpp-only endpoints (``/props``, ``/apply-template``)
+        are never called: they would send the prompt a second time."""
         parsed = urlparse(base_url)
         if parsed.scheme not in ("http", "https"):
             raise ValueError(f"base_url must be http(s), got {base_url!r}")
@@ -60,6 +64,8 @@ class OpenAICompatBackend:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout_s = timeout_s
+        self._remote = allow_remote
+        self._extra_body = dict(extra_body or {})
         self._opener = urllib.request.build_opener(
             _NoRedirect(), *([] if allow_remote else [urllib.request.ProxyHandler({})])
         )
@@ -91,6 +97,7 @@ class OpenAICompatBackend:
             payload["seed"] = config.seed
         if tools:
             payload["tools"] = [_tool_to_wire(t) for t in tools]
+        payload.update(self._extra_body)
 
         start = time.perf_counter()
         body = self._request("POST", "/chat/completions", payload, self._timeout_s)
@@ -124,6 +131,8 @@ class OpenAICompatBackend:
         """The exact prompt size of a request, in tokens, from llama.cpp's own chat template
         (``/apply-template``) and tokenizer (``/tokenize``). Raises ``BackendError`` where the
         server has neither (other servers, or while the model loads)."""
+        if self._remote:
+            raise BackendError("A remote server cannot count tokens for SPA.")
         root = self._base_url.removesuffix("/v1")
         payload: dict[str, Any] = {"messages": [_message_to_wire(m) for m in messages]}
         if tools:
@@ -140,6 +149,8 @@ class OpenAICompatBackend:
 
     def _server_props(self, timeout_s: float) -> dict[str, Any] | None:
         """Best-effort read of llama.cpp's ``/props`` (server root); None for other servers."""
+        if self._remote:
+            return None
         root = self._base_url.removesuffix("/v1")
         try:
             props = self._request("GET", "/props", None, timeout_s, base=root)
@@ -250,6 +261,10 @@ def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
 
 
 def _parse_response(body: dict[str, Any], latency_s: float) -> ModelResponse:
+    error = body.get("error")
+    if isinstance(error, dict) and "choices" not in body:
+        # OpenRouter answers 200 with only an error when a provider fails after the headers.
+        raise BackendError(f"The model server failed: {str(error.get('message'))[:300]}")
     try:
         choice = body["choices"][0]
         message = choice["message"]
