@@ -169,7 +169,6 @@ def test_download_refuses_local_addresses(tools, tmp_path: Path) -> None:
     assert not any(tmp_path.iterdir())
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the Start-menu lookup is Windows only")
 def test_launching_a_browser_says_how_to_open_a_site_in_it(
     tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
 ) -> None:
@@ -183,6 +182,7 @@ def test_launching_a_browser_says_how_to_open_a_site_in_it(
     assert out.startswith("Started Brave.") and "open_url" in out and "'Brave'" in out
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the Start-menu lookup is Windows only")
 def test_launch_app_suggests_names_when_nothing_matches(tools) -> None:
     with pytest.raises(ToolFailed, match="no app called"):
         tools["launch_app"].run({"name": "definitely-not-an-installed-app-xyz"})
