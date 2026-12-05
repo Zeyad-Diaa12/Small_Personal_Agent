@@ -68,16 +68,21 @@ class _Browser:
         session: BrowserSession,
         user_sites: Callable[[], list[str]],
         allowed_folders: Callable[[], list[str]],
+        downloads: Callable[[], Path],
+        on_download: Callable[[dict[str, Any]], None],
     ) -> None:
         self.session = session
         self.user_sites = user_sites
         self.allowed_folders = allowed_folders
+        self.downloads = downloads
+        self.on_download = on_download
         self.views: dict[int, PageView] = {}
         self.current: PageView | None = None  # the last read of the tab SPA works in
         self.notes: list[str] = []  # dialogs and downloads, reported with the next result
         self.accept_next_dialog = False
         self.last_dismissed = ""  # the confirm SPA dismissed last: what accepting it would do
         self._hooked: set[int] = set()
+        session.on_page(self._hook)  # every tab, the ones the user opens too
 
     # ---- facts for the policy (no browser call) ------------------------------------------
     def domain(self) -> str:
@@ -100,6 +105,8 @@ class _Browser:
     # ---- on the browser's thread ----------------------------------------------------------
     def run(self, act: Callable[[Page], str | None], *, diff: bool = True) -> str:
         """Do ``act`` in the current tab, then read the page: what changed, or all of it."""
+        if not self.session.task_running:  # a task's first browser call
+            self.notes, self.last_dismissed = [], ""
         self.session.task_running = True
         try:
             return self.session.call(lambda ctx: self._act(ctx, act, diff))
@@ -155,46 +162,62 @@ class _Browser:
         page.on("download", self._download)
 
     def _dialog(self, dialog: Dialog) -> None:
-        # A dialog left open freezes the page, so it is answered at once (§3).
+        # A dialog left open freezes the page, so it is answered at once (§3). Only a task's
+        # own dialogs are told to the model; one between tasks was the user's.
+        task = self.session.task_running
         if dialog.type == "alert" or self.accept_next_dialog:
             self.accept_next_dialog = False
             dialog.accept()
-            self.notes.append(
-                f'The page showed a {dialog.type}: "{dialog.message}". SPA accepted it.'
-            )
+            if task:
+                self.notes.append(
+                    f'The page showed a {dialog.type}: "{dialog.message}". SPA accepted it.'
+                )
         else:
             dialog.dismiss()
-            self.last_dismissed = dialog.message
-            self.notes.append(
-                f'The page asked: "{dialog.message}". SPA dismissed it. If the request needs it, '
-                "click again with accept_dialog true."
-            )
+            if task:
+                self.last_dismissed = dialog.message
+                self.notes.append(
+                    f'The page asked: "{dialog.message}". SPA dismissed it. If the request '
+                    "needs it, click again with accept_dialog true."
+                )
 
     def _download(self, download: Download) -> None:
-        folder = Path.home() / "Downloads"
+        """A task's download is saved only into an allowed Downloads folder. The user's own,
+        between tasks, is saved like in any browser. Both go to the audit log."""
+        by = "spa" if self.session.task_running else "user"
+        folder = self.downloads()
+        name = Path(download.suggested_filename).name or "download"
+        entry = {"by": by, "site": host_of(download.url), "file": name}
         allowed = [Path(f) for f in self.allowed_folders()]
-        if not any(is_inside(normalize(str(folder)), f) for f in allowed):
+        if by == "spa" and not any(is_inside(normalize(str(folder)), f) for f in allowed):
             download.cancel()
+            self.on_download({**entry, "saved": False})
             self.notes.append(
-                f"The page started a download of {download.suggested_filename}. SPA stopped it: "
-                "the Downloads folder is not an allowed folder. Use download_file with the link."
+                f"The page started a download of {name}. SPA stopped it: the Downloads folder "
+                "is not an allowed folder. Use download_file with the link."
             )
             return
-        name = Path(download.suggested_filename).name or "download"
         target = folder / name
         stem, suffix, i = target.stem, target.suffix, 1
         while target.exists():
             target, i = folder / f"{stem} ({i}){suffix}", i + 1
         download.save_as(target)
-        self.notes.append(f"The page downloaded {target}.")
+        self.on_download({**entry, "file": target.name, "saved": True})
+        if by == "spa":
+            self.notes.append(f"The page downloaded {target}.")
 
 
 def browser_tools(
     session: BrowserSession,
     user_sites: Callable[[], list[str]],
     allowed_folders: Callable[[], list[str]],
+    *,
+    downloads: Callable[[], Path] = lambda: Path.home() / "Downloads",
+    on_download: Callable[[dict[str, Any]], None] = lambda entry: None,
 ) -> list[Tool]:
-    b = _Browser(session, user_sites, allowed_folders)
+    """``on_download`` gets an audit entry for each download a page starts (no address: it
+    can carry a signed token)."""
+    b = _Browser(session, user_sites, allowed_folders, downloads, on_download)
 
     def page_private(a: dict[str, Any]) -> bool:
         return b.is_user_site(b.domain())

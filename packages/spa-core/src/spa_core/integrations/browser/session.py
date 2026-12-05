@@ -78,6 +78,7 @@ class BrowserSession:
         self._closed = True
         self._active: Page | None = None
         self._pid: int | None = None
+        self._page_hooks: list[Callable[[Page], None]] = []
 
     # ---- from any thread -------------------------------------------------------------------
     def call(self, fn: Callable[[BrowserContext], T], timeout: float = 120.0) -> T:
@@ -130,6 +131,11 @@ class BrowserSession:
         if thread is not None and thread.is_alive():
             self._jobs.put(None)
             thread.join(15)
+
+    def on_page(self, hook: Callable[[Page], None]) -> None:
+        """Run ``hook`` on every tab, the user's own included, on the browser's thread. Add
+        hooks before the browser starts."""
+        self._page_hooks.append(hook)
 
     def show(self) -> None:
         """Open SPA's browser window for the user (to sign in), or bring it to the front."""
@@ -223,6 +229,8 @@ class BrowserSession:
     def _watch(self, page: Page) -> None:
         self._active = page
         page.on("framenavigated", lambda frame: self._navigated(page, frame))
+        for hook in self._page_hooks:
+            hook(page)
 
     def user_signed_in(self) -> None:
         """The user signed in to the site in SPA's tab and pressed Continue: it counts as one
