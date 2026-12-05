@@ -62,15 +62,20 @@ Good to know:
 
 ## 6. Let SPA use websites (optional)
 
-SPA can open web pages, read them, click and type, in its own Edge window. That window has
+SPA can open web pages, read them, click and type, in its own browser window. That window has
 its own profile, so your everyday browser, its sign-ins and its history are never touched.
-SPA uses Microsoft Edge, which comes with Windows (or Google Chrome if Edge is missing).
+You choose the browser: Microsoft Edge (comes with Windows), Google Chrome or Brave, if they
+are installed.
 
 1. Right-click the character, choose **Settings**, then **Browser**.
-2. Turn on **Let SPA use websites** and select **Save changes**.
-3. Select **Open SPA's browser** and sign in to the sites you want SPA to use, such as your web
-   mail. Sites you use there yourself appear under **Your sites**.
+2. Turn on **Let SPA use websites**, pick the **Browser**, and select **Save changes**.
+3. Under **Sign in to a site**, type the site (for example `accounts.google.com`) and select
+   **Open to sign in**. The browser opens as a normal window; sign in, then close it. SPA uses
+   those sign-ins from then on. Sites you use yourself appear under **Your sites**.
 4. Ask for something, for example "Open my web mail and tell me what the newest email says."
+
+If you ask for a different browser by name ("play it on YouTube Music in Chrome"), SPA opens
+the page in that browser, with your own sign-ins, and works in its window through computer use.
 
 Good to know:
 
