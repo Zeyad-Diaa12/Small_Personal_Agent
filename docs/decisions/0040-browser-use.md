@@ -171,3 +171,25 @@ icon button whose box says "Delete this account?" is destructive). Before a clic
 SPA reads the element's label again; if it now pays or deletes and the read said otherwise, the
 action is refused and the model is told to read the page again, so the approval always matches
 what is on the page.
+
+**Note (2026-12-05): what the browser does between and around actions.**
+
+- **Element order.** The reader lists elements in document order, not visible ones first as
+  §4 says; the model scrolls or passes a query for elements far down a long page.
+- **Downloads.** Every tab is watched, the ones the user opens too. A download a task starts
+  follows `download_file`'s rules (§3). A download the user starts between tasks is saved to
+  their Downloads folder like in any browser. Each one is written to the audit log with the
+  site's host and the file name, never its address, which can carry a signed token.
+- **Between tasks.** Dialogs and downloads while no task runs were the user's, so they are not
+  told to the model at the next task.
+- **A closed window.** Playwright hears that the user closed the window only at the next call,
+  so before acting SPA checks the tab with one round trip and starts the browser again if it is
+  gone. Nothing is retried once an action has started.
+- **Timeouts and Cancel.** A browser call that timed out never runs later, and Cancel and the
+  kill switch drop every browser action not yet started. One already running finishes, and the
+  model is told it may have.
+- **Clearing data** reports an error, and does not log success, when a file is still held open.
+- **The snapshot fallback** (§4) matches names exactly and remembers which of several
+  same-named elements it listed, and refuses when their number changed. It marks password and
+  card fields by asking the field itself. Typing always checks the field as it is now, so a
+  field that became a password field after the read is still left to the user.

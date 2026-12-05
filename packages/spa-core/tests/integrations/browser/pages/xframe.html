@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Shop</title></head>
+<body>
+<h1>Shop</h1>
+<input aria-label="Name">
+<button>Continue</button>
+<iframe id="f" title="Partner"></iframe>
+<script>
+  // Another site: the same server, reached as localhost instead of 127.0.0.1.
+  document.getElementById("f").src = location.protocol + "//localhost:" + location.port + "/inner-form.html";
+</script>
+</body></html>

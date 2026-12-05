@@ -78,6 +78,7 @@ class BrowserSession:
         self._closed = True
         self._active: Page | None = None
         self._pid: int | None = None
+        self._page_hooks: list[Callable[[Page], None]] = []
 
     # ---- from any thread -------------------------------------------------------------------
     def call(self, fn: Callable[[BrowserContext], T], timeout: float = 120.0) -> T:
@@ -90,7 +91,27 @@ class BrowserSession:
                 self._thread.start()
         done: Future[T] = Future()
         self._jobs.put((fn, done))
-        return done.result(timeout)
+        try:
+            return done.result(timeout)
+        except TimeoutError:
+            done.cancel()  # still queued: it never runs; already running: it finishes
+            raise
+
+    def cancel_pending(self) -> None:
+        """Drop the jobs that have not started (Cancel, the kill switch). A job already
+        running finishes."""
+        stop = False
+        while True:
+            try:
+                job = self._jobs.get_nowait()
+            except queue.Empty:
+                break
+            if job is None:
+                stop = True
+            else:
+                job[1].cancel()
+        if stop:
+            self._jobs.put(None)
 
     def tabs(self) -> list[tuple[int, str, str]]:
         """Open tabs as (index, title, url)."""
@@ -111,21 +132,39 @@ class BrowserSession:
             self._jobs.put(None)
             thread.join(15)
 
+    def on_page(self, hook: Callable[[Page], None]) -> None:
+        """Run ``hook`` on every tab, the user's own included, on the browser's thread. Add
+        hooks before the browser starts."""
+        self._page_hooks.append(hook)
+
     def show(self) -> None:
         """Open SPA's browser window for the user (to sign in), or bring it to the front."""
         self.call(lambda ctx: self.page().bring_to_front(), timeout=60)
 
-    def clear_data(self) -> None:
-        """Close the browser and delete SPA's profile: its sign-ins and history (§2)."""
+    def clear_data(self) -> bool:
+        """Close the browser and delete SPA's profile: its sign-ins and history (§2). False
+        when some of it is still there (a file another program holds open)."""
         self.close()
+        if self._thread is not None and self._thread.is_alive():
+            return False  # the browser did not close, so its files are still open
         shutil.rmtree(self.profile, ignore_errors=True)
+        return not self.profile.exists()
 
     # ---- on the browser's thread -----------------------------------------------------------
     def page(self) -> Page:
-        """The tab SPA works in; a new one if none is open."""
+        """The tab SPA works in; a new one if none is open. If the user closed the window and
+        Playwright has not heard yet, the browser starts again (nothing has been done yet)."""
+        try:
+            return self._live_page()
+        except Error:
+            self._closed, self._active = True, None
+            return self._live_page()
+
+    def _live_page(self) -> Page:
         ctx = self._context()
         if self._active is None or self._active.is_closed() or self._active not in ctx.pages:
             self._active = ctx.pages[-1] if ctx.pages else ctx.new_page()
+        self._active.title()  # one round trip: fails if the window is gone
         return self._active
 
     def select(self, page: Page) -> None:
@@ -190,6 +229,8 @@ class BrowserSession:
     def _watch(self, page: Page) -> None:
         self._active = page
         page.on("framenavigated", lambda frame: self._navigated(page, frame))
+        for hook in self._page_hooks:
+            hook(page)
 
     def user_signed_in(self) -> None:
         """The user signed in to the site in SPA's tab and pressed Continue: it counts as one

@@ -106,6 +106,7 @@ class Application:
             self.browser,
             lambda: list(self.settings.user_sites),
             lambda: list(self.settings.allowed_folders),
+            on_download=lambda entry: self.audit.write("browser_download", **entry),
         )
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
@@ -755,12 +756,21 @@ class Application:
         self.audit.write("browser_opened", by="user")
         return self.browser_status()
 
+    def stop_browser_jobs(self) -> None:
+        """Cancel or the kill switch: browser actions not yet started never run."""
+        self.browser.cancel_pending()
+
     def browser_clear_data(self) -> dict[str, Any]:
         """Delete SPA's browser profile: its sign-ins, cookies and history. The list of the
         user's sites stays; the user edits it on its own."""
         if self.agent.busy:
             raise ValueError("SPA is using its browser for a task. Try again when it is done.")
-        self.browser.clear_data()
+        if not self.browser.clear_data():
+            self.audit.write("browser_data_clear_failed", by="user")
+            raise ValueError(
+                "Some of SPA's browser data is still in use, so not all of it was deleted. "
+                "Close SPA's browser window and try again."
+            )
         self.audit.write("browser_data_cleared", by="user")
         return {"cleared": True}
 
@@ -826,6 +836,7 @@ class Application:
                         break
                     if command == "stop":
                         self.agent.stop()
+                        self.stop_browser_jobs()
                 loop.call_soon_threadsafe(stop.set)
 
             threading.Thread(target=control, daemon=True).start()
