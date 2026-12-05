@@ -12,7 +12,8 @@ from typing import Literal
 
 PAYMENT = (
     "pay", "pay now", "buy", "buy now", "place order", "place your order", "purchase",
-    "subscribe", "donate", "checkout", "check out", "complete order", "complete purchase",
+    # Not "checkout": it opens the page whose own Pay or Place order button asks.
+    "subscribe", "donate", "complete order", "complete purchase",
     "confirm payment", "confirm order",
     "ادفع", "الدفع", "دفع", "شراء", "اشتري", "اشتر", "تأكيد الطلب", "اشترك", "تبرع",
 )  # fmt: skip

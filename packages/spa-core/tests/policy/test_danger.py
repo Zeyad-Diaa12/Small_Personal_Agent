@@ -12,6 +12,13 @@ def test_place_order_is_a_payment() -> None:
     assert danger.kind("  BUY   now ") == "payment"
 
 
+def test_going_to_checkout_is_not_paying() -> None:
+    """The checkout page asks at its own Place order or Pay button (eval, 2026-12-05)."""
+    assert danger.kind("Checkout") is None
+    assert danger.kind("Proceed to checkout") is None
+    assert danger.kind("Check out") is None
+
+
 def test_payment_fields_make_any_submit_a_payment() -> None:
     assert danger.kind("Continue", payment_fields=True) == "payment"
     assert danger.kind("Continue") is None
