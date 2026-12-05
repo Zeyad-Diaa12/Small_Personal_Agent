@@ -6,6 +6,7 @@ change in the driver's row format shows up here."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -217,6 +218,36 @@ def test_a_failed_read_after_the_action_does_not_fail_the_action(fake: FakeDrive
     d._read = broken
     out = str(t["click"].run({"label": "Seven"}))
     assert out.startswith('Clicked [54] Button "Seven".') and "could not read" in out
+
+
+class ElectronDriver(FakeDriver):
+    """An app the driver cannot type into in the background (Electron, such as VS Code)."""
+
+    def tool(self, name: str) -> Tool:
+        inner = super().tool(name)
+
+        def run(args: dict) -> str:
+            if name != "get_window_state" and args.get("delivery_mode") != "foreground":
+                self.sent.setdefault(name, []).append(dict(args))
+                raise ToolFailed(f"{name}: No background route for this target.")
+            return inner.run(args)
+
+        return replace(inner, run=run)
+
+
+def test_an_action_with_no_background_route_is_sent_in_front_once() -> None:
+    """A small model retried typing into Antigravity until its steps ran out, since only SPA
+    may choose how input goes in (reported 2026-12-05). SPA now sends it in front itself."""
+    app = ElectronDriver()
+    d, t = adapted(app, "type_text", "press_key")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["type_text"].run({"text": "hello world"}))
+    first, again = app.sent["type_text"]
+    assert "delivery_mode" not in first and again["delivery_mode"] == "foreground"
+    assert out.startswith("Typed into the window") and "in front" in out
+    d.foreground = lambda: False  # not allowed: say so instead of a bare driver error
+    with pytest.raises(ToolFailed, match="Settings > Computer use"):
+        t["press_key"].run({"key": "return"})
 
 
 def test_typing_uses_the_window_read_last(fake: FakeDriver) -> None:

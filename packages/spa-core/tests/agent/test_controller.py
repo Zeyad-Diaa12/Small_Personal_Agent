@@ -43,6 +43,54 @@ def test_rejected_approval_does_not_run_the_tool(harness, tmp_path: Path) -> Non
     assert "tool.started" not in h.methods()
 
 
+def test_a_rejected_tool_is_not_asked_about_again_in_the_task(harness, tmp_path: Path) -> None:
+    """A small model retried a rejected search with new words, card after card (reported
+    2026-12-05). After a Reject the tool is refused for the rest of the task, without a card;
+    the next task may ask again."""
+    a, b = tmp_path / "ok" / "a.txt", tmp_path / "ok" / "b.txt"
+    a.parent.mkdir()
+    a.write_text("a")
+    b.write_text("b")
+    h = harness(
+        [
+            ModelResponse.of_call("delete_file", {"path": str(a)}),
+            ModelResponse.of_call("delete_file", {"path": str(b)}),
+            ModelResponse.of_text("I could not delete them."),
+            ModelResponse.of_call("delete_file", {"path": str(b)}),
+            ModelResponse.of_text("OK."),
+        ],
+    )
+    h.agent.submit("delete a.txt and b.txt")
+    h.agent.respond(h.wait_for("approval.requested")["approval_id"], "reject")
+    h.wait_for("task.completed")
+    assert h.methods().count("approval.requested") == 1
+    assert a.exists() and b.exists()
+    refused = [e for e in h.audit.tail() if e["kind"] == "tool_check"][-1]
+    assert refused["decision"] == "deny" and "rejected" in refused["reason"]
+    # The script starts over for the next task, which asks again for each file.
+    h.events.clear()
+    h.agent.submit("delete them now")
+    for _ in range(2):
+        card = h.wait_for("approval.requested")
+        h.events.remove(("approval.requested", card))
+        h.agent.respond(card["approval_id"], "approve")
+    h.wait_for("task.completed")
+    assert not a.exists() and not b.exists()
+
+
+def test_the_same_failure_three_times_ends_the_task(harness, tmp_path: Path) -> None:
+    """A small model repeated a failing action until its 12 steps ran out (reported
+    2026-12-05). The second identical failure tells it to stop; the third ends the task."""
+    missing = {"path": str(tmp_path / "ok" / "nope.txt")}
+    (tmp_path / "ok").mkdir()
+    h = harness([ModelResponse.of_call("read_file", missing)] * 5 + [ModelResponse.of_text("x")])
+    h.agent.submit("read nope.txt")
+    failed = h.wait_for("task.failed")
+    assert "the same way 3 times" in failed["error"]
+    results = [e for e in h.audit.tail() if e["kind"] == "tool_result"]
+    assert len(results) == 3
+
+
 def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
     out = tmp_path / "elsewhere"
     out.mkdir()
@@ -54,7 +102,7 @@ def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
             ModelResponse.of_text("Done."),
         ],
     )
-    h.agent.submit("make two folders")
+    h.agent.submit("make folders a and b in elsewhere")
     h.agent.respond(h.wait_for("approval.requested")["approval_id"], "approve", "task")
     h.wait_for("task.completed")
     assert (out / "a").is_dir() and (out / "b").is_dir()
@@ -95,7 +143,7 @@ def test_auto_mode_runs_without_asking_and_logs_it(harness, tmp_path: Path) -> N
         ],
     )
     h.settings.approval_mode = "auto"
-    h.agent.submit("write new.txt")
+    h.agent.submit("write new.txt in elsewhere")
     h.wait_for("task.completed")
     assert target.read_text() == "hi"
     assert "approval.requested" not in h.methods()

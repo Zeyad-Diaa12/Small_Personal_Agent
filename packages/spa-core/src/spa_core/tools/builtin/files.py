@@ -234,6 +234,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("path"),
+            creates=arg_paths("path"),
             risk_for=riskier_if_exists("destructive", "path"),
         ),
         tool(
@@ -255,6 +256,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("path"),
+            creates=arg_paths("path"),
         ),
         tool(
             "copy_file",

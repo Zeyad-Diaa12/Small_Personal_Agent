@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from spa_core.policy.danger import host_of
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -100,6 +101,8 @@ def web_tools() -> list[Tool]:
             companion_state="searching",
             data_egress="the URL is sent to its website",
             untrusted=True,
+            # Named so "this task" can cover one site (ADR-0041): not a card for every page.
+            sends_to=lambda a: f"site:{host_of(str(a.get('url', '')))}",
         ),
         tool(
             "web_search",
@@ -111,6 +114,8 @@ def web_tools() -> list[Tool]:
             companion_state="searching",
             data_egress="the query is sent to DuckDuckGo",
             untrusted=True,
+            sends_to=lambda a: "site:duckduckgo.com",
+            typed=lambda a: a.get("query"),
         ),
         tool(
             "download_file",

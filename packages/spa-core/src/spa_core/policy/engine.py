@@ -20,7 +20,7 @@ from spa_core.policy.paths import (
     normalize,
     off_limits_folders,
 )
-from spa_core.policy.private_text import mentions, own_words
+from spa_core.policy.private_text import mentions, names_path, own_words
 from spa_core.tools.base import RISKS, Tool
 
 Action = Literal["allow", "ask", "deny"]
@@ -127,6 +127,14 @@ def decide(
         )
     if risk == "destructive":
         return Decision("ask", risk, "deleting or overwriting asks every time", ("once",))
+    # A name and a place SPA chose itself ask first, in both modes (ADR-0027 note).
+    for p in map(normalize, tool.creates(args)):
+        if not p.exists() and not names_path(p, user_words):
+            return Decision(
+                "ask", risk,
+                f"you did not say to call it {p.name} or to save it in {p.parent}",
+                ("once",),
+            )  # fmt: skip
     if tainted and tool.uploads(args):
         return Decision(
             "ask", risk, "this chat read text from outside SPA, and this uploads a file",

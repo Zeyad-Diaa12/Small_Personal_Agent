@@ -71,6 +71,8 @@ NO_VISION = (
 # holds more than HISTORY_MESSAGES: past it, it is cut back to HISTORY_KEEP in one go, so the
 # start of the history does not shift (and lose the server's cache) on every task.
 COMPACT_MESSAGES = 150
+# The same tool failing with the same error this often ends the task (2026-12-05).
+REPEATS_TO_STOP = 3
 HISTORY_MESSAGES = 200
 HISTORY_KEEP = 150
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
@@ -148,6 +150,10 @@ class Agent:
         self._waiting: str | None = None
         self._user_done = threading.Event()
         self._task_grants: set[str] = set()
+        # Tools the user rejected in this task: refused without another card until it ends.
+        self._rejected: set[str] = set()
+        # How often each (tool, error) failed in this task: repeats stop the task.
+        self._failures: dict[tuple[str, str], int] = {}
         self._deadline = 0.0
         # Whether this chat has read text written by others (ADR-0027). It stays set for the
         # whole chat: that text stays in the history (or its summary) the model sees in later
@@ -185,6 +191,8 @@ class Agent:
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
+            self._rejected = set()
+            self._failures = {}
             self._deadline = time.monotonic() + 600
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
@@ -687,19 +695,32 @@ class Agent:
             user_words=self._user_words(),
             profile_values=self._profile_values() if self._tainted else (),
         )
+        if decision.action == "ask" and tool.permission_key in self._rejected:
+            # A small model retries a rejected action with new arguments; the user's no
+            # stands for the rest of the task (ADR-0012 note, 2026-12-05).
+            decision = Decision(
+                "deny", decision.risk, "you rejected this action earlier in this task"
+            )
         self._audit.write(
             "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
             decision=decision.action, risk=decision.risk, reason=decision.reason,
         )  # fmt: skip
         if decision.action == "deny":
             self._event("tool.blocked", {"tool": tool.name, "reason": decision.reason})
-            return f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry."
+            return self._again(
+                tool.name,
+                f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry.",
+            )
         approved_by = "auto" if decision.reason == "auto mode" else "policy"
         if decision.action == "ask":
             shown = {k: v for k, v in args.items() if not k.startswith("_")}
             answer = self._ask(tool, shown, decision)
             if answer != "approve":
-                return "The user rejected this action. Do not try to do it another way."
+                self._rejected.add(tool.permission_key)
+                return (
+                    "The user rejected this action. Do not try to do it another way: tell the "
+                    "user what you could not do."
+                )
             approved_by = "user"
 
         self._checkpoint()
@@ -742,6 +763,23 @@ class Agent:
             "tool.finished" if ok else "tool.failed",
             {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
         )
+        return result if ok else self._again(tool.name, result)
+
+    def _again(self, name: str, result: str) -> str:
+        """A failure the model met before in this task. Small models repeat a failing call
+        with small changes until the step budget runs out, drifting from the task (reported
+        2026-12-05): the second time they are told to stop, the third time the task ends."""
+        error = (result.strip().splitlines() or [""])[0][:200]
+        key = (name, error)
+        self._failures[key] = self._failures.get(key, 0) + 1
+        times = self._failures[key]
+        if times >= REPEATS_TO_STOP:
+            raise RuntimeError(f"Stopped: {name} failed the same way {times} times: {error}")
+        if times > 1:
+            return (
+                f"{result}\n\nThis failed the same way before. Do not try it again: tell the "
+                "user what went wrong and what they could do."
+            )
         return result
 
     @staticmethod
