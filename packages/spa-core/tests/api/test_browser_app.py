@@ -74,6 +74,16 @@ def test_clearing_browser_data_deletes_only_the_browser_profile(tmp_path: Path) 
     assert app.settings.user_sites == ["example.org"]  # the list is the user's, kept
 
 
+def test_browser_data_left_behind_is_an_error_not_cleared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = Application(tmp_path)
+    monkeypatch.setattr(app.browser, "clear_data", lambda: False)
+    with pytest.raises(ValueError, match="still in use"):
+        app.browser_clear_data()
+    assert "browser_data_cleared" not in [e["kind"] for e in app.audit.tail()]
+
+
 def test_browser_status_says_whether_it_runs_and_lists_the_sites(tmp_path: Path) -> None:
     app = Application(tmp_path)
     app._add_user_site("example.org")

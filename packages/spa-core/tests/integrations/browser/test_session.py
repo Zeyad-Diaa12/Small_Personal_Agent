@@ -137,6 +137,20 @@ def test_cancel_drops_jobs_that_have_not_started(
     s.close()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows refuses to delete an open file")
+def test_clearing_data_says_when_a_file_could_not_be_deleted(tmp_path: Path) -> None:
+    """A cookie file another program holds must not be reported as cleared (review,
+    2026-12-05)."""
+    s = BrowserSession(tmp_path / "p", headless=True)
+    cookies = tmp_path / "p" / "Default" / "Cookies"
+    cookies.parent.mkdir(parents=True)
+    cookies.write_text("x")
+    with cookies.open():
+        assert s.clear_data() is False
+    assert s.clear_data() is True
+    assert not (tmp_path / "p").exists()
+
+
 def test_no_browser_gives_a_clear_error(tmp_path: Path) -> None:
     s = BrowserSession(tmp_path / "p", headless=True, channels=("no-such-browser",))
     with pytest.raises(BrowserUnavailable, match="Microsoft Edge or Google Chrome"):
