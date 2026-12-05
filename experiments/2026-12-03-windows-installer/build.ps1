@@ -289,7 +289,9 @@ try {
         $notices = 'THIRD_PARTY_NOTICES.txt'
     }
     # The preview has its own install and Start menu name. Core data stays in LocalAppData/SPA.
-    $overlay = @{ productName = 'SPA Preview'; bundle = @{ resources = $resources; windows = $windows } }
+    # Without a publisher, Apps & Features shows "spa", taken from the identifier.
+    $bundle = @{ resources = $resources; windows = $windows; publisher = 'SPA project' }
+    $overlay = @{ productName = 'SPA Preview'; bundle = $bundle }
     $overlayPath = Join-Path $stage 'installer.json'
     [IO.File]::WriteAllText($overlayPath, ($overlay | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
     Set-Location $companion
