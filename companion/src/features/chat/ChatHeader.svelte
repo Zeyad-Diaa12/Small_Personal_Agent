@@ -32,8 +32,10 @@
   const meterTitle = $derived(ctx
     ? `Model memory: ${ctx.estimated ? "about " : ""}${n(ctx.tokens)} of ${n(ctx.window)} tokens. Older messages are summarized past ${n(ctx.point)}.`
     : "");
+  // A cloud model is always labelled as one (ADR-0043): "Cloud · OpenRouter · model".
+  const idleLine = $derived(ready ? (core.model.label || `${modelLine} · local`) : modelLine);
   const statusLine = $derived(
-    core.stopped ? "Stopped" : core.approvals.length || core.waiting !== null ? "Waiting for you" : core.busy ? (core.status || "Working") : ready ? `${modelLine} · local` : modelLine,
+    core.stopped ? "Stopped" : core.approvals.length || core.waiting !== null ? "Waiting for you" : core.busy ? (core.status || "Working") : idleLine,
   );
 </script>
 

@@ -39,7 +39,7 @@
   let welcome = $state(!welcomeDone());
   let wasConnected = false;
   const status = $derived(!core.connected ? "Core disconnected" :
-    core.model.state === "ready" ? "Model ready" :
+    core.model.state === "ready" ? (core.model.cloud ? `Cloud model ready · ${core.model.cloud}` : "Model ready") :
     core.model.state === "starting" ? "Starting model" :
     core.model.state === "measuring" ? "Measuring speed" :
     core.model.state === "missing" ? "Model setup" : "Model needs attention");
