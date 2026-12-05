@@ -60,7 +60,29 @@ Good to know:
 - The small preview models make mistakes. Watch what SPA does, and stop it with
   **Ctrl+Alt+Shift+K** if it goes the wrong way.
 
-## 6. Uninstall or keep data for later
+## 6. Let SPA use websites (optional)
+
+SPA can open web pages, read them, click and type, in its own Edge window. That window has
+its own profile, so your everyday browser, its sign-ins and its history are never touched.
+SPA uses Microsoft Edge, which comes with Windows (or Google Chrome if Edge is missing).
+
+1. Right-click the character, choose **Settings**, then **Browser**.
+2. Turn on **Let SPA use websites** and select **Save changes**.
+3. Select **Open SPA's browser** and sign in to the sites you want SPA to use, such as your web
+   mail. Sites you use there yourself appear under **Your sites**.
+4. Ask for something, for example "Open my web mail and tell me what the newest email says."
+
+Good to know:
+
+- SPA never types passwords or card details and never solves CAPTCHAs. When a page needs one,
+  the chat shows **Your turn**: do that step in SPA's browser, then select **Continue**.
+- In **Auto** mode SPA works without asking, but it still asks before paying, deleting or
+  running programs. Once a chat has read a web page and your own data (a file, your sites, the
+  clipboard), it asks before sending to a site, once per site for the task.
+- **Clear browser data** on the same page deletes the sign-ins, cookies and history in SPA's
+  browser.
+
+## 7. Uninstall or keep data for later
 
 1. Quit SPA Preview from the companion menu. Open **Windows Settings → Apps → Installed apps → SPA Preview → Uninstall**. You can also open `uninstall.exe` in the install folder.
 2. Choose any data to remove. By default, all three groups are kept. The models choice shows how much space it frees.
