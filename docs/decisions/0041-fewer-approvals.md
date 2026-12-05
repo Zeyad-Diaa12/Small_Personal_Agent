@@ -132,3 +132,10 @@ The audit log records which rule asked, or `approved_by: "auto"`, for every acti
   "إتمام الطلب", and Arabic words with a joined "and", preposition or article ("وحذف",
   "تأكيد الحذف"). A select option is judged like a button, and accepting a confirm box is judged
   by the box's text when the button has no name.
+
+**Note (2026-12-05): frames.** A field or button inside another site's frame belongs to that
+site: the site grant and the card name the frame's host, and the chat counts as private when
+the page or any of its frames is one of the user's sites. The "known payment provider's frame"
+of item 2 is now checked: a page holding a frame from a provider on the list in
+`policy/danger.py` (Stripe, PayPal, Braintree, Adyen, Checkout.com, Square, Klarna, Google
+Pay, Paymob, PayTabs, HyperPay, Fawry) is a payment page.
