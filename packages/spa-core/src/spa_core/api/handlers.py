@@ -16,7 +16,7 @@ from spa_core.integrations.mcp import McpManager, server_name_problem
 from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime.llama import LlamaServer
 from spa_core.storage import AuditLog, Memory
-from spa_core.storage.memory import PROFILE
+from spa_core.storage.memory import BROWSERS, PROFILE, STARTER_TASKS
 from spa_core.tools.base import RISKS
 from spa_core.tools.registry import ToolRegistry
 
@@ -150,6 +150,13 @@ class RpcHandlers:
         h("profile.get", lambda p: self.profile())
         h("profile.set", lambda p: self._checked(lambda: {
             "value": mem.set_profile(str(p["key"]), str(p.get("value", "")))}))  # fmt: skip
+        # Default apps and sites (ADR-0044): the user's edits, from Settings.
+        h("defaults.list", lambda p: {"defaults": mem.defaults(),
+            "starter": list(STARTER_TASKS), "browsers": BROWSERS})  # fmt: skip
+        h("defaults.set", lambda p: self._checked(lambda: mem.set_default(
+            str(p["task"]), app=str(p.get("app") or ""), url=str(p.get("url") or ""),
+            browser=str(p.get("browser") or ""))))  # fmt: skip
+        h("defaults.delete", lambda p: {"deleted": mem.delete_default(str(p["task"]))})
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
         h("model.restart", lambda p: app.restart_model())
         # Cloud models (ADR-0043): keys go in and never come back out; lists and sign-in only
