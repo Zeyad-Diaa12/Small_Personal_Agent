@@ -38,6 +38,10 @@ class Element:
     submit: str = ""  # the name of its form's submit button, if it is in a form
     token: str = ""  # the element's data-spa-n value; "" when read from the snapshot
     frame_index: int = 0
+    # From the snapshot only: which of the elements with this role and name it is, and how
+    # many there were, so a click finds this one and refuses when the page changed.
+    nth: int = 0
+    twins: int = 1
 
 
 @dataclass
@@ -90,13 +94,37 @@ def read(page: Page, query: str | None = None, since: PageView | None = None) ->
 def _from_snapshot(page: Page, start: int) -> PageView:
     """The accessibility snapshot, numbered, when the reader script fails on a page."""
     snapshot = page.locator("body").aria_snapshot()
-    elements = []
+    found: list[tuple[str, str, int]] = []
+    seen: dict[tuple[str, str], int] = {}
     for line in snapshot.splitlines():
         m = _SNAPSHOT_LINE.match(line)
         if m and m.group(1) in _SNAPSHOT_ROLES:
-            elements.append(Element(start, m.group(1), m.group(2), "", "", ""))
-            start += 1
+            key = (m.group(1), m.group(2))
+            found.append((*key, seen.get(key, 0)))
+            seen[key] = seen.get(key, 0) + 1
+    elements = []
+    for role, name, nth in found:
+        kind = _field_kind(page, name, nth) if role == "textbox" else ""
+        elements.append(Element(start, role, name, "", "", kind, nth=nth, twins=seen[(role, name)]))
+        start += 1
     return PageView("", page.url, page.title(), elements, snapshot, start)
+
+
+_PASSWORD_NAME = re.compile(r"pass(word|code)|\bpin\b|كلمة (المرور|السر)", re.IGNORECASE)
+FIELD_KIND = (
+    "e => e.type === 'password' ? 'password' "
+    ": /^cc-/.test(e.getAttribute('autocomplete') || '') ? 'card' : ''"
+)
+
+
+def _field_kind(page: Page, name: str, nth: int) -> str:
+    """The snapshot does not say a text box is a password field: ask the field, and fall back
+    to its name when that fails."""
+    try:
+        got = page.get_by_role("textbox", name=name, exact=True).nth(nth).evaluate(FIELD_KIND)
+        return str(got or "")
+    except Error:
+        return "password" if _PASSWORD_NAME.search(name) else ""
 
 
 def only(view: PageView, query: str) -> PageView:
@@ -116,7 +144,10 @@ def locate(page: Page, view: PageView, n: int) -> Locator:
     if el is None:
         raise StaleRead(f"There is no [{n}] on the page now. Read the page again.")
     if not el.token:  # from the accessibility snapshot
-        return page.get_by_role(el.role, name=el.name).first  # type: ignore[arg-type]
+        same = page.get_by_role(el.role, name=el.name, exact=True)  # type: ignore[arg-type]
+        if same.count() != el.twins:
+            raise StaleRead(f"[{n}] may not be the same element now. Read the page again.")
+        return same.nth(el.nth)
     frames = page.frames
     if el.frame_index >= len(frames):
         raise StaleRead(f"[{n}] was in a frame that closed. Read the page again.")

@@ -108,6 +108,20 @@ def test_typing_into_a_password_field_is_left_to_the_user(tmp_path: Path, local_
 
 
 @pytest.mark.browser
+def test_a_field_that_became_a_password_field_after_the_read_is_left_to_the_user(
+    kit, local_site: str
+) -> None:
+    s, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
+    email = _n(page, "Email")
+    s.call(lambda ctx: s.page().evaluate("document.querySelector('input').type = 'password'"))
+    with pytest.raises(NeedsUser, match="password"):
+        tools["browser_type"].run({"n": email, "text": "hunter2"})
+    value = s.call(lambda ctx: s.page().evaluate("document.querySelector('input').value"))
+    assert value == ""
+
+
+@pytest.mark.browser
 def test_clicking_a_delete_button_is_destructive_and_place_order_pays(kit, local_site: str) -> None:
     _, tools, _ = kit
     page = tools["browser_open"].run({"url": f"{local_site}/danger.html"})
