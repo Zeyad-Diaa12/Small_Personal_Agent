@@ -199,6 +199,23 @@ def test_a_tool_can_say_its_result_is_the_users_data(harness) -> None:
     assert h.agent.private is True
 
 
+def test_a_tool_that_reaches_the_users_data_while_running_marks_the_chat(harness) -> None:
+    """A click that lands on one of the user's sites: known only after the call (ADR-0041)."""
+    from spa_core.tools.base import Tool
+    from spa_model import ToolSpec
+
+    landed: list[bool] = []
+    spec = ToolSpec("click", "Click.", {"type": "object", "properties": {}})
+    click = Tool(
+        spec=spec, risk="read_only", run=lambda a: landed.append(True) or "now on mail",
+        private=lambda a: bool(landed),
+    )  # fmt: skip
+    h = harness([ModelResponse.of_call("click", {}), ModelResponse.of_text("OK.")], extra=[click])
+    h.agent.submit("open my mail")
+    h.wait_for("task.completed")
+    assert h.agent.private is True
+
+
 def test_loading_a_chat_sets_the_private_mark(harness) -> None:
     h = harness([])
     h.agent.load_history([Message("user", "x")], tainted=False, private=True)

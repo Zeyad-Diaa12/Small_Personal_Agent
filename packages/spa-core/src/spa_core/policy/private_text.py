@@ -25,8 +25,13 @@ def mentions(text: str, values: tuple[str, ...]) -> bool:
     )
 
 
+MIN_OWN = 8  # shorter pieces of the user's text could spell out other data, call by call
+
+
 def own_words(text: str | None, user_words: str) -> bool:
-    """Whether ``text`` is something the user wrote in the chat themselves."""
-    if not text or not text.strip():
+    """Whether ``text`` is something the user wrote in the chat themselves: whole words of
+    theirs, at least ``MIN_OWN`` characters long."""
+    flat = _flat(text or "")
+    if len(flat) < MIN_OWN:
         return False
-    return _flat(text) in _flat(user_words)
+    return re.search(rf"(?<!\w){re.escape(flat)}(?!\w)", _flat(user_words)) is not None
