@@ -1,12 +1,12 @@
 // Shared labels and formatting for the settings pages.
 
-export type Tab = "start" | "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "browser" | "mcp" | "skills" | "you" | "memory" | "activity" | "about";
+export type Tab = "start" | "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "browser" | "mcp" | "skills" | "you" | "defaults" | "memory" | "activity" | "about";
 
 export const NAV: { group: string; items: [Tab, string, string][] }[] = [
   { group: "", items: [["start", "Getting started", "face"], ["companion", "Companion", "face"], ["appearance", "Appearance", "shirt"], ["model", "Model", "cpu"]] },
   { group: "Permissions", items: [["folders", "Allowed folders", "folder"], ["tools", "Tools", "tools"]] },
   { group: "Connections", items: [["computer", "Computer use", "monitor"], ["browser", "Browser", "search"], ["mcp", "MCP servers", "plug"], ["skills", "Skills", "bolt"]] },
-  { group: "Your data", items: [["you", "About you", "person"], ["memory", "Memory & chats", "brain"], ["activity", "Activity log", "list"]] },
+  { group: "Your data", items: [["you", "About you", "person"], ["defaults", "Default apps", "play"], ["memory", "Memory & chats", "brain"], ["activity", "Activity log", "list"]] },
   { group: "", items: [["about", "About", "info"]] },
 ];
 
@@ -21,6 +21,7 @@ export const TITLES: Record<Tab, [string, string]> = {
   browser: ["Browser", "Let SPA use websites in its own browser window."],
   mcp: ["MCP servers", "Extra tools from MCP servers on this computer or remote. Each tool starts at unknown risk, so SPA asks before using it."],
   skills: ["Skills", "Instructions SPA follows when a task fits: yours, or imported from a folder. Turn each one on or off."],
+  defaults: ["Default apps", "The app or website SPA uses for each kind of task, so it does not ask which one."],
   you: ["About you", "What SPA knows about you and how you like replies. Stored only on this computer."],
   memory: ["Memory & chats", "Facts SPA keeps about you, and your past chats. Stored only on this computer."],
   activity: ["Activity log", "Every action, check and approval, newest first."],

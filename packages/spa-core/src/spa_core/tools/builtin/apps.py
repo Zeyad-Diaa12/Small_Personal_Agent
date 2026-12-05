@@ -169,7 +169,7 @@ def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
     elif _named(app, words):
         return None
     else:
-        # "play some music" started Spotify, which the model picked (reported 2026-12-06).
+        # An app the model picked for a request that named none (2026-12-06).
         return (
             f"Not started: the user did not name {a.get('name')}. Ask them in one short question "
             f"which app they want (you may suggest {a.get('name')}) and wait for the answer. If "

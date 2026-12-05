@@ -70,10 +70,11 @@ def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
 def decide(tool: Tool, args: dict[str, Any], **kw: Any) -> Decision:
     """``_decide``, plus the tool's one-time steer from the user's words (ADR-0042 note):
     nothing it denies is steered, and the new-file question comes first."""
+    chosen = kw.pop("chosen_apps", "")  # the user's default apps (ADR-0044) count as named
     decision = _decide(tool, args, **kw)
     if decision.action == "deny" or decision.clarify:
         return decision
-    hint = tool.steer(args, kw.get("user_words", ""))
+    hint = tool.steer(args, f"{kw.get('user_words', '')}\n{chosen}")
     if hint is None:
         return decision
     return replace(decision, clarify=hint[0], clarify_key=hint[1])

@@ -47,7 +47,7 @@ from spa_core.agent.context import (
 )
 from spa_core.agent.events import Emit
 from spa_core.agent.pieces import Pieces
-from spa_core.agent.prompt import reply_language, system_prompt, with_notes
+from spa_core.agent.prompt import default_note, reply_language, system_prompt, with_notes
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
@@ -373,7 +373,10 @@ class Agent:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
         base = system_prompt(
-            s, self._skills.catalog() if self._skills else None, self._memory.profile()
+            s,
+            self._skills.catalog() if self._skills else None,
+            self._memory.profile(),
+            self._memory.defaults(),
         )
         summary, history = compaction.split_summary(list(self._history))
         instruction = text  # ``text`` is reused for tool results below
@@ -382,7 +385,11 @@ class Agent:
         piece = pieces.piece_size(self._budget.chars(s.model.context, s.model.max_tokens) - fixed)
         shown = self._pieces.shorten(text, piece, with_end=True)
         # The reply-language note, like the notes, is for this task only (2026-12-05).
-        first = with_notes(shown, self._notes(text)) + reply_language(text)
+        first = (
+            with_notes(shown, self._notes(text))
+            + reply_language(text)
+            + default_note(text, self._memory.defaults())
+        )
         turn: list[Message] = [Message("user", first)]
         started = self._skills.started(text) if self._skills else None
         if started:
@@ -720,6 +727,8 @@ class Agent:
             ),
             private=self._private,
             user_words=self._user_words(),
+            # Apps the user chose as defaults count as named (ADR-0044).
+            chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
             profile_values=self._profile_values() if self._tainted else (),
         )
         key = decision.clarify_key
