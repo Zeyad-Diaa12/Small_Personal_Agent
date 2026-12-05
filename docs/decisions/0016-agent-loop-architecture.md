@@ -60,3 +60,9 @@ what small models could not chain: up to three searches, the best five pages rea
 and only the passages that share words with the question, each with its address, as web page
 data. A message written mostly in a non-Latin script carries a note for that task naming the
 language to reply in; the prompt asks for the user's language too.
+
+**Note (2026-12-05, later):** a model in a loop repeated one action whose result never
+changed, with an approval card each time. The controller keeps the last two results of each
+exact call in a task. After two equal results the same call is refused without running or
+asking, and that refusal counts as a failure: three of them end the task. A call whose result
+changes (scrolling, re-reading a window that updates) may repeat.

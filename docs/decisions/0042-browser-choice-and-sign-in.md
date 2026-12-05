@@ -93,3 +93,11 @@ and nothing ran.
 - "Make a .txt file with my shopping list" went straight to `write_file` on four models, even
   with the tool saying to ask first. The new-file check (ADR-0027 note) is what makes SPA ask,
   in both modes.
+
+## Note (2026-12-05): search page
+
+`html.duckduckgo.com` began answering SPA with a check for people instead of results, so
+every `web_search` and `research` call said "No results". SPA now searches DuckDuckGo's lite
+page (`lite.duckduckgo.com/lite/`), its official page for simple clients. A check page is
+reported as such, with the way on for the user (search in SPA's browser and answer it there);
+SPA never takes it for no results and does not try to get past it.
