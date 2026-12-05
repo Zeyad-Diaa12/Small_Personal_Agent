@@ -34,6 +34,16 @@ def test_arabic_and_icon_delete_buttons_ask() -> None:
     assert danger.kind("تأكيد الطلب") == "payment"
 
 
+def test_common_labels_the_review_found_missing() -> None:
+    """Checked 2026-12-05: Arabic words with a joined article or "and", and order labels."""
+    assert danger.kind("تأكيد الحذف") == "delete"  # confirm the deletion
+    assert danger.kind("وحذف") == "delete"  # and delete
+    assert danger.kind("إتمام الشراء") == "payment"  # complete the purchase
+    assert danger.kind("إتمام الطلب") == "payment"  # complete the order
+    for label in ("Submit order", "Order now", "Book now", "Confirm and pay"):
+        assert danger.kind(label) == "payment", label
+
+
 def test_whole_words_only() -> None:
     assert danger.kind("Paypal help center") is None
     assert danger.kind("Undelete") is None
@@ -46,3 +56,11 @@ def test_a_pays_tool_asks_in_auto_mode(check) -> None:
     d = check(click, {"n": 3}, mode="auto")
     assert (d.action, d.scopes) == ("ask", ("once",))
     assert check(click, {"n": 4}, mode="auto").action == "allow"
+
+
+def test_buttons_that_grant_access_are_found() -> None:
+    """Allow on a sign-in consent page hands account data to an app (review, 2026-12-05)."""
+    for label in ("Allow", "Authorize app", "Grant access", "Share", "اسمح", "السماح"):
+        assert danger.grants(label), label
+    assert not danger.grants("Allowance report")
+    assert not danger.grants("Place order")
