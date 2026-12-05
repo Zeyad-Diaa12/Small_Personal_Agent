@@ -104,11 +104,12 @@ SPA never takes it for no results and does not try to get past it.
 
 ## Note (2026-12-05): named browsers, and downloads in the same step
 
-- **A browser the user named.** When the user's words name Brave, Chrome, Edge or Firefox and
-  the model calls `launch_app` for another app (Qwen 3.5 2B started the YouTube Music app for
-  "play … on YouTube Music in Brave"), the first such call is not run. The model is told to
-  open the site with `open_url` in that browser, or to call `launch_app` again if the user
-  really meant the app. Tools can give this kind of one-time hint from the user's own words
+- **A site the user asked for.** When the user's words ask for a website (they name a browser,
+  give a web address, or say "website" or "site") and the model calls `launch_app` for an app
+  that is not a browser (Qwen 3.5 2B started a desktop app with the site's name), the first
+  such call is not run. The model is told to open the site with `open_url`, in the named
+  browser if there is one, or to call `launch_app` again if the user really meant the app.
+  This holds for any site; the tool descriptions no longer name example sites. Tools can give this kind of one-time hint from the user's own words
   (`steer`); the policy adds it only to calls it would allow or ask about, never to one it
   denies.
 - **Download links.** Clicking a link marked as a download now waits up to 30 s for the file
