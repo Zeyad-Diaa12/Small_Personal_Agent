@@ -78,3 +78,18 @@ silently, checks that the installed core and llama.cpp start, uninstalls it, che
 stays, and keeps the installer, its checksum and the notices as a build artifact. It stands in
 for the clean-VM test. Signing, publishing and the user-controlled updater are still open: they
 need a code-signing certificate and an updater key that the maintainer holds.
+
+**Note (2026-12-05): preview releases on GitHub.** Previews are published on the repository's
+Releases page, so every version and its download are in one place:
+- A tag `v<version>-preview.<n>`, where the version is the app's own from `tauri.conf.json`,
+  runs the release build. Once the installer has passed the smoke test, the workflow publishes
+  a GitHub release from that same build.
+- The release carries the installer, its SHA-256 file, the Windows quick start and the
+  third-party notices. Its notes are generated from the merged pull requests.
+- Each one is marked as a **pre-release** and says it is unsigned, as item 5 allows for
+  previews. Signing is still needed before the first public, non-preview release.
+- The workflow publishes with the `gh` CLI already on GitHub's runners, so no new action is
+  added. Only the publishing job may write to the repository.
+- A release is made only when the maintainer pushes a tag. Nothing is published from a pull
+  request or a branch.
+- SPA does not check the Releases page for updates; the updater in item 4 is still open.
