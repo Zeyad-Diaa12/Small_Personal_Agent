@@ -178,6 +178,7 @@
   .skills span { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   .skills .hint { margin: 0; padding: 4px 10px; font-size: 10.5px; color: var(--muted); border-top: 2px solid var(--cream); }
   .modes span { font-size: 11.5px; color: var(--muted); line-height: 1.4; font-weight: 400; }
-  .keys { margin: 0; font-size: 10.5px; color: #9a927f; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; min-width: 0; }
-  .keys kbd { font: inherit; font-weight: 700; color: var(--muted); padding: 0 4px; background: var(--cream); }
+  /* One line: as flex items the words and keys wrapped into a stack beside the mode button. */
+  .keys { margin: 0 0 0 auto; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .keys kbd { font: inherit; font-weight: 700; color: var(--navy); padding: 0 4px; background: var(--cream); }
 </style>

@@ -295,6 +295,16 @@
   // In bed the head lies lower: the speech pop-up sits above wherever the head is.
   const sayTop = $derived(inBed ? stageH - 36 * scale : headTop);
   const showPeek = $derived(!open && !sleeping && !menu && !dragging && !said);
+  // The menu's top line: the chat header's words, from the core's real state (ADR-0021).
+  const menuState = $derived<[string, "ok" | "work" | "ask" | "off"]>(
+    !core.connected ? ["Waking up", "off"]
+    : core.stopped ? ["Stopped", "off"]
+    : core.approvals.length || core.waiting !== null ? ["Waiting for you", "ask"]
+    : core.busy ? [core.status || "Working", "work"]
+    : core.model.state === "ready" ? ["Ready", "ok"]
+    : core.model.state === "starting" ? ["Loading the model", "work"]
+    : ["No model running", "off"],
+  );
 </script>
 
 <main
@@ -310,8 +320,12 @@
       <CharacterMenu
         chatOpen={open}
         canSleep={!core.busy && core.approvals.length === 0 && core.waiting === null}
+        status={menuState[0]}
+        tone={menuState[1]}
+        busy={core.busy && !core.stopped}
         onchat={() => { menu = false; toggleChat(); }}
         onsleep={() => { menu = false; sleep(); }}
+        onstop={() => { menu = false; void core.request("agent.stop"); }}
         onsettings={() => { menu = false; openSettings(); }}
         onquit={() => { menu = false; open ? (confirmQuit = true) : quitApp(); }}
       />
