@@ -46,15 +46,28 @@ def _fetch_url(a: dict[str, Any]) -> str:
     return text[:MAX_READ_CHARS] or "(the page has no text)"
 
 
+# DuckDuckGo's lite page: html.duckduckgo.com answered SPA with a check for people instead of
+# results, so every search said "No results" (found 2026-12-05, ADR-0042 note).
+SEARCH_PAGE = "https://lite.duckduckgo.com/lite/?"
+_RESULT = re.compile(
+    r"""(?s)<a\b[^>]*\bhref=["']([^"']+)["'][^>]*class=["']result-link["'][^>]*>(.*?)</a>"""
+    r"""(?:(?!result-link).)*?class=["']result-snippet["'][^>]*>(.*?)</td>"""
+)
+CHECKED = (
+    "Error: DuckDuckGo asked to check that a person is searching, so SPA cannot search right "
+    "now. Tell the user; they can search in SPA's browser (browser_open "
+    "https://duckduckgo.com) and answer the check themselves, or try again later."
+)
+
+
 def _search(query: str, limit: int = 6) -> list[tuple[str, str, str]]:
-    """DuckDuckGo's results for ``query``: (title, address, snippet), best first."""
-    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
-    page = public_get(url)
+    """DuckDuckGo's results for ``query``: (title, address, snippet), best first. A check for
+    people is said, never taken for no results; SPA does not try to get past it."""
+    page = public_get(SEARCH_PAGE + urllib.parse.urlencode({"q": query}))
+    if "anomaly-modal" in page or "anomaly.js" in page:
+        raise ToolFailed(CHECKED)
     results = []
-    for m in re.finditer(
-        r'(?s)class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</',
-        page,
-    ):
+    for m in _RESULT.finditer(page):
         href = html.unescape(m.group(1))
         if href.startswith("//"):
             href = "https:" + href
