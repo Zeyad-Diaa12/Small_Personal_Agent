@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -270,22 +269,20 @@ def _download_kit(tmp_path: Path, allowed: list[str]):
 
 
 @pytest.mark.browser
-def test_a_download_during_a_task_is_saved_and_audited(tmp_path: Path, local_site: str) -> None:
+def test_a_download_during_a_task_is_saved_and_audited(
+    tmp_path: Path, local_site: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from spa_core.tools.builtin import browser as browser_module
+
+    # No settle time: the download event comes after the click returned, as on a slow runner.
+    monkeypatch.setattr(browser_module, "SETTLE_MS", 0)
     s, tools, folder, got = _download_kit(tmp_path, [str(tmp_path)])
     try:
         page = tools["browser_open"].run({"url": f"{local_site}/download.html"})
+        # The click waits for the download it started, even when the event comes after the
+        # page settled (a slow Windows CI runner, 2026-12-05): saved and told in one step.
         out = tools["browser_click"].run({"n": _n(page, "Get the file")})
-        # The download event can arrive after the click settled (a slow Windows CI runner,
-        # 2026-12-05): the file is saved on the browser's thread and the note comes with the
-        # next result.
-        saved = folder / "file.txt"
-        for _ in range(150):
-            if saved.is_file() and saved.read_text() == "hello\n":
-                break
-            time.sleep(0.1)
-        assert saved.read_text() == "hello\n"
-        if "downloaded" not in out:
-            out = tools["browser_read"].run({})
+        assert (folder / "file.txt").read_text() == "hello\n"
         assert "downloaded" in out
         # The host and the name only: a download address can carry a signed token.
         assert got == [{"by": "spa", "site": "127.0.0.1", "file": "file.txt", "saved": True}]
