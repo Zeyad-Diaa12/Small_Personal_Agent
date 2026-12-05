@@ -36,6 +36,7 @@ def test_the_prompt_says_which_way_to_act() -> None:
     full = system_prompt(Settings(browser_use=True, computer_use=True, browser="brave"))
     rule = full[full.index("Which way to act") :]
     assert "SPA's browser (Brave" in rule and "open_url with browser" in rule
+    assert "research" in rule
     assert "get_window_state" in rule and "get_desktop_state" in rule and "run_command" in rule
     assert "cannot see images" in rule  # this model has no vision
     edge = system_prompt(Settings(browser_use=True, browser="auto"))

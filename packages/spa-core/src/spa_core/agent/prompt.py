@@ -73,7 +73,10 @@ SEES = (
 def routes(settings: Settings) -> str:
     """Which way to act (ADR-0042 §6): one short line per way, only for what is turned on, so
     models of every size pick the browser, an app's window, a screenshot or a command."""
-    lines = ["\nWhich way to act:", "- A quick fact: web_search, then fetch_url to read a result."]
+    lines = [
+        "\nWhich way to act:",
+        "- Finding something out on the web: research (web_search for one quick fact).",
+    ]
     other = "A browser the user names"
     if settings.browser_use:
         kind = installed.KINDS.get(settings.browser, installed.KINDS["edge"])
