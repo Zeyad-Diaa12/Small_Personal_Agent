@@ -233,8 +233,13 @@ def _decide(
         scopes = ("once", "task")
     else:
         scopes = ("once", "task", "always")
+    sensitive = (
+        "sends data off this computer" if tool.data_egress
+        else "it starts a program on this computer" if "apps" in tool.side_effects
+        else "sensitive action"
+    )  # fmt: skip
     reasons = {
-        "sensitive": "sends data off this computer" if tool.data_egress else "sensitive action",
+        "sensitive": sensitive,
         "destructive": "cannot be undone",
         "unknown": "risk not set yet (external tool)",
     }

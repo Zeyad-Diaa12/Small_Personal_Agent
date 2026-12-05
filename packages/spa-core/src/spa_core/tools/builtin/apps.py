@@ -143,6 +143,13 @@ WEB_ADDRESS = re.compile(
 WEBSITE_WORDS = frozenset({"website", "websites", "site", "webpage", "web", "موقع"})
 
 
+def _named(app: str, words: set[str]) -> bool:
+    """Whether the user's words name the app: any word of its name ("word" for "Microsoft
+    Word"), leaving out the vendor and the file extension."""
+    parts = set(re.findall(r"\w+", app.removesuffix(".exe"))) - {"microsoft", "exe", "app"}
+    return bool(parts & words)
+
+
 def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
     """The user asked for a website (named a browser, gave an address, or said "website") and
     the model starts some other app: Qwen 3.5 2B started a desktop app of the same name as the
@@ -159,8 +166,16 @@ def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
         why = f"the user asked for {short}"
     elif WEB_ADDRESS.search(said) or words & WEBSITE_WORDS:
         where, why = "", "the user asked for a website"
-    else:
+    elif _named(app, words):
         return None
+    else:
+        # "play some music" started Spotify, which the model picked (reported 2026-12-06).
+        return (
+            f"Not started: the user did not name {a.get('name')}. Ask them in one short question "
+            f"which app they want (you may suggest {a.get('name')}) and wait for the answer. If "
+            "they named it in other words, or told you to choose, call launch_app again.",
+            f"launch:{app}",
+        )
     return (
         f"Not started: {why}. To open the site, call open_url with its address{where}. If they "
         f"really meant the {a.get('name')} desktop app, call launch_app again.",
