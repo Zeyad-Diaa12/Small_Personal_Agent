@@ -11,7 +11,8 @@ components that use them. Sources, all from what the build actually uses:
   (``SPA_NOTICES_PACKAGES``, see ``companion/vite.config.ts``).
 - **Rust:** the companion's crates for the Windows target (``cargo metadata``), without
   build-time and development-only dependencies.
-- **Other files:** llama.cpp, the Microsoft C++ runtime, the WebView2 bootstrapper and NSIS.
+- **Other files:** llama.cpp, cua-driver (ADR-0039), Playwright's driver (Node.js and its
+  JavaScript package, ADR-0040), the Microsoft C++ runtime, the WebView2 bootstrapper and NSIS.
 
 Run from the repository root:
 ``uv run --locked --no-sync python experiments/2026-12-03-windows-installer/notices.py
@@ -196,16 +197,73 @@ def rust_components(manifest: Path, target: str = "x86_64-pc-windows-msvc") -> l
 # ---- Other files --------------------------------------------------------------------------------
 
 
-def other_components(llama_license: Path | None) -> list[Component]:
-    llama = (
-        [("LICENSE", llama_license.read_text(encoding="utf-8"))]
-        if llama_license and llama_license.is_file()
-        else []
-    )
+BROWSER_USE_LICENSE = """MIT License
+
+Copyright (c) 2024 Gregor Zunic
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+
+def _read(name: str, path: Path | None) -> list[tuple[str, str]]:
+    return [(name, path.read_text(encoding="utf-8"))] if path and path.is_file() else []
+
+
+def playwright_driver_components() -> list[Component]:
+    """Playwright's driver, frozen into the core with its Python package (ADR-0040 §10): the
+    Node.js program and Playwright's JavaScript package, each with the texts it ships."""
+    import playwright
+
+    driver = Path(playwright.__file__).parent / "driver"
+    package = driver / "package"
+    if not (driver / "node.exe").is_file():
+        return []
+    run = subprocess.run([str(driver / "node.exe"), "--version"], capture_output=True, text=True)  # noqa: S603
+    node_version = run.stdout.strip().removeprefix("v")
+    js_version = json.loads((package / "package.json").read_text(encoding="utf-8"))["version"]
+    js_texts = _texts(package) + _read("ThirdPartyNotices.txt", package / "ThirdPartyNotices.txt")
+    return [
+        Component("Program", "Node.js (Playwright's driver)", node_version, "MIT",
+                  _read("LICENSE", driver / "LICENSE"), note="https://nodejs.org"),
+        Component("Program", "Playwright driver (JavaScript)", js_version, "Apache-2.0",
+                  js_texts, note="https://github.com/microsoft/playwright"),
+    ]  # fmt: skip
+
+
+def other_components(
+    llama_license: Path | None,
+    cua_license: Path | None = None,
+    cua_notices: Path | None = None,
+) -> list[Component]:
+    llama = _read("LICENSE", llama_license)
+    # cua-driver embeds other MIT projects; its own notices file names them (ADR-0039).
+    cua = _read("LICENSE", cua_license) + _read("THIRD_PARTY_NOTICES.md", cua_notices)
     microsoft = "Microsoft Software License"
     return [
         Component("Program", "llama.cpp (llama-server)", "b12870", "MIT", llama,
                   note="https://github.com/ggml-org/llama.cpp"),
+        Component("Program", "cua-driver", "0.71.1", "MIT", cua,
+                  note="https://github.com/trycua/cua"),
+        Component("Adapted code", "browser-use page reader", "0.1.48", "MIT",
+                  [("LICENSE", BROWSER_USE_LICENSE)],
+                  note="SPA's page reader (spa_core/integrations/browser/reader.js) adapts "
+                  "browser_use/dom/buildDomTree.js: https://github.com/browser-use/browser-use"),
         Component("Program", "Microsoft Visual C++ runtime", "14.52", microsoft,
                   note="Redistributable files from Microsoft's Visual C++ Redistributable, "
                   "shipped under its license terms: "
@@ -264,13 +322,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cargo-manifest", type=Path,
                         default=Path("companion/src-tauri/Cargo.toml"))  # fmt: skip
     parser.add_argument("--llama-license", type=Path)
+    parser.add_argument("--cua-license", type=Path)
+    parser.add_argument("--cua-notices", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     comps = (
         python_components()
         + js_components(args.js_packages)
         + rust_components(args.cargo_manifest)
-        + other_components(args.llama_license)
+        + other_components(args.llama_license, args.cua_license, args.cua_notices)
+        + playwright_driver_components()
     )
     args.out.write_text(render(comps), encoding="utf-8", newline="\n")
     counts = {g: sum(c.group == g for c in comps) for g in dict.fromkeys(c.group for c in comps)}

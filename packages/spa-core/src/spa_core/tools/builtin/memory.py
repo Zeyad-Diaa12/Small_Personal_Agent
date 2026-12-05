@@ -77,6 +77,7 @@ def memory_tools(memory: Memory) -> list[Tool]:
             run=_recall(memory),
             side_effects=("memory",),
             companion_state="thinking",
+            private=lambda a: True,
         ),
         tool(
             "forget",

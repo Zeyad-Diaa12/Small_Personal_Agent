@@ -296,6 +296,8 @@ class McpManager:
             server_identity=identity,
             remote_name=remote,
             untrusted=True,
+            # MCP servers mostly reach the user's own accounts (ADR-0041).
+            private=lambda a: True,
         )
 
     def stop(self) -> None:

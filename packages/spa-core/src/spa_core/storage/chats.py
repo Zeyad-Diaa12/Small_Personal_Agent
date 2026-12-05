@@ -284,34 +284,47 @@ class ChatStore:
             ).fetchall()
         return [json.loads(r[0]) for r in rows]
 
-    def save_history(self, chat_id: str, messages: list[Message], tainted: bool = False) -> None:
+    def save_history(
+        self, chat_id: str, messages: list[Message], tainted: bool = False, private: bool = False
+    ) -> None:
         """Replace the chat's history; ``tainted`` records that it read text written by
-        others (ADR-0027), so Auto mode keeps asking when the chat is reopened."""
+        others (ADR-0027) and ``private`` that it read the user's own data (ADR-0041), so the
+        policy keeps both when the chat is reopened."""
         payload = json.dumps([message_to_dict(m) for m in messages], ensure_ascii=False)
         with self._lock:
             self._db.execute(
-                "DELETE FROM items WHERE chat_id = ? AND kind IN ('history', 'taint')", (chat_id,)
+                "DELETE FROM items WHERE chat_id = ? AND kind IN ('history', 'taint', 'private')",
+                (chat_id,),
             )
             self._db.execute(
                 "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'history', ?)",
                 (chat_id, payload),
             )
-            self._db.execute(
-                "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'taint', ?)",
-                (chat_id, json.dumps(bool(tainted))),
-            )
+            for kind, value in (("taint", tainted), ("private", private)):
+                self._db.execute(
+                    "INSERT INTO items (chat_id, kind, payload) VALUES (?, ?, ?)",
+                    (chat_id, kind, json.dumps(bool(value))),
+                )
             self._db.commit()
+
+    def _mark(self, chat_id: str, kind: str) -> bool | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT payload FROM items WHERE chat_id = ? AND kind = ?"
+                " ORDER BY seq DESC LIMIT 1",
+                (chat_id, kind),
+            ).fetchone()
+        return bool(json.loads(row[0])) if row else None
 
     def tainted(self, chat_id: str) -> bool | None:
         """Whether the chat read text written by others; None for a chat saved before SPA
         recorded it."""
-        with self._lock:
-            row = self._db.execute(
-                "SELECT payload FROM items WHERE chat_id = ? AND kind = 'taint'"
-                " ORDER BY seq DESC LIMIT 1",
-                (chat_id,),
-            ).fetchone()
-        return bool(json.loads(row[0])) if row else None
+        return self._mark(chat_id, "taint")
+
+    def private(self, chat_id: str) -> bool | None:
+        """Whether the chat read the user's own data; None for a chat saved before SPA
+        recorded it."""
+        return self._mark(chat_id, "private")
 
     def history(self, chat_id: str) -> list[Message]:
         with self._lock:

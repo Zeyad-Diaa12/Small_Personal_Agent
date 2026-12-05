@@ -33,6 +33,7 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
+from spa_core.integrations.browser.session import BrowserSession, BrowserUnavailable
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime import benchmark, setup
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
@@ -53,8 +54,11 @@ from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skills import Skill, SkillError, SkillStore
 from spa_core.tools import builtin_tools
+from spa_core.tools.builtin.browser import browser_tools
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
+
+SITES_PER_MINUTE = 10  # new sites the user's own browsing may add (ADR-0041 note)
 
 
 def _name_known_model(settings: Settings) -> None:
@@ -95,18 +99,33 @@ class Application:
         self.skills = SkillStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
         self._skill_tools = skill_tools(self.skills, on)
+        # SPA's own Edge window (ADR-0040); it starts on the first browser tool call.
+        self._site_times: list[float] = []
+        self.browser = BrowserSession(folder / "browser", on_user_site=self._add_user_site)
+        self._browser_tools = browser_tools(
+            self.browser,
+            lambda: list(self.settings.user_sites),
+            lambda: list(self.settings.allowed_folders),
+        )
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
             # The skill tools only while a skill is on (ADR-0032).
-            external=lambda: self.mcp.tools + (self._skill_tools if on() else []),
+            external=lambda: [
+                *self.mcp.tools,
+                *(self._skill_tools if on() else []),
+                *(self._browser_tools if self.settings.browser_use else []),
+            ],
             settings=lambda: self.settings,
         )
         self.chats = ChatSession(
             ChatStore(folder / "chats.db"),
             emit=self.server.emit,
-            load_history=lambda history, tainted: self.agent.load_history(history, tainted),
+            load_history=lambda history, tainted, private: self.agent.load_history(
+                history, tainted, private
+            ),
             busy=lambda: self.agent.busy,
             tainted=lambda: self.agent.tainted,
+            private=lambda: self.agent.private,
         )
         self.agent = Agent(
             settings=lambda: self.settings,
@@ -180,6 +199,8 @@ class Application:
             self._drop_unused_secrets(new)
             if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
                 self._start_mcp()
+            if old.browser_use and not new.browser_use:
+                threading.Thread(target=self.browser.close, daemon=True).start()
             self.server.emit("settings.changed", {"revision": self.settings_revision})
 
     # ---- MCP keys and sign-in (ADR-0031) --------------------------------------------------------
@@ -693,8 +714,55 @@ class Application:
     def _agent_event(self, method: str, params: dict[str, Any]) -> None:
         """An agent event: kept with the open chat, then sent to the companion."""
         event = {**params, "event_id": uuid.uuid4().hex}
+        if method in ("task.completed", "task.failed", "task.cancelled", "agent.stopped"):
+            # Pages loaded from now on were opened by the user (ADR-0040 §2).
+            self.browser.task_running = False
         self.chats.record(method, event)
         self.server.emit(method, event)
+
+    def _add_user_site(self, domain: str) -> None:
+        """A site the user used themselves in SPA's browser (ADR-0040 §2). At most
+        ``SITES_PER_MINUTE`` new ones a minute, so a page hopping through sites can't fill
+        the list."""
+        with self.settings_lock:
+            if domain and domain not in self.settings.user_sites:
+                now = time.monotonic()
+                self._site_times = [t for t in self._site_times if now - t < 60]
+                if len(self._site_times) >= SITES_PER_MINUTE:
+                    return
+                self._site_times.append(now)
+                data = self.settings.to_dict()
+                data["user_sites"].append(domain)
+                self.apply_settings(Settings.from_dict(data))
+
+    def browser_status(self) -> dict[str, Any]:
+        """SPA's browser for the Browser page in Settings (ADR-0040 §7)."""
+        running = self.browser.running
+        return {
+            "running": running,
+            "channel": self.browser.channel if running else None,
+            "user_sites": list(self.settings.user_sites),
+        }
+
+    def browser_open_window(self) -> dict[str, Any]:
+        """Open SPA's browser so the user can sign in to their sites (ADR-0040 §2)."""
+        if not self.settings.browser_use:
+            raise ValueError("Turn on browser use first.")
+        try:
+            self.browser.show()
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        self.audit.write("browser_opened", by="user")
+        return self.browser_status()
+
+    def browser_clear_data(self) -> dict[str, Any]:
+        """Delete SPA's browser profile: its sign-ins, cookies and history. The list of the
+        user's sites stays; the user edits it on its own."""
+        if self.agent.busy:
+            raise ValueError("SPA is using its browser for a task. Try again when it is done.")
+        self.browser.clear_data()
+        self.audit.write("browser_data_cleared", by="user")
+        return {"cleared": True}
 
     def _save_always(self, tool: str) -> None:
         with self.settings_lock:
@@ -785,7 +853,11 @@ class Application:
             with self._mcp_lock:
                 self.mcp.stop()
 
-        await asyncio.gather(asyncio.to_thread(self.model.stop), asyncio.to_thread(stop_mcp))
+        await asyncio.gather(
+            asyncio.to_thread(self.model.stop),
+            asyncio.to_thread(stop_mcp),
+            asyncio.to_thread(self.browser.close),
+        )
         await self.server.close()
         if not self.agent.busy:
             self.memory.close()

@@ -21,6 +21,16 @@ class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
 
 
+class NeedsUser(Exception):
+    """The user must do this step themselves (sign in, a card number, a CAPTCHA); the task waits
+    for them (ADR-0040 §2). The message says what to do. ``on_continue`` runs once the user
+    presses Continue (the browser records the site they signed in to)."""
+
+    def __init__(self, reason: str, on_continue: Callable[[], None] = lambda: None) -> None:
+        super().__init__(reason)
+        self.on_continue = on_continue
+
+
 class ToolText(str):
     """A tool result with images attached (ADR-0030). Everywhere else it is just its text, so
     the audit log, events and saved chats never see the images."""
@@ -73,11 +83,24 @@ class Tool:
     sends: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # The one app a sending call types into, when the user may allow typing into it for the
     # rest of a task (ADR-0027 note); None = ask every time.
+    # or, for a web page, "site:<domain>" (ADR-0041).
     sends_to: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # The text a call would type or send, so text the user wrote themselves never asks.
+    typed: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # Whether the call pays for something (a page's "Place order"); asks every time, like a
+    # tool with the "money" side effect (ADR-0041).
+    pays: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
+    # Whether the call uploads a file from this computer (asks after outside text).
+    uploads: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the result can carry text written by someone else (web pages, the clipboard,
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # Whether the result can carry the user's own data (the clipboard, recall, an MCP server
+    # reaching the user's accounts, a page of the user's own sites). A call that reads files
+    # counts without this (``reads``). Once a chat read both this and outside text, sending
+    # data off the computer asks (ADR-0041).
+    private: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Internal arguments resolved once, before policy and approval.
     prepare: Callable[[dict[str, Any]], dict[str, Any]] = field(default=lambda a: a)
     # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so

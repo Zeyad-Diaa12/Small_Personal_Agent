@@ -55,7 +55,7 @@ from spa_core.policy import Decision, Grants, decide
 from spa_core.policy.paths import is_inside, normalize
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import Tool, ToolFailed, ToolText, images_of
+from spa_core.tools.base import NeedsUser, Tool, ToolFailed, ToolText, images_of
 from spa_core.tools.builtin.skills import shield
 
 SUPERSEDED = "[An older read of this window; a newer one follows below.]"
@@ -144,12 +144,20 @@ class Agent:
         self._running.set()
         self.stopped = False  # kill switch (ADR-0012 §6)
         self._approvals = ApprovalBroker()
+        # A step only the user can do (ADR-0040 §2): what it is, and set once they continue.
+        self._waiting: str | None = None
+        self._user_done = threading.Event()
         self._task_grants: set[str] = set()
         self._deadline = 0.0
         # Whether this chat has read text written by others (ADR-0027). It stays set for the
         # whole chat: that text stays in the history (or its summary) the model sees in later
         # tasks. Only another chat (``load_history``) changes it.
         self._tainted = False
+        # Whether this chat has read the user's own data (ADR-0041); kept like `_tainted`.
+        self._private = False
+        # The user's own instructions in this chat (ADR-0041 own words). A chat loaded from
+        # storage starts empty: its user messages may carry folded tool output.
+        self._said: list[str] = []
         # Deferred tools the model loaded in this chat, in load order (ADR-0029). They stay
         # for the chat: the tool list opens every request, so changing it back after each
         # task would make the server read the whole chat again.
@@ -173,6 +181,7 @@ class Agent:
                 raise RuntimeError("SPA is busy with another task.")
             task_id = f"t{next(self._ids)}"
             self._task = {"id": task_id, "instruction": text, "steps": 0}
+            self._said.append(text)
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
@@ -196,11 +205,18 @@ class Agent:
             self._set_state("thinking")
             self._event("task.resumed", {})
 
+    def continue_task(self) -> None:
+        """The user finished the step a tool left to them; the task goes on (ADR-0040 §2)."""
+        with self._lock:
+            if self._waiting is not None:
+                self._user_done.set()
+
     def cancel(self) -> None:
         with self._lock:
             if self._task is not None:
                 self._cancel.set()
                 self._running.set()
+                self._user_done.set()
                 self._approvals.reject_all()
 
     def stop(self) -> None:
@@ -220,16 +236,21 @@ class Agent:
     def busy(self) -> bool:
         return self._task is not None
 
-    def load_history(self, messages: list[Message], tainted: bool | None = None) -> None:
+    def load_history(
+        self, messages: list[Message], tainted: bool | None = None, private: bool | None = None
+    ) -> None:
         """Replace the conversation the model remembers (a new or another chat). ``tainted``
-        says whether that chat read text written by others; unknown (None) counts any tool
-        result or summary as such, so an old chat fails safe."""
+        says whether that chat read text written by others, ``private`` whether it read the
+        user's own data; unknown (None) counts any tool result or summary as both, so an old
+        chat fails safe."""
         with self._lock:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with a task.")
             self._history = list(messages)
             self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
+            self._private = may_hold_untrusted(messages) if private is None else private
             self._loaded = {}
+            self._said = []
             self._pieces.clear()
             self._skills_used = {
                 str((c.arguments or {}).get("name")): None
@@ -243,12 +264,17 @@ class Agent:
     def tainted(self) -> bool:
         return self._tainted
 
+    @property
+    def private(self) -> bool:
+        return self._private
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "state": self.state,
             "stopped": self.stopped,
             "task": dict(self._task) if self._task else None,
             "pending_approvals": self._approvals.describe(),
+            "waiting": self._waiting,
             "context": self.usage,
         }
 
@@ -657,6 +683,9 @@ class Agent:
             trusted_sources=frozenset(
                 m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
             ),
+            private=self._private,
+            user_words=self._user_words(),
+            profile_values=self._profile_values() if self._tainted else (),
         )
         self._audit.write(
             "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
@@ -686,9 +715,16 @@ class Agent:
         )  # fmt: skip
         if tool.untrusted or self._reads_outside(tool, args, s.allowed_folders):
             self._tainted = True
+        if tool.private(args) or tool.reads(args):
+            self._private = True
         try:
             self._checkpoint()
-            result = tool.run(args)
+            try:
+                result = tool.run(args)
+            except NeedsUser as need:
+                result = self._wait_for_user(need)
+            if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
+                self._private = True
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
                 result = _shielded(result)
             ok = True
@@ -736,6 +772,16 @@ class Agent:
                 turn[i] = Message("tool", SUPERSEDED, tool_call_id=old)
         latest[key] = call.id
 
+    def _user_words(self) -> str:
+        """What the user typed in this chat, so typing it back never asks (ADR-0041). Only
+        their instructions: user messages also carry folded steps, notes and recalled text."""
+        return "\n".join(self._said)
+
+    def _profile_values(self) -> tuple[str, ...]:
+        """The About you values and saved facts, to spot them in what a call sends."""
+        values = [v for v in self._memory.profile().values() if v]
+        return (*values, *(str(f["text"]) for f in self._memory.all()))
+
     @staticmethod
     def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
         """Whether the call reads a file outside the allowed folders (it may come from anyone)."""
@@ -747,10 +793,42 @@ class Agent:
         self._event("tool.failed", {"tool": call.name, "preview": message})
         return message
 
+    def _wait_for_user(self, need: NeedsUser) -> str:
+        """Hold the task while the user does a step SPA never does itself (a password, card
+        details, a CAPTCHA), then tell the model it was done. The call is not run again: the
+        step is the user's, so the model looks at the page anew (ADR-0040 §2)."""
+        reason = str(need)
+        with self._lock:
+            if self._cancel.is_set():
+                raise Cancelled
+            self._user_done.clear()
+            self._waiting = reason
+            self._set_state("waiting_for_user")
+        self._audit.write("waiting_for_user", reason=reason)
+        self._event("task.waiting", {"reason": reason})
+        waiting_at = time.monotonic()
+        try:
+            self._user_done.wait()
+        finally:
+            self._waiting = None
+        self._deadline += time.monotonic() - waiting_at
+        if self._cancel.is_set():
+            raise Cancelled
+        self._audit.write("user_continued", by="user")
+        self._event("task.continued", {})
+        self._set_state("tool_use")
+        need.on_continue()
+        return (
+            f"The user did this step themselves and pressed Continue: {reason} "
+            "Look at the result again before going on."
+        )
+
     def _ask(self, tool: Tool, args: dict[str, Any], decision: Decision) -> str:
         details = {"data_egress": tool.data_egress, "description": tool.spec.description[:300]}
         if decision.grant and decision.grant.startswith("typing:"):
             details["for_app"] = decision.grant.removeprefix("typing:")
+        elif decision.grant and decision.grant.startswith("site:"):
+            details["for_site"] = decision.grant.removeprefix("site:")
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled

@@ -12,12 +12,14 @@
   import AppearancePage from "../features/settings/pages/AppearancePage.svelte";
   import CompanionPage from "../features/settings/pages/CompanionPage.svelte";
   import ComputerPage from "../features/settings/pages/ComputerPage.svelte";
+  import BrowserPage from "../features/settings/pages/BrowserPage.svelte";
   import FoldersPage from "../features/settings/pages/FoldersPage.svelte";
   import McpPage from "../features/settings/pages/McpPage.svelte";
   import SkillsPage from "../features/settings/pages/SkillsPage.svelte";
   import MemoryPage from "../features/settings/pages/MemoryPage.svelte";
   import StartPage from "../features/settings/pages/StartPage.svelte";
-  import { walkthroughState, setWalkthroughState } from "../features/settings/walkthrough";
+  import { restartWelcome, walkthroughState, setWalkthroughState, welcomeDone } from "../features/settings/walkthrough";
+  import Welcome from "../features/welcome/Welcome.svelte";
   import ModelPage from "../features/settings/pages/ModelPage.svelte";
   import ToolsPage from "../features/settings/pages/ToolsPage.svelte";
   import { SettingsStore } from "../features/settings/store.svelte";
@@ -25,14 +27,16 @@
 
   const PAGES: Record<Exclude<Tab, "start">, Component<{ store: SettingsStore }>> = {
     companion: CompanionPage, appearance: AppearancePage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
-    computer: ComputerPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
+    computer: ComputerPage, browser: BrowserPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
   };
 
   const store = new SettingsStore();
   let tab = $state<Tab>("companion");
   const Page = $derived(tab === "start" ? null : PAGES[tab]);
-  let body: HTMLElement;
+  let body = $state<HTMLElement>();
   let selected = $state(false);
+  // A new install opens with the welcome screens (features/welcome), full window.
+  let welcome = $state(!welcomeDone());
   let wasConnected = false;
   const status = $derived(!core.connected ? "Core disconnected" :
     core.model.state === "ready" ? "Model ready" :
@@ -64,7 +68,7 @@
   });
 
   $effect(() => {
-    if (!core.connected || selected) return;
+    if (!core.connected || selected || welcome) return;
     const state = walkthroughState();
     const model = core.model.state;
     if (state === "in-progress" || (state === null && model === "missing")) {
@@ -76,6 +80,11 @@
   });
 </script>
 
+{#if welcome && store.s}
+<div class="settings welcome-host">
+  <Welcome {store} ondone={() => { welcome = false; void select("start"); }} />
+</div>
+{:else}
 <div class="settings">
   <aside class="rail">
     <div class="brand">
@@ -135,7 +144,7 @@
         {#key tab}
           <svelte:boundary onerror={(e) => console.error(e)}>
             {#if tab === "start"}
-              <StartPage {store} onmodel={() => select("model")} onskip={() => select("companion")} />
+              <StartPage {store} onopen={(t) => select(t)} onwelcome={() => { restartWelcome(); welcome = true; }} />
             {:else if Page}
               <Page {store} />
             {/if}
@@ -171,6 +180,7 @@
     {/if}
   </main>
 </div>
+{/if}
 
 <style>
   .settings {
@@ -180,6 +190,7 @@
     height: 100dvh;
     background: var(--paper);
   }
+  .welcome-host { display: block; }
   .rail {
     background: var(--navy);
     color: var(--cream);

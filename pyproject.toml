@@ -68,3 +68,4 @@ addopts = ["--import-mode=importlib", "-ra"]
 # A stuck test prints every thread's stack after two minutes (built into pytest).
 faulthandler_timeout = 120
 testpaths = ["packages", "eval"]
+markers = ["browser: drives a real Edge or Chrome, headless; skipped when neither is installed"]

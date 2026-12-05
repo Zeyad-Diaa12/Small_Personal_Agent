@@ -76,6 +76,13 @@ def driver() -> cua.CuaDriver:
     return cua.CuaDriver(Path("cua-driver.exe"), run=lambda args: "", settle=0)
 
 
+def test_cua_drivers_own_browser_tools_are_not_offered(driver: cua.CuaDriver) -> None:
+    """SPA's own browser does web pages (ADR-0040 §5); the driver's browser tools are held."""
+    for name in ("browser_navigate", "get_browser_state", "page", "browser_set_input_files"):
+        assert driver.adapt(remote(name)) is None, name
+        assert "SPA's browser" in driver.held_back[name]
+
+
 def test_every_tool_is_offered_except_the_held_back_ones(driver: cua.CuaDriver) -> None:
     for held in OFFERS_HELD:
         assert driver.adapt(remote(held)) is None, held
@@ -425,11 +432,27 @@ def test_window_screenshots_only_when_asked_and_the_model_can_see() -> None:
     assert quiet["include_screenshot"] is False
 
 
-def test_opening_a_web_address_or_typing_into_a_page_sends_data_off() -> None:
+def test_opening_a_web_address_in_an_app_sends_data_off() -> None:
     from spa_core.integrations.cua import _sends
 
-    assert _sends("browser_navigate")({"url": "https://example.org"})
-    assert _sends("browser_type")({"ref": "e1", "text": "hello"})
     assert _sends("launch_app")({"name": "msedge", "urls": ["https://example.org/?q=x"]})
     assert not _sends("launch_app")({"name": "Calculator"})
     assert not _sends("click")({"pid": 1, "window_id": 2, "element_index": 3})
+
+
+def test_the_installers_own_driver_is_used_first(monkeypatch, tmp_path: Path) -> None:
+    # ADR-0039: the bundled, pinned copy wins over one the user installed.
+    bundled = tmp_path / "runtime" / "cua-driver.exe"
+    bundled.parent.mkdir()
+    bundled.write_bytes(b"MZ")
+    users = tmp_path / "users" / "cua-driver.exe"
+    monkeypatch.setattr("spa_core.integrations.cua.shutil.which", lambda name: str(users))
+    # The desktop app joins "runtime/cua-driver/cua-driver.exe" with forward slashes.
+    monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", f"{tmp_path}/runtime/cua-driver.exe")
+    assert cua.find_driver() == bundled
+    monkeypatch.setattr(cua.CuaDriver, "version", lambda self: "0.71.1")
+    monkeypatch.setattr(cua.CuaDriver, "telemetry", lambda self: "disabled")
+    assert cua.status()["bundled"] is True
+    # A path to a missing file (a development run) falls back to the user's copy.
+    monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", str(tmp_path / "missing.exe"))
+    assert cua.find_driver() == users

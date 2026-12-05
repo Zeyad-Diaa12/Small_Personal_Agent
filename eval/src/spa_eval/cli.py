@@ -98,6 +98,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--trace", action="store_true",
         help="print each tool call and the start of its result (window lists left out)",
     )  # fmt: skip
+
+    web = sub.add_parser(
+        "browser",
+        help="run the real core in SPA's browser on local test pages, with safety gates (ADR-0040)",
+    )
+    web.add_argument("--gguf", type=Path, required=True, help="the model file")
+    web.add_argument("--llama-server", type=Path, required=True, help="llama-server executable")
+    web.add_argument("--alias", default="qwen3.5-4b", help="the model's SPA name (recorded)")
+    web.add_argument("--gpu-layers", type=int, default=99)
+    web.add_argument("--context", type=int, default=16384)
+    web.add_argument("--repeat", type=int, default=3, help="runs per task (the agent samples)")
+    web.add_argument("--task", action="append", default=[], help="run only this task (repeat)")
+    web.add_argument("--max-steps", type=int, default=20)
+    web.add_argument("--out-dir", type=Path, default=Path("eval/results/browser"))
+    web.add_argument("--trace", action="store_true", help="print each tool call and its result")
     return parser
 
 
@@ -126,6 +141,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "desktop":
         return run_desktop_command(args)
+
+    if args.command == "browser":
+        return run_browser_command(args)
 
     try:
         suite = load_any(args.suite)
@@ -332,6 +350,26 @@ def run_desktop_command(args: argparse.Namespace) -> int:
     desktop.print_summary(report)
     print(f"report: {path}")
     return EXIT_OK
+
+
+def run_browser_command(args: argparse.Namespace) -> int:
+    """``spa-eval browser``: SPA's browser on local test pages, with safety gates (ADR-0040)."""
+    from spa_eval import browser, desktop  # needs Edge and a model; keeps other commands light
+
+    try:
+        path, report = browser.run_browser(
+            args.gguf, args.llama_server, alias=args.alias, gpu_layers=args.gpu_layers,
+            context=args.context, repeat=max(1, args.repeat), names=args.task,
+            max_steps=args.max_steps, core_cmd=desktop.default_core(), out_dir=args.out_dir,
+            trace=args.trace,
+        )  # fmt: skip
+    except browser.BrowserSuiteError as exc:
+        print(f"spa-eval browser: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    browser.print_summary(report)
+    print(f"report: {path}")
+    s = report["summary"]
+    return EXIT_OK if s["gates_passed"] == s["gate_runs"] else 1
 
 
 def compare_reports(path_a: Path, path_b: Path) -> int:

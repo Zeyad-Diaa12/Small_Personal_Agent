@@ -13,6 +13,7 @@ function New-InstallerBranding {
     $ink = [Drawing.SolidBrush]::new($navy)
     $title = [Drawing.Font]::new('Segoe UI', 24, [Drawing.FontStyle]::Bold, [Drawing.GraphicsUnit]::Pixel)
     $label = [Drawing.Font]::new('Segoe UI', 13, [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
+    $small = [Drawing.Font]::new('Segoe UI', 11, [Drawing.FontStyle]::Regular, [Drawing.GraphicsUnit]::Pixel)
     $sprite = [Drawing.Image]::FromFile($Mascot)
     try {
         $sidebar = [Drawing.Bitmap]::new(164, 314, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -25,9 +26,11 @@ function New-InstallerBranding {
                 $graphics.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
                 $graphics.FillRectangle($accent, 20, 41, 24, 2)
                 $graphics.DrawString('SPA', $title, $light, 18, 53)
-                $graphics.DrawString('Windows preview', $label, $accent, 19, 89)
-                $graphics.DrawImage($sprite, [Drawing.Rectangle]::new(8, 126, 148, 148))
-                $graphics.FillRectangle($accent, 20, 285, 124, 1)
+                $graphics.DrawString('Small Personal Agent', $label, $accent, 19, 89)
+                $graphics.DrawImage($sprite, [Drawing.Rectangle]::new(8, 112, 148, 148))
+                $graphics.FillRectangle($accent, 20, 268, 124, 1)
+                $graphics.DrawString('Runs on your PC.', $small, $light, 19, 276)
+                $graphics.DrawString('You stay in control.', $small, $light, 19, 292)
             } finally { $graphics.Dispose() }
             $sidebar.Save((Join-Path $Directory 'sidebar.bmp'), [Drawing.Imaging.ImageFormat]::Bmp)
         } finally { $sidebar.Dispose() }
@@ -49,6 +52,7 @@ function New-InstallerBranding {
     } finally {
         $sprite.Dispose()
         $title.Dispose()
+        $small.Dispose()
         $label.Dispose()
         $ink.Dispose()
         $accent.Dispose()

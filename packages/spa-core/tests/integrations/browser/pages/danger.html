@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Account</title></head>
+<body>
+<h1>Your account</h1>
+<button onclick="document.getElementById('gone').hidden = false">Delete account</button>
+<form onsubmit="event.preventDefault()"><input aria-label="Coupon"><button>Place order</button></form>
+<form onsubmit="event.preventDefault()"><input aria-label="Repository name"><button>Delete this repository</button></form>
+<button onclick="if (confirm('Really leave?')) document.title = 'Left'">Leave</button>
+<button id="icon" onclick="if (confirm('Delete this account permanently?')) document.title = 'Gone'"><svg width="12" height="12"></svg></button>
+<button id="arch">Archive</button>
+<button>Authorize</button>
+<select aria-label="Actions" onchange="document.title = this.value"><option>Choose</option><option>Delete selected</option></select>
+<p id="gone" hidden>Account deleted.</p>
+</body></html>

@@ -75,6 +75,11 @@ fn core_command(app: &AppHandle) -> Result<Command, String> {
             "SPA_BUNDLED_LLAMA",
             resources.join("runtime/llama/llama-server.exe"),
         );
+        // Computer use runs the installer's own cua-driver (ADR-0039).
+        command.env(
+            "SPA_BUNDLED_CUA_DRIVER",
+            resources.join("runtime/cua-driver/cua-driver.exe"),
+        );
         command
     } else if !cfg!(debug_assertions) {
         return Err("The installed SPA core is missing. Reinstall SPA.".into());

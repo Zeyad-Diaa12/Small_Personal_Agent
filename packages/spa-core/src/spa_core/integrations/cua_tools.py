@@ -142,33 +142,6 @@ OFFERS: dict[str, Offer] = {
     "parse_visual_regions": Offer(
         "read_only", "Find text and icon regions in a screenshot capture.", "screen", ("capture_id", "options")
     ),
-    # ---- browser ------------------------------------------------------------------------------------
-    "browser_prepare": Offer(
-        "sensitive", "Attach the browser tools to an open browser window (pid, window_id).",
-        "browser", ("pid", "window_id", "allow_launch"),
-    ),
-    "get_browser_state": Offer(
-        "read_only", "Read a browser tab's page as a list of elements with refs.", "browser",
-        ("pid", "window_id", "tab_id", "target_id", "query", "scope_ref"),
-    ),
-    "page": Offer(
-        "read_only", "Read a page's text, or query its DOM with a CSS selector.", "browser",
-        ("pid", "window_id", "action", "css_selector", "attributes"),
-    ),
-    "browser_navigate": Offer("sensitive", "Open a URL in a prepared browser tab.", "browser"),
-    "browser_click": Offer("sensitive", "Click a page element by its ref.", "browser"),
-    "browser_type": Offer("sensitive", "Type into a page element by its ref.", "browser"),
-    "browser_select": Offer("sensitive", "Pick an option of a <select> element.", "browser"),
-    "browser_pointer": Offer("sensitive", "Hover, right-click, double-click, scroll or drag on a page.", "browser"),
-    "browser_dialog": Offer("sensitive", "Read, accept or dismiss a page's alert or confirm dialog.", "browser"),
-    "browser_motion_policy": Offer("reversible", "Turn reduced motion on or off for a tab.", "browser"),
-    "browser_download": Offer(
-        "sensitive", "Download a linked file into a folder (destination_root).", "browser"
-    ),
-    "browser_set_input_files": Offer(
-        "destructive", "Attach local files to a page's upload field (they are sent to the site).",
-        "browser",
-    ),
     # ---- clipboard -----------------------------------------------------------------------------------
     "clipboard_read": Offer("sensitive", "Read the clipboard (include_text for its text).", "clipboard", ("include_text",)),
     "clipboard_write": Offer(
@@ -201,6 +174,8 @@ OFFERS: dict[str, Offer] = {
     "get_session_state": Offer("read_only", "Old session tool (use get_session).", "cursor and sessions", ()),
 }  # fmt: skip
 
+SPA_BROWSER = "web pages go through SPA's browser, which keeps the user's sign-ins apart"
+
 # Never offered, with the reason Settings shows (ADR-0029).
 HELD_BACK: dict[str, str] = {
     "set_config": "could turn telemetry or update checks back on",
@@ -210,9 +185,22 @@ HELD_BACK: dict[str, str] = {
     "start_recording": "records the screen to disk; SPA never stores screenshots",
     "stop_recording": "belongs to recording, which SPA never starts",
     "replay_trajectory": "replays recorded actions without asking for each one",
+    # Web pages go through SPA's own browser instead (ADR-0040 §5).
+    "browser_prepare": SPA_BROWSER,
+    "get_browser_state": SPA_BROWSER,
+    "page": SPA_BROWSER,
+    "browser_navigate": SPA_BROWSER,
+    "browser_click": SPA_BROWSER,
+    "browser_type": SPA_BROWSER,
+    "browser_select": SPA_BROWSER,
+    "browser_pointer": SPA_BROWSER,
+    "browser_dialog": SPA_BROWSER,
+    "browser_motion_policy": SPA_BROWSER,
+    "browser_download": SPA_BROWSER,
+    "browser_set_input_files": SPA_BROWSER,
 }
 
 GROUP_ORDER = (
-    "windows", "keyboard and mouse", "browser", "screen", "clipboard", "automation",
+    "windows", "keyboard and mouse", "screen", "clipboard", "automation",
     "cursor and sessions", "driver", "other",
 )  # fmt: skip

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Computer use through cua-driver (ADR-0026): install state, privacy checks, on/off.
-  // SPA never installs or updates cua-driver; the user does, with its own installer.
+  // The installer bundles cua-driver (ADR-0039); SPA never downloads or updates it.
   import { onMount } from "svelte";
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
@@ -12,6 +12,7 @@
 
   type Status = {
     installed: boolean;
+    bundled?: boolean;
     version?: string;
     telemetry?: "enabled" | "disabled" | "unknown";
     error?: string;
@@ -89,7 +90,7 @@
     {#if !status}
       <span class="chip">{checking ? "checking…" : "unknown"}</span>
     {:else if status.installed}
-      <span class="chip ok">installed{status.version ? ` · ${status.version}` : ""}</span>
+      <span class="chip ok">{status.bundled ? "included with SPA" : "installed"}{status.version ? ` · ${status.version}` : ""}</span>
     {:else}
       <span class="chip warn">not installed</span>
     {/if}
@@ -115,8 +116,9 @@
   <section class="panel">
     <h2><Icon name="info" size={14} /> Install cua-driver</h2>
     <p class="note top">
-      SPA does not download programs for you. Install cua-driver yourself from its official project page,
-      <code>github.com/trycua/cua</code>, then press <b>Check again</b>. SPA finds it on your PATH or in its usual install folder.
+      The SPA installer includes cua-driver. If it is missing, reinstall SPA. In a development copy, install
+      cua-driver from its official project page, <code>github.com/trycua/cua</code>, then press <b>Check again</b>.
+      SPA finds it on your PATH or in its usual install folder.
     </p>
   </section>
 {/if}
@@ -131,7 +133,7 @@
       {#each status.core as name (name)}<li>{pretty(name)}</li>{/each}
     </ul>
     <p class="note">
-      The other {Math.max(0, (status.offered ?? 0) - status.core.length)} (browser, screen, clipboard, menus,
+      The other {Math.max(0, (status.offered ?? 0) - status.core.length)} (screen, clipboard, menus,
       windows, sessions and more) wait in a catalog. The model loads the ones it needs for a task with
       <code>find_tools</code>, which keeps the context small. Running scripts or starting a shell asks you
       every time, in Auto mode too.

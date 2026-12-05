@@ -59,7 +59,12 @@ once a chat read outside text, where only the user edits the free-text fields (A
 running tasks folded step by step and big input read in pieces with `read_more`, plus a context
 meter (ADR-0037), harder windows handled by a real click for classic tabs and lists (the user
 can turn it off), Space for buttons, and a driver restart that describes a blocking dialog
-(ADR-0038).
+(ADR-0038), cua-driver bundled in the Windows installer, pinned and signature-checked at build
+time, still off until the user turns computer use on (ADR-0039), browser use through Playwright
+in SPA's own Edge profile with a page reader adapted from browser-use and cua-driver for what
+lies outside the page (ADR-0040), Auto mode asking only for payments, deleting and running code,
+and after outside text asking to send only when the user's own data could go with it, once per
+site or app per task (ADR-0041).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
@@ -85,9 +90,9 @@ These come from the project vision and override convenience.
 3. **User control & approval gates.** Sensitive or destructive actions (deleting files,
    sending messages, spending money, changing system settings, granting access) require
    user approval. The agent must be able to pause, resume, cancel. A user may opt in to
-   Auto mode (ADR-0027). It runs actions without asking, but it never skips approval for
-   running code or for payments. Once a chat has read text written by others, it asks again
-   before irreversible actions and before sending data off the device.
+   Auto mode (ADR-0027, ADR-0041). It runs actions without asking, but it never skips approval
+   for payments, deleting or running code. Once a chat has read text written by others and the
+   user's own data, it asks again before sending data off the device.
 4. **Transparency & traceability.** Every agent action is logged in a form the user can
    inspect. Local vs. external processing is always distinguishable.
 5. **Least privilege for tools.** Users decide which tools, MCP servers and services the

@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import functools
+import os
+import shutil
+import threading
 import time
+from collections.abc import Iterator
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -78,3 +83,48 @@ def check():
 def harness(tmp_path: Path):
     """An agent with scripted model replies: ``harness([ModelResponse...])``."""
     return functools.partial(Harness, tmp_path)
+
+
+# ---- SPA's browser (ADR-0040) ------------------------------------------------------------------
+# Tests never open real websites: pages are served from tests/integrations/browser/pages on
+# 127.0.0.1. Tests marked ``browser`` drive a real Edge or Chrome, headless, and are skipped
+# when neither is installed.
+PAGES = Path(__file__).parent / "integrations" / "browser" / "pages"
+
+
+def _browser_installed() -> bool:
+    places = [
+        Path(os.environ.get(v, "")) / sub
+        for v in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+        for sub in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe")
+    ]
+    names = ("microsoft-edge", "google-chrome", "google-chrome-stable")
+    return any(p.is_file() for p in places) or any(shutil.which(n) for n in names)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if _browser_installed():
+        return
+    skip = pytest.mark.skip(reason="neither Edge nor Chrome is installed")
+    for item in items:
+        if "browser" in item.keywords:
+            item.add_marker(skip)
+
+
+class _Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def local_site() -> Iterator[str]:
+    """The test pages, served on 127.0.0.1 at a free port; yields the base URL."""
+    handler = functools.partial(_Quiet, directory=str(PAGES))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()

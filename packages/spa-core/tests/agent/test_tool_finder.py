@@ -27,8 +27,8 @@ def test_find_tools_lists_searches_and_loads() -> None:
         "computer__zoom": tool(
             "computer__zoom", "Zoom into part of a window.", "screen", deferred=True
         ),
-        "computer__browser_click": tool(
-            "computer__browser_click", "Click in a browser page.", "browser", deferred=True
+        "browser_scroll": tool(
+            "browser_scroll", "Scroll the page in SPA's browser.", "browser", deferred=True
         ),
         "read_file": tool("read_file"),
     }
@@ -37,7 +37,7 @@ def test_find_tools_lists_searches_and_loads() -> None:
     listing = finder.run({})
     assert "screen:" in listing and "browser:" in listing and "read_file" not in listing
     assert "computer__zoom" in finder.run({"query": "zoom"})
-    assert "browser_click" not in finder.run({"query": "zoom"})
+    assert "browser_scroll" not in finder.run({"query": "zoom"})
     assert "No tools match" in finder.run({"query": "teleport"})
     out = finder.run({"load": ["zoom", "computer__nope"]})
     assert list(loaded) == ["computer__zoom"]

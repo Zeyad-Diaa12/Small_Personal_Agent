@@ -6,6 +6,7 @@ tool returns, and nothing an MCP server says about itself, can change a decision
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -19,6 +20,7 @@ from spa_core.policy.paths import (
     normalize,
     off_limits_folders,
 )
+from spa_core.policy.private_text import mentions, own_words
 from spa_core.tools.base import RISKS, Tool
 
 Action = Literal["allow", "ask", "deny"]
@@ -73,20 +75,25 @@ def decide(
     tainted: bool = False,
     trusted_sources: frozenset[str] = frozenset(),
     own_data: Path | None = None,
+    private: bool = False,
+    user_words: str = "",
+    profile_values: tuple[str, ...] = (),
 ) -> Decision:
-    """Allow, ask or deny one call. In this order (ADR-0027):
+    """Allow, ask or deny one call. In this order (ADR-0027, ADR-0041):
 
     1. deny: protected folders (system, other users), SPA's own data (read or written) and
        secrets;
-    2. ask, once only: payments, anything that can run code, and, once the chat has read
-       text written by others, anything that sends data off the computer (both modes, even
-       with a grant: such text could have the model send what it read elsewhere);
-    3. memory changes: allow (the chat shows Undo), but ask once the chat read text written
+    2. ask, once only, in both modes: payments, anything that can run code, deleting and
+       overwriting, and uploads after the chat read text written by others;
+    3. sending data off the computer after the chat read text written by others asks when
+       the user's own data could go with it: the chat also read it (``private``), or the call
+       holds an About you value or saved fact. Text the user wrote themselves never asks. A
+       "task" grant covers one site or app (both modes, even with a tool grant);
+    4. memory changes: allow (the chat shows Undo), but ask once the chat read text written
        by others (ADR-0036);
-    4. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
-       things that cannot be undone (or always-ask tools) after the chat read text written
-       by others;
-    5. Manual mode: by risk, folders and the user's grants (ADR-0012).
+    5. Auto mode: allow, except unknown-risk tools of a server the user did not trust, and
+       always-ask tools after the chat read text written by others;
+    6. Manual mode: by risk, folders and the user's grants (ADR-0012).
     """
     forbidden = off_limits_folders() if forbidden is None else forbidden
     risk = effective_risk(tool, args, overrides)
@@ -110,7 +117,7 @@ def decide(
     if key in grants.always and not may_always_allow(tool, overrides):
         grants = Grants(always=grants.always - {key}, task=grants.task)
 
-    if "money" in tool.side_effects:
+    if "money" in tool.side_effects or tool.pays(args):
         return Decision("ask", risk, "payments always need approval", ("once",))
     if tool.executes(args):
         return Decision("ask", risk, "it can run programs or code, so it always asks", ("once",))
@@ -118,20 +125,34 @@ def decide(
         return Decision(
             "ask", risk, "files there run on their own later, so it always asks", ("once",)
         )
-    if tainted and tool.sends_off(args):
-        app = tool.sends_to(args)
-        if app:
-            key = f"typing:{app}"
+    if risk == "destructive":
+        return Decision("ask", risk, "deleting or overwriting asks every time", ("once",))
+    if tainted and tool.uploads(args):
+        return Decision(
+            "ask", risk, "this chat read text from outside SPA, and this uploads a file",
+            ("once",),
+        )  # fmt: skip
+    if (
+        tainted
+        and tool.sends_off(args)
+        and _may_carry_own_data(tool, args, private, user_words, profile_values)
+    ):
+        target = tool.sends_to(args)
+        if target:
+            key = target if target.startswith("site:") else f"typing:{target}"
+            name = target.removeprefix("site:")
             if key in grants.task:
-                return Decision("allow", risk, f"you allowed typing into {app} for this task")
+                return Decision("allow", risk, f"you allowed {name} for this task")
             return Decision(
                 "ask", risk,
-                f"this chat read text from outside SPA, and {app} can send what is typed into it",
+                f"this chat read text from outside SPA and your own data, and {name} can send"
+                " what is typed into it",
                 ("once", "task"), grant=key,
             )  # fmt: skip
         return Decision(
             "ask", risk,
-            "this chat read text from outside SPA, and this sends data off the computer",
+            "this chat read text from outside SPA and your own data, and this sends data off"
+            " the computer",
             ("once",),
         )  # fmt: skip
     # Memory changes (ADR-0036): shown in the chat with Undo, so no card, until the chat read
@@ -152,9 +173,7 @@ def decide(
             and (bool(tool.server_identity) or tool.source != "builtin")
             and (tool.server_identity or tool.source) not in trusted_sources
         )
-        allowed = [Path(f) for f in allowed_folders]
-        outside = [p for p in writes if not any(is_inside(p, f) for f in allowed)]
-        if tainted and (risk == "destructive" or tool.always_ask or outside):
+        if tainted and tool.always_ask:
             return Decision(
                 "ask", risk, "this chat read text from outside SPA (web, apps or clipboard)",
                 ("once",),
@@ -189,3 +208,30 @@ def decide(
         "unknown": "risk not set yet (external tool)",
     }
     return Decision("ask", risk, reasons.get(risk, risk), scopes)
+
+
+def _texts(value: Any) -> list[str]:
+    """Every non-blank string in a call's arguments, however deep (lists of steps, objects)."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list | tuple):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
+def _may_carry_own_data(
+    tool: Tool,
+    args: dict[str, Any],
+    private: bool,
+    user_words: str,
+    profile_values: tuple[str, ...],
+) -> bool:
+    """Whether a sending call could carry the user's own data (ADR-0041)."""
+    shown = {k: v for k, v in args.items() if not k.startswith("_")}
+    typed = tool.typed(args)
+    # The user's own words are exempt only when they are all the text the call carries.
+    if _texts(shown) == [typed] and own_words(typed, user_words):
+        return False
+    return private or mentions(json.dumps(shown, ensure_ascii=False, default=str), profile_values)

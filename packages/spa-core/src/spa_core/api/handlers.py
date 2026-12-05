@@ -74,6 +74,9 @@ class Services(Protocol):
 
     def mcp_sign_out(self, server_id: str) -> None: ...
 
+    def browser_status(self) -> dict[str, Any]: ...
+    def browser_open_window(self) -> dict[str, Any]: ...
+    def browser_clear_data(self) -> dict[str, Any]: ...
     def skills_list(self) -> dict[str, Any]: ...
 
     def skill_get(self, name: str) -> dict[str, Any]: ...
@@ -108,6 +111,7 @@ class RpcHandlers:
         h("task.pause", lambda p: agent.pause())
         h("task.resume", lambda p: agent.resume())
         h("task.cancel", lambda p: agent.cancel())
+        h("task.continue", lambda p: agent.continue_task())
         h("agent.stop", lambda p: agent.stop())
         h("agent.resume", lambda p: agent.unstop())
         h("chat.clear", lambda p: self._chat(chats.new))  # older companions: same as a new chat
@@ -166,6 +170,10 @@ class RpcHandlers:
             str(p["server"]), str(p["kind"]), str(p["key"]))))  # fmt: skip
         h("mcp.sign_in", lambda p: self._checked(lambda: app.mcp_sign_in(str(p["server"]))))
         h("mcp.sign_out", lambda p: self._checked(lambda: app.mcp_sign_out(str(p["server"]))))
+        # SPA's browser (ADR-0040): the user signs in there; clearing it deletes its profile.
+        h("browser.status", lambda p: app.browser_status())
+        h("browser.open_window", lambda p: self._checked(app.browser_open_window))
+        h("browser.clear_data", lambda p: self._checked(app.browser_clear_data))
         # Skills (ADR-0032): only the user changes them, from Settings.
         h("skills.list", lambda p: app.skills_list())
         h("skills.get", lambda p: self._checked(lambda: app.skill_get(str(p["name"]))))
