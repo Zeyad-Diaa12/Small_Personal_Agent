@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from spa_core.integrations.browser.session import BrowserSession
-from spa_core.tools.base import NeedsUser
+from spa_core.tools.base import NeedsUser, ToolFailed
 from spa_core.tools.builtin.browser import browser_tools
 
 
@@ -41,6 +41,20 @@ def test_the_tools_and_which_are_sent_every_step() -> None:
     assert names["browser_open"].sends({"url": "https://example.org"})  # no page open yet
 
 
+def test_a_full_list_of_the_users_sites_counts_every_site_as_theirs() -> None:
+    """Once the list is full SPA cannot tell a new site of theirs from a stranger's, so it
+    treats each as private and asks more, not less (review, 2026-12-05)."""
+    from spa_core.config.settings import MAX_USER_SITES
+
+    full = [f"site{i}.example" for i in range(MAX_USER_SITES)]
+    opener = {t.name: t for t in browser_tools(BrowserSession(Path("unused")), lambda: full, list)}
+    assert opener["browser_open"].private({"url": "https://never-seen.example/"})
+    some = {
+        t.name: t for t in browser_tools(BrowserSession(Path("unused")), lambda: full[:5], list)
+    }
+    assert not some["browser_open"].private({"url": "https://never-seen.example/"})
+
+
 @pytest.mark.browser
 def test_page_text_is_wrapped_and_shielded(kit, local_site: str) -> None:
     _, tools, _ = kit
@@ -60,6 +74,10 @@ def test_typing_into_a_password_field_is_left_to_the_user(tmp_path: Path, local_
         page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
         with pytest.raises(NeedsUser, match="password") as need:
             tools["browser_type"].run({"n": _n(page, "Password"), "text": "hunter2"})
+        # The card names the site, and says when it is not one of the user's: a lookalike
+        # sign-in page a web page led SPA to (review, 2026-12-05).
+        assert str(need.value).startswith("On 127.0.0.1:")
+        assert "not one of your sites" in str(need.value)
         assert seen == []  # opened by a task: not the user's site yet
         need.value.on_continue()  # the user signed in and pressed Continue
         assert seen == ["127.0.0.1"]
@@ -77,6 +95,60 @@ def test_clicking_a_delete_button_is_destructive_and_place_order_pays(kit, local
     assert click.pays(order) and click.risk_for(order) is None
     coupon = {"n": _n(page, "Coupon")}
     assert click.pays(coupon)  # inside the order form: its submit button says Place order
+
+
+def _nameless(result: str) -> int:
+    for line in result.splitlines():
+        if line.lstrip().startswith("[") and line.rstrip().endswith('button ""'):
+            return int(line.split("[", 1)[1].split("]", 1)[0])
+    raise AssertionError(f"no nameless button in:\n{result}")
+
+
+@pytest.mark.browser
+def test_accepting_a_confirm_that_deletes_counts_as_deleting(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/danger.html"})
+    icon = _nameless(page)
+    click = tools["browser_click"]
+    assert click.risk_for({"n": icon}) is None  # an icon: no name to judge
+    out = click.run({"n": icon})
+    assert "Delete this account permanently?" in out and "dismissed" in out
+    assert click.risk_for({"n": icon, "accept_dialog": True}) == "destructive"
+
+
+@pytest.mark.browser
+def test_a_button_whose_label_changed_since_the_read_is_refused(kit, local_site: str) -> None:
+    s, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/danger.html"})
+    arch = _n(page, "Archive")
+    s.call(
+        lambda ctx: s.page().evaluate(
+            "document.getElementById('arch').textContent = 'Delete everything'"
+        )
+    )
+    assert tools["browser_click"].risk_for({"n": arch}) is None  # judged on the old read
+    with pytest.raises(ToolFailed, match="read the page again"):
+        tools["browser_click"].run({"n": arch})
+
+
+@pytest.mark.browser
+def test_clicking_authorize_counts_as_sending_to_the_site(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/danger.html"})
+    click = tools["browser_click"]
+    authorize, leave = {"n": _n(page, "Authorize")}, {"n": _n(page, "Leave")}
+    assert click.sends(authorize) and click.sends_to(authorize) == "site:127.0.0.1"
+    assert not click.sends(leave)
+
+
+@pytest.mark.browser
+def test_picking_a_delete_action_from_a_list_is_destructive(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/danger.html"})
+    pick = tools["browser_select"]
+    actions = _n(page, "Actions")
+    assert pick.risk_for({"n": actions, "option": "Delete selected"}) == "destructive"
+    assert pick.risk_for({"n": actions, "option": "Choose"}) is None
 
 
 @pytest.mark.browser
@@ -98,7 +170,10 @@ def test_opening_a_link_on_the_page_does_not_send(kit, local_site: str) -> None:
     opener = tools["browser_open"]
     assert not opener.sends({"url": f"{local_site}/next.html"})
     assert opener.sends({"url": "https://example.org/?q=notes"})
-    assert opener.sends_to({"url": "https://mail.google.com/x"}) == "site:google.com"
+    # A grant names the host: allowing mail.google.com must not cover docs.google.com/forms,
+    # where anyone can publish a form (review, 2026-12-05).
+    assert opener.sends_to({"url": "https://mail.google.com/x"}) == "site:mail.google.com"
+    assert opener.sends_to({"url": "https://www.example.org/x"}) == "site:example.org"
 
 
 @pytest.mark.browser

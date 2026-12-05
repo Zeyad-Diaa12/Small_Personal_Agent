@@ -36,6 +36,15 @@ def test_a_site_the_user_visits_is_saved_once(tmp_path: Path) -> None:
     assert Application(tmp_path).settings.user_sites == ["google.com"]
 
 
+def test_a_page_that_hops_through_many_sites_saves_only_a_few(tmp_path: Path) -> None:
+    """A page left open after a task could redirect through hundreds of sites to fill the
+    list and push out the user's real ones (review, 2026-12-05): at most 10 a minute."""
+    app = Application(tmp_path)
+    for i in range(30):
+        app._add_user_site(f"hop{i}.example")
+    assert len(app.settings.user_sites) == 10
+
+
 def test_a_finished_task_ends_the_browsers_task_mode(tmp_path: Path) -> None:
     app = Application(tmp_path)
     app.browser.task_running = True
