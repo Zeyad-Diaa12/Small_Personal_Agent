@@ -18,6 +18,12 @@ companion and MCP tools. The [ADRs](docs/decisions/) record the architecture. Ev
 for the [final base model](docs/decisions/open-questions.md), with Qwen 3.5 and Gemma 4 available
 as working models. See the [Windows quick start](docs/windows-quick-start.md) if you received a preview installer.
 
+## Download
+
+Every preview is on the [Releases page](../../releases): the Windows installer, its SHA-256
+checksum, the quick start and the third-party notices. Previews are not signed yet, so Windows
+SmartScreen warns before the first run.
+
 ## Repository map
 
 | Path | What's there |
