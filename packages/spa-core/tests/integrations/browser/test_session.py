@@ -57,6 +57,19 @@ def test_a_closed_window_starts_again(session: BrowserSession, local_site: str) 
 
 
 @pytest.mark.browser
+def test_a_window_closed_before_spa_noticed_starts_again(
+    session: BrowserSession, local_site: str
+) -> None:
+    """When the user closes the window, Playwright hears of it only at the next call
+    (review, 2026-12-05). That call opens the browser again instead of failing."""
+    session.task_running = True
+    _goto(session, f"{local_site}/index.html")
+    session.call(lambda ctx: ctx.close())
+    session._closed = False  # the close event has not been seen yet
+    assert _goto(session, f"{local_site}/next.html") == "Next"
+
+
+@pytest.mark.browser
 def test_pages_the_user_visits_without_a_task_are_recorded(
     session: BrowserSession, local_site: str
 ) -> None:

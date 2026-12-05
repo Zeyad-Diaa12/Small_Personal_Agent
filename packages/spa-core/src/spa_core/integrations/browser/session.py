@@ -146,10 +146,19 @@ class BrowserSession:
 
     # ---- on the browser's thread -----------------------------------------------------------
     def page(self) -> Page:
-        """The tab SPA works in; a new one if none is open."""
+        """The tab SPA works in; a new one if none is open. If the user closed the window and
+        Playwright has not heard yet, the browser starts again (nothing has been done yet)."""
+        try:
+            return self._live_page()
+        except Error:
+            self._closed, self._active = True, None
+            return self._live_page()
+
+    def _live_page(self) -> Page:
         ctx = self._context()
         if self._active is None or self._active.is_closed() or self._active not in ctx.pages:
             self._active = ctx.pages[-1] if ctx.pages else ctx.new_page()
+        self._active.title()  # one round trip: fails if the window is gone
         return self._active
 
     def select(self, page: Page) -> None:

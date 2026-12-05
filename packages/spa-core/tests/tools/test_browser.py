@@ -44,9 +44,16 @@ def test_the_tools_and_which_are_sent_every_step() -> None:
 def test_a_browser_that_does_not_answer_gives_a_clear_error(monkeypatch) -> None:
     from concurrent.futures import CancelledError
 
+    from playwright.sync_api import Error
+
     s = BrowserSession(Path("unused"))
     tools = {t.name: t for t in browser_tools(s, list, list)}
-    for exc, said in ((TimeoutError(), "may still finish"), (CancelledError(), "cancelled")):
+    cases = (
+        (TimeoutError(), "may still finish"),
+        (CancelledError(), "cancelled"),
+        (Error("Target page, context or browser has been closed"), "has been closed"),
+    )
+    for exc, said in cases:
 
         def fail(fn, timeout=120.0, exc=exc):
             raise exc
@@ -220,6 +227,16 @@ def test_a_confirm_is_dismissed_unless_the_click_accepts_it(kit, local_site: str
     assert "Really leave?" in out and "dismissed" in out
     out = tools["browser_click"].run({"n": leave, "accept_dialog": True})
     assert '"Left"' in out
+
+
+@pytest.mark.browser
+def test_the_next_action_after_the_user_closed_the_window_works(kit, local_site: str) -> None:
+    s, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/form.html"})
+    s.call(lambda ctx: ctx.close())
+    s._closed = False  # the close event has not been seen yet
+    out = tools["browser_open"].run({"url": f"{local_site}/next.html"})
+    assert "Next" in out and "outside the page" not in out
 
 
 @pytest.mark.browser

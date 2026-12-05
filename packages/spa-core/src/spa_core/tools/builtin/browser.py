@@ -114,6 +114,9 @@ class _Browser:
             ) from exc
         except CancelledError as exc:
             raise ToolFailed("Error: the browser action was cancelled.") from exc
+        except Error as exc:  # outside the action itself: opening the tab, reading the page
+            first = str(exc).strip().splitlines()[0] if str(exc).strip() else "browser error"
+            raise ToolFailed(f"Error: {first}") from exc
         finally:
             # Only the click that asked may accept a dialog; never a later page or timer.
             self.accept_next_dialog = False
