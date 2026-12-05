@@ -146,7 +146,7 @@ UninstPage custom un.SpaDataPage un.SpaDataLeave
 !macro SPA_WELCOME_TEXT
   !define MUI_WELCOMEPAGE_TITLE "Welcome to SPA, your small personal agent"
   !define MUI_WELCOMEPAGE_TITLE_3LINES
-  !define MUI_WELCOMEPAGE_TEXT "SPA lives on your desktop and helps with questions, writing, files and apps. Its AI runs on this PC.$\r$\n$\r$\nSetup installs SPA, llama.cpp to run the AI model, and cua-driver so SPA can work in your app windows.$\r$\n$\r$\nWhen SPA starts, it helps you download a starter model (1.3 GB or more), only after you confirm.$\r$\n$\r$\nSelect Next to continue."
+  !define MUI_WELCOMEPAGE_TEXT "SPA lives on your desktop and helps with questions, writing, files and apps. Its AI runs on this PC.$\r$\n$\r$\nSetup installs SPA, llama.cpp to run the AI model, cua-driver so SPA can work in your app windows, and Playwright so it can use websites in its own Edge window.$\r$\n$\r$\nWhen SPA starts, it helps you download a starter model (1.3 GB or more), only after you confirm.$\r$\n$\r$\nSelect Next to continue."
 !macroend
 
 !macro NSIS_HOOK_PREFINISHPAGE
