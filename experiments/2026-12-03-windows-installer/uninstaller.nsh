@@ -65,7 +65,7 @@ Function un.SpaDataPage
   Pop $SpaModels
   ${NSD_CreateCheckbox} 0 44u 100% 12u "Chats, saved notes and activity log"
   Pop $SpaHistory
-  ${NSD_CreateCheckbox} 0 60u 100% 12u "Settings, connection keys and skills"
+  ${NSD_CreateCheckbox} 0 60u 100% 12u "Settings, connection keys, skills and website sign-ins"
   Pop $SpaPreferences
 
   ${NSD_CreateLink} 0 80u 60u 10u "Select all"
