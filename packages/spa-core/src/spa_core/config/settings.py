@@ -10,7 +10,7 @@ import hashlib
 import ipaddress
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlsplit
@@ -358,9 +358,57 @@ class CompanionSettings:
         self.scale = 2 if int(self.scale) == 2 else 3
 
 
+# Cloud models (ADR-0043): where the model runs when not on this computer.
+CLOUD_PROVIDERS = {"openrouter": "OpenRouter", "chatgpt": "ChatGPT"}
+CHATGPT_CONTEXT = 128000  # OpenAI publishes no context size for the plan's models
+CLOUD_CONTEXT = 32768  # an OpenRouter model whose list entry gave none
+CLOUD_MAX_TOKENS = 8192  # room kept for the answer
+
+
+@dataclass
+class CloudSettings:
+    """A cloud model the user chose (ADR-0043). Keys and sign-ins live in the secret store."""
+
+    provider: str = ""  # "" = the model on this computer; else a CLOUD_PROVIDERS key
+    openrouter_model: str = ""
+    openrouter_context: int = 0  # from OpenRouter's model list
+    chatgpt_model: str = ""
+    # Per provider: whether screenshots and other images may go to it (off by default).
+    images: dict[str, bool] = field(default_factory=dict)
+    # OpenRouter: only providers that keep no data (``provider.zdr``).
+    zdr: bool = True
+
+    def __post_init__(self) -> None:
+        if self.provider not in CLOUD_PROVIDERS:
+            self.provider = ""
+        self.openrouter_model = str(self.openrouter_model or "")[:200]
+        self.chatgpt_model = str(self.chatgpt_model or "")[:200]
+        try:
+            self.openrouter_context = max(0, min(int(self.openrouter_context), 4_000_000))
+        except (TypeError, ValueError):
+            self.openrouter_context = 0
+        images = self.images if isinstance(self.images, dict) else {}
+        self.images = {k: True for k, v in images.items() if k in CLOUD_PROVIDERS and v is True}
+        self.zdr = self.zdr is not False
+
+    def model_name(self) -> str:
+        return self.openrouter_model if self.provider == "openrouter" else self.chatgpt_model
+
+    def context(self) -> int:
+        if self.provider == "chatgpt":
+            return CHATGPT_CONTEXT
+        return self.openrouter_context or CLOUD_CONTEXT
+
+    def label(self) -> str:
+        """What the chat, the menu and approval cards show: "Cloud · OpenRouter · a/b"."""
+        return f"Cloud · {CLOUD_PROVIDERS[self.provider]} · {self.model_name()}"
+
+
 @dataclass
 class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
+    # A cloud model instead of the local one, when the user chose it (ADR-0043).
+    cloud: CloudSettings = field(default_factory=CloudSettings)
     companion: CompanionSettings = field(default_factory=CompanionSettings)
     # Folders where reversible changes run without asking (ADR-0012 §3).
     allowed_folders: list[str] = field(default_factory=list)
@@ -414,9 +462,25 @@ class Settings:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def for_agent(self) -> Settings:
+        """The settings the agent works with: with a cloud model in use, its name, context and
+        image choice stand in for the local model's (ADR-0043). The saved settings keep the
+        local model as it was."""
+        c = self.cloud
+        if not c.provider:
+            return self
+        name = c.model_name()
+        view = replace(
+            self.model, alias=name, context=c.context(), max_tokens=CLOUD_MAX_TOKENS,
+            compact_at=0, external_url=f"cloud:{c.provider}",
+            vision={name: True} if c.images.get(c.provider) else {}, projectors={},
+        )  # fmt: skip
+        return replace(self, model=view)
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Settings:
         model = ModelSettings(**_known(ModelSettings, data.get("model", {})))
+        cloud = CloudSettings(**_known(CloudSettings, data.get("cloud", {})))
         companion = CompanionSettings(**_known(CompanionSettings, data.get("companion", {})))
         servers = [
             McpServerSettings(**_known(McpServerSettings, s)) for s in data.get("mcp_servers", [])
@@ -425,7 +489,8 @@ class Settings:
         rest.pop("model", None)
         rest.pop("mcp_servers", None)
         rest.pop("companion", None)
-        return cls(model=model, companion=companion, mcp_servers=servers, **rest)
+        rest.pop("cloud", None)
+        return cls(model=model, cloud=cloud, companion=companion, mcp_servers=servers, **rest)
 
 
 def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:

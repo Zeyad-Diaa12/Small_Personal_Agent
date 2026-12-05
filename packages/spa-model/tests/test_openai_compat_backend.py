@@ -225,3 +225,26 @@ def test_llama_cpp_timings_are_parsed() -> None:
     assert timings.prompt_s == 0.25
     assert timings.generation_tokens_per_s == 64.2
     assert _parse_timings(None) is None
+
+
+def test_remote_servers_get_extra_fields_and_no_llama_cpp_requests(fake_server) -> None:
+    """OpenRouter (ADR-0043): the zero-data-retention field goes with every call, and the
+    llama.cpp-only endpoints are never asked, so no prompt goes anywhere twice."""
+    backend = OpenAICompatBackend(
+        "or/model", fake_server.base_url, api_key="k", allow_remote=True,
+        extra_body={"provider": {"zdr": True}}, engine="openrouter",
+    )  # fmt: skip
+    backend.generate([Message("user", "hi")], [], GenerationConfig())
+    assert fake_server.requests[-1]["provider"] == {"zdr": True}
+    sent = len(fake_server.requests)
+    with pytest.raises(BackendError):
+        backend.count_tokens([Message("user", "hi")], [])
+    assert len(fake_server.requests) == sent
+
+
+def test_an_error_inside_a_200_reply_is_an_error(fake_server) -> None:
+    """OpenRouter can answer 200 with only an error object when a provider fails."""
+    fake_server.handler = lambda p: (200, {"error": {"code": 502, "message": "provider down"}})
+    backend = OpenAICompatBackend("m", fake_server.base_url, allow_remote=True)
+    with pytest.raises(BackendError, match="provider down"):
+        backend.generate([Message("user", "hi")], [], GenerationConfig())

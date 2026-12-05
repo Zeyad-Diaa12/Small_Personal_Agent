@@ -15,3 +15,11 @@ Hardware-aware performance (ADR-0033):
 - `benchmark.py` is the speed test: up to three setups (CPU, SPA's Vulkan build, the user's
   own llama-server), each timed on a fixed prompt, and the fastest kept.
 - `setup.py` pins the CPU and Vulkan llama.cpp builds that first-run setup downloads.
+
+Cloud models the user chooses instead (ADR-0043):
+
+- `cloud.py` holds the OpenRouter key (in the secret store), builds the backend for the chosen
+  OpenRouter or ChatGPT model, audits each call (provider, model, token counts; never
+  content) and says provider errors in plain words.
+- `chatgpt_auth.py` is the "Sign in with ChatGPT" flow: PKCE on a `127.0.0.1` callback, the
+  issued client ID, one refresh at a time, and sign-out that revokes the token.

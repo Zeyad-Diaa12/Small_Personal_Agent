@@ -92,3 +92,37 @@ def test_the_old_single_accessory_colour_moves_onto_each_accessory() -> None:
     # A file that already has per-item colours keeps them.
     kept = Appearance.from_dict({"accessory": "#a63d2d", "accessory_colors": {"hat": "#123456"}})
     assert kept.accessory_colors == {"hat": "#123456"}
+
+
+def test_cloud_settings_round_trip_and_stay_off_by_default() -> None:
+    """ADR-0043: the local model is the default; a cloud choice survives saving."""
+    from spa_core.config.settings import CloudSettings
+
+    assert Settings().cloud.provider == "" and Settings().cloud.zdr is True
+    s = Settings(cloud=CloudSettings(provider="openrouter", openrouter_model="a/b",
+                                     openrouter_context=200000,
+                                     images={"openrouter": True}))  # fmt: skip
+    back = Settings.from_dict(s.to_dict())
+    assert back.cloud == s.cloud
+    # Unknown providers and junk fall back to the local model; images only for known ones.
+    odd = Settings.from_dict(
+        {"cloud": {"provider": "anthropic", "images": {"x": True, "chatgpt": 1}}}
+    )
+    assert odd.cloud.provider == "" and odd.cloud.images == {}
+
+
+def test_the_agent_sees_the_cloud_model_and_its_budget() -> None:
+    from spa_core.config.settings import CHATGPT_CONTEXT, CloudSettings
+
+    local = Settings()
+    assert local.for_agent() is local
+    s = Settings(cloud=CloudSettings(provider="openrouter", openrouter_model="a/b",
+                                     openrouter_context=200000))  # fmt: skip
+    view = s.for_agent()
+    assert view.model.alias == "a/b" and view.model.context == 200000
+    assert not view.model.sees_images()  # images stay home until the user turns them on
+    s.cloud.images = {"openrouter": True}
+    assert s.for_agent().model.sees_images()
+    assert s.model.alias == "qwen3.5-4b"  # the saved local settings are untouched
+    plan = Settings(cloud=CloudSettings(provider="chatgpt", chatgpt_model="gpt-x"))
+    assert plan.for_agent().model.context == CHATGPT_CONTEXT
