@@ -1,9 +1,33 @@
-"""The prompt's note on SPA's browser (ADR-0040): there only while browser use is on."""
+"""The prompt: SPA's browser (ADR-0040), which way to act (ADR-0042) and the reply language."""
 
 from __future__ import annotations
 
-from spa_core.agent.prompt import system_prompt
+import pytest
+from spa_core.agent.prompt import reply_language, system_prompt
 from spa_core.config import Settings
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("ابحث عن سعر ايفون ١٧", "Arabic"),  # noqa: RUF001 (Arabic-Indic digits, as typed)
+        ("найди цену телефона", "Russian"),
+        ("东京的天气怎么样", "Chinese"),
+        ("東京の天気はどうですか", "Japanese"),
+        ("서울 날씨 어때", "Korean"),
+        ("मौसम कैसा है", "Hindi"),
+    ],
+)
+def test_a_message_in_another_script_asks_for_a_reply_in_that_language(
+    text: str, language: str
+) -> None:
+    """Asked in Arabic, a model replied in English (reported 2026-12-05). Small models follow
+    a note on the message itself far better than a rule in the system prompt."""
+    note = reply_language(text)
+    assert language in note and "reply" in note.lower()
+    assert reply_language("search for the iPhone 17 price") == ""
+    assert reply_language("open https://example.com و ابحث") != ""  # mostly Arabic words count
+    assert "same language" in system_prompt(Settings())
 
 
 def test_the_prompt_says_which_way_to_act() -> None:

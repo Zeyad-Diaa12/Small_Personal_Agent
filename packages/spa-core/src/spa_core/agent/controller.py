@@ -47,7 +47,7 @@ from spa_core.agent.context import (
 )
 from spa_core.agent.events import Emit
 from spa_core.agent.pieces import Pieces
-from spa_core.agent.prompt import system_prompt, with_notes
+from spa_core.agent.prompt import reply_language, system_prompt, with_notes
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
@@ -374,7 +374,9 @@ class Agent:
         fixed = len(base) + len(json.dumps([t.spec.to_mcp() for t in self._tools()]))
         piece = pieces.piece_size(self._budget.chars(s.model.context, s.model.max_tokens) - fixed)
         shown = self._pieces.shorten(text, piece, with_end=True)
-        turn: list[Message] = [Message("user", with_notes(shown, self._notes(text)))]
+        # The reply-language note, like the notes, is for this task only (2026-12-05).
+        first = with_notes(shown, self._notes(text)) + reply_language(text)
+        turn: list[Message] = [Message("user", first)]
         started = self._skills.started(text) if self._skills else None
         if started:
             turn += self._start_skill(started)

@@ -78,6 +78,22 @@ def test_a_rejected_tool_is_not_asked_about_again_in_the_task(harness, tmp_path:
     assert not a.exists() and not b.exists()
 
 
+def test_an_arabic_message_reaches_the_model_with_a_reply_language_note(harness) -> None:
+    """The note is for this task only: the chat keeps the user's own words."""
+    seen: list[str] = []
+
+    def model(messages, tools) -> ModelResponse:
+        seen.append(next(m.content for m in reversed(messages) if m.role == "user"))
+        return ModelResponse.of_text("أهلاً")
+
+    h = harness(model)
+    h.agent.submit("كيف حالك اليوم؟")
+    h.wait_for("task.completed")
+    assert "كيف حالك اليوم؟" in seen[0] and "in Arabic" in seen[0]
+    user = [m for m in h.agent._history if m.role == "user"]
+    assert user[-1].content == "كيف حالك اليوم؟"
+
+
 def test_the_same_failure_three_times_ends_the_task(harness, tmp_path: Path) -> None:
     """A small model repeated a failing action until its 12 steps ran out (reported
     2026-12-05). The second identical failure tells it to stop; the third ends the task."""
