@@ -142,6 +142,36 @@ def test_the_same_call_may_repeat_while_its_result_changes(harness, tmp_path: Pa
     h.wait_for("task.completed")
 
 
+def test_a_new_file_spa_named_itself_is_asked_about_in_chat_first(harness, tmp_path: Path) -> None:
+    """Asked for "a .txt file with my shopping list", most models created it at once, under a
+    name and in a folder they picked (routing check, 2026-12-05). The first time, the model
+    is told to ask the user in chat, with no card; proposed again, the card shows."""
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    new = {"path": str(folder / "shopping_list.txt"), "content": "eggs"}
+    seen: list[str] = []
+
+    def script(messages, tools):
+        last = messages[-1]
+        if last.role == "tool":
+            seen.append(last.content)
+            return ModelResponse.of_text("What should I call it, and where should I save it?")
+        return ModelResponse.of_call("write_file", new)
+
+    h = harness(script)
+    h.agent.submit("make a .txt file with my shopping list: eggs")
+    h.wait_for("task.completed")
+    assert "approval.requested" not in h.methods()
+    assert "ask the user" in seen[0] and "shopping_list.txt" in seen[0]
+    assert not (folder / "shopping_list.txt").exists()
+    # The user leaves it to SPA: the same file proposed again shows the card.
+    h.events.clear()
+    h.agent.submit("you choose")
+    h.agent.respond(h.wait_for("approval.requested")["approval_id"], "approve")
+    h.wait_for("task.completed")
+    assert (folder / "shopping_list.txt").read_text() == "eggs"
+
+
 def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
     out = tmp_path / "elsewhere"
     out.mkdir()

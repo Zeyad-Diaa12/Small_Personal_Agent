@@ -7,7 +7,7 @@ tool returns, and nothing an MCP server says about itself, can change a decision
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -43,6 +43,10 @@ class Decision:
     scopes: tuple[Scope, ...] = ()  # the grants the user may give when asked
     # What a "task" grant covers, when not the whole tool: typing into one app.
     grant: str | None = None
+    # A question for the user in chat before any card: the controller tells the model to ask
+    # it the first time, and shows the card if the same call comes back (ADR-0027 note).
+    clarify: str | None = None
+    clarify_key: str | None = None
 
 
 def effective_risk(tool: Tool, args: dict[str, Any], overrides: dict[str, str]) -> str:
@@ -63,7 +67,19 @@ def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
     return effective_risk(tool, {}, overrides) not in NEVER_ALWAYS
 
 
-def decide(
+def decide(tool: Tool, args: dict[str, Any], **kw: Any) -> Decision:
+    """``_decide``, plus the tool's one-time steer from the user's words (ADR-0042 note):
+    nothing it denies is steered, and the new-file question comes first."""
+    decision = _decide(tool, args, **kw)
+    if decision.action == "deny" or decision.clarify:
+        return decision
+    hint = tool.steer(args, kw.get("user_words", ""))
+    if hint is None:
+        return decision
+    return replace(decision, clarify=hint[0], clarify_key=hint[1])
+
+
+def _decide(
     tool: Tool,
     args: dict[str, Any],
     *,
@@ -127,13 +143,20 @@ def decide(
         )
     if risk == "destructive":
         return Decision("ask", risk, "deleting or overwriting asks every time", ("once",))
-    # A name and a place SPA chose itself ask first, in both modes (ADR-0027 note).
+    # A name and a place SPA chose itself: the user is asked in chat first, then by a card,
+    # in both modes (ADR-0027 note).
     for p in map(normalize, tool.creates(args)):
         if not p.exists() and not names_path(p, user_words):
             return Decision(
                 "ask", risk,
                 f"you did not say to call it {p.name} or to save it in {p.parent}",
                 ("once",),
+                clarify=(
+                    f"Not created yet: ask the user what to call it and which folder to save "
+                    f"it in. You could suggest {p.name} in {p.parent}. Create it once they "
+                    "answer."
+                ),
+                clarify_key=f"create:{str(p).casefold()}",
             )  # fmt: skip
     if tainted and tool.uploads(args):
         return Decision(

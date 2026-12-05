@@ -162,6 +162,21 @@ def test_manual_mode_uses_the_narrowed_sending_rule_too(tools, check) -> None:
     assert d.action == "ask"
 
 
+def test_starting_an_app_after_the_user_named_a_browser_is_steered_to_open_url(
+    tools, check
+) -> None:
+    """Asked to play a song on YouTube Music in Brave, Qwen 3.5 2B started a YouTube Music
+    app (routing check, 2026-12-05). The model is told once to open the site in Brave."""
+    words = {"user_words": "play bohemian rhapsody on youtube music in brave"}
+    d = check(tools["launch_app"], {"name": "YouTube Music"}, **words)
+    assert d.clarify and "open_url" in d.clarify and "'Brave'" in d.clarify
+    assert d.clarify_key == "launch:youtube music"
+    # Starting the browser itself, or an app with no browser named, is not steered.
+    assert check(tools["launch_app"], {"name": "Brave"}, **words).clarify is None
+    spotify = check(tools["launch_app"], {"name": "Spotify"}, user_words="open spotify")
+    assert spotify.clarify is None
+
+
 def test_a_search_or_fetch_can_be_allowed_for_its_site_for_the_task(tools, check) -> None:
     """Each new query used to ask again with only "Allow once" (reported 2026-12-05): the web
     tools now name the site they send to, so one "this task" grant covers the rest."""

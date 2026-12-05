@@ -19,6 +19,12 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+def test_the_tool_list_says_which_tools_always_ask(tools) -> None:
+    """The Tools page offers "Don't ask" only where the policy allows it (2026-12-05)."""
+    assert tools["run_command"].describe()["spa"]["always_ask"] is True
+    assert tools["read_file"].describe()["spa"]["always_ask"] is False
+
+
 def test_open_path_risk_follows_what_the_file_can_do(tools, check, tmp_path: Path) -> None:
     deck = tmp_path / "rec_sys.pptx"
     deck.write_bytes(b"x")

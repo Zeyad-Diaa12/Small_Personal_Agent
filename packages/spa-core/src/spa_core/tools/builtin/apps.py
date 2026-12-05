@@ -12,6 +12,7 @@ is only a confirmation. What may run without asking:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -130,6 +131,23 @@ def _open_path(a: dict[str, Any]) -> str:
 NAMED_BROWSERS = [(k.id, k.name, k.program) for k in installed.KINDS.values()] + [
     ("firefox", "Mozilla Firefox", "firefox.exe")
 ]
+
+
+def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
+    """The user named a browser and the model starts some other app: Qwen 3.5 2B started a
+    YouTube Music app for "on YouTube Music in Brave" (routing check, 2026-12-05)."""
+    words = set(re.findall(r"[a-z]+", user_words.lower()))
+    app = " ".join(str(a.get("name", "")).lower().split())
+    named = next((bid for bid, _, _ in NAMED_BROWSERS if bid in words), None)
+    if named is None or named in app:
+        return None
+    short = named.capitalize()
+    return (
+        f"Not started: the user asked for {short}. To open a website there, call open_url "
+        f"with the site's address and browser '{short}'. If they really meant the "
+        f"{a.get('name')} app, call launch_app again.",
+        f"launch:{app}",
+    )
 
 
 def _named_browser(name: str) -> tuple[str, Path]:
@@ -256,6 +274,7 @@ def app_tools() -> list[Tool]:
             object_schema(["name"], name=text_param("The app's name.")),
             risk="sensitive",
             run=_launch_app,
+            steer=_launch_steer,
             side_effects=("apps",),
             companion_state="tool_use",
         ),
