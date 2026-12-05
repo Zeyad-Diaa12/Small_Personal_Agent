@@ -46,9 +46,23 @@ four minutes).
 - **Browser use (ADR-0040):** the frozen core carries Playwright with its Node.js driver and
   SPA's page reader (`reader.js`); this adds about 28 MB to the installer (71.6 MB on
   2026-12-05). No browser is bundled: SPA drives the installed Edge.
-- **Smoke test:** `smoke-test.ps1` installs the setup silently, checks that the installed core,
-  llama.cpp, cua-driver and Playwright's driver start (the core on a scratch data folder),
-  uninstalls it and checks that data stays. It refuses to run where SPA Preview is installed, so run it on a clean machine or VM.
+- **Smoke test:** `smoke-test.ps1` checks the whole lifecycle on a clean machine or VM (it
+  refuses to run where SPA Preview is installed):
+  - it installs the setup silently, optionally as an upgrade over an earlier one (`-Previous`);
+  - it checks the files, the Start menu shortcut and the Apps & Features entry (name,
+    publisher "SPA project", version);
+  - it checks that the installed core, llama.cpp, cua-driver and Playwright's driver start (the
+    core on a scratch data folder);
+  - it installs again over the install;
+  - it uninstalls and checks that the folder, shortcut and entry are gone, no SPA process is
+    left, and the data folder stays;
+  - last, it uninstalls with `/DELETEAPPDATA` against fake data, by pointing LOCALAPPDATA and
+    APPDATA at a scratch folder for the uninstaller only, and checks that it is all removed,
+    website sign-ins included.
+- **Checked by hand on 2026-12-05:**
+  - the installed app starts its core from the install folder and the companion connects;
+  - when the companion ends, its core stops and removes `connection.json`;
+  - uninstalling while SPA runs closes it and removes everything.
 - **Release build:** `.github/workflows/release.yml` runs the build and the smoke test on a clean
   Windows runner (on `v*` tags, by hand, and on pull requests that change this build) and keeps
   the installer, its checksum and the notices as a build artifact. It does not sign or publish.
