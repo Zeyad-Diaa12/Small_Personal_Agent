@@ -155,6 +155,9 @@ class Agent:
         self._tainted = False
         # Whether this chat has read the user's own data (ADR-0041); kept like `_tainted`.
         self._private = False
+        # The user's own instructions in this chat (ADR-0041 own words). A chat loaded from
+        # storage starts empty: its user messages may carry folded tool output.
+        self._said: list[str] = []
         # Deferred tools the model loaded in this chat, in load order (ADR-0029). They stay
         # for the chat: the tool list opens every request, so changing it back after each
         # task would make the server read the whole chat again.
@@ -178,6 +181,7 @@ class Agent:
                 raise RuntimeError("SPA is busy with another task.")
             task_id = f"t{next(self._ids)}"
             self._task = {"id": task_id, "instruction": text, "steps": 0}
+            self._said.append(text)
             self._cancel.clear()
             self._running.set()
             self._task_grants = set()
@@ -246,6 +250,7 @@ class Agent:
             self._tainted = may_hold_untrusted(messages) if tainted is None else tainted
             self._private = may_hold_untrusted(messages) if private is None else private
             self._loaded = {}
+            self._said = []
             self._pieces.clear()
             self._skills_used = {
                 str((c.arguments or {}).get("name")): None
@@ -768,10 +773,9 @@ class Agent:
         latest[key] = call.id
 
     def _user_words(self) -> str:
-        """What the user wrote in this chat, so typing it back never asks (ADR-0041)."""
-        task = self._task or {}
-        said = [m.content for m in self._history if m.role == "user"]
-        return "\n".join([*said, str(task.get("instruction", ""))])
+        """What the user typed in this chat, so typing it back never asks (ADR-0041). Only
+        their instructions: user messages also carry folded steps, notes and recalled text."""
+        return "\n".join(self._said)
 
     def _profile_values(self) -> tuple[str, ...]:
         """The About you values and saved facts, to spot them in what a call sends."""

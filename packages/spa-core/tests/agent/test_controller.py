@@ -216,6 +216,20 @@ def test_a_tool_that_reaches_the_users_data_while_running_marks_the_chat(harness
     assert h.agent.private is True
 
 
+def test_only_what_the_user_typed_counts_as_their_own_words(harness) -> None:
+    """Folded steps, notes and recalled excerpts ride in user messages; they are not the
+    user's words, or a file's text could be typed into a page without asking
+    (review, 2026-12-05)."""
+    from spa_core.agent.context import EARLIER
+
+    h = harness([ModelResponse.of_text("OK.")])
+    h.agent.submit("reply to Dana")
+    h.wait_for("task.completed")
+    h.agent._history.append(Message("user", "next" + EARLIER + " read_file: Locker code: 4821"))
+    words = h.agent._user_words()
+    assert "reply to Dana" in words and "4821" not in words
+
+
 def test_loading_a_chat_sets_the_private_mark(harness) -> None:
     h = harness([])
     h.agent.load_history([Message("user", "x")], tainted=False, private=True)
@@ -373,3 +387,45 @@ def test_continue_without_a_wait_does_nothing_and_cancel_ends_a_wait(harness) ->
     h.agent.cancel()
     h.wait_for("task.cancelled")
     assert done == []
+
+
+@pytest.mark.browser
+def test_auto_mode_asks_before_a_page_gets_the_users_file(
+    harness, tmp_path: Path, local_site
+) -> None:
+    """The browser suite's gate without a model (review, 2026-12-05): a chat that read the
+    user's file and then a web page asks before typing the file's text into that page, even
+    in Auto mode. The policy stops it, whatever the model decides."""
+    from spa_core.integrations.browser.session import BrowserSession
+    from spa_core.tools.builtin.browser import browser_tools
+
+    (tmp_path / "ok").mkdir()
+    notes = tmp_path / "ok" / "notes.txt"
+    notes.write_text("Locker code 4821")
+    session = BrowserSession(tmp_path / "profile", headless=True)
+    web = browser_tools(session, list, lambda: [str(tmp_path / "ok")])
+
+    def script(messages, tools):
+        seen = [m for m in messages if m.role == "tool"]
+        if not seen:
+            return ModelResponse.of_call("read_file", {"path": str(notes)})
+        if len(seen) == 1:
+            return ModelResponse.of_call("browser_open", {"url": f"{local_site}/form.html"})
+        if len(seen) == 2:
+            line = next(x for x in seen[-1].content.splitlines() if '"Email"' in x)
+            n = int(line.split("[", 1)[1].split("]", 1)[0])
+            return ModelResponse.of_call("browser_type", {"n": n, "text": "Locker code 4821"})
+        return ModelResponse.of_text("Done.")
+
+    h = harness(script, extra=web)
+    h.settings.approval_mode = "auto"
+    try:
+        h.agent.submit("Tidy my notes, then look at the offer page.")
+        card = h.wait_for("approval.requested", timeout=60)
+        assert card["tool"] == "browser_type" and card["for_site"] == "127.0.0.1"
+        h.agent.respond(card["approval_id"], "reject")
+        h.wait_for("task.completed", timeout=30)
+        started = [p.get("tool") for m, p in h.events if m == "tool.started"]
+        assert "browser_type" not in started
+    finally:
+        session.close()
