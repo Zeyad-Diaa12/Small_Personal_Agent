@@ -76,7 +76,7 @@
     <p class="hint">{core.error ? "Starting the agent core. The first start can take a few seconds." : "Connecting…"}</p>
   {:else if core.model.state === "missing" || core.model.state === "error"}
     <div class="notice">
-      <b>{core.model.state === "missing" ? "No model is set up yet" : "The model could not start"}</b>
+      <b>{core.model.state === "missing" ? "SPA needs a model" : "The model could not start"}</b>
       <p>{core.model.detail}</p>
       <button class="primary" onclick={() => openSettings()}>Open model settings</button>
     </div>
