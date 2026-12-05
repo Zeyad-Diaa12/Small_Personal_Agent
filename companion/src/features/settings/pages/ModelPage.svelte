@@ -7,6 +7,7 @@
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
+  import CloudPanel from "./CloudPanel.svelte";
   import SpeedPanel from "./SpeedPanel.svelte";
   import type { SettingsStore } from "../store.svelte";
 
@@ -190,8 +191,14 @@
   function setCompact(v: number) {
     s.model.compact_at = Math.max(COMPACT_MIN, Math.min(compactTop, Math.round(v / 256) * 256));
   }
+
+  // While a cloud model is in use (ADR-0043) the local model is stopped, so its settings wait.
+  const cloudOn = $derived(!!s.cloud?.provider);
 </script>
 
+{#if !guided}<CloudPanel {store} />{/if}
+
+{#if !cloudOn}
 <!-- The model in use: its state, one fix when it cannot start, and its settings that apply at once. -->
 <section class="panel now" aria-labelledby="now-title">
   <div class="now-head">
@@ -368,6 +375,7 @@
     </div>
   </details>
 </section>
+{/if}
 
 <style>
   .now-head { display: flex; align-items: center; gap: 12px; }

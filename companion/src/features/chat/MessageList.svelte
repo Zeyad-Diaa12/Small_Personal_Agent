@@ -87,7 +87,11 @@
   {#if ready && core.chat.length === 0}
     <div class="welcome">
       <p class="hello">Hi! I'm SPA.</p>
-      <p class="sub">I work on this computer and ask before anything risky.</p>
+      {#if core.model.cloud}
+        <p class="sub">I think through {core.model.cloud} now, so our chat leaves this computer. I ask before anything risky.</p>
+      {:else}
+        <p class="sub">I work on this computer and ask before anything risky.</p>
+      {/if}
       <div class="chips">
         {#each SUGGESTIONS as s}
           <button class="chip" onclick={() => onsuggest(s)}><Icon name="send" size={10} />{s}</button>

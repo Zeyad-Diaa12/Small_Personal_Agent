@@ -34,7 +34,9 @@
     },
     {
       title: "Set up a model",
-      text: ready ? `${core.model.alias ?? "Your model"} runs on this PC.` : "SPA needs a local model to think with. Choose one below.",
+      text: ready
+        ? core.model.cloud ? `${core.model.label} is in use: your chats go to ${core.model.cloud}.` : `${core.model.alias ?? "Your model"} runs on this PC.`
+        : "SPA needs a local model to think with. Choose one below.",
       done: ready,
       action: ready
         ? ["Model settings", () => onopen("model")]

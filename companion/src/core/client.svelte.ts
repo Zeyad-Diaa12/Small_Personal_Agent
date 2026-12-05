@@ -27,7 +27,8 @@ class CoreClient {
   stopped = $state(false);
   /** Manual or Auto approvals (ADR-0027), as saved in the settings. */
   approvalMode = $state<"manual" | "auto">("manual");
-  model = $state<{ state: string; alias: string | null; detail: string }>({
+  /** ``cloud`` and ``label`` are set while a cloud model is in use (ADR-0043). */
+  model = $state<{ state: string; alias: string | null; detail: string; cloud?: string; label?: string }>({
     state: "unknown", alias: null, detail: "",
   });
   chat = $state<ChatItem[]>([]);
@@ -218,7 +219,7 @@ class CoreClient {
         this.context = { tokens: p.tokens, window: p.window, point: p.point, estimated: p.estimated };
         break;
       case "model.status":
-        this.model = { state: p.state, alias: p.alias, detail: p.detail };
+        this.model = { state: p.state, alias: p.alias, detail: p.detail, cloud: p.cloud, label: p.label };
         if (!this.busy) this.#idleAnim();
         break;
       case "instruction.received":
