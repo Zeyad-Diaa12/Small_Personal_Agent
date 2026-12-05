@@ -89,9 +89,9 @@ Good to know:
 
    | Choice | What it removes |
    | --- | --- |
-   | Downloaded AI models and runtime | SPA-managed weights, downloaded vision files, partial downloads and runtime files in SPA app data. |
+   | Downloaded AI models and runtime | SPA-managed weights, downloaded vision files, partial downloads, runtime files and speed test results in SPA app data. |
    | Chats, saved notes and activity log | Local chat history, saved memory, audit events and inference logs. |
-   | Settings, connection keys and skills | Preferences, stored integration credentials, local skills and the dedicated SPA WebView profile. |
+   | Settings, connection keys, skills and website sign-ins | Preferences, stored integration credentials, local skills, the dedicated SPA WebView profile, and SPA's own browser profile with the sign-ins and cookies of the websites you used in it. |
 
 3. To remove all managed SPA data, choose **Select all**, then **Uninstall**. The app and its shortcuts are always removed. Model files you selected from elsewhere, Windows shared components and cua-driver's own small settings file in your user profile (where SPA keeps its telemetry turned off) stay in place. If SPA is still running, the uninstaller asks you to quit it from its tray icon first.
 4. If you keep models for a future reinstall, select **Use saved model** in Getting started. SPA checks the files before loading them.
