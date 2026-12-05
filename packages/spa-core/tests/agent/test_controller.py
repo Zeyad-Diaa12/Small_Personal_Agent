@@ -107,6 +107,41 @@ def test_the_same_failure_three_times_ends_the_task(harness, tmp_path: Path) -> 
     assert len(results) == 3
 
 
+def test_the_same_call_with_the_same_result_is_not_run_a_third_time(
+    harness, tmp_path: Path
+) -> None:
+    """A model stuck in a loop repeated one action whose result never changed, asking for
+    approval each time (reported 2026-12-05). Twice is allowed; after that the call is refused
+    without running or asking, and refusing it three times ends the task."""
+    note = tmp_path / "ok" / "note.txt"
+    note.parent.mkdir()
+    note.write_text("hello")
+    same = ModelResponse.of_call("read_file", {"path": str(note)})
+    h = harness([same] * 8 + [ModelResponse.of_text("x")])
+    h.agent.submit("read note.txt")
+    failed = h.wait_for("task.failed")
+    assert "the same way 3 times" in failed["error"]
+    ran = [e for e in h.audit.tail() if e["kind"] == "tool_result" and e["ok"]]
+    assert len(ran) == 2
+
+
+def test_the_same_call_may_repeat_while_its_result_changes(harness, tmp_path: Path) -> None:
+    note = tmp_path / "ok" / "note.txt"
+    note.parent.mkdir()
+    note.write_text("1")
+    script = []
+    for i in range(2, 6):
+        script.append(ModelResponse.of_call("read_file", {"path": str(note)}))
+        script.append(ModelResponse.of_call("write_file", {"path": str(note), "content": str(i)}))
+    h = harness([*script, ModelResponse.of_text("done")])
+    h.agent.submit(f"keep reading and bumping {note}")
+    for _ in range(4):  # each overwrite asks; the reads never do
+        card = h.wait_for("approval.requested")
+        h.events.remove(("approval.requested", card))
+        h.agent.respond(card["approval_id"], "approve")
+    h.wait_for("task.completed")
+
+
 def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
     out = tmp_path / "elsewhere"
     out.mkdir()
