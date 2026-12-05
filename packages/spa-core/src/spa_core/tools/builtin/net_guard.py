@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import socket
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
@@ -106,7 +107,24 @@ def public_open(url: str, timeout: float = 20) -> Iterator[http.client.HTTPRespo
         with _OPENER.open(request, timeout=timeout) as response:
             yield response
     except OSError as exc:
-        raise ToolFailed(f"Error: could not fetch {url}: {exc}") from exc
+        raise ToolFailed(fetch_problem(url, exc)) from exc
+
+
+def fetch_problem(url: str, exc: OSError) -> str:
+    """What went wrong, said so the model moves on instead of spending steps on a site that
+    refuses or is slow (2026-12-06)."""
+    host = urllib.parse.urlsplit(url).hostname or url
+    move_on = (
+        f" Do not fetch {host} again in this task: use another result, or call research, which "
+        "reads several pages at once."
+    )
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+        return f"Error: {host} refused: too many requests from SPA right now.{move_on}"
+    if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
+        return f"Error: {host} refused to show this page to SPA (HTTP {exc.code}).{move_on}"
+    if isinstance(exc, TimeoutError | socket.timeout) or "timed out" in str(exc):
+        return f"Error: {host} did not answer in time.{move_on}"
+    return f"Error: could not fetch {url}: {exc}"
 
 
 def public_get(url: str) -> str:

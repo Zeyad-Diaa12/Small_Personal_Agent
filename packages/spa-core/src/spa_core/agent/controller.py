@@ -73,6 +73,26 @@ NO_VISION = (
 COMPACT_MESSAGES = 150
 # The same tool failing with the same error this often ends the task (2026-12-05).
 REPEATS_TO_STOP = 3
+# This many failed calls in a row, of any kind, means no progress (2026-12-06).
+FAILS_IN_A_ROW = 8
+# When the work stops early, one last call without tools answers from what was found, so a
+# long search never ends with nothing (reported 2026-12-06).
+LAST_ANSWER = (
+    "(SPA: {why}. Do not call tools now. Answer the user from what you found so far, and say "
+    "plainly what you could not finish.)"
+)
+
+
+class _OutOfSteps(Exception):
+    """The work stops here; the model answers from what it found (``LAST_ANSWER``). ``why``
+    is for the model; ``error`` is the task's error if no answer comes."""
+
+    def __init__(self, why: str, error: str = "") -> None:
+        super().__init__(why)
+        self.why = why
+        self.error = error or f"Stopped: {why}."
+
+
 HISTORY_MESSAGES = 200
 HISTORY_KEEP = 150
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
@@ -396,87 +416,137 @@ class Agent:
             turn += self._start_skill(started)
         latest: dict[str, str] = {}  # supersede key -> call id of the newest result
         calls_left = s.max_steps
+        failed_in_a_row = 0
         recalled = False  # automatic recall runs once per task, in a summarized chat
-        for step in range(1, s.max_steps + 1):
-            self._checkpoint()
-            if self._task is not None:
-                self._task["steps"] = step
-            tools = {t.name: t for t in self._tools()}
-            if any(t.deferred for t in tools.values()):
-                finder = tool_finder(tools, self._loaded, MAX_LOADED)
-                tools[finder.name] = finder
-            if summary:  # only a summarized chat has an earlier part to look back at
-                tools[recall.NAME] = self._recall_tool(history)
-            if self._pieces:  # some text was kept aside: offer reading on, last in the list
-                tools[pieces.NAME] = self._pieces.tool(piece)
-            # Loaded tools go last, in load order, so loading one changes the list as late as
-            # possible and the next task's list is the same as this one's.
-            specs = [t.spec for t in tools.values() if not t.deferred]
-            specs += [tools[n].spec for n in self._loaded if n in tools and tools[n].deferred]
-            self._set_state("thinking")
-            self._event("agent.thinking", {"step": step})
-            summary = self._compact(backend, base, summary, history, turn, specs)
-            if summary and not recalled:
-                recalled = True
-                hits = self._find(instruction, history)
-                found = recall.pick(hits, recall.AUTO_COUNT, recall.AUTO_CHARS)
-                if found:
-                    self._shown(found, "auto", instruction)
-                    turn[0] = Message("user", recall.with_recall(turn[0].content, found))
-            system = self._system(base, summary)
-            self._fold(system, history, turn, specs)
-            response = self._generate(backend, system, history, turn, specs, config)
-            self._checkpoint()
-            if response.finish_reason == "length":
-                raise RuntimeError("The model reached its output limit. Try a shorter request.")
-            if not response.tool_calls:
-                answer = response.text.strip()
-                if not answer:
-                    raise RuntimeError("The model returned no answer. Try again.")
-                turn.append(Message("assistant", answer))
-                # The notes and recalled messages were for this task only; the lines of folded
-                # steps stay, since those steps are gone from the turn.
-                head = turn[0].content
-                earlier = head[head.index(EARLIER) :] if EARLIER in head else ""
-                turn[0] = Message("user", shown + earlier)
-                kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not _screenshot(m)]
-                recent = history + kept
-                if len(recent) > HISTORY_MESSAGES:
-                    recent = whole_turns(recent[-HISTORY_KEEP:])
-                self._history = compaction.join_summary(summary, recent)
-                self._on_history(list(self._history))
-                return answer
-            calls = tuple(
-                c
-                if c.id
-                else ToolCall(c.name, c.arguments, c.raw_arguments, f"call_{uuid.uuid4().hex[:8]}")
-                for c in response.tool_calls
-            )
-            turn.append(Message("assistant", response.text, tool_calls=calls))
-            if response.text.strip():
-                self._event("agent.message", {"text": response.text.strip()})
-            shots: list[tuple[str, Image]] = []
-            for call in calls:
+        try:
+            for step in range(1, s.max_steps + 1):
                 self._checkpoint()
-                if calls_left == 0:
-                    raise RuntimeError("SPA reached the tool-call limit for this task.")
-                calls_left -= 1
-                result = self._call(call, tools)
-                if call.name == "use_skill" and not result.startswith("Error"):
-                    self._skills_used[str((call.arguments or {}).get("name"))] = None
-                images = images_of(result)
-                text = (
-                    str(result) if not images or s.model.sees_images() else f"{result}\n{NO_VISION}"
+                if self._task is not None:
+                    self._task["steps"] = step
+                tools = {t.name: t for t in self._tools()}
+                if any(t.deferred for t in tools.values()):
+                    finder = tool_finder(tools, self._loaded, MAX_LOADED)
+                    tools[finder.name] = finder
+                if summary:  # only a summarized chat has an earlier part to look back at
+                    tools[recall.NAME] = self._recall_tool(history)
+                if self._pieces:  # some text was kept aside: offer reading on, last in the list
+                    tools[pieces.NAME] = self._pieces.tool(piece)
+                # Loaded tools go last, in load order, so loading one changes the list as late as
+                # possible and the next task's list is the same as this one's.
+                specs = [t.spec for t in tools.values() if not t.deferred]
+                specs += [tools[n].spec for n in self._loaded if n in tools and tools[n].deferred]
+                self._set_state("thinking")
+                self._event("agent.thinking", {"step": step})
+                summary = self._compact(backend, base, summary, history, turn, specs)
+                if summary and not recalled:
+                    recalled = True
+                    hits = self._find(instruction, history)
+                    found = recall.pick(hits, recall.AUTO_COUNT, recall.AUTO_CHARS)
+                    if found:
+                        self._shown(found, "auto", instruction)
+                        turn[0] = Message("user", recall.with_recall(turn[0].content, found))
+                system = self._system(base, summary)
+                self._fold(system, history, turn, specs)
+                response = self._generate(backend, system, history, turn, specs, config)
+                self._checkpoint()
+                if response.finish_reason == "length":
+                    raise RuntimeError("The model reached its output limit. Try a shorter request.")
+                if not response.tool_calls:
+                    answer = response.text.strip()
+                    if not answer:
+                        raise RuntimeError("The model returned no answer. Try again.")
+                    return self._finish(answer, summary, history, turn, shown)
+                calls = tuple(
+                    c
+                    if c.id
+                    else ToolCall(
+                        c.name, c.arguments, c.raw_arguments, f"call_{uuid.uuid4().hex[:8]}"
+                    )
+                    for c in response.tool_calls
                 )
-                if not images and call.name not in ("use_skill", pieces.NAME):
-                    text = self._pieces.shorten(text, piece)  # a skill pages on its own
-                turn.append(Message("tool", text, tool_call_id=call.id))
-                self._supersede(turn, latest, tools.get(call.name), call, text)
-                if s.model.sees_images():
-                    shots += [(call.name, im) for im in images]
-            if shots:
-                self._show(turn, shots)
-        raise RuntimeError(f"Stopped after {s.max_steps} steps without finishing (step budget).")
+                turn.append(Message("assistant", response.text, tool_calls=calls))
+                if response.text.strip():
+                    self._event("agent.message", {"text": response.text.strip()})
+                shots: list[tuple[str, Image]] = []
+                for call in calls:
+                    self._checkpoint()
+                    if calls_left == 0:
+                        raise _OutOfSteps(
+                            "this task reached its tool-call limit",
+                            "SPA reached the tool-call limit for this task.",
+                        )
+                    calls_left -= 1
+                    result = self._call(call, tools)
+                    failed_in_a_row = failed_in_a_row + 1 if str(result).startswith("Error") else 0
+                    if failed_in_a_row >= FAILS_IN_A_ROW:
+                        turn.append(Message("tool", str(result), tool_call_id=call.id))
+                        raise _OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
+                    if call.name == "use_skill" and not result.startswith("Error"):
+                        self._skills_used[str((call.arguments or {}).get("name"))] = None
+                    images = images_of(result)
+                    text = (
+                        str(result)
+                        if not images or s.model.sees_images()
+                        else f"{result}\n{NO_VISION}"
+                    )
+                    if not images and call.name not in ("use_skill", pieces.NAME):
+                        text = self._pieces.shorten(text, piece)  # a skill pages on its own
+                    turn.append(Message("tool", text, tool_call_id=call.id))
+                    self._supersede(turn, latest, tools.get(call.name), call, text)
+                    if s.model.sees_images():
+                        shots += [(call.name, im) for im in images]
+                if shots:
+                    self._show(turn, shots)
+            raise _OutOfSteps(
+                f"this is the step limit ({s.max_steps} steps) for one task",
+                f"Stopped after {s.max_steps} steps without finishing (step budget).",
+            )
+        except _OutOfSteps as stop:
+            return self._last_answer(backend, config, base, summary, history, turn, shown, stop)
+
+    def _finish(
+        self, answer: str, summary: str, history: list[Message], turn: list[Message],
+        shown: str,
+    ) -> str:  # fmt: skip
+        """Keep the finished turn in the chat's history and return the answer."""
+        turn.append(Message("assistant", answer))
+        # The notes and recalled messages were for this task only; the lines of folded steps
+        # stay, since those steps are gone from the turn.
+        head = turn[0].content
+        earlier = head[head.index(EARLIER) :] if EARLIER in head else ""
+        turn[0] = Message("user", shown + earlier)
+        kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not _screenshot(m)]
+        recent = history + kept
+        if len(recent) > HISTORY_MESSAGES:
+            recent = whole_turns(recent[-HISTORY_KEEP:])
+        self._history = compaction.join_summary(summary, recent)
+        self._on_history(list(self._history))
+        return answer
+
+    def _last_answer(
+        self, backend: Any, config: GenerationConfig, base: str, summary: str,
+        history: list[Message], turn: list[Message], shown: str, stop: _OutOfSteps,
+    ) -> str:  # fmt: skip
+        """The work stopped early (the step limit, no progress, the same failure again): one
+        last call without tools answers from what was found, so a long search that found the
+        answer never ends with nothing (reported 2026-12-06). The note is for that call only."""
+        self._checkpoint()
+        answered = {m.tool_call_id for m in turn if m.role == "tool"}
+        for m in [m for m in turn if m.role == "assistant"]:
+            for c in m.tool_calls:  # a call the stop cut off still needs its result
+                if c.id not in answered:
+                    turn.append(Message("tool", "Not run: SPA stopped here.", tool_call_id=c.id))
+        self._audit.write("last_answer", reason=stop.why)
+        self._set_state("thinking")
+        self._event("agent.thinking", {"step": "last"})
+        note = Message("user", LAST_ANSWER.format(why=stop.why))
+        system = self._system(base, summary)
+        self._fold(system, history, turn, [])
+        response = self._generate(backend, system, history, [*turn, note], [], config)
+        answer = "" if response.tool_calls else response.text.strip()
+        if not answer:
+            raise RuntimeError(stop.error)
+        return self._finish(answer, summary, history, turn, shown)
 
     def _start_skill(self, name: str) -> list[Message]:
         """A skill the user started with ``/name``: loaded for the model as if it had called
@@ -820,7 +890,7 @@ class Agent:
         self._failures[key] = self._failures.get(key, 0) + 1
         times = self._failures[key]
         if times >= REPEATS_TO_STOP:
-            raise RuntimeError(f"Stopped: {name} failed the same way {times} times: {error}")
+            raise _OutOfSteps(f"{name} failed the same way {times} times ({error})")
         if times > 1:
             return (
                 f"{result}\n\nThis failed the same way before. Do not try it again: tell the "

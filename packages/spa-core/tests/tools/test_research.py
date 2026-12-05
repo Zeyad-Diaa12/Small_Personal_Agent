@@ -45,6 +45,31 @@ PAGES = {
 }
 
 
+def test_a_refusing_or_slow_site_says_to_move_on() -> None:
+    """A price search fetched sites one by one, hit 429s and timeouts and ran out of steps
+    (reported 2026-12-06): the error now says not to try that site again in the task."""
+    import urllib.error
+
+    from spa_core.tools.builtin.net_guard import fetch_problem
+
+    url = "https://shop.example/iphone"
+    busy = urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
+    for exc, words in (
+        (busy, "too many requests"),
+        (TimeoutError("The read operation timed out"), "did not answer in time"),
+    ):
+        text = fetch_problem(url, exc)
+        assert text.startswith("Error: shop.example") and words in text
+        assert "Do not fetch shop.example again" in text and "research" in text
+    gone = urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+    assert "404" in fetch_problem(url, gone)
+
+
+def test_search_results_point_to_research_for_comparing_pages(fetched) -> None:
+    out = web._web_search({"query": "anything"})
+    assert out.endswith("it reads them at once.") and "call research" in out
+
+
 @pytest.fixture
 def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     seen: list[str] = []
@@ -98,7 +123,7 @@ def test_search_uses_the_lite_page_and_finds_each_result(tools, fetched: list[st
         "https://shop.example/iphone",
         "EGP 80,000",
     ]
-    assert out.count("\n\n") == 3  # four results
+    assert out.count("\n\n") == 4  # four results, then the hint to use research
 
 
 def test_a_check_for_people_is_reported_not_called_no_results(

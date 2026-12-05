@@ -80,7 +80,13 @@ def _search(query: str, limit: int = 6) -> list[tuple[str, str, str]]:
 
 def _web_search(a: dict[str, Any]) -> str:
     found = _search(str(a["query"]))
-    return "\n\n".join(f"{t}\n{u}\n{s}" for t, u, s in found) or "No results."
+    if not found:
+        return "No results."
+    # Reading results one by one spends a step per page (2026-12-06).
+    return "\n\n".join(f"{t}\n{u}\n{s}" for t, u, s in found) + (
+        "\n\nTo read more than one of these pages, call research instead of fetching them one "
+        "by one: it reads them at once."
+    )
 
 
 # ---- research (2026-12-05) ------------------------------------------------------------------
@@ -210,7 +216,8 @@ def web_tools() -> list[Tool]:
         tool(
             "research",
             "Research a question on the web: several searches, the best pages read at once, "
-            "and the passages that answer, with their addresses.",
+            "and the passages that answer, with their addresses. Use it whenever the answer "
+            "needs more than one page.",
             object_schema(
                 ["question"],
                 question=text_param("What to find out."),
