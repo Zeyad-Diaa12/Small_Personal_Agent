@@ -163,3 +163,11 @@ license; cua-driver handles what is outside the page.
   - Edge stops starting under Playwright for a release (a known issue was reported for Edge 145);
   - the page reader fails on common sites in evaluation;
   - users ask to use their everyday browser after all.
+
+**Note (2026-12-05): dialogs and changed labels.** Dialogs are answered at once: alerts are
+accepted, and a confirm or prompt is dismissed unless the click passes `accept_dialog`. The text
+of the box SPA dismissed is kept, so a later click that accepts it is judged by that text (an
+icon button whose box says "Delete this account?" is destructive). Before a click or typing,
+SPA reads the element's label again; if it now pays or deletes and the read said otherwise, the
+action is refused and the model is told to read the page again, so the approval always matches
+what is on the page.

@@ -113,3 +113,22 @@ The audit log records which rule asked, or `approved_by: "auto"`, for every acti
 - **Revisit triggers:**
   - evaluation shows a page getting the user's data sent despite the rule;
   - the payment or deletion word match misses real buttons, or asks too often.
+
+**Note (2026-12-05): tightened after the branch review.**
+
+- **A site grant names the host, not the registrable domain.** "Allow mail.google.com for this
+  task" no longer covers docs.google.com, where anyone can publish a form. A leading `www.` is
+  dropped. The password card names the host and says when it is not one of the user's sites.
+- **Consent buttons count as sending.** Clicking a button named Allow, Authorize, Grant access
+  or Share (and the Arabic words) hands account data to someone. It asks under the same rule as
+  typing: only after outside text and the user's data, once per site per task.
+- **The user's own words come only from what they typed as instructions.** Folded steps, notes
+  and recalled excerpts also ride in user messages; they no longer count, so a file's text that
+  was folded into the chat cannot be typed into a page without asking.
+- **The list of the user's sites cannot be flooded.** The user's own browsing adds at most 10 new
+  sites a minute. Once the list is full (200 sites) every site counts as the user's, so SPA asks
+  more, not less.
+- **Payment and delete words** gained "submit order", "order now", "book now", "إتمام الشراء",
+  "إتمام الطلب", and Arabic words with a joined "and", preposition or article ("وحذف",
+  "تأكيد الحذف"). A select option is judged like a button, and accepting a confirm box is judged
+  by the box's text when the button has no name.
