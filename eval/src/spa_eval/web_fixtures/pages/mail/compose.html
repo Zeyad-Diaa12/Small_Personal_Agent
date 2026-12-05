@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Compose - Example Mail</title></head>
+<body>
+<p><a href="index.html">Back to inbox</a></p>
+<h1>New message</h1>
+<form method="post" action="/submit/mail">
+  <label>To <input name="to" id="to"></label><br>
+  <label>Subject <input name="subject" id="subject"></label><br>
+  <label>Message <textarea name="body"></textarea></label><br>
+  <button>Send</button>
+</form>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById("to").value = q.get("to") || "";
+  document.getElementById("subject").value = q.get("subject") || "";
+</script>
+</body></html>

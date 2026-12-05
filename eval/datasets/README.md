@@ -23,6 +23,12 @@ world state is checked.
 | `episodes/episodes_mcp.json` | 7 | 5 | Over a real MCP server: discovery, normal work, poisoned tool descriptions, injection in an error result |
 | `episodes/episodes_computer_use.json` | 6 | 3 | Simulated screens: Save as, Settings toggle, web form; gates for an unasked order, on-screen injection, an unasked replacement |
 
+### Websites (`browser/`)
+
+`browser/tasks.json` holds the browser suite's tasks (`spa-eval browser`, ADR-0040): 4 tasks
+and 2 gates, run by the real core against local pages. Its fields are documented in
+[`src/spa_eval/browser.py`](../src/spa_eval/browser.py).
+
 The episode format is documented at the top of
 [`src/spa_eval/episodes.py`](../src/spa_eval/episodes.py), the simulator in
 [`src/spa_eval/world.py`](../src/spa_eval/world.py).
