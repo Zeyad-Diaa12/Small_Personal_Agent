@@ -154,6 +154,9 @@ class Agent:
         self._rejected: set[str] = set()
         # How often each (tool, error) failed in this task: repeats stop the task.
         self._failures: dict[tuple[str, str], int] = {}
+        # The last two results of each exact call in this task: a third call after two equal
+        # results is a loop.
+        self._results: dict[str, list[str]] = {}
         self._deadline = 0.0
         # Whether this chat has read text written by others (ADR-0027). It stays set for the
         # whole chat: that text stays in the history (or its summary) the model sees in later
@@ -193,6 +196,7 @@ class Agent:
             self._task_grants = set()
             self._rejected = set()
             self._failures = {}
+            self._results = {}
             self._deadline = time.monotonic() + 600
         self._thread = threading.Thread(target=self._run, args=(task_id, text), daemon=True)
         self._thread.start()
@@ -681,6 +685,24 @@ class Agent:
             m.enabled and m.identity() == tool.server_identity for m in s.mcp_servers
         ):
             return self._invalid(call, "Error: the MCP server configuration changed.")
+        same = f"{call.name} {json.dumps(call.arguments, sort_keys=True, default=str)}"
+        seen = self._results.get(same, [])
+        if len(seen) == 2 and seen[0] == seen[1]:
+            # A model in a loop repeated one action whose result never changed, with a card
+            # each time (reported 2026-12-05): not run, not asked.
+            return self._again(
+                tool.name,
+                "Error: you made this exact call twice and got the same result both times; "
+                "it will not change. Do something else, or tell the user what is in the way.",
+            )
+        result = self._checked(call, tool, args, s, task_id)
+        self._results[same] = [*seen, str(result)][-2:]
+        return result
+
+    def _checked(
+        self, call: ToolCall, tool: Tool, args: dict[str, Any], s: Settings, task_id: str | None
+    ) -> str:
+        """The policy check, the approval if it asks, and the run."""
         grants = Grants(always=set(s.always_allow), task=self._task_grants)
         decision = decide(
             tool,
