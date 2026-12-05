@@ -1,7 +1,7 @@
 # Release build (ADR-0020): build the Windows installer on a clean runner, install it, check
 # that its core and llama.cpp start, uninstall it, and keep the installer, its checksum and the
-# third-party notices as a build artifact. Publishing a GitHub release and signing stay manual
-# steps until signing is decided.
+# third-party notices as a build artifact. A tag v<version>-preview.<n> also publishes that
+# build as a GitHub pre-release (ADR-0020 note, 2026-12-05). Signing is still open.
 name: Release build
 
 on:
@@ -29,6 +29,17 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
+      - name: Check the tag names the app's version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content companion/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $tag = $env:TAG
+          if ($tag -notmatch "^v$([regex]::Escape($version))-preview\.\d+$") {
+            throw "Tag $tag does not match v$version-preview.<n> (the app's version is $version)."
+          }
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: "3.12"
@@ -55,3 +66,49 @@ jobs:
           path: companion/src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis/
           if-no-files-found: error
           retention-days: 30
+
+  # Only a tag publishes, and only after the installer passed the smoke test above. This job
+  # alone may write to the repository: it creates the release.
+  publish:
+    name: Publish the preview release
+    needs: windows-installer
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: spa-preview-windows-x64
+          path: release
+      - name: Name the files without spaces
+        working-directory: release
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in *\ *; do mv -- "$f" "${f// /-}"; done
+          exe=$(ls SPA-Preview_*_x64-setup.exe)
+          rm -f -- *.sha256
+          sha256sum "$exe" > "$exe.sha256"
+          ls -l
+      - name: Create the GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          **A preview of SPA for Windows 10 and 11 (x64).** Download `SPA-Preview_…_x64-setup.exe` and run it; it installs for your Windows user only.
+
+          - The installer is **not signed yet**, so Windows SmartScreen warns. Select **More info**, then **Run anyway**.
+          - SPA's AI runs on your PC. On its first start SPA offers to download a starter model (1.3 GB or more), only after you confirm.
+          - `windows-quick-start.md` explains setup, uninstalling and what each data choice removes. The `.sha256` file holds the installer's checksum.
+          EOF
+          gh release create "$TAG" release/* \
+            --title "SPA Preview ${TAG#v}" \
+            --prerelease \
+            --verify-tag \
+            --notes-file notes.md \
+            --generate-notes
