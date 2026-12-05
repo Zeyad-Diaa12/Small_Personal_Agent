@@ -1,9 +1,10 @@
-"""Computer use through cua-driver (ADR-0026, ADR-0029; implements ADR-0017).
+"""Computer use through cua-driver (ADR-0026, ADR-0029, ADR-0039; implements ADR-0017).
 
 cua-driver (MIT, trycua/cua) drives Windows apps through UI Automation in the background. SPA
 runs it as an MCP server it manages itself, named ``computer``. Its rules:
 
-- **Install:** the user installs and updates it with its own installer; SPA never downloads it.
+- **Install:** the Windows installer bundles a pinned, signature-checked copy (ADR-0039), which
+  SPA uses first; otherwise a copy the user installed. SPA never downloads or updates it.
 - **Privacy:** every cua-driver process SPA starts gets ``PRIVATE_ENV`` (no telemetry, no update
   check). Before each start SPA also turns telemetry off in cua-driver's saved settings and
   confirms it is off; if that cannot be confirmed, computer use does not start.
@@ -119,8 +120,17 @@ def _default_paths() -> list[Path]:
     return [Path(local) / "Programs/Cua/cua-driver/bin/cua-driver.exe"] if local else []
 
 
+def bundled_driver() -> Path | None:
+    """The cua-driver the installer brought (ADR-0039), as the desktop app names it."""
+    named = os.environ.get("SPA_BUNDLED_CUA_DRIVER", "")
+    return Path(named) if named else None
+
+
 def find_driver() -> Path | None:
-    """The installed cua-driver, or None."""
+    """The installer's own cua-driver (ADR-0039), else the one the user installed, or None."""
+    bundled = bundled_driver()
+    if bundled is not None and bundled.is_file():
+        return bundled
     found = shutil.which("cua-driver")
     if found:
         return Path(found)
@@ -824,11 +834,9 @@ def _typed_into(remote: str, args: dict[str, Any], extra: list[str]) -> list[str
 def _sends(
     remote: str, extra: Callable[[], list[str]] = lambda: []
 ) -> Callable[[dict[str, Any]], bool]:
-    """Calls that send data off the computer (ADR-0027 notes): opening a web address, typing
-    into a web page, and typing into any app that is not local (local_apps). The driver itself
+    """Calls that send data off the computer (ADR-0027 notes): opening a web address in an
+    app, and typing into any app that is not local (local_apps). The driver itself
     sends nothing; telemetry and updates are off."""
-    if remote in ("browser_navigate", "browser_type"):
-        return lambda a: True
     if remote == "launch_app":
         return lambda a: any(
             str(u).lower().startswith(("http://", "https://")) for u in a.get("urls") or []
@@ -879,16 +887,12 @@ def _executes(remote: str) -> Callable[[dict[str, Any]], bool]:
 
 def _reads(remote: str) -> Callable[[dict[str, Any]], list[str]]:
     """Local files a call reads (checked against secrets and protected folders)."""
-    if remote == "browser_set_input_files":
-        return lambda a: [str(f) for f in a.get("files") or []]
     if remote == "clipboard_write":
         return lambda a: [str(a[k]) for k in ("image_path", "file_path") if a.get(k)]
     return lambda a: []
 
 
 def _writes(remote: str) -> Callable[[dict[str, Any]], list[str]]:
-    if remote == "browser_download":
-        return lambda a: [str(a["destination_root"])] if a.get("destination_root") else []
     return lambda a: []
 
 
@@ -896,8 +900,6 @@ def _supersedes(remote: str) -> Callable[[dict[str, Any]], str | None]:
     """A newer read of the same window replaces older ones in the running task (ADR-0029)."""
     if remote == "get_window_state":
         return lambda a: f"window {a.get('pid')}:{a.get('window_id')}"
-    if remote == "get_browser_state":
-        return lambda a: f"browser {a.get('pid')}:{a.get('window_id')}:{a.get('tab_id')}"
     return lambda a: None
 
 
@@ -907,15 +909,17 @@ def status() -> dict[str, Any]:
     if exe is None:
         return {"installed": False}
     d = CuaDriver(exe)
+    bundled = exe == bundled_driver()  # came with SPA (ADR-0039); paths, not strings
     try:
         return {
             "installed": True,
+            "bundled": bundled,
             "path": str(exe),
             "version": d.version(),
             "telemetry": d.telemetry(),
         }
     except (OSError, subprocess.SubprocessError) as exc:
-        return {"installed": True, "path": str(exe), "error": str(exc)[:200]}
+        return {"installed": True, "bundled": bundled, "path": str(exe), "error": str(exc)[:200]}
 
 
 def prepare(

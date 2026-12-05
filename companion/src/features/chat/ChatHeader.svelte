@@ -33,7 +33,7 @@
     ? `Model memory: ${ctx.estimated ? "about " : ""}${n(ctx.tokens)} of ${n(ctx.window)} tokens. Older messages are summarized past ${n(ctx.point)}.`
     : "");
   const statusLine = $derived(
-    core.stopped ? "Stopped" : core.approvals.length ? "Waiting for you" : core.busy ? (core.status || "Working") : `${modelLine} · local`,
+    core.stopped ? "Stopped" : core.approvals.length || core.waiting !== null ? "Waiting for you" : core.busy ? (core.status || "Working") : `${modelLine} · local`,
   );
 </script>
 

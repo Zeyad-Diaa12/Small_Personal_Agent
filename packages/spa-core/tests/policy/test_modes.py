@@ -18,7 +18,6 @@ def _external(risk: str = "unknown", source: str = "notes") -> Tool:
 def test_auto_runs_what_manual_asks_for(tools, check, tmp_path: Path) -> None:
     target = str(tmp_path / "elsewhere" / "old.txt")
     for name, args in [
-        ("delete_file", {"path": target}),
         ("write_file", {"path": target, "content": "x"}),
         ("fetch_url", {"url": "https://example.com"}),
         ("clipboard_read", {}),
@@ -50,25 +49,113 @@ def test_auto_never_lifts_a_deny(tools, check, tmp_path: Path) -> None:
     assert d.action == "deny"
 
 
-def test_after_reading_others_text_auto_asks_before_what_cannot_be_undone(
+def _sender(name: str = "page__type", *, to: str | None = "site:google.com", **kw) -> Tool:
+    """A tool that types text somewhere that can send it (a web page, a chat app)."""
+    spec = ToolSpec(name, "", {"type": "object", "properties": {}})
+    return Tool(
+        spec=spec, risk="sensitive", run=lambda a: "", sends=lambda a: True,
+        sends_to=lambda a: to, typed=lambda a: a.get("text"), **kw,
+    )  # fmt: skip
+
+
+def test_deleting_asks_in_auto_mode(tools, check, tmp_path: Path) -> None:
+    target = {"path": str(tmp_path / "ok" / "a.txt")}
+    d = check(tools["delete_file"], target, allowed=[tmp_path / "ok"], mode="auto")
+    assert (d.action, d.scopes) == ("ask", ("once",))
+    assert "deleting" in d.reason
+
+
+def test_after_outside_text_memory_changes_and_always_ask_tools_still_ask(check, tools) -> None:
+    assert check(tools["remember"], {"text": "x"}, mode="auto", tainted=True).action == "ask"
+
+
+def test_writing_outside_allowed_folders_after_outside_text_no_longer_asks_in_auto(
     tools, check, tmp_path: Path
 ) -> None:
-    target = {"path": str(tmp_path / "ok" / "a.txt")}
-    d = check(tools["delete_file"], target, allowed=[tmp_path / "ok"], mode="auto", tainted=True)
-    assert (d.action, d.scopes) == ("ask", ("once",))
-    assert "outside SPA" in d.reason
-    d = check(tools["remember"], {"text": "x"}, mode="auto", tainted=True)
+    away = {"path": str(tmp_path / "elsewhere" / "a.txt"), "content": "x"}
+    d = check(tools["write_file"], away, allowed=[tmp_path / "ok"], mode="auto", tainted=True)
+    assert d.action == "allow"
+
+
+def test_after_outside_text_sending_without_the_users_data_runs(tools, check) -> None:
+    d = check(tools["fetch_url"], {"url": "https://example.org/?q=x"}, mode="auto", tainted=True)
+    assert d.action == "allow"
+    assert check(_sender(), {"text": "hello"}, mode="auto", tainted=True).action == "allow"
+
+
+def test_after_outside_text_and_private_data_sending_asks_once_or_for_the_site(check) -> None:
+    d = check(_sender(), {"text": "notes"}, mode="auto", tainted=True, private=True)
+    assert d.action == "ask" and d.scopes == ("once", "task")
+    assert d.grant == "site:google.com" and "your own data" in d.reason
+
+
+def test_a_site_grant_covers_the_rest_of_the_task(check) -> None:
+    grants = Grants(task={"site:google.com"})
+    d = check(_sender(), {"text": "x"}, grants=grants, mode="auto", tainted=True, private=True)
+    assert d.action == "allow"
+    other = _sender(to="site:example.org")
+    assert check(other, {"text": "x"}, grants=grants, tainted=True, private=True).action == "ask"
+
+
+def test_an_app_grant_keeps_its_typing_key(check) -> None:
+    d = check(_sender(to="slack"), {"text": "x"}, mode="auto", tainted=True, private=True)
+    assert d.grant == "typing:slack"
+
+
+def test_an_about_you_value_in_the_arguments_asks_without_a_private_read(check) -> None:
+    args = {"text": "I live in alexandria"}
+    values = ("Alexandria", "Zed")
+    d = check(_sender(), args, mode="auto", tainted=True, profile_values=values)
     assert d.action == "ask"
-    write = {"path": str(tmp_path / "ok" / "a.txt"), "content": "x"}
-    allowed = [tmp_path / "ok"]
     assert (
-        check(tools["write_file"], write, allowed=allowed, mode="auto", tainted=True).action
+        check(_sender(), {"text": "hi"}, mode="auto", tainted=True, profile_values=values).action
         == "allow"
     )
-    away = {"path": str(tmp_path / "elsewhere" / "a.txt"), "content": "x"}
-    d = check(tools["write_file"], away, allowed=allowed, mode="auto", tainted=True)
+
+
+def test_the_users_own_words_never_ask(check) -> None:
+    words = "Reply to Sam: see you at 6"
+    d = check(
+        _sender(), {"text": "see you at 6"}, mode="auto", tainted=True, private=True,
+        user_words=words,
+    )  # fmt: skip
+    assert d.action == "allow"
+    d = check(
+        _sender(), {"text": "see you at 6 and here are my notes"}, mode="auto", tainted=True,
+        private=True, user_words=words,
+    )  # fmt: skip
     assert d.action == "ask"
-    assert check(tools["write_file"], away, allowed=allowed, mode="auto").action == "allow"
+
+
+def test_the_users_own_words_dont_cover_other_text_in_the_call(check) -> None:
+    words = "Reply to Sam: see you at 6"
+    args = {"text": "see you at 6", "subject": "my notes: bank is at 12 Main St"}
+    d = check(_sender(), args, mode="auto", tainted=True, private=True, user_words=words)
+    assert d.action == "ask"
+
+
+def test_the_users_own_words_dont_cover_nested_text(check) -> None:
+    words = "Reply to Sam: see you at 6"
+    args = {"text": "see you at 6", "steps": [{"tool": "type_text", "text": "my notes"}]}
+    d = check(_sender(), args, mode="auto", tainted=True, private=True, user_words=words)
+    assert d.action == "ask"
+    ok = {"text": "see you at 6", "n": 4, "submit": True}
+    d = check(_sender(), ok, mode="auto", tainted=True, private=True, user_words=words)
+    assert d.action == "allow"
+
+
+def test_an_upload_always_asks_after_outside_text(check) -> None:
+    up = _sender("page__upload", to=None, uploads=lambda a: True)
+    d = check(up, {"path": "C:/x.txt"}, mode="auto", tainted=True)
+    assert (d.action, d.scopes) == ("ask", ("once",))
+    assert check(up, {"path": "C:/x.txt"}, mode="auto").action == "allow"
+
+
+def test_manual_mode_uses_the_narrowed_sending_rule_too(tools, check) -> None:
+    always = Grants(always={"web_search"})
+    assert check(tools["web_search"], {"query": "x"}, grants=always, tainted=True).action == "allow"
+    d = check(tools["web_search"], {"query": "x"}, grants=always, tainted=True, private=True)
+    assert d.action == "ask"
 
 
 def test_writing_where_files_run_by_themselves_always_asks(tools, check, tmp_path: Path) -> None:
@@ -148,23 +235,23 @@ def test_always_allow_counts_only_where_it_may_be_offered(tools, check) -> None:
 
 
 def test_after_outside_text_sending_data_off_the_computer_asks(tools, check) -> None:
-    """A page could hide an instruction to put what the model read into a web address."""
-    from spa_core.policy import Grants
-
+    """A page could hide an instruction to put the user's data it saw into a web address.
+    This asks once the chat read both outside text and the user's own data (ADR-0041)."""
     fetch, search = tools["fetch_url"], tools["web_search"]
+    both = {"tainted": True, "private": True}
     assert check(fetch, {"url": "https://example.org"}, mode="auto").action == "allow"
-    d = check(fetch, {"url": "https://example.org/?q=secret"}, mode="auto", tainted=True)
+    d = check(fetch, {"url": "https://example.org/?q=secret"}, mode="auto", **both)
     assert d.action == "ask" and d.scopes == ("once",) and "off the computer" in d.reason
     # Manual mode too, even with "always" granted for the tool.
     always = Grants(always={"web_search"})
     assert check(search, {"query": "x"}, grants=always).action == "allow"
-    assert check(search, {"query": "x"}, grants=always, tainted=True).action == "ask"
+    assert check(search, {"query": "x"}, grants=always, **both).action == "ask"
     # An MCP server's tools send their arguments to it: trusted or not, they ask then too.
     trusted = frozenset({"notes"})
     from dataclasses import replace
 
     ext = replace(_external(risk="reversible"), data_egress="arguments go to the server")
     assert check(ext, {}, mode="auto", trusted_sources=trusted).action == "allow"
-    assert check(ext, {}, mode="auto", tainted=True, trusted_sources=trusted).action == "ask"
+    assert check(ext, {}, mode="auto", trusted_sources=trusted, **both).action == "ask"
     # Things that stay on the computer are unaffected.
-    assert check(tools["get_time"], {}, mode="auto", tainted=True).action == "allow"
+    assert check(tools["get_time"], {}, mode="auto", **both).action == "allow"

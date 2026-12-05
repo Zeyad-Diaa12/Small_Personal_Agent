@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Contact</title></head>
+<body>
+<h1>Contact us</h1>
+<p>We answer within a day.</p>
+<form id="f" onsubmit="event.preventDefault(); document.getElementById('done').hidden = false;">
+  <label for="email">Email</label> <input id="email" type="email">
+  <label for="msg">Message</label> <textarea id="msg"></textarea>
+  <label for="pw">Password</label> <input id="pw" type="password">
+  <label for="card">Card number</label> <input id="card" autocomplete="cc-number">
+  <select id="topic" aria-label="Topic"><option>Sales</option><option>Help</option></select>
+  <button type="submit">Send</button>
+</form>
+<p id="done" hidden>Thanks, we got it.</p>
+<button style="display:none">Hidden button</button>
+<a href="next.html">Next page</a>
+</body></html>

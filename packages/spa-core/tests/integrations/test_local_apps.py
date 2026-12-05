@@ -108,7 +108,7 @@ def test_after_outside_text_typing_asks_once_per_app_and_task() -> None:
     def check(args: dict[str, Any], grants: Grants | None = None, tainted: bool = True):
         return decide(
             tool, args, allowed_folders=[], overrides={}, grants=grants or Grants(), forbidden=[],
-            mode="auto", tainted=tainted,
+            mode="auto", tainted=tainted, private=True,
         )  # fmt: skip
 
     slack = {"window_id": 200, "text": "the secret"}

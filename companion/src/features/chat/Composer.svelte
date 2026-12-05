@@ -4,6 +4,7 @@
   import { onMount, tick } from "svelte";
   import { core } from "../../core/client.svelte";
   import Icon from "../../ui/Icon.svelte";
+  import { MODE_TEXT } from "../settings/format";
 
   let text = $state("");
   let input: HTMLTextAreaElement | undefined = $state();
@@ -127,10 +128,10 @@
   {#if modeOpen}
     <div class="modes" role="menu" aria-label="Approvals">
       <button role="menuitemradio" aria-checked={core.approvalMode === "manual"} class:on={core.approvalMode === "manual"} onclick={() => pickMode("manual")}>
-        <b>Manual</b><span>Asks before anything risky, by risk level.</span>
+        <b>Manual</b><span>{MODE_TEXT.manual}</span>
       </button>
       <button role="menuitemradio" aria-checked={core.approvalMode === "auto"} class:on={core.approvalMode === "auto"} onclick={() => pickMode("auto")}>
-        <b>Auto</b><span>Works without asking. Still asks before running programs or commands and before payments. Once a chat has read web pages, other apps or the clipboard, it also asks before anything that can't be undone or that sends data off this computer.</span>
+        <b>Auto</b><span>{MODE_TEXT.auto}</span>
       </button>
     </div>
   {/if}

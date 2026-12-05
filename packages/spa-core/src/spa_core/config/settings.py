@@ -13,7 +13,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlparse, urlsplit
 
 COMPACT_MIN = 2048  # the lowest compaction point (ADR-0028)
 
@@ -246,6 +246,25 @@ def clean_app_names(names: Any) -> list[str]:
     return out[:MAX_LOCAL_APPS]
 
 
+MAX_USER_SITES = 200
+_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+
+
+def clean_sites(sites: Any) -> list[str]:
+    """The user's sites, from a hand-edited file too: lower-case host names (an address is cut
+    to its host), unique, at most 200."""
+    out: list[str] = []
+    for s in sites if isinstance(sites, list | tuple) else []:
+        if not isinstance(s, str):
+            continue
+        text = s.strip().lower()
+        host = urlparse(text if "://" in text else f"https://{text}").hostname or ""
+        host = host.removeprefix("www.").rstrip(".")
+        if host and _HOST.fullmatch(host) and host not in out:
+            out.append(host)
+    return out[:MAX_USER_SITES]
+
+
 def _hex(value: Any) -> str | None:
     value = str(value).strip().lower()
     return value if _HEX.fullmatch(value) else None
@@ -359,6 +378,11 @@ class Settings:
     # Apps the user says keep what is typed into them on this computer, besides SPA's own
     # list (ADR-0027 note): typing into them never counts as sending data off.
     local_apps: list[str] = field(default_factory=list)
+    # Browser use in SPA's own Edge window (ADR-0040); off until the user turns it on.
+    browser_use: bool = False
+    # Sites the user uses themselves in SPA's browser (ADR-0040 §2); their pages count as the
+    # user's own data (ADR-0041).
+    user_sites: list[str] = field(default_factory=list)
     # Skills the user turned on (ADR-0032); imported skills start off.
     enabled_skills: list[str] = field(default_factory=list)
     # Manual or Auto approvals (ADR-0027); only the user changes it.
@@ -375,6 +399,8 @@ class Settings:
         self.computer_use = self.computer_use is True
         self.computer_foreground = self.computer_foreground is not False
         self.local_apps = clean_app_names(self.local_apps)
+        self.browser_use = self.browser_use is True
+        self.user_sites = clean_sites(self.user_sites)
         self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]
         if self.approval_mode not in APPROVAL_MODES:
             self.approval_mode = "manual"

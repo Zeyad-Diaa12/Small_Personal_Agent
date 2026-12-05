@@ -68,3 +68,8 @@ No new package is installed.
 a dependency of `spa-core`, becomes a direct dependency of `spa-eval`: the real-app suite talks to
 the core over its JSON-RPC WebSocket as the companion does ([ADR-0035](0035-grounded-computer-use.md)).
 No new package is installed.
+
+**Note (2026-12-04): `playwright` in `spa-core`.** `playwright` 1.65 (Apache-2.0) drives SPA's own
+Edge window for browser use ([ADR-0040](0040-browser-use.md)). It brings `greenlet` (MIT) and its own
+Node.js driver, which goes into the installer with its notices. It downloads no browser: SPA uses
+the Edge (or Chrome) already installed.

@@ -18,6 +18,7 @@ export interface Approval {
   scopes: string[];
   /** The one app a "task" answer covers (typing into it, ADR-0027 note). */
   for_app?: string;
+  for_site?: string;
   data_egress?: string | null;
   description?: string;
 }

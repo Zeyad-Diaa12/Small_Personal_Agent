@@ -1,6 +1,7 @@
 <script lang="ts">
   // Every tool, with its switch, its risk level and "always allow".
   import Switch from "../controls/Switch.svelte";
+  import { MODE_TEXT } from "../format";
   import type { SettingsStore } from "../store.svelte";
 
   let { store }: { store: SettingsStore } = $props();
@@ -41,7 +42,7 @@
       <b>Approvals</b>
       <small>
         {s.approval_mode === "auto"
-          ? "Auto: SPA works without asking. It still asks before running programs or commands and before payments. Once a chat has read web pages, other apps or the clipboard, it also asks before anything that can't be undone or that sends data off this computer. Protected folders stay blocked."
+          ? `Auto: ${MODE_TEXT.auto} Protected folders stay blocked.`
           : "Manual: SPA asks before anything risky, according to the rules below."}
       </small>
     </div>

@@ -1,6 +1,7 @@
 # ADR-0026: Computer use through cua-driver
 
-- **Status:** Accepted
+- **Status:** Accepted; item 1 (Install) superseded by [ADR-0039](0039-bundle-cua-driver.md);
+  cua-driver's browser tools are held back since [ADR-0040](0040-browser-use.md) §5
 - **Date:** 2026-12-02
 - **Related:** implements the accessibility-tree step of [ADR-0017](0017-computer-use-perception.md);
   [ADR-0011](0011-tool-description-format.md) (tool format), [ADR-0012](0012-permission-approval-policy.md)

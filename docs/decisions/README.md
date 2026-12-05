@@ -55,5 +55,8 @@ Every significant technical or design decision is recorded here as an
 | [0036](0036-about-you-and-saved-facts.md) | About you and saved facts | Accepted |
 | [0037](0037-long-tasks-and-big-input.md) | Long tasks, big input and a context meter | Accepted |
 | [0038](0038-harder-computer-use.md) | Computer use in harder windows: real clicks for classic tabs and lists, Space for buttons, recovery from dialogs, and a harder suite | Accepted |
+| [0039](0039-bundle-cua-driver.md) | Bundle cua-driver in the Windows installer | Accepted |
+| [0040](0040-browser-use.md) | Browser use in SPA's own Edge window: Playwright, a page reader adapted from browser-use, cua-driver for dialogs | Accepted |
+| [0041](0041-fewer-approvals.md) | Fewer approvals: Auto asks for payments, deleting and the user's data | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

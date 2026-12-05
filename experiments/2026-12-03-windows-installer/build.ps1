@@ -10,7 +10,8 @@ also must to download a model. "Offline" embeds the full WebView2 installer (abo
 +180 MB) for PCs that have no internet at all.
 
 .PARAMETER PrepareOnly
-Stage and check the frozen core and llama.cpp, then stop before building the installer.
+Stage and check the frozen core, llama.cpp and cua-driver, then stop before building the
+installer.
 
 .PARAMETER TargetName
 The Cargo output folder under companion/src-tauri/target (default "preview"). Use another
@@ -95,6 +96,10 @@ function New-PreviewNsisTemplate([string]$Directory) {
         $pageStart, "!insertmacro SPA_UNINSTALL_PAGE`n`n"
     )
     $text = $text.Replace($beforeDelete, "  !insertmacro SPA_REMOVE_SELECTED_DATA`n`n$beforeDelete")
+    # SPA's own welcome text (uninstaller.nsh), in place of NSIS's generic one.
+    $welcome = '!insertmacro MUI_PAGE_WELCOME'
+    if ($text.IndexOf($welcome, [StringComparison]::Ordinal) -lt 0) { throw 'The upstream welcome page changed.' }
+    $text = $text.Replace($welcome, "!insertmacro SPA_WELCOME_TEXT`n$welcome")
     [IO.File]::WriteAllText($template, $text, [Text.UTF8Encoding]::new($false))
     return $template
 }
@@ -133,6 +138,49 @@ function Copy-LlamaCrt([string]$Destination, [string]$StageDirectory) {
     Write-Host 'Staged Microsoft x64 C++ runtime 14.52.37029.0.'
 }
 
+# cua-driver for computer use (ADR-0039): only cua-driver.exe and its license and notices,
+# from the official release pinned by SHA-256, signed by Cua AI, Inc. Its telemetry and
+# update check stay off for the version check, as for every start by SPA (ADR-0026).
+$CuaDriver = @{
+    Version = '0.71.1'
+    Url = 'https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.71.1/cua-driver-rs-0.71.1-windows-x86_64.zip'
+    Sha256 = '5AF7F30300AD273DFB828C342A5D989BBFAD42A2D4C701750899C8AA5EEAC446'
+    Name = 'cua-driver-rs-0.71.1-windows-x86_64.zip'
+}
+
+function Copy-CuaDriver([string]$Destination) {
+    $zip = Get-PinnedFile $CuaDriver.Url $CuaDriver.Sha256 $CuaDriver.Name
+    New-Item -ItemType Directory -Path $Destination | Out-Null
+    $folder = "cua-driver-rs-$($CuaDriver.Version)-windows-x86_64/"
+    $wanted = @{ 'cua-driver.exe' = 'cua-driver.exe'; 'LICENSE' = 'LICENSE-cua-driver.txt'
+                 'THIRD_PARTY_NOTICES.md' = 'THIRD_PARTY_NOTICES-cua-driver.md' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($name in $wanted.Keys) {
+            $entry = $archive.Entries | Where-Object { $_.FullName -eq ($folder + $name) }
+            if ($null -eq $entry) { throw "The cua-driver archive has no $name." }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $Destination $wanted[$name]))
+        }
+    } finally { $archive.Dispose() }
+    $exe = Join-Path $Destination 'cua-driver.exe'
+    $signature = Get-AuthenticodeSignature -LiteralPath $exe
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O="Cua AI, Inc\."') {
+        throw 'The signature on cua-driver.exe is not a valid one from Cua AI, Inc.'
+    }
+    $private = @{ CUA_DRIVER_RS_TELEMETRY_ENABLED = '0'; CUA_DRIVER_RS_UPDATE_CHECK = '0' }
+    foreach ($key in $private.Keys) { Set-Item "Env:$key" $private[$key] }
+    try {
+        $version = Invoke-Native -Quiet -Failure 'The staged cua-driver did not start.' { & $exe --version }
+    } finally {
+        foreach ($key in $private.Keys) { Remove-Item "Env:$key" -ErrorAction SilentlyContinue }
+    }
+    if ("$version" -notmatch [regex]::Escape("cua-driver $($CuaDriver.Version)")) {
+        throw "The staged cua-driver reports '$version', not $($CuaDriver.Version)."
+    }
+    Write-Host "Staged cua-driver $($CuaDriver.Version)."
+}
+
 . (Join-Path $PSScriptRoot 'branding.ps1')
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $companion = Join-Path $repo 'companion'
@@ -163,6 +211,8 @@ try {
             --clean --noconfirm --onedir --name spa-core --specpath $stage `
             --distpath $stage --workpath (Join-Path $stage 'build') `
             --collect-data jsonschema_specifications `
+            --collect-all playwright `
+            --add-data "$(Join-Path $repo 'packages/spa-core/src/spa_core/integrations/browser/reader.js');spa_core/integrations/browser" `
             packages/spa-core/src/spa_core/__main__.py
     } | Out-Null
 
@@ -186,6 +236,10 @@ try {
     $server = Join-Path $runtime 'llama-server.exe'
     Invoke-Native -Quiet -Failure 'The staged llama.cpp server did not start.' { & $server --version } | Out-Null
 
+    Write-Host 'Staging cua-driver...'
+    $cua = Join-Path $stage 'cua-driver'
+    Copy-CuaDriver $cua
+
     if ($PrepareOnly) {
         Write-Output $stage
         return
@@ -206,7 +260,9 @@ try {
     $notices = Join-Path $stage 'THIRD_PARTY_NOTICES.txt'
     Invoke-Native -Quiet -Failure 'Unable to write the third-party notices.' {
         uv run --locked --no-sync python (Join-Path $PSScriptRoot 'notices.py') --js-packages $jsPackages `
-            --llama-license $notice --cargo-manifest (Join-Path $companion 'src-tauri/Cargo.toml') --out $notices
+            --llama-license $notice --cua-license (Join-Path $cua 'LICENSE-cua-driver.txt') `
+            --cua-notices (Join-Path $cua 'THIRD_PARTY_NOTICES-cua-driver.md') `
+            --cargo-manifest (Join-Path $companion 'src-tauri/Cargo.toml') --out $notices
     } | Out-Null
     Write-Host "Building the installer (WebView2: $WebView)..."
     $icons = Join-Path $companion 'src-tauri/icons'
@@ -228,6 +284,7 @@ try {
     $resources = @{
         ((Join-Path $stage 'spa-core') + '/') = 'runtime/spa-core/'
         ($runtime + '/') = 'runtime/llama/'
+        ($cua + '/') = 'runtime/cua-driver/'
         (Join-Path $repo 'LICENSE') = 'LICENSE.txt'
         $notices = 'THIRD_PARTY_NOTICES.txt'
     }

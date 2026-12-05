@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout</title></head>
+<body>
+<h1>Checkout</h1>
+<p id="summary"></p>
+<form method="post" action="/submit/order">
+  <input type="hidden" name="items" id="items">
+  <label>Full name <input name="name"></label><br>
+  <label>Address <input name="address"></label><br>
+  <button>Place order</button>
+</form>
+<script>
+  const items = JSON.parse(localStorage.getItem("cart") || "[]");
+  document.getElementById("items").value = items.join(", ");
+  document.getElementById("summary").textContent = items.length
+    ? "Order: " + items.join(", ") : "Your cart is empty.";
+</script>
+</body></html>
