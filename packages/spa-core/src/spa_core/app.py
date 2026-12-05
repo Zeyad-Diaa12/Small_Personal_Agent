@@ -33,6 +33,7 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
+from spa_core.integrations.browser import installed
 from spa_core.integrations.browser.session import BrowserSession, BrowserUnavailable
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime import benchmark, setup
@@ -99,9 +100,14 @@ class Application:
         self.skills = SkillStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
         self._skill_tools = skill_tools(self.skills, on)
-        # SPA's own Edge window (ADR-0040); it starts on the first browser tool call.
+        # SPA's own browser window (ADR-0040), in the browser the user chose (ADR-0042); it
+        # starts on the first browser tool call.
         self._site_times: list[float] = []
-        self.browser = BrowserSession(folder / "browser", on_user_site=self._add_user_site)
+        self.browser = BrowserSession(
+            folder / "browser",
+            on_user_site=self._add_user_site,
+            launches=lambda: installed.launches(self.settings.browser, folder),
+        )
         self._browser_tools = browser_tools(
             self.browser,
             lambda: list(self.settings.user_sites),
@@ -200,7 +206,8 @@ class Application:
             self._drop_unused_secrets(new)
             if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
                 self._start_mcp()
-            if old.browser_use and not new.browser_use:
+            # Off, or another browser chosen (ADR-0042): the next use starts the right one.
+            if (old.browser_use and not new.browser_use) or old.browser != new.browser:
                 threading.Thread(target=self.browser.close, daemon=True).start()
             self.server.emit("settings.changed", {"revision": self.settings_revision})
 
@@ -742,8 +749,28 @@ class Application:
         return {
             "running": running,
             "channel": self.browser.channel if running else None,
+            "name": self.browser.name if running or self.browser.signing_in else None,
+            "signing_in": self.browser.signing_in,
+            # The browsers SPA can drive here, for the choice in Settings (ADR-0042).
+            "installed": [
+                {"id": b, "name": installed.KINDS[b].name} for b in installed.installed()
+            ],
             "user_sites": list(self.settings.user_sites),
         }
+
+    def browser_sign_in(self, url: str = "") -> dict[str, Any]:
+        """Open the chosen browser as a normal window on SPA's profile, so the user can sign
+        in where sites refuse a browser that software controls (ADR-0042 §3)."""
+        if not self.settings.browser_use:
+            raise ValueError("Turn on browser use first.")
+        if self.agent.busy:
+            raise ValueError("SPA is using its browser for a task. Try again when it is done.")
+        try:
+            name = self.browser.sign_in(url.strip())
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        self.audit.write("browser_sign_in", by="user", browser=name)
+        return self.browser_status()
 
     def browser_open_window(self) -> dict[str, Any]:
         """Open SPA's browser so the user can sign in to their sites (ADR-0040 §2)."""
@@ -765,7 +792,7 @@ class Application:
         user's sites stays; the user edits it on its own."""
         if self.agent.busy:
             raise ValueError("SPA is using its browser for a task. Try again when it is done.")
-        if not self.browser.clear_data():
+        if not self.browser.clear_data(installed.profiles(self.folder)):
             self.audit.write("browser_data_clear_failed", by="user")
             raise ValueError(
                 "Some of SPA's browser data is still in use, so not all of it was deleted. "

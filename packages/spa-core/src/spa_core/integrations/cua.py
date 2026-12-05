@@ -233,6 +233,13 @@ class CuaDriver:
             reason = _private_target(remote, args)
             if reason:
                 raise ToolFailed(f"SPA does not read or control this: {reason}.")
+            if remote == "get_desktop_state" and not self.vision():
+                raise ToolFailed(
+                    "This model cannot see images, so it cannot see the screen. Tell the user, "
+                    "and offer to list the open windows (computer__list_windows) or read one "
+                    "window's text (computer__get_window_state). A model that can see images "
+                    "is set up in Settings > Model."
+                )
             self._point(remote, args, driver_props)
             hit: tuple[grounding.Row | None, str] = (None, "")
             if remote in ELEMENT_TOOLS:

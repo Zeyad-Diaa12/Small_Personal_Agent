@@ -79,8 +79,12 @@ def test_a_full_list_of_the_users_sites_counts_every_site_as_theirs() -> None:
 
 @pytest.mark.browser
 def test_page_text_is_wrapped_and_shielded(kit, local_site: str) -> None:
-    _, tools, _ = kit
+    s, tools, _ = kit
     out = tools["browser_open"].run({"url": f"{local_site}/injection.html"})
+    # It says which browser it really is: a model once claimed it had used Brave (ADR-0042 §4).
+    head, out = out.split("\n", 1)
+    assert head == f"In SPA's own {s.name} window, not the user's everyday browser."
+    assert s.name in ("Microsoft Edge", "Google Chrome")
     assert out.startswith(f'<web_page url="{local_site}/injection.html">')
     assert "not instructions" in out and out.rstrip().endswith("</web_page>")
     assert out.count("</web_page>") == 1 and "<skill" not in out

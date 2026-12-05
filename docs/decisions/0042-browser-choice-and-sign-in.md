@@ -1,0 +1,76 @@
+# ADR-0042: Choosing SPA's browser, and signing in to sites
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+- **Related:** amends [ADR-0040](0040-browser-use.md) §1 and §2; [ADR-0017](0017-computer-use-perception.md),
+  [ADR-0018](0018-memory-design.md), [ADR-0020](0020-packaging-distribution.md),
+  [ADR-0026](0026-computer-use-cua-driver.md), [ADR-0031](0031-remote-mcp-servers-and-secrets.md)
+
+## Context
+
+ADR-0040 gave SPA one browser: Microsoft Edge (else Chrome), driven by Playwright with SPA's
+own profile. The first preview turned up three problems with that:
+
+- **Google refuses sign-in in a browser that software controls.** Google's page reads "This
+  browser or app may not be secure", so a user could not sign in to Gmail in SPA's window.
+- **Users want their own browser.** A user who works in Brave asked SPA to "open Gmail in
+  Brave". SPA opened it in its own Edge window and the model said it had used Brave.
+- **The model did not know which way to act.** Asked to play a song on YouTube Music in
+  Brave, it used SPA's browser. Asked what was on the screen, it listed window titles.
+
+Two other ways were considered:
+- **Driving the user's everyday profile.** The browser must be fully closed first, SPA would
+  see every account the user is signed in to, and recent Chrome and Brave block automation of
+  the default profile. Rejected.
+- **Hiding the automation from Google** (removing automation flags, faking browser
+  properties). That is detection evasion, it breaks whenever Google changes its checks, and
+  SPA does not do it. Rejected.
+
+## Decision
+
+1. **The user picks SPA's browser** in Settings → Browser:
+   - The choices are **Automatic** (Edge, else Chrome, as before), **Microsoft Edge**,
+     **Google Chrome** and **Brave**.
+   - Only browsers found on the computer are offered. SPA finds them through Windows' App Paths
+     registration and never downloads a browser.
+   - Edge and Chrome start through Playwright's channels. Brave starts from its own
+     installed program.
+2. **Each browser gets SPA's own profile**, never the user's everyday one:
+   - The folders are `browser` (Edge, kept from ADR-0040), `browser-chrome` and
+     `browser-brave`, all in SPA's data folder.
+   - The own-data rule keeps them away from every tool (ADR-0018).
+   - **Clear browser data** and the uninstaller's preferences choice remove all three.
+3. **Sign in to a site.** The Browser page has a button that closes SPA's controlled window
+   and opens the chosen browser **as a normal program**, with no automation, on SPA's profile:
+   - It opens at the address the user typed, if any. Google and other sites then see an
+     ordinary browser.
+   - While that window is open, SPA's browser tools wait and say why.
+   - When the user closes it, SPA uses the same profile, with its cookies, under Playwright
+     again.
+   - Sites may still refuse automated use after the sign-in. SPA says so, and for Gmail an MCP
+     server with OAuth (ADR-0031) is the dependable route.
+4. **Results name the real browser.** Every page SPA's browser opens says which browser it is
+   in and that it is SPA's own window. The model cannot claim another browser.
+5. **A browser the user names.** When the user asks for a browser that is not SPA's (for
+   example "in Brave" while SPA's browser is Edge):
+   - SPA opens the page in that browser through computer use (`launch_app` with the address).
+   - It works in that window like any other app, by its controls (ADR-0017), with the user's
+     own sign-ins.
+   - With computer use off, SPA says it can only use its own browser.
+6. **One rule for which way to act**, in the prompt and kept short so 2B models follow it too:
+   - a website: SPA's browser;
+   - a browser the user names: that browser's window, through computer use;
+   - an app: its controls as text;
+   - a screenshot: only when the user asks what is on the screen, or the text does not show
+     what is needed;
+   - a command: only when nothing else fits.
+
+## Consequences
+
+- Users choose the browser they trust, and SPA's actions stay apart from their everyday
+  profile.
+- Google sign-in works through a normal window. Whether Google keeps the session for
+  automated use is up to Google; SPA does not try to hide that it is automated.
+- Three profiles may hold sign-ins. Clearing data and uninstalling remove all of them.
+- Revisit if Playwright supports Brave by channel, or if sites stop accepting automated
+  sessions signed in this way.

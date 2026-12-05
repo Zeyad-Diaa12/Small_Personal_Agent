@@ -44,7 +44,7 @@
     },
     {
       title: "Let SPA use websites",
-      text: store.s?.browser_use ? "SPA uses websites in its own Edge window. Sign in there to the sites you want it to use." : "Off. SPA can read pages, click and type in its own Edge window once you turn this on.",
+      text: store.s?.browser_use ? "SPA uses websites in its own browser window. Sign in there to the sites you want it to use." : "Off. SPA can read pages, click and type in its own browser window once you turn this on.",
       done: !!store.s?.browser_use, optional: true, action: ["Open", () => onopen("browser")],
     },
     {
