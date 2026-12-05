@@ -53,6 +53,11 @@ def serve(root: Path = PAGES) -> Site:
         def log_message(self, format: str, *args: object) -> None:
             pass
 
+        def end_headers(self) -> None:
+            # Every visit reaches the site, so the suite sees it (Edge would serve a cached page).
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
         def do_GET(self) -> None:
             with site._lock:
                 site.visited.append(self.path.split("?", 1)[0])
