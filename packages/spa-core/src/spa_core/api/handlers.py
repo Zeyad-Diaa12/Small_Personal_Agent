@@ -77,6 +77,7 @@ class Services(Protocol):
     def browser_status(self) -> dict[str, Any]: ...
     def browser_open_window(self) -> dict[str, Any]: ...
     def browser_clear_data(self) -> dict[str, Any]: ...
+    def stop_browser_jobs(self) -> None: ...
     def skills_list(self) -> dict[str, Any]: ...
 
     def skill_get(self, name: str) -> dict[str, Any]: ...
@@ -110,9 +111,9 @@ class RpcHandlers:
             str(p["approval_id"]), str(p["answer"]), str(p.get("scope", "once"))))  # fmt: skip
         h("task.pause", lambda p: agent.pause())
         h("task.resume", lambda p: agent.resume())
-        h("task.cancel", lambda p: agent.cancel())
+        h("task.cancel", lambda p: (agent.cancel(), app.stop_browser_jobs())[0])
         h("task.continue", lambda p: agent.continue_task())
-        h("agent.stop", lambda p: agent.stop())
+        h("agent.stop", lambda p: (agent.stop(), app.stop_browser_jobs())[0])
         h("agent.resume", lambda p: agent.unstop())
         h("chat.clear", lambda p: self._chat(chats.new))  # older companions: same as a new chat
         h("chats.current", lambda p: chats.current())

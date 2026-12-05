@@ -90,7 +90,27 @@ class BrowserSession:
                 self._thread.start()
         done: Future[T] = Future()
         self._jobs.put((fn, done))
-        return done.result(timeout)
+        try:
+            return done.result(timeout)
+        except TimeoutError:
+            done.cancel()  # still queued: it never runs; already running: it finishes
+            raise
+
+    def cancel_pending(self) -> None:
+        """Drop the jobs that have not started (Cancel, the kill switch). A job already
+        running finishes."""
+        stop = False
+        while True:
+            try:
+                job = self._jobs.get_nowait()
+            except queue.Empty:
+                break
+            if job is None:
+                stop = True
+            else:
+                job[1].cancel()
+        if stop:
+            self._jobs.put(None)
 
     def tabs(self) -> list[tuple[int, str, str]]:
         """Open tabs as (index, title, url)."""

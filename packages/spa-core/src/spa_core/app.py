@@ -755,6 +755,10 @@ class Application:
         self.audit.write("browser_opened", by="user")
         return self.browser_status()
 
+    def stop_browser_jobs(self) -> None:
+        """Cancel or the kill switch: browser actions not yet started never run."""
+        self.browser.cancel_pending()
+
     def browser_clear_data(self) -> dict[str, Any]:
         """Delete SPA's browser profile: its sign-ins, cookies and history. The list of the
         user's sites stays; the user edits it on its own."""
@@ -826,6 +830,7 @@ class Application:
                         break
                     if command == "stop":
                         self.agent.stop()
+                        self.stop_browser_jobs()
                 loop.call_soon_threadsafe(stop.set)
 
             threading.Thread(target=control, daemon=True).start()
