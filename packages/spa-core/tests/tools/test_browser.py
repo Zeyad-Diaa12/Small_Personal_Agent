@@ -41,6 +41,28 @@ def test_the_tools_and_which_are_sent_every_step() -> None:
     assert names["browser_open"].sends({"url": "https://example.org"})  # no page open yet
 
 
+def test_a_browser_that_does_not_answer_gives_a_clear_error(monkeypatch) -> None:
+    from concurrent.futures import CancelledError
+
+    from playwright.sync_api import Error
+
+    s = BrowserSession(Path("unused"))
+    tools = {t.name: t for t in browser_tools(s, list, list)}
+    cases = (
+        (TimeoutError(), "may still finish"),
+        (CancelledError(), "cancelled"),
+        (Error("Target page, context or browser has been closed"), "has been closed"),
+    )
+    for exc, said in cases:
+
+        def fail(fn, timeout=120.0, exc=exc):
+            raise exc
+
+        monkeypatch.setattr(s, "call", fail)
+        with pytest.raises(ToolFailed, match=said):
+            tools["browser_read"].run({})
+
+
 def test_a_full_list_of_the_users_sites_counts_every_site_as_theirs() -> None:
     """Once the list is full SPA cannot tell a new site of theirs from a stranger's, so it
     treats each as private and asks more, not less (review, 2026-12-05)."""
@@ -83,6 +105,20 @@ def test_typing_into_a_password_field_is_left_to_the_user(tmp_path: Path, local_
         assert seen == ["127.0.0.1"]
     finally:
         s.close()
+
+
+@pytest.mark.browser
+def test_a_field_that_became_a_password_field_after_the_read_is_left_to_the_user(
+    kit, local_site: str
+) -> None:
+    s, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
+    email = _n(page, "Email")
+    s.call(lambda ctx: s.page().evaluate("document.querySelector('input').type = 'password'"))
+    with pytest.raises(NeedsUser, match="password"):
+        tools["browser_type"].run({"n": email, "text": "hunter2"})
+    value = s.call(lambda ctx: s.page().evaluate("document.querySelector('input').value"))
+    assert value == ""
 
 
 @pytest.mark.browser
@@ -205,6 +241,125 @@ def test_a_confirm_is_dismissed_unless_the_click_accepts_it(kit, local_site: str
     assert "Really leave?" in out and "dismissed" in out
     out = tools["browser_click"].run({"n": leave, "accept_dialog": True})
     assert '"Left"' in out
+
+
+@pytest.mark.browser
+def test_the_next_action_after_the_user_closed_the_window_works(kit, local_site: str) -> None:
+    s, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/form.html"})
+    s.call(lambda ctx: ctx.close())
+    s._closed = False  # the close event has not been seen yet
+    out = tools["browser_open"].run({"url": f"{local_site}/next.html"})
+    assert "Next" in out and "outside the page" not in out
+
+
+def _download_kit(tmp_path: Path, allowed: list[str]):
+    got: list[dict] = []
+    folder = tmp_path / "Downloads"
+    folder.mkdir()
+    s = BrowserSession(tmp_path / "profile", headless=True)
+    tools = browser_tools(
+        s, list, lambda: allowed, downloads=lambda: folder, on_download=got.append
+    )
+    return s, {t.name: t for t in tools}, folder, got
+
+
+@pytest.mark.browser
+def test_a_download_during_a_task_is_saved_and_audited(tmp_path: Path, local_site: str) -> None:
+    s, tools, folder, got = _download_kit(tmp_path, [str(tmp_path)])
+    try:
+        page = tools["browser_open"].run({"url": f"{local_site}/download.html"})
+        out = tools["browser_click"].run({"n": _n(page, "Get the file")})
+        assert (folder / "file.txt").read_text() == "hello\n"
+        assert "downloaded" in out
+        # The host and the name only: a download address can carry a signed token.
+        assert got == [{"by": "spa", "site": "127.0.0.1", "file": "file.txt", "saved": True}]
+    finally:
+        s.close()
+
+
+@pytest.mark.browser
+def test_the_users_own_download_is_kept_and_not_told_to_the_model(
+    tmp_path: Path, local_site: str
+) -> None:
+    """Between tasks the user browses in SPA's window: their download goes to Downloads like
+    in any browser (it used to vanish with Playwright's temporary folder), it is audited, and
+    neither it nor an alert reaches the model at the next task (review, 2026-12-05)."""
+    s, tools, folder, got = _download_kit(tmp_path, [])  # Downloads is not an allowed folder
+    try:
+        tools["browser_open"].run({"url": f"{local_site}/form.html"})
+        s.task_running = False  # the task ended; the user takes over
+
+        def browse(ctx) -> None:
+            page = ctx.new_page()
+            page.goto(f"{local_site}/download.html")
+            page.click("text=Show time")
+            with page.expect_download() as wait:
+                page.click("text=Get the file")
+            wait.value.path()  # finished
+
+        s.call(browse)
+        assert (folder / "file.txt").read_text() == "hello\n"
+        assert got == [{"by": "user", "site": "127.0.0.1", "file": "file.txt", "saved": True}]
+        out = tools["browser_read"].run({})
+        assert "Saved at noon" not in out and "file.txt" not in out
+    finally:
+        s.close()
+
+
+@pytest.mark.browser
+def test_an_alert_between_tasks_is_not_told_at_the_next_task(kit, local_site: str) -> None:
+    s, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/download.html"})
+    s.task_running = False  # the task ended; the user clicks in SPA's tab
+    s.call(lambda ctx: s.page().click("text=Show time"))
+    assert "Saved at noon" not in tools["browser_read"].run({})
+
+
+def _open_with_frame(s: BrowserSession, tools: dict, local_site: str) -> str:
+    tools["browser_open"].run({"url": f"{local_site}/xframe.html"})
+
+    def framed(ctx) -> None:
+        page = s.page()
+        page.wait_for_function("document.getElementById('f').src !== ''")
+        for _ in range(50):
+            if len(page.frames) > 1 and page.frames[1].url.startswith("http://localhost"):
+                page.frames[1].wait_for_load_state()
+                return
+            page.wait_for_timeout(100)
+        raise AssertionError("the frame did not load")
+
+    s.call(framed)
+    return tools["browser_read"].run({})
+
+
+@pytest.mark.browser
+def test_typing_into_another_sites_frame_is_judged_by_that_site(kit, local_site: str) -> None:
+    """A field in a frame belongs to the frame's site: the grant and the private mark follow
+    it, not the top page's (review, 2026-12-05)."""
+    s, tools, sites = kit
+    page = _open_with_frame(s, tools, local_site)
+    typing = tools["browser_type"]
+    inner, outer = {"n": _n(page, "Message"), "text": "x"}, {"n": _n(page, "Name"), "text": "x"}
+    assert typing.sends_to(inner) == "site:localhost"
+    assert typing.sends_to(outer) == "site:127.0.0.1"
+    assert not tools["browser_read"].private({})
+    sites.append("localhost")  # the frame is one of the user's sites
+    assert tools["browser_read"].private({})
+
+
+@pytest.mark.browser
+def test_a_payment_providers_frame_makes_the_page_a_payment_page(
+    kit, local_site: str, monkeypatch
+) -> None:
+    from spa_core.policy import danger
+
+    s, tools, _ = kit
+    page = _open_with_frame(s, tools, local_site)
+    go = {"n": _n(page, "Continue")}
+    assert not tools["browser_click"].pays(go)
+    monkeypatch.setattr(danger, "PAYMENT_HOSTS", ("localhost",))
+    assert tools["browser_click"].pays(go)
 
 
 @pytest.mark.browser

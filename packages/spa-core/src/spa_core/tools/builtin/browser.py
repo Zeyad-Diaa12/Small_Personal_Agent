@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Callable
+from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -67,16 +68,21 @@ class _Browser:
         session: BrowserSession,
         user_sites: Callable[[], list[str]],
         allowed_folders: Callable[[], list[str]],
+        downloads: Callable[[], Path],
+        on_download: Callable[[dict[str, Any]], object],
     ) -> None:
         self.session = session
         self.user_sites = user_sites
         self.allowed_folders = allowed_folders
+        self.downloads = downloads
+        self.on_download = on_download
         self.views: dict[int, PageView] = {}
         self.current: PageView | None = None  # the last read of the tab SPA works in
         self.notes: list[str] = []  # dialogs and downloads, reported with the next result
         self.accept_next_dialog = False
         self.last_dismissed = ""  # the confirm SPA dismissed last: what accepting it would do
         self._hooked: set[int] = set()
+        session.on_page(self._hook)  # every tab, the ones the user opens too
 
     # ---- facts for the policy (no browser call) ------------------------------------------
     def domain(self) -> str:
@@ -99,6 +105,8 @@ class _Browser:
     # ---- on the browser's thread ----------------------------------------------------------
     def run(self, act: Callable[[Page], str | None], *, diff: bool = True) -> str:
         """Do ``act`` in the current tab, then read the page: what changed, or all of it."""
+        if not self.session.task_running:  # a task's first browser call
+            self.notes, self.last_dismissed = [], ""
         self.session.task_running = True
         try:
             return self.session.call(lambda ctx: self._act(ctx, act, diff))
@@ -106,6 +114,16 @@ class _Browser:
             raise ToolFailed(f"Error: {exc}") from exc
         except StaleRead as exc:
             raise ToolFailed(f"Error: {exc}") from exc
+        except TimeoutError as exc:
+            raise ToolFailed(
+                "Error: SPA's browser did not answer in time. The action may still finish; "
+                "read the page before trying again."
+            ) from exc
+        except CancelledError as exc:
+            raise ToolFailed("Error: the browser action was cancelled.") from exc
+        except Error as exc:  # outside the action itself: opening the tab, reading the page
+            first = str(exc).strip().splitlines()[0] if str(exc).strip() else "browser error"
+            raise ToolFailed(f"Error: {first}") from exc
         finally:
             # Only the click that asked may accept a dialog; never a later page or timer.
             self.accept_next_dialog = False
@@ -144,53 +162,82 @@ class _Browser:
         page.on("download", self._download)
 
     def _dialog(self, dialog: Dialog) -> None:
-        # A dialog left open freezes the page, so it is answered at once (§3).
+        # A dialog left open freezes the page, so it is answered at once (§3). Only a task's
+        # own dialogs are told to the model; one between tasks was the user's.
+        task = self.session.task_running
         if dialog.type == "alert" or self.accept_next_dialog:
             self.accept_next_dialog = False
             dialog.accept()
-            self.notes.append(
-                f'The page showed a {dialog.type}: "{dialog.message}". SPA accepted it.'
-            )
+            if task:
+                self.notes.append(
+                    f'The page showed a {dialog.type}: "{dialog.message}". SPA accepted it.'
+                )
         else:
             dialog.dismiss()
-            self.last_dismissed = dialog.message
-            self.notes.append(
-                f'The page asked: "{dialog.message}". SPA dismissed it. If the request needs it, '
-                "click again with accept_dialog true."
-            )
+            if task:
+                self.last_dismissed = dialog.message
+                self.notes.append(
+                    f'The page asked: "{dialog.message}". SPA dismissed it. If the request '
+                    "needs it, click again with accept_dialog true."
+                )
 
     def _download(self, download: Download) -> None:
-        folder = Path.home() / "Downloads"
+        """A task's download is saved only into an allowed Downloads folder. The user's own,
+        between tasks, is saved like in any browser. Both go to the audit log."""
+        by = "spa" if self.session.task_running else "user"
+        folder = self.downloads()
+        name = Path(download.suggested_filename).name or "download"
+        entry = {"by": by, "site": host_of(download.url), "file": name}
         allowed = [Path(f) for f in self.allowed_folders()]
-        if not any(is_inside(normalize(str(folder)), f) for f in allowed):
+        if by == "spa" and not any(is_inside(normalize(str(folder)), f) for f in allowed):
             download.cancel()
+            self.on_download({**entry, "saved": False})
             self.notes.append(
-                f"The page started a download of {download.suggested_filename}. SPA stopped it: "
-                "the Downloads folder is not an allowed folder. Use download_file with the link."
+                f"The page started a download of {name}. SPA stopped it: the Downloads folder "
+                "is not an allowed folder. Use download_file with the link."
             )
             return
-        name = Path(download.suggested_filename).name or "download"
         target = folder / name
         stem, suffix, i = target.stem, target.suffix, 1
         while target.exists():
             target, i = folder / f"{stem} ({i}){suffix}", i + 1
         download.save_as(target)
-        self.notes.append(f"The page downloaded {target}.")
+        self.on_download({**entry, "file": target.name, "saved": True})
+        if by == "spa":
+            self.notes.append(f"The page downloaded {target}.")
 
 
 def browser_tools(
     session: BrowserSession,
     user_sites: Callable[[], list[str]],
     allowed_folders: Callable[[], list[str]],
+    *,
+    downloads: Callable[[], Path] = lambda: Path.home() / "Downloads",
+    on_download: Callable[[dict[str, Any]], object] = lambda entry: None,
 ) -> list[Tool]:
-    b = _Browser(session, user_sites, allowed_folders)
+    """``on_download`` gets an audit entry for each download a page starts (no address: it
+    can carry a signed token)."""
+    b = _Browser(session, user_sites, allowed_folders, downloads, on_download)
 
     def page_private(a: dict[str, Any]) -> bool:
-        return b.is_user_site(b.domain())
+        """The page or any of its frames is one of the user's sites."""
+        frames = b.current.frame_urls if b.current else []
+        return b.is_user_site(b.domain()) or any(
+            b.is_user_site(registrable_domain(u)) for u in frames
+        )
 
     def site(a: dict[str, Any]) -> str | None:
-        host = host_of(b.current.url) if b.current else ""
+        """Where typing or a click sends: the element's own frame when it is in one."""
+        el = b.element(a.get("n")) if "n" in a else None
+        url = (el.frame_url if el else "") or (b.current.url if b.current else "")
+        host = host_of(url)
         return f"site:{host}" if host else None
+
+    def pays_page() -> bool:
+        """Card fields, or a payment provider's frame (ADR-0041 §2)."""
+        if b.current is None:
+            return False
+        return b.current.payment_fields or any(danger.payment_host(u) for u in b.current.frame_urls)
 
     # ---- open -------------------------------------------------------------------------------
     def _url(a: dict[str, Any]) -> str:
@@ -259,22 +306,29 @@ def browser_tools(
             )
         # The card leads with the site, and warns when it is not one of the user's sites: a
         # page could lead SPA to a lookalike sign-in page.
+        if el.kind in ("password", "card"):
+            raise _left_to_user(el.n, el.kind)
+        if el.kind == "captcha":
+            raise NeedsUser(
+                f"{_where()}The page shows a CAPTCHA. Solve it in SPA's browser, then press "
+                "Continue."
+            )
+        return el
+
+    def _where() -> str:
         host = host_of(b.current.url) if b.current else ""
         where = f"On {host}: " if host else ""
         if host and not b.is_user_site(b.domain()):
             where += "this is not one of your sites, so check the address before you type. "
-        if el.kind in ("password", "card"):
-            what = "a password" if el.kind == "password" else "card details"
-            raise NeedsUser(
-                f"{where}[{el.n}] asks for {what}. SPA never types those. Fill it in yourself "
-                "in SPA's browser, then press Continue.",
-                on_continue=b.session.user_signed_in if el.kind == "password" else lambda: None,
-            )
-        if el.kind == "captcha":
-            raise NeedsUser(
-                f"{where}The page shows a CAPTCHA. Solve it in SPA's browser, then press Continue."
-            )
-        return el
+        return where
+
+    def _left_to_user(n: int, kind: str) -> NeedsUser:
+        what = "a password" if kind == "password" else "card details"
+        return NeedsUser(
+            f"{_where()}[{n}] asks for {what}. SPA never types those. Fill it in yourself in "
+            "SPA's browser, then press Continue.",
+            on_continue=b.session.user_signed_in if kind == "password" else lambda: None,
+        )
 
     def click(a: dict[str, Any]) -> str:
         _guard(a)
@@ -285,7 +339,7 @@ def browser_tools(
         el = b.element(a.get("n"))
         if el is None or b.current is None:
             return None
-        return danger.kind(el.name, el.submit, b.current.payment_fields)
+        return danger.kind(el.name, el.submit, pays_page())
 
     def click_kind(a: dict[str, Any]) -> str | None:
         """What a click does: its element, or accepting the confirm SPA dismissed before."""
@@ -306,7 +360,7 @@ def browser_tools(
         el = b.element(a.get("n"))
         if not a.get("submit") or el is None or b.current is None:
             return None
-        return danger.kind(el.submit, "", b.current.payment_fields)
+        return danger.kind(el.submit, "", pays_page())
 
     def type_text(a: dict[str, Any]) -> str:
         _guard(a)
@@ -314,6 +368,11 @@ def browser_tools(
 
         def act(page: Page) -> None:
             target = _target(page, a)
+            # The field as it is now: one that became a password or card field since the read
+            # (or one the fallback reader could not tell) is still left to the user.
+            now = str(target.evaluate(reader.FIELD_KIND) or "")
+            if now in ("password", "card"):
+                raise _left_to_user(int(a["n"]), now)
             target.fill(text)
             if a.get("submit"):
                 target.press("Enter")

@@ -58,6 +58,15 @@ def test_a_pays_tool_asks_in_auto_mode(check) -> None:
     assert check(click, {"n": 4}, mode="auto").action == "allow"
 
 
+def test_known_payment_provider_frames() -> None:
+    """ADR-0041 §2: a page holding a payment provider's frame is a payment page."""
+    assert danger.payment_host("https://js.stripe.com/v3/elements-inner-card.html")
+    assert danger.payment_host("https://www.paypal.com/smart/buttons")
+    assert not danger.payment_host("https://notstripe.com/")
+    assert not danger.payment_host("https://js.stripe.com.evil.example/")
+    assert not danger.payment_host("")
+
+
 def test_buttons_that_grant_access_are_found() -> None:
     """Allow on a sign-in consent page hands account data to an app (review, 2026-12-05)."""
     for label in ("Allow", "Authorize app", "Grant access", "Share", "اسمح", "السماح"):

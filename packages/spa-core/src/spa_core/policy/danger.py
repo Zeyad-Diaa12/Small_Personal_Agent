@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from typing import Literal
+from urllib.parse import urlparse
 
 PAYMENT = (
     "pay", "pay now", "buy", "buy now", "place order", "place your order", "purchase",
@@ -66,6 +67,23 @@ def kind(
     if _has(name, DELETE):
         return "delete"
     return None
+
+
+# Sites whose frames are card or wallet forms embedded in shops (ADR-0041 §2): the hosted
+# payment fields of common providers, from their developer documentation (checked
+# 2026-12-05). A page holding one of these frames is a payment page. A name matches the host
+# itself or any host under it.
+PAYMENT_HOSTS = (
+    "stripe.com", "paypal.com", "braintreegateway.com", "braintree-api.com", "adyen.com",
+    "checkout.com", "squareup.com", "squarecdn.com", "klarna.com", "pay.google.com",
+    "paymob.com", "paytabs.com", "hyperpay.com", "fawry.com",
+)  # fmt: skip
+
+
+def payment_host(url: str) -> bool:
+    """Whether ``url`` is a payment provider's page, by its host."""
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    return bool(host) and any(host == h or host.endswith(f".{h}") for h in PAYMENT_HOSTS)
 
 
 # Buttons that grant access to the user's account or share it (AGENTS.md principle 3): on a
