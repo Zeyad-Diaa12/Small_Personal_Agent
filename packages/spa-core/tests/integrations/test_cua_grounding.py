@@ -529,3 +529,34 @@ def test_a_label_on_a_tab_and_a_box_means_what_the_action_does() -> None:
     assert g.find_label(rows, "Note", g.TYPED).index == 0
     with pytest.raises(ToolFailed, match="Several controls"):
         g.find_label(rows, "Note")
+
+
+CHAT = """window_id=2 pid=1 elements=4 snapshot_id=s00000001
+- Window "Chat"
+  - [0] Button "Run command" [actions=[invoke]]
+  - [1] Edit "Message" [actions=[set_value]]
+  - [2] Button "Send prompt" [actions=[invoke]]
+"""
+
+
+def test_typing_never_goes_to_a_button_the_label_happens_to_match() -> None:
+    """Asked to send a prompt in a chat app, SPA hit a command button instead (reported
+    2026-12-05): "prompt" matched only the "Send prompt" button. Typing goes to a field."""
+    chat = FakeDriver(tree=CHAT, diff=SAME, status="no_change")
+    _, t = adapted(chat, "type_text")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    out = str(t["type_text"].run({"label": "prompt", "text": "hello world"}))
+    assert chat.sent["type_text"][-1]["element_token"].endswith(":1")
+    assert "Message" in out  # the result names the field it typed into
+
+
+def test_typing_with_a_label_no_field_matches_names_the_fields() -> None:
+    two = CHAT.replace(
+        '  - [2] Button "Send prompt"', '  - [3] Edit "Search"\n  - [2] Button "Send"'
+    )
+    chat = FakeDriver(tree=two, diff=SAME, status="no_change")
+    _, t = adapted(chat, "type_text")
+    t["get_window_state"].run({"pid": 1, "window_id": 2})
+    with pytest.raises(ToolFailed, match=r"'Message'.*'Search'"):
+        t["type_text"].run({"label": "prompt", "text": "hello"})
+    assert "type_text" not in chat.sent

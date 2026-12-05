@@ -204,7 +204,11 @@ class CuaDriver:
             )
 
     def server(self) -> ManagedServer:
-        settings = McpServerSettings(name=SERVER, command=str(self.exe), args=["mcp"])
+        # No cursor overlay: it glided to where the driver guessed a control was while the
+        # input went to the control itself, which looked like missed clicks (2026-12-05).
+        settings = McpServerSettings(
+            name=SERVER, command=str(self.exe), args=["mcp", "--no-overlay"]
+        )
         return ManagedServer(
             settings, self.adapt, env=PRIVATE_ENV, structured=True, timeout=CALL_SECONDS
         )
@@ -382,6 +386,27 @@ class CuaDriver:
         shown = ", ".join(f"label '{r.name}'" if r.name else r.describe() for r in fields[:8])
         return f"set_value needs the field to set; this window has: {shown}."
 
+    @staticmethod
+    def _field(rows: dict[int, grounding.Row], label: str) -> tuple[grounding.Row, str]:
+        """The field a typing action's label names. Only fields count: "prompt" matched just a
+        "Send prompt" button in a chat app and the text went there (reported 2026-12-05). A
+        label no field has means the window's only field, said so; with several, they are
+        named."""
+        fields = {i: r for i, r in rows.items() if r.role in grounding.TYPED}
+        try:
+            return grounding.find_label(fields, label, grounding.TYPED), ""
+        except ToolFailed as e:
+            if not str(e).startswith("No control"):
+                raise
+        usable = [r for r in fields.values() if r.enabled]
+        if len(usable) == 1:
+            return usable[0], f" (no field is labelled '{label}'; this is the window's only one)"
+        named = ", ".join(f"'{r.name}'" if r.name else r.describe() for r in usable[:8])
+        raise ToolFailed(
+            f"No text field is labelled '{label}'. "
+            + (f"The fields here: {named}." if usable else "This window has no text field.")
+        )
+
     def _resolve(
         self, args: dict[str, Any], uses_token: bool, remote: str = ""
     ) -> tuple[grounding.Row | None, str]:
@@ -403,9 +428,10 @@ class CuaDriver:
                 )
             typed = remote in ("type_text", "set_value")
             try:
-                row = grounding.find_label(
-                    rows, label, grounding.TYPED if typed else grounding.PRESSED
-                )
+                if typed:
+                    row, note = self._field(rows, label)
+                else:
+                    row = grounding.find_label(rows, label, grounding.PRESSED)
             except ToolFailed:
                 if index is None:
                     raise
