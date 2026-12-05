@@ -8,12 +8,12 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 | ID | Question | Area | Notes / candidate directions |
 |----|----------|------|------------------------------|
 | Q-002 | Which base model(s) and parameter count(s)? | Model | Criteria and shortlist set in [ADR-0004](0004-base-model-selection-process.md). Phase 1 narrowed it to **Qwen3.5 (2B/4B/9B) and Gemma 4 (E2B/E4B)**, both kept and used side by side ([comparison](../../experiments/2026-12-01-final-model-comparison/README.md)); final pick after the fine-tuning pilot, which comes after the rest of the harness |
-| Q-021 | May users run SPA on cloud models (API keys, OpenRouter, subscriptions)? | Model | Proposed in [ADR-0043](0043-cloud-model-providers.md): API keys and OpenRouter, plus the ChatGPT plan through Sign in with ChatGPT; Claude and Google subscriptions not offered (their terms forbid third-party use); local stays the default |
 
 ## Resolved
 
 | ID | Question | Decision |
 |----|----------|----------|
+| Q-021 | May users run SPA on cloud models? | Yes, when they turn it on: OpenRouter (API key) and the ChatGPT plan; no Claude or Google subscriptions (their terms forbid it); local stays the default: [ADR-0043](0043-cloud-model-providers.md) |
 | — | How do we record decisions? | [ADR-0001](0001-record-architecture-decisions.md) |
 | Q-001 | Which open-source license? | Apache-2.0 for code and docs, DCO for contributions; weights decided separately: [ADR-0002](0002-license-apache-2.md) |
 | Q-004 | What are the target hardware tiers? | Three tiers (T1 Light, T2 Standard as the main target, T3 Enhanced): [ADR-0003](0003-target-hardware-tiers.md) |
