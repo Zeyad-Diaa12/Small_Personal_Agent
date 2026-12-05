@@ -106,6 +106,7 @@ class Application:
             self.browser,
             lambda: list(self.settings.user_sites),
             lambda: list(self.settings.allowed_folders),
+            on_download=lambda entry: self.audit.write("browser_download", **entry),
         )
         self.tools = ToolRegistry(
             builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),

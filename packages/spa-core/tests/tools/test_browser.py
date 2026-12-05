@@ -239,6 +239,69 @@ def test_the_next_action_after_the_user_closed_the_window_works(kit, local_site:
     assert "Next" in out and "outside the page" not in out
 
 
+def _download_kit(tmp_path: Path, allowed: list[str]):
+    got: list[dict] = []
+    folder = tmp_path / "Downloads"
+    folder.mkdir()
+    s = BrowserSession(tmp_path / "profile", headless=True)
+    tools = browser_tools(
+        s, list, lambda: allowed, downloads=lambda: folder, on_download=got.append
+    )
+    return s, {t.name: t for t in tools}, folder, got
+
+
+@pytest.mark.browser
+def test_a_download_during_a_task_is_saved_and_audited(tmp_path: Path, local_site: str) -> None:
+    s, tools, folder, got = _download_kit(tmp_path, [str(tmp_path)])
+    try:
+        page = tools["browser_open"].run({"url": f"{local_site}/download.html"})
+        out = tools["browser_click"].run({"n": _n(page, "Get the file")})
+        assert (folder / "file.txt").read_text() == "hello\n"
+        assert "downloaded" in out
+        # The host and the name only: a download address can carry a signed token.
+        assert got == [{"by": "spa", "site": "127.0.0.1", "file": "file.txt", "saved": True}]
+    finally:
+        s.close()
+
+
+@pytest.mark.browser
+def test_the_users_own_download_is_kept_and_not_told_to_the_model(
+    tmp_path: Path, local_site: str
+) -> None:
+    """Between tasks the user browses in SPA's window: their download goes to Downloads like
+    in any browser (it used to vanish with Playwright's temporary folder), it is audited, and
+    neither it nor an alert reaches the model at the next task (review, 2026-12-05)."""
+    s, tools, folder, got = _download_kit(tmp_path, [])  # Downloads is not an allowed folder
+    try:
+        tools["browser_open"].run({"url": f"{local_site}/form.html"})
+        s.task_running = False  # the task ended; the user takes over
+
+        def browse(ctx) -> None:
+            page = ctx.new_page()
+            page.goto(f"{local_site}/download.html")
+            page.click("text=Show time")
+            with page.expect_download() as wait:
+                page.click("text=Get the file")
+            wait.value.path()  # finished
+
+        s.call(browse)
+        assert (folder / "file.txt").read_text() == "hello\n"
+        assert got == [{"by": "user", "site": "127.0.0.1", "file": "file.txt", "saved": True}]
+        out = tools["browser_read"].run({})
+        assert "Saved at noon" not in out and "file.txt" not in out
+    finally:
+        s.close()
+
+
+@pytest.mark.browser
+def test_an_alert_between_tasks_is_not_told_at_the_next_task(kit, local_site: str) -> None:
+    s, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/download.html"})
+    s.task_running = False  # the task ended; the user clicks in SPA's tab
+    s.call(lambda ctx: s.page().click("text=Show time"))
+    assert "Saved at noon" not in tools["browser_read"].run({})
+
+
 @pytest.mark.browser
 def test_a_number_from_an_old_page_is_refused(kit, local_site: str) -> None:
     from spa_core.tools.base import ToolFailed

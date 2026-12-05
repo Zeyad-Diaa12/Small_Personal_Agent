@@ -104,6 +104,25 @@ def test_cancel_and_the_kill_switch_drop_queued_browser_jobs(
     assert dropped == ["x", "x"]
 
 
+def test_page_downloads_go_to_the_audit_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import spa_core.app as app_module
+
+    seen: dict = {}
+    real = app_module.browser_tools
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "browser_tools", spy)
+    app = Application(tmp_path)
+    seen["on_download"]({"by": "user", "site": "example.org", "file": "a.pdf", "saved": True})
+    last = app.audit.tail()[-1]
+    assert last["kind"] == "browser_download" and last["file"] == "a.pdf"
+
+
 def test_opening_the_window_needs_browser_use_on(tmp_path: Path) -> None:
     from spa_core.api.server import RpcError
 
