@@ -197,7 +197,6 @@
   <div class="now-head">
     <span class="led" class:ok={core.model.state === "ready"} class:wait={core.model.state === "starting" || measuring}></span>
     <div class="lbl">
-      <small class="eyebrow">Your model</small>
       <h2 id="now-title">{current?.label ?? (s.model.gguf_path ? s.model.alias : "No model yet")}</h2>
       <small role="status">{stateLine}</small>
     </div>
@@ -375,7 +374,6 @@
   .now-head .lbl { flex: 1; }
   .now-head h2 { margin: 0; font-size: 18px; }
   .now-head .led { width: 10px; height: 10px; align-self: center; }
-  .eyebrow { font-size: 10.5px !important; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
   .now-head + .field { margin-top: 10px; }
   .now .seg button:disabled { opacity: .55; }
   .tip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; background: var(--gold-soft); border: 2px solid var(--navy); font-size: 12.5px; line-height: 1.45; }

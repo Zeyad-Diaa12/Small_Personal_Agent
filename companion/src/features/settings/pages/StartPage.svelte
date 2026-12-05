@@ -35,7 +35,10 @@
     {
       title: "Set up a model",
       text: ready ? `${core.model.alias ?? "Your model"} runs on this PC.` : "SPA needs a local model to think with. Choose one below.",
-      done: ready, action: ready ? ["Model settings", () => onopen("model")] : undefined,
+      done: ready,
+      action: ready
+        ? ["Model settings", () => onopen("model")]
+        : ["Choose", () => document.getElementById("choose-model")?.scrollIntoView({ behavior: "smooth", block: "start" })],
     },
     {
       title: "Let SPA use app windows",
@@ -80,9 +83,10 @@
     <span style:width="{(count / required.length) * 100}%"></span>
   </div>
   <ol class="checklist">
-    {#each items as item}
+    {#each items as item, i}
       <li class:done={item.done}>
-        <span class="mark" aria-hidden="true">{#if item.done}<Icon name="check" size={10} />{/if}</span>
+        <!-- A step number or a check, never an empty box: that read as a checkbox to tick. -->
+        <span class="mark" aria-hidden="true">{#if item.done}<Icon name="check" size={10} />{:else}{i + 1}{/if}</span>
         <div class="text">
           <b>{item.title}{#if item.optional}<em>optional</em>{/if}</b>
           <span>{item.text}</span>
@@ -98,7 +102,7 @@
 </section>
 
 {#if !ready}
-  <ModelPage {store} guided />
+  <div id="choose-model" class="anchor"><ModelPage {store} guided /></div>
 {/if}
 
 <section class="guide" aria-labelledby="controls-title">
@@ -134,8 +138,12 @@
   .checklist { list-style: none; margin: 6px 0 0; padding: 0; }
   .checklist li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 2px solid var(--cream); }
   .checklist li:first-child { border-top: 0; }
-  .mark { display: grid; place-items: center; width: 22px; height: 22px; border: 2px solid var(--line); color: #fff; }
-  .done .mark { background: var(--ok); border-color: var(--ok); }
+  .mark {
+    display: grid; place-items: center; width: 24px; height: 24px; background: var(--cream);
+    color: var(--navy); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums;
+  }
+  .done .mark { background: var(--ok); color: #fff; }
+  .anchor { display: grid; gap: inherit; scroll-margin-top: 12px; }
   .text { display: grid; gap: 2px; min-width: 0; }
   .text b { display: flex; align-items: baseline; gap: 8px; color: var(--navy); font-size: 13.5px; }
   .done .text b { color: var(--ink); }
