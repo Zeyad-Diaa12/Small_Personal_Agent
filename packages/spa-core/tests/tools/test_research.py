@@ -7,17 +7,32 @@ import pytest
 from spa_core.tools import ToolFailed
 from spa_core.tools.builtin import web
 
-REDIRECT = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fshop.example%2Fiphone"
-SEARCH = f"""
-<a class="result__a" href="{REDIRECT}">iPhone 17 Pro Max price</a>
-<a class="result__snippet">EGP 80,000</a>
-<a class="result__a" href="https://news.example/iphone-egypt">Price in Egypt</a>
-<a class="result__snippet">launched</a>
-<a class="result__a" href="https://broken.example/">Down</a>
-<a class="result__snippet">x</a>
-<a class="result__a" href="https://shop.example/iphone">Same page again</a>
-<a class="result__snippet">x</a>
-"""
+REDIRECT = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fshop.example%2Fiphone&amp;rut=ab12"
+
+
+def hit(n: int, href: str, title: str, snippet: str) -> str:
+    """One result as DuckDuckGo's lite page writes it (layout of 2026-12-05, trimmed)."""
+    return f"""<tr><td valign="top">{n}.&nbsp;</td><td>
+      <a rel="nofollow" href="{href}" class='result-link'>{title}</a></td></tr>
+    <tr><td>&nbsp;&nbsp;&nbsp;</td><td class='result-snippet'>
+      {snippet}</td></tr>
+    <tr><td>&nbsp;</td><td><span class='link-text'>{href}</span></td></tr>"""
+
+
+SEARCH = (
+    "<table>"
+    + "".join(
+        (
+            hit(1, REDIRECT, "iPhone 17 Pro Max price", "EGP <b>80,000</b>"),
+            hit(2, "https://news.example/iphone-egypt", "Price in Egypt", "launched"),
+            hit(3, "https://broken.example/", "Down", "x"),
+            hit(4, "https://shop.example/iphone", "Same page again", "x"),
+        )
+    )
+    + "</table>"
+)
+# What html.duckduckgo.com sent SPA on 2026-12-05 instead of results (trimmed).
+CHECK = '<div class="anomaly-modal__modal"><div class="anomaly-modal__title">Select all squares'
 PAGES = {
     "https://shop.example/iphone": (
         "<html><body><nav>Home Shop Cart</nav><p>The iPhone 17 Pro Max costs EGP 80,000 in "
@@ -71,3 +86,26 @@ def test_research_asks_like_a_search(tools, check) -> None:
 def test_research_with_no_results_says_so(tools, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(web, "public_get", lambda url: "<html>nothing</html>")
     assert "No results" in tools["research"].run({"question": "zzzz"})
+
+
+def test_search_uses_the_lite_page_and_finds_each_result(tools, fetched: list[str]) -> None:
+    """html.duckduckgo.com answered SPA with a check for people, so every search said "No
+    results" (found 2026-12-05). SPA searches DuckDuckGo's lite page."""
+    out = tools["web_search"].run({"query": "iphone price"})
+    assert fetched[0].startswith("https://lite.duckduckgo.com/lite/?")
+    assert out.splitlines()[:3] == [
+        "iPhone 17 Pro Max price",
+        "https://shop.example/iphone",
+        "EGP 80,000",
+    ]
+    assert out.count("\n\n") == 3  # four results
+
+
+def test_a_check_for_people_is_reported_not_called_no_results(
+    tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web, "public_get", lambda url: CHECK)
+    for name, args in (("web_search", {"query": "x"}), ("research", {"question": "x"})):
+        with pytest.raises(ToolFailed, match="DuckDuckGo asked to check") as e:
+            tools[name].run(args)
+        assert "browser_open" in str(e.value)  # a way on, in SPA's browser, by the user
