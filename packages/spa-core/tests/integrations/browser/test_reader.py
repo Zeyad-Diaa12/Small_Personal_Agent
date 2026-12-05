@@ -112,3 +112,45 @@ def test_the_fallback_reads_the_accessibility_snapshot(
     monkeypatch.setattr(reader, "SCRIPT", "() => { throw new Error('broken page'); }")
     view = _read(session, f"{local_site}/form.html")
     assert "Send" in _names(view)
+
+
+BROKEN = "() => { throw new Error('broken page'); }"
+
+
+@pytest.mark.browser
+def test_the_fallback_finds_the_right_one_of_two_same_named_buttons(
+    session: BrowserSession, local_site: str, monkeypatch
+) -> None:
+    """The fallback used to click the first "Delete" whichever was meant (review,
+    2026-12-05); "Delete account" must not count as one of them either."""
+    monkeypatch.setattr(reader, "SCRIPT", BROKEN)
+    view = _read(session, f"{local_site}/twins.html")
+    second = [e for e in view.elements if e.name == "Delete"][1]
+    session.call(lambda ctx: reader.locate(session.page(), view, second.n).click())
+    assert session.call(lambda ctx: session.page().title()) == "second"
+
+
+@pytest.mark.browser
+def test_the_fallback_refuses_when_the_same_named_buttons_changed(
+    session: BrowserSession, local_site: str, monkeypatch
+) -> None:
+    monkeypatch.setattr(reader, "SCRIPT", BROKEN)
+    view = _read(session, f"{local_site}/twins.html")
+    second = [e for e in view.elements if e.name == "Delete"][1]
+    session.call(
+        lambda ctx: session.page().evaluate(
+            "document.body.insertAdjacentHTML('afterbegin', '<button>Delete</button>')"
+        )
+    )
+    with pytest.raises(StaleRead):
+        session.call(lambda ctx: reader.locate(session.page(), view, second.n))
+
+
+@pytest.mark.browser
+def test_the_fallback_marks_password_fields(
+    session: BrowserSession, local_site: str, monkeypatch
+) -> None:
+    monkeypatch.setattr(reader, "SCRIPT", BROKEN)
+    view = _read(session, f"{local_site}/form.html")
+    kinds = {e.name: e.kind for e in view.elements}
+    assert (kinds["Password"], kinds["Email"], kinds["Card number"]) == ("password", "", "card")

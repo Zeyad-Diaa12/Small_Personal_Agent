@@ -69,7 +69,7 @@ class _Browser:
         user_sites: Callable[[], list[str]],
         allowed_folders: Callable[[], list[str]],
         downloads: Callable[[], Path],
-        on_download: Callable[[dict[str, Any]], None],
+        on_download: Callable[[dict[str, Any]], object],
     ) -> None:
         self.session = session
         self.user_sites = user_sites
@@ -213,7 +213,7 @@ def browser_tools(
     allowed_folders: Callable[[], list[str]],
     *,
     downloads: Callable[[], Path] = lambda: Path.home() / "Downloads",
-    on_download: Callable[[dict[str, Any]], None] = lambda entry: None,
+    on_download: Callable[[dict[str, Any]], object] = lambda entry: None,
 ) -> list[Tool]:
     """``on_download`` gets an audit entry for each download a page starts (no address: it
     can carry a signed token)."""
@@ -293,22 +293,29 @@ def browser_tools(
             )
         # The card leads with the site, and warns when it is not one of the user's sites: a
         # page could lead SPA to a lookalike sign-in page.
+        if el.kind in ("password", "card"):
+            raise _left_to_user(el.n, el.kind)
+        if el.kind == "captcha":
+            raise NeedsUser(
+                f"{_where()}The page shows a CAPTCHA. Solve it in SPA's browser, then press "
+                "Continue."
+            )
+        return el
+
+    def _where() -> str:
         host = host_of(b.current.url) if b.current else ""
         where = f"On {host}: " if host else ""
         if host and not b.is_user_site(b.domain()):
             where += "this is not one of your sites, so check the address before you type. "
-        if el.kind in ("password", "card"):
-            what = "a password" if el.kind == "password" else "card details"
-            raise NeedsUser(
-                f"{where}[{el.n}] asks for {what}. SPA never types those. Fill it in yourself "
-                "in SPA's browser, then press Continue.",
-                on_continue=b.session.user_signed_in if el.kind == "password" else lambda: None,
-            )
-        if el.kind == "captcha":
-            raise NeedsUser(
-                f"{where}The page shows a CAPTCHA. Solve it in SPA's browser, then press Continue."
-            )
-        return el
+        return where
+
+    def _left_to_user(n: int, kind: str) -> NeedsUser:
+        what = "a password" if kind == "password" else "card details"
+        return NeedsUser(
+            f"{_where()}[{n}] asks for {what}. SPA never types those. Fill it in yourself in "
+            "SPA's browser, then press Continue.",
+            on_continue=b.session.user_signed_in if kind == "password" else lambda: None,
+        )
 
     def click(a: dict[str, Any]) -> str:
         _guard(a)
@@ -348,6 +355,11 @@ def browser_tools(
 
         def act(page: Page) -> None:
             target = _target(page, a)
+            # The field as it is now: one that became a password or card field since the read
+            # (or one the fallback reader could not tell) is still left to the user.
+            now = str(target.evaluate(reader.FIELD_KIND) or "")
+            if now in ("password", "card"):
+                raise _left_to_user(int(a["n"]), now)
             target.fill(text)
             if a.get("submit"):
                 target.press("Enter")
