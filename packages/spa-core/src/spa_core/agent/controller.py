@@ -718,6 +718,8 @@ class Agent:
                 result = tool.run(args)
             except NeedsUser as need:
                 result = self._wait_for_user(need)
+            if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
+                self._private = True
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
                 result = _shielded(result)
             ok = True

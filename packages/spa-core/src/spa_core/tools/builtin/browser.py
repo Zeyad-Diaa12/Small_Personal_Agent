@@ -352,7 +352,8 @@ def browser_tools(
             risk="sensitive", run=open_url, side_effects=("network",),
             sends=lambda a: not is_link_here(a),
             sends_to=lambda a: f"site:{_domain(a)}",
-            **{**common, "private": lambda a: b.is_user_site(_domain(a))},
+            # The address asked for, and (asked again after the call) the page it ended on.
+            **{**common, "private": lambda a: b.is_user_site(_domain(a)) or page_private(a)},
         ),
         tool(
             "browser_read", "Read the page in SPA's browser: numbered elements and text.",
