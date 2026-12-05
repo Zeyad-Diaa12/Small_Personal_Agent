@@ -195,7 +195,10 @@ def test_telemetry_is_turned_off_and_confirmed() -> None:
 
 def test_driver_processes_get_the_private_environment(driver: cua.CuaDriver) -> None:
     server = driver.server()
-    assert server.env == cua.PRIVATE_ENV and server.settings.args == ["mcp"]
+    # No cursor overlay: it glided to where the driver thought a control was while the real
+    # input went to the control itself, and on another PC it stopped short of what was
+    # clicked (reported 2026-12-05). The companion shows what SPA does.
+    assert server.env == cua.PRIVATE_ENV and server.settings.args == ["mcp", "--no-overlay"]
     assert cua.PRIVATE_ENV["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
     assert cua.PRIVATE_ENV["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
 
