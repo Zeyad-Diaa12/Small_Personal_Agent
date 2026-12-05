@@ -14,3 +14,8 @@ a single source of truth:
 - Keep personal/machine-specific settings in `.claude/settings.local.json` (git-ignored).
   Shared project settings, if ever needed, go in `.claude/settings.json`.
 - Use Conventional Commits (see AGENTS.md §4). Only commit when asked.
+
+<!-- claude-reflect: learned rules (saved from the band; edit freely) -->
+## Learned rules
+- Never hardcode specific use cases or examples (such as price searches) into the code; keep the harness general so it handles all cases.
+<!-- end claude-reflect -->
