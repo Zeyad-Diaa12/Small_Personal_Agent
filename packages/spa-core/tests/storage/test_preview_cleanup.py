@@ -31,6 +31,22 @@ def test_selected_categories_leave_other_data(tmp_path: Path) -> None:
     assert not core.exists() and not profile.exists() and external.is_file()
 
 
+def test_browser_sign_ins_and_speed_test_results_are_removed(tmp_path: Path) -> None:
+    """SPA's browser profile holds the user's sign-ins and cookies (ADR-0040); it goes with
+    the settings and keys. The speed test's results go with the models (2026-12-05)."""
+    local, roaming = tmp_path / "local", tmp_path / "roaming"
+    core = local / "SPA"
+    cookies = _put(core / "browser" / "Default" / "Cookies")
+    speed = _put(core / "performance.json")
+    speed_log = _put(core / "speed-test.log")
+    remove_preview_data(local, roaming, {"models"})
+    assert not speed.exists() and not speed_log.exists() and cookies.exists()
+    remove_preview_data(local, roaming, {"preferences"})
+    assert not cookies.exists()
+    remove_preview_data(local, roaming, set(CATEGORIES))
+    assert not core.exists()
+
+
 def test_remove_all_preserves_unknown_files_and_other_apps(tmp_path: Path) -> None:
     local, roaming = tmp_path / "local", tmp_path / "roaming"
     user_file = _put(local / "SPA" / "my-document.txt")
