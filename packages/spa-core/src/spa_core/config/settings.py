@@ -208,6 +208,10 @@ def mcp_url_problem(url: str) -> str | None:
 # How approvals work (ADR-0027): "manual" asks according to risk; "auto" runs everything
 # except code execution and payments without asking.
 APPROVAL_MODES = ("manual", "auto")
+# Steps one task may take (ADR-0016 note, 2026-12-06): 12 cut real research short, so the limit
+# is now a ceiling, and loops end on repeats and failures instead. A saved 12, the old default
+# that every copy wrote to config.json, becomes the new default.
+OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 60, 200
 BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
 
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
@@ -439,14 +443,16 @@ class Settings:
     enabled_skills: list[str] = field(default_factory=list)
     # Manual or Auto approvals (ADR-0027); only the user changes it.
     approval_mode: str = "manual"
-    max_steps: int = 12
+    # A ceiling for one task, not a working budget: loops are stopped by what repeats or keeps
+    # failing (ADR-0016 note, 2026-12-06), so research can run long.
+    max_steps: int = DEFAULT_STEPS
     # While paused, SPA neither saves nor uses facts; the profile is still used (ADR-0036).
     memory_paused: bool = False
     # Moved into the profile in memory.db (ADR-0036); read once at start to move it there.
     user_name: str = ""
 
     def __post_init__(self) -> None:
-        self.max_steps = max(1, min(int(self.max_steps), 50))
+        self.max_steps = max(1, min(int(self.max_steps), MAX_STEPS))
         self.memory_paused = self.memory_paused is True
         self.computer_use = self.computer_use is True
         self.computer_foreground = self.computer_foreground is not False
@@ -486,6 +492,8 @@ class Settings:
             McpServerSettings(**_known(McpServerSettings, s)) for s in data.get("mcp_servers", [])
         ]
         rest = _known(cls, data)
+        if rest.get("max_steps") == OLD_DEFAULT_STEPS:  # the old default, saved by every copy
+            rest["max_steps"] = DEFAULT_STEPS
         rest.pop("model", None)
         rest.pop("mcp_servers", None)
         rest.pop("companion", None)

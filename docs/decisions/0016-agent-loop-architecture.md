@@ -66,3 +66,17 @@ changed, with an approval card each time. The controller keeps the last two resu
 exact call in a task. After two equal results the same call is refused without running or
 asking, and that refusal counts as a failure: three of them end the task. A call whose result
 changes (scrolling, re-reading a window that updates) may repeat.
+
+**Note (2026-12-06): a ceiling, not a working budget, and always an answer.** A 12-step budget
+cut real work short: a task that had already found what it needed ran out of steps and ended
+with only an error. Loops are now stopped by what they do, not by a small step count:
+- **Default ceiling:** 60 steps (the most is 200). A saved 12, the old default, moves to 60.
+- **Same failure:** the same failure three times stops the work, as before.
+- **Same result:** the same result three times stops the work, as before.
+- **No progress:** eight failed calls in a row, of any kind, also stop it.
+
+Whatever stops the work, one last model call without tools answers from what was found and
+says what is missing. The task fails only if that call gives no answer. A failed fetch now
+says whether the site refused (HTTP 429, 401 or 403) or was too slow, and tells the model to
+move on rather than try that site again. Search results point to `research` for reading
+several pages at once. None of this depends on the kind of task.

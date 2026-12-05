@@ -369,7 +369,7 @@
         <label>CPU threads <small>blank = automatic</small><input type="number" min="1" value={s.model.threads ?? ""} oninput={(e) => (s.model.threads = e.currentTarget.value ? Number(e.currentTarget.value) : null)} /></label>
         <label>Chat memory <small>tokens</small><input type="number" min="2048" step="1024" bind:value={s.model.context} /></label>
         <label>Answer length <small>max tokens</small><input type="number" min="128" bind:value={s.model.max_tokens} /></label>
-        <label>Steps per task<input type="number" min="1" max="50" bind:value={s.max_steps} /></label>
+        <label>Most steps per task <small>a ceiling; loops stop on their own</small><input type="number" min="1" max="200" bind:value={s.max_steps} /></label>
         <div class="inline"><Switch on={s.model.reasoning} set={(v) => (s.model.reasoning = v)} label="Reasoning" /><span>Reasoning <small>slower, sometimes better</small></span></div>
       {/if}
     </div>
