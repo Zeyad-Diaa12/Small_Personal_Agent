@@ -69,7 +69,9 @@ always with SPA's own profile, a plain window for signing in where sites refuse 
 results that name the real browser, and one short rule for browser, app, screenshot or command
 (ADR-0042), cloud models only when the user turns them on, through OpenRouter (API key) or the
 ChatGPT plan (Sign in with ChatGPT), always labelled, images off by default, and no Claude or
-Google subscriptions because their terms forbid it (ADR-0043).
+Google subscriptions because their terms forbid it (ADR-0043), default apps or sites per kind of
+task kept in `memory.db`, set in Settings or saved by SPA with Undo when the user agrees
+(ADR-0044).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

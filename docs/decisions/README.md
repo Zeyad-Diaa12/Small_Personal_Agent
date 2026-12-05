@@ -60,5 +60,6 @@ Every significant technical or design decision is recorded here as an
 | [0041](0041-fewer-approvals.md) | Fewer approvals: Auto asks for payments, deleting and the user's data | Accepted |
 | [0042](0042-browser-choice-and-sign-in.md) | Choosing SPA's browser (Edge, Chrome or Brave) and signing in to sites | Accepted |
 | [0043](0043-cloud-model-providers.md) | Cloud models through OpenRouter and the ChatGPT plan | Accepted |
+| [0044](0044-default-apps.md) | Default apps and sites for kinds of tasks | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
