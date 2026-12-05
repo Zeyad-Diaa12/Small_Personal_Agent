@@ -71,6 +71,7 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
             files: list[Path] = [folder / "connection.json"]
             if "models" in choices:
                 files += [folder / name for name in ("models", "runtime")]
+                files += [folder / name for name in ("performance.json", "speed-test.log")]
             if "history" in choices:
                 files += [folder / name for name in ("audit.jsonl", "llama-server.log")]
                 files += [
@@ -79,7 +80,9 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
                     for suffix in ("", "-wal", "-shm", "-journal")
                 ]
             if "preferences" in choices:
-                files += [folder / name for name in ("config.json", "secrets.bin", "skills")]
+                # "browser" is SPA's own browser profile: the user's sign-ins and cookies.
+                names = ("config.json", "secrets.bin", "skills", "browser")
+                files += [folder / name for name in names]
                 files.extend(folder.glob("config.invalid-*.json"))
             for path in files:
                 _check_root(path)
