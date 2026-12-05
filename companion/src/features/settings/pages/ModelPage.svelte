@@ -62,7 +62,8 @@
     const where = current ? ` ${current.runs === "partial" && current.layers_total
       ? `partly on the GPU (${current.gpu_layers} of ${current.layers_total} layers)` : WHERE[current.runs]}` : "";
     switch (core.model.state) {
-      case "ready": return where ? `Ready, running${where}.` : "Ready.";
+      // A note from the core wins: the GPU failed and the model runs on the processor.
+      case "ready": return core.model.detail ? `Ready. ${core.model.detail}` : where ? `Ready, running${where}.` : "Ready.";
       case "starting": return `Loading${where ? `, to run${where}` : ""}…`;
       case "measuring": return "Paused while SPA measures its speed.";
       case "missing": return s?.model?.gguf_path ? core.model.detail : "Choose a model below to get started.";
