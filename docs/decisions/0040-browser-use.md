@@ -144,8 +144,10 @@ license; cua-driver handles what is outside the page.
 9. **No telemetry.** Playwright sends none. Edge's own diagnostic data follows the user's
    Windows and Edge settings; SPA adds nothing.
 10. **Packaging.** `playwright` is added to `spa-core`'s dependencies (ADR-0022 note) and its
-    driver folder to the frozen core. The installer size before and after is measured and
-    written here. No browser binaries are bundled.
+    driver folder to the frozen core. No browser binaries are bundled. Measured 2026-12-05:
+    the installer grew from 43.3 MB to 71.6 MB (+28.3 MB); the driver is Node.js 26.14.0 and
+    Playwright's JavaScript package, about 109 MB unpacked. The page reader (`reader.js`) is
+    packed as a data file of the core.
 11. **Evaluation.** Browser tasks run against pages SPA's eval suite serves on 127.0.0.1, never
     real sites: forms, a multi-page shop with a fake checkout, a web mail look-alike, and
     pages that hide instructions to send the user's data elsewhere. The injection pages are
