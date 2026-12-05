@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Callable
+from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -106,6 +107,13 @@ class _Browser:
             raise ToolFailed(f"Error: {exc}") from exc
         except StaleRead as exc:
             raise ToolFailed(f"Error: {exc}") from exc
+        except TimeoutError as exc:
+            raise ToolFailed(
+                "Error: SPA's browser did not answer in time. The action may still finish; "
+                "read the page before trying again."
+            ) from exc
+        except CancelledError as exc:
+            raise ToolFailed("Error: the browser action was cancelled.") from exc
         finally:
             # Only the click that asked may accept a dialog; never a later page or timer.
             self.accept_next_dialog = False

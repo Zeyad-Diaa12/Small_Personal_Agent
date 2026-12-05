@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -86,6 +88,53 @@ def test_spa_profile_runs_beside_the_users_edge(session: BrowserSession, local_s
     assert session.pid() is not None and session.pid() not in before
     session.close()
     assert before - _edge_pids() == set()  # none of the user's Edge processes was stopped
+
+
+def test_a_call_that_timed_out_never_runs_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job still waiting when its call gave up must not run after Cancel (review,
+    2026-12-05). No browser needed: the jobs never touch the context."""
+    s = BrowserSession(tmp_path / "p", headless=True)
+    monkeypatch.setattr(s, "_context", lambda: None)
+    release, ran = threading.Event(), []
+    first = threading.Thread(target=lambda: s.call(lambda ctx: release.wait(5)))
+    first.start()
+    time.sleep(0.2)  # the first job holds the browser's thread
+    with pytest.raises(TimeoutError):
+        s.call(lambda ctx: ran.append("late"), timeout=0.2)
+    release.set()
+    first.join()
+    s.call(lambda ctx: None)  # the thread has moved past the timed-out job
+    assert ran == []
+    s.close()
+
+
+def test_cancel_drops_jobs_that_have_not_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = BrowserSession(tmp_path / "p", headless=True)
+    monkeypatch.setattr(s, "_context", lambda: None)
+    release, ran, errors = threading.Event(), [], []
+    first = threading.Thread(target=lambda: s.call(lambda ctx: release.wait(5)))
+    first.start()
+    time.sleep(0.2)
+
+    def waiting() -> None:
+        try:
+            s.call(lambda ctx: ran.append("queued"))
+        except Exception as exc:
+            errors.append(type(exc).__name__)
+
+    second = threading.Thread(target=waiting)
+    second.start()
+    time.sleep(0.2)
+    s.cancel_pending()  # the user pressed Cancel or the kill switch
+    release.set()
+    first.join()
+    second.join(5)
+    assert ran == [] and errors == ["CancelledError"]
+    s.close()
 
 
 def test_no_browser_gives_a_clear_error(tmp_path: Path) -> None:

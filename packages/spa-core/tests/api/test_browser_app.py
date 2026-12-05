@@ -82,6 +82,18 @@ def test_browser_status_says_whether_it_runs_and_lists_the_sites(tmp_path: Path)
     }  # fmt: skip
 
 
+def test_cancel_and_the_kill_switch_drop_queued_browser_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = Application(tmp_path)
+    dropped: list[str] = []
+    monkeypatch.setattr(app.browser, "cancel_pending", lambda: dropped.append("x"))
+    _call(app, "task.cancel")
+    _call(app, "agent.stop")
+    app.agent.unstop()
+    assert dropped == ["x", "x"]
+
+
 def test_opening_the_window_needs_browser_use_on(tmp_path: Path) -> None:
     from spa_core.api.server import RpcError
 

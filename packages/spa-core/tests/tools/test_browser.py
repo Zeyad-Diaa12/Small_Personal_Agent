@@ -41,6 +41,21 @@ def test_the_tools_and_which_are_sent_every_step() -> None:
     assert names["browser_open"].sends({"url": "https://example.org"})  # no page open yet
 
 
+def test_a_browser_that_does_not_answer_gives_a_clear_error(monkeypatch) -> None:
+    from concurrent.futures import CancelledError
+
+    s = BrowserSession(Path("unused"))
+    tools = {t.name: t for t in browser_tools(s, list, list)}
+    for exc, said in ((TimeoutError(), "may still finish"), (CancelledError(), "cancelled")):
+
+        def fail(fn, timeout=120.0, exc=exc):
+            raise exc
+
+        monkeypatch.setattr(s, "call", fail)
+        with pytest.raises(ToolFailed, match=said):
+            tools["browser_read"].run({})
+
+
 def test_a_full_list_of_the_users_sites_counts_every_site_as_theirs() -> None:
     """Once the list is full SPA cannot tell a new site of theirs from a stranger's, so it
     treats each as private and asks more, not less (review, 2026-12-05)."""
