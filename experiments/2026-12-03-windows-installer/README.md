@@ -41,10 +41,14 @@ four minutes).
   the setup.
 - **Third-party notices:** `notices.py` writes `THIRD_PARTY_NOTICES.txt` from what the build
   uses (the frozen core's Python packages, the packages Vite bundles, the Rust crates for
-  Windows, and the bundled programs). The installer ships it and the bundle folder holds a copy.
+  Windows, and the bundled programs, including Playwright's Node.js driver). The installer ships
+  it and the bundle folder holds a copy.
+- **Browser use (ADR-0040):** the frozen core carries Playwright with its Node.js driver and
+  SPA's page reader (`reader.js`); this adds about 28 MB to the installer (71.6 MB on
+  2026-12-05). No browser is bundled: SPA drives the installed Edge.
 - **Smoke test:** `smoke-test.ps1` installs the setup silently, checks that the installed core,
-  llama.cpp and cua-driver start (the core on a scratch data folder), uninstalls it and checks that data
-  stays. It refuses to run where SPA Preview is installed, so run it on a clean machine or VM.
+  llama.cpp, cua-driver and Playwright's driver start (the core on a scratch data folder),
+  uninstalls it and checks that data stays. It refuses to run where SPA Preview is installed, so run it on a clean machine or VM.
 - **Release build:** `.github/workflows/release.yml` runs the build and the smoke test on a clean
   Windows runner (on `v*` tags, by hand, and on pull requests that change this build) and keeps
   the installer, its checksum and the notices as a build artifact. It does not sign or publish.

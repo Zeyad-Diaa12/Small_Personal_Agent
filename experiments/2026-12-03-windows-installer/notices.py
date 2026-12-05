@@ -11,8 +11,8 @@ components that use them. Sources, all from what the build actually uses:
   (``SPA_NOTICES_PACKAGES``, see ``companion/vite.config.ts``).
 - **Rust:** the companion's crates for the Windows target (``cargo metadata``), without
   build-time and development-only dependencies.
-- **Other files:** llama.cpp, cua-driver (ADR-0039), the Microsoft C++ runtime, the WebView2
-  bootstrapper and NSIS.
+- **Other files:** llama.cpp, cua-driver (ADR-0039), Playwright's driver (Node.js and its
+  JavaScript package, ADR-0040), the Microsoft C++ runtime, the WebView2 bootstrapper and NSIS.
 
 Run from the repository root:
 ``uv run --locked --no-sync python experiments/2026-12-03-windows-installer/notices.py
@@ -225,6 +225,27 @@ def _read(name: str, path: Path | None) -> list[tuple[str, str]]:
     return [(name, path.read_text(encoding="utf-8"))] if path and path.is_file() else []
 
 
+def playwright_driver_components() -> list[Component]:
+    """Playwright's driver, frozen into the core with its Python package (ADR-0040 §10): the
+    Node.js program and Playwright's JavaScript package, each with the texts it ships."""
+    import playwright
+
+    driver = Path(playwright.__file__).parent / "driver"
+    package = driver / "package"
+    if not (driver / "node.exe").is_file():
+        return []
+    run = subprocess.run([str(driver / "node.exe"), "--version"], capture_output=True, text=True)  # noqa: S603
+    node_version = run.stdout.strip().removeprefix("v")
+    js_version = json.loads((package / "package.json").read_text(encoding="utf-8"))["version"]
+    js_texts = _texts(package) + _read("ThirdPartyNotices.txt", package / "ThirdPartyNotices.txt")
+    return [
+        Component("Program", "Node.js (Playwright's driver)", node_version, "MIT",
+                  _read("LICENSE", driver / "LICENSE"), note="https://nodejs.org"),
+        Component("Program", "Playwright driver (JavaScript)", js_version, "Apache-2.0",
+                  js_texts, note="https://github.com/microsoft/playwright"),
+    ]  # fmt: skip
+
+
 def other_components(
     llama_license: Path | None,
     cua_license: Path | None = None,
@@ -310,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
         + js_components(args.js_packages)
         + rust_components(args.cargo_manifest)
         + other_components(args.llama_license, args.cua_license, args.cua_notices)
+        + playwright_driver_components()
     )
     args.out.write_text(render(comps), encoding="utf-8", newline="\n")
     counts = {g: sum(c.group == g for c in comps) for g in dict.fromkeys(c.group for c in comps)}

@@ -51,14 +51,22 @@ Assert-That ($null -ne $app) 'the app is installed'
 $core = Join-Path $installDir 'runtime/spa-core/spa-core.exe'
 $server = Join-Path $installDir 'runtime/llama/llama-server.exe'
 $driver = Join-Path $installDir 'runtime/cua-driver/cua-driver.exe'
-foreach ($file in $core, $server, $driver,(Join-Path $installDir 'LICENSE.txt'), (Join-Path $installDir 'THIRD_PARTY_NOTICES.txt')) {
+# Playwright's Node.js driver, frozen with the core, runs SPA's browser (ADR-0040).
+$node = Join-Path $installDir 'runtime/spa-core/_internal/playwright/driver/node.exe'
+foreach ($file in $core, $server, $driver, $node,(Join-Path $installDir 'LICENSE.txt'), (Join-Path $installDir 'THIRD_PARTY_NOTICES.txt')) {
     Assert-That (Test-Path -LiteralPath $file) "$(Split-Path $file -Leaf) is installed"
 }
 
-& $server --version *> $null
-Assert-That ($LASTEXITCODE -eq 0) 'the bundled llama-server starts'
-& $core --version *> $null
-Assert-That ($LASTEXITCODE -eq 0) 'the installed core starts'
+# Windows PowerShell 5.1 turns a program's stderr into an error under 'Stop'; llama-server
+# prints its version there.
+function Test-Starts([string]$Exe) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe --version *> $null; return $LASTEXITCODE -eq 0 } finally { $ErrorActionPreference = $previous }
+}
+Assert-That (Test-Starts $server) 'the bundled llama-server starts'
+Assert-That (Test-Starts $core) 'the installed core starts'
+Assert-That (Test-Starts $node) "Playwright's driver starts"
 # Its telemetry and update check stay off, as for every start by SPA (ADR-0026, ADR-0039).
 $env:CUA_DRIVER_RS_TELEMETRY_ENABLED = '0'
 $env:CUA_DRIVER_RS_UPDATE_CHECK = '0'
