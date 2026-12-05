@@ -1,4 +1,4 @@
-"""SPA's browser tools (ADR-0040 §3): open, read and act on pages in SPA's own Edge window.
+"""SPA's browser tools (ADR-0040 §3): open, read and act on pages in SPA's own browser window.
 
 Every tool goes through the policy like any other. What the policy needs (which site, whether
 a click pays or deletes, whether the page is one of the user's sites) comes from the last read
@@ -250,7 +250,10 @@ def browser_tools(
                 b.session.select(page)
             page.goto(url, wait_until="domcontentloaded")
 
-        return b.run(act, diff=False)
+        out = b.run(act, diff=False)
+        # Which browser this really is (ADR-0042 §4): a model once said it had used Brave.
+        name = session.name or "browser"
+        return f"In SPA's own {name} window, not the user's everyday browser.\n{out}"
 
     def is_link_here(a: dict[str, Any]) -> bool:
         if not session.running or b.current is None:

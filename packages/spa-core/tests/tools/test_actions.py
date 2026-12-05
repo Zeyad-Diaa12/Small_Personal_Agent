@@ -59,6 +59,27 @@ def test_open_url_and_launch_app_refuse_what_they_should(tools, check) -> None:
             tools["launch_app"].run({"name": shell})
 
 
+def test_open_url_opens_the_browser_the_user_names(tools, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asked for YouTube Music in Brave, SPA used its own browser (reported 2026-12-05). A
+    named browser opens the page in that browser, with no shell, and says what comes next."""
+    from spa_core.integrations.browser import installed
+
+    brave = Path("C:/Brave/brave.exe")
+    monkeypatch.setattr(installed, "find_program", {"brave.exe": brave}.get)
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        "spa_core.tools.builtin.apps.subprocess.Popen", lambda args, **kw: started.append(args)
+    )
+    out = tools["open_url"].run({"url": "https://music.youtube.com/", "browser": "Brave"})
+    assert started == [[str(brave), "https://music.youtube.com/"]]
+    assert "Brave" in out and "computer use" in out
+    with pytest.raises(ToolFailed, match=r"Brave, Google Chrome|not installed"):
+        tools["open_url"].run({"url": "https://music.youtube.com/", "browser": "Chrome"})
+    with pytest.raises(ToolFailed, match="http and https"):
+        tools["open_url"].run({"url": "--remote-debugging-port=9222", "browser": "Brave"})
+    assert len(started) == 1
+
+
 def test_launch_app_refuses_a_shell_matched_by_part_of_its_name(
     tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
 ) -> None:

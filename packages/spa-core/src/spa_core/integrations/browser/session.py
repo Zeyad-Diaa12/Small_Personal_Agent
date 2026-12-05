@@ -1,4 +1,4 @@
-"""SPA's own browser (ADR-0040 §1): installed Edge (else Chrome) with SPA's profile.
+"""SPA's own browser (ADR-0040 §1): the browser the user chose (ADR-0042), with SPA's profile.
 
 Playwright's sync objects belong to the thread that made them, so one worker thread owns
 Playwright and the browser, and every use goes through ``call``. The browser starts on first
@@ -10,6 +10,7 @@ from __future__ import annotations
 import ipaddress
 import queue
 import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -19,16 +20,19 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import BrowserContext, Error, Frame, Page, Playwright, sync_playwright
 
+from spa_core.integrations.browser.installed import Launch
+
 T = TypeVar("T")
 
 CHANNELS = ("msedge", "chrome")
+CHANNEL_NAMES = {"msedge": "Microsoft Edge", "chrome": "Google Chrome"}
 ACTION_TIMEOUT_MS = 20_000
 # Second-level labels under a country code: "bbc.co.uk" is one site, not "co.uk".
 SECOND_LEVEL = frozenset({"co", "com", "org", "net", "gov", "edu", "ac"})
 
 
 class BrowserUnavailable(Exception):
-    """Neither Edge nor Chrome could be started."""
+    """The chosen browser could not be started (or is open for the user to sign in)."""
 
 
 def registrable_domain(url: str) -> str:
@@ -50,7 +54,7 @@ def registrable_domain(url: str) -> str:
 
 
 class BrowserSession:
-    """One Edge (or Chrome) window with SPA's own profile folder."""
+    """One window of the chosen browser with SPA's own profile folder (ADR-0042)."""
 
     def __init__(
         self,
@@ -59,9 +63,18 @@ class BrowserSession:
         on_user_site: Callable[[str], None] = lambda domain: None,
         headless: bool = False,
         channels: tuple[str, ...] = CHANNELS,
+        launches: Callable[[], list[Launch]] | None = None,
     ) -> None:
         self.profile = Path(profile)
         self.channel: str | None = None
+        # Which browser to start, and SPA's profile for it (ADR-0042): the user's choice.
+        self._launches = launches or (
+            lambda: [Launch(CHANNEL_NAMES.get(c, c), self.profile, channel=c) for c in channels]
+        )
+        # The browser now running, as the user and the model see it ("Microsoft Edge").
+        self.name: str | None = None
+        # A plain window of the browser, open for the user to sign in (ADR-0042 §3).
+        self._signing_in: subprocess.Popen[bytes] | None = None
         # Set by the browser tools while they act; pages loaded while it is False were opened
         # by the user, so their sites count as the user's own (ADR-0040 §2).
         self.task_running = False
@@ -141,14 +154,17 @@ class BrowserSession:
         """Open SPA's browser window for the user (to sign in), or bring it to the front."""
         self.call(lambda ctx: self.page().bring_to_front(), timeout=60)
 
-    def clear_data(self) -> bool:
-        """Close the browser and delete SPA's profile: its sign-ins and history (§2). False
-        when some of it is still there (a file another program holds open)."""
+    def clear_data(self, folders: list[Path] | None = None) -> bool:
+        """Close the browser and delete SPA's profiles: their sign-ins and history (§2; every
+        browser's, ADR-0042). False when some of it is still there (a file another program
+        holds open, or the window for signing in)."""
         self.close()
-        if self._thread is not None and self._thread.is_alive():
+        if (self._thread is not None and self._thread.is_alive()) or self.signing_in:
             return False  # the browser did not close, so its files are still open
-        shutil.rmtree(self.profile, ignore_errors=True)
-        return not self.profile.exists()
+        folders = folders or [self.profile]
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+        return not any(f.exists() for f in folders)
 
     # ---- on the browser's thread -----------------------------------------------------------
     def page(self) -> Page:
@@ -186,28 +202,70 @@ class BrowserSession:
     def _context(self) -> BrowserContext:
         if self._ctx is not None and not self._closed:
             return self._ctx
+        if self.signing_in:
+            raise BrowserUnavailable(
+                "SPA's browser is open for the user to sign in. When they close that window, "
+                "SPA can use it again. Tell the user."
+            )
         if self._pw is None:
             self._pw = sync_playwright().start()
         failures: list[str] = []
-        for channel in self._channels:
+        choices = self._launches()
+        for launch in choices:
             try:
                 ctx = self._pw.chromium.launch_persistent_context(
-                    str(self.profile),
-                    channel=channel,
+                    str(launch.profile),
+                    channel=launch.channel,
+                    executable_path=str(launch.executable) if launch.executable else None,
                     headless=self._headless,
                     no_viewport=not self._headless,
                     accept_downloads=True,
                     args=["--no-first-run", "--no-default-browser-check"],
                 )
             except Error as exc:
-                failures.append(f"{channel}: {str(exc).strip().splitlines()[0]}")
+                failures.append(f"{launch.name}: {str(exc).strip().splitlines()[0]}")
                 continue
-            self._opened(ctx, channel)
+            self._opened(ctx, launch.channel or launch.name.lower())
+            self.name, self.profile = launch.name, launch.profile
             return ctx
-        raise BrowserUnavailable(
-            "SPA's browser needs Microsoft Edge or Google Chrome. Neither could be started: "
-            + "; ".join(failures)
+        wanted = (
+            " or ".join(c.name for c in choices) or "the chosen browser, which is not installed"
         )
+        raise BrowserUnavailable(
+            f"SPA's browser could not start {wanted}"
+            + (f": {'; '.join(failures)}" if failures else ".")
+            + " Choose another browser in Settings > Browser."
+        )
+
+    @property
+    def signing_in(self) -> bool:
+        """Whether the plain window for signing in is still open."""
+        return self._signing_in is not None and self._signing_in.poll() is None
+
+    def sign_in(self, url: str = "") -> str:
+        """Close SPA's controlled window and open the chosen browser as a normal program, with
+        no automation, on SPA's profile, so sites such as Google accept the sign-in (ADR-0042
+        §3). Returns the browser's name."""
+        if self.signing_in:
+            return self.name or ""
+        launch = next((x for x in self._launches() if x.program is not None), None)
+        if launch is None or launch.program is None:
+            raise BrowserUnavailable("The chosen browser is not installed on this computer.")
+        self.close()
+        if self._thread is not None and self._thread.is_alive():
+            raise BrowserUnavailable("SPA's browser is busy. Try again when the task is done.")
+        launch.profile.mkdir(parents=True, exist_ok=True)
+        args = [
+            str(launch.program),
+            f"--user-data-dir={launch.profile}",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        if urlparse(url).scheme in ("http", "https"):
+            args.append(url)
+        self._signing_in = subprocess.Popen(args)  # noqa: S603 - the installed browser, no shell
+        self.name, self.profile = launch.name, launch.profile
+        return launch.name
 
     def _opened(self, ctx: BrowserContext, channel: str) -> None:
         self._ctx, self._closed, self.channel, self._active = ctx, False, channel, None

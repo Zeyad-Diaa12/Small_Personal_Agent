@@ -16,6 +16,19 @@
   let { onsuggest }: { onsuggest: (text: string) => void } = $props();
 
   let log: HTMLDivElement | undefined = $state();
+  // The reply copied last, shown as "Copied" for a moment.
+  let copied = $state("");
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  async function copy(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return; // the clipboard refused; the text can still be selected and copied by hand
+    }
+    copied = key;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copied = ""), 1500);
+  }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const connecting = $derived(!core.connected);
   const ready = $derived(core.connected && core.model.state === "ready");
@@ -89,7 +102,15 @@
     {:else if row.item.kind === "user"}
       <div class="msg user">{row.item.text}</div>
     {:else if row.item.kind === "agent"}
-      <div class="msg agent"><RichText text={row.item.text} /></div>
+      {@const item = row.item}
+      <div class="reply">
+        <div class="msg agent"><RichText text={item.text} /></div>
+        <button class="copy" class:done={copied === row.key} onclick={() => copy(row.key, item.text)}
+          aria-label={copied === row.key ? "Copied" : "Copy reply"} title="Copy reply">
+          <Icon name={copied === row.key ? "check" : "copy"} size={13} />
+          <span>{copied === row.key ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
     {:else if row.item.kind === "error"}
       <div class="msg error" role="alert">
         <b>{row.item.text}</b>
@@ -158,7 +179,20 @@
   .log {
     flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 12px;
     background-image: radial-gradient(rgba(31, 42, 68, 0.06) 1px, transparent 1px); background-size: 12px 12px;
+    /* The window turns selection off so the character can be dragged; the chat is text to copy. */
+    user-select: text; cursor: auto;
   }
+  .log :global(button) { user-select: none; }
+  .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 88%; }
+  .reply .msg { max-width: 100%; }
+  .copy {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600;
+    color: var(--muted); background: transparent; border: 0; opacity: 0; transition: opacity 120ms;
+  }
+  .reply:hover .copy, .copy:focus-visible, .copy.done { opacity: 1; }
+  .copy:hover { color: var(--navy); }
+  .copy.done { color: var(--ok); }
+  @media (hover: none) { .copy { opacity: 1; } }
   /* children include other components' elements (tool steps, approval cards) */
   .log > :global(*) { animation: enter 160ms ease-out both; flex: none; }
   @keyframes enter { from { opacity: 0; translate: 0 4px; } }

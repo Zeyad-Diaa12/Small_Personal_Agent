@@ -80,8 +80,12 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
                     for suffix in ("", "-wal", "-shm", "-journal")
                 ]
             if "preferences" in choices:
-                # "browser" is SPA's own browser profile: the user's sign-ins and cookies.
-                names = ("config.json", "secrets.bin", "skills", "browser")
+                # SPA's own browser profiles, one per browser the user may choose (ADR-0042):
+                # the user's sign-ins and cookies.
+                names = (
+                    "config.json", "secrets.bin", "skills",
+                    "browser", "browser-chrome", "browser-brave",
+                )  # fmt: skip
                 files += [folder / name for name in names]
                 files.extend(folder.glob("config.invalid-*.json"))
             for path in files:

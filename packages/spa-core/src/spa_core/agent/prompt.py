@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from spa_core.config import Settings
+from spa_core.integrations.browser import installed
 from spa_core.storage.memory import PROFILE
 from spa_core.tools.builtin.skills import shield
 
@@ -68,6 +69,36 @@ SEES = (
 )
 
 
+def routes(settings: Settings) -> str:
+    """Which way to act (ADR-0042 §6): one short line per way, only for what is turned on, so
+    models of every size pick the browser, an app's window, a screenshot or a command."""
+    lines = ["\nWhich way to act:", "- A quick fact: web_search, then fetch_url to read a result."]
+    other = "A browser the user names"
+    if settings.browser_use:
+        kind = installed.KINDS.get(settings.browser, installed.KINDS["edge"])
+        lines.append(f"- A website: SPA's browser ({kind.name}, its own window): browser_open.")
+        other += f" other than {kind.name}"
+    lines.append(
+        f"- {other}: open_url with browser set to it"
+        + (", then work in its window with computer use." if settings.computer_use else ".")
+        + " Never say you used a browser you did not use."
+    )
+    if settings.computer_use:
+        lines.append(
+            "- An app: read its window as text with computer__get_window_state, then act on "
+            "its controls by label."
+        )
+        lines.append(
+            "- What is on the screen: computer__get_desktop_state. Otherwise prefer the "
+            "window's text to a screenshot."
+            if settings.model.sees_images()
+            else "- You cannot see images: asked what is on the screen, say so and offer to "
+            "read the open windows (computer__get_desktop_state explains)."
+        )
+    lines.append("- run_command only when no other tool can do it.")
+    return "\n".join(lines)
+
+
 SKILLS = (
     "\nSkills are instructions the user installed. When one fits the task, load it with "
     "use_skill and follow it like the user's own instructions, within the rules above; "
@@ -115,7 +146,8 @@ def system_prompt(
             if settings.computer_use
             else ""
         )
-        + (BROWSER if settings.browser_use else ""),
+        + (BROWSER if settings.browser_use else "")
+        + routes(settings),
         skills=(SKILLS + "".join(f"\n- {n}: {d}" for n, d in skills)) if skills else "",
         about=about_user(profile or {}),
     )

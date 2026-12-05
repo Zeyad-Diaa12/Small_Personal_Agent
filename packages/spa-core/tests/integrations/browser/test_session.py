@@ -166,6 +166,51 @@ def test_clearing_data_says_when_a_file_could_not_be_deleted(tmp_path: Path) -> 
 
 def test_no_browser_gives_a_clear_error(tmp_path: Path) -> None:
     s = BrowserSession(tmp_path / "p", headless=True, channels=("no-such-browser",))
-    with pytest.raises(BrowserUnavailable, match="Microsoft Edge or Google Chrome"):
+    with pytest.raises(BrowserUnavailable, match=r"could not start no-such-browser.*Settings"):
         s.call(lambda ctx: None)
+    s.close()
+
+
+def test_a_chosen_browser_that_is_missing_points_to_settings(tmp_path: Path) -> None:
+    s = BrowserSession(tmp_path / "p", headless=True, launches=list)
+    with pytest.raises(BrowserUnavailable, match=r"not installed.*Settings > Browser"):
+        s.call(lambda ctx: None)
+    s.close()
+
+
+def test_signing_in_opens_a_plain_window_and_holds_the_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Google refuses sign-in in a browser that software controls (ADR-0042 §3): the user
+    signs in in a normal window on SPA's profile; until they close it SPA's tools wait."""
+    from spa_core.integrations.browser.installed import Launch
+
+    started: list[list[str]] = []
+
+    class Window:
+        open = True
+
+        def __init__(self, args: list[str]) -> None:
+            started.append(args)
+
+        def poll(self) -> int | None:
+            return None if Window.open else 0
+
+    monkeypatch.setattr("spa_core.integrations.browser.session.subprocess.Popen", Window)
+    profile = tmp_path / "browser-brave"
+    brave = Launch("Brave", profile, program=Path("C:/Brave/brave.exe"), executable=Path("x"))
+    s = BrowserSession(tmp_path / "p", headless=True, launches=lambda: [brave])
+    assert s.sign_in("https://accounts.google.com/") == "Brave"
+    args = started[0]
+    assert args[0] == str(Path("C:/Brave/brave.exe")) and f"--user-data-dir={profile}" in args
+    assert args[-1] == "https://accounts.google.com/"
+    assert not any("automation" in a or "remote-debugging" in a for a in args)
+    assert s.signing_in and profile.is_dir()
+    with pytest.raises(BrowserUnavailable, match="open for the user to sign in"):
+        s.call(lambda ctx: None)
+    assert not s.clear_data([profile])  # its files are open
+    s.sign_in("javascript:alert(1)")  # already open: nothing more is started
+    assert len(started) == 1
+    Window.open = False
+    assert not s.signing_in
     s.close()

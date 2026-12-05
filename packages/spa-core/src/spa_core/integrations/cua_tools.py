@@ -130,8 +130,11 @@ OFFERS: dict[str, Offer] = {
     "move_cursor": Offer("reversible", "Move SPA's on-screen cursor marker (not the real mouse).", "cursor and sessions"),
     # ---- screen and vision -------------------------------------------------------------------------
     "get_desktop_state": Offer(
-        "read_only", "Take a screenshot of the whole screen (needs a model that can see images).",
-        "screen", ("max_image_dimension",),
+        "read_only", "See what is on the screen now: a screenshot of the whole screen. Use it when "
+        "the user asks what is on their screen.",
+        # Every step: asked what was on the screen, a model listed window titles instead
+        # (2026-12-05). Without vision it says so (CuaDriver.adapt).
+        "screen", ("max_image_dimension",), core=True,
     ),
     "zoom": Offer(
         "read_only", "Zoom into part of a window's screenshot (needs a model that can see images).",

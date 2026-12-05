@@ -208,6 +208,7 @@ def mcp_url_problem(url: str) -> str | None:
 # How approvals work (ADR-0027): "manual" asks according to risk; "auto" runs everything
 # except code execution and payments without asking.
 APPROVAL_MODES = ("manual", "auto")
+BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
 
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
 
@@ -378,8 +379,11 @@ class Settings:
     # Apps the user says keep what is typed into them on this computer, besides SPA's own
     # list (ADR-0027 note): typing into them never counts as sending data off.
     local_apps: list[str] = field(default_factory=list)
-    # Browser use in SPA's own Edge window (ADR-0040); off until the user turns it on.
+    # Browser use in SPA's own browser window (ADR-0040); off until the user turns it on.
     browser_use: bool = False
+    # Which browser SPA drives, always with SPA's own profile (ADR-0042): "auto" (Edge, else
+    # Chrome), "edge", "chrome" or "brave".
+    browser: str = "auto"
     # Sites the user uses themselves in SPA's browser (ADR-0040 §2); their pages count as the
     # user's own data (ADR-0041).
     user_sites: list[str] = field(default_factory=list)
@@ -400,6 +404,8 @@ class Settings:
         self.computer_foreground = self.computer_foreground is not False
         self.local_apps = clean_app_names(self.local_apps)
         self.browser_use = self.browser_use is True
+        if self.browser not in BROWSERS:
+            self.browser = "auto"
         self.user_sites = clean_sites(self.user_sites)
         self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]
         if self.approval_mode not in APPROVAL_MODES:

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_core.integrations import code_hosts
+from spa_core.integrations.browser import installed
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -125,11 +126,41 @@ def _open_path(a: dict[str, Any]) -> str:
     return f"Opened the {kind} {path} for the user."
 
 
+# Browsers the user may name for open_url (ADR-0042 §5): SPA's choices, and Firefox.
+NAMED_BROWSERS = [(k.id, k.name, k.program) for k in installed.KINDS.values()] + [
+    ("firefox", "Mozilla Firefox", "firefox.exe")
+]
+
+
+def _named_browser(name: str) -> tuple[str, Path]:
+    """The installed browser the user named ("Brave", "chrome"), and its program."""
+    wanted = " ".join(name.lower().split())
+    for bid, full, program in NAMED_BROWSERS:
+        if wanted in (bid, full.lower()) or bid in wanted.split():
+            path = installed.find_program(program)
+            if path is None:
+                break
+            return full, path
+    here = [full for _, full, program in NAMED_BROWSERS if installed.find_program(program)]
+    raise ToolFailed(
+        f"Error: {name} is not installed here. Installed browsers: {', '.join(here) or 'none'}."
+    )
+
+
 def _open_url(a: dict[str, Any]) -> str:
     url = str(a["url"]).strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ToolFailed("Error: only http and https web addresses can be opened.")
+    browser = str(a.get("browser") or "").strip()
+    if browser:
+        full, program = _named_browser(browser)
+        subprocess.Popen([str(program), url])  # noqa: S603 - an installed browser, no shell
+        return (
+            f"Opened {url} in {full}, the user's own browser with their sign-ins. SPA's browser "
+            f"tools cannot read it: to work in it, find its window with computer__list_windows "
+            f"(app '{full}') and use computer use."
+        )
     if not webbrowser.open(url):
         raise ToolFailed("Error: no web browser could be started.")
     return f"Opened {url} in the user's web browser."
@@ -194,8 +225,14 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "open_url",
-            "Open a web page in the user's web browser.",
-            object_schema(["url"], url=text_param("http or https address.")),
+            "Open a web page in the user's own browser, or in the browser they name.",
+            object_schema(
+                ["url"],
+                url=text_param("http or https address."),
+                browser=text_param(
+                    "The browser the user named, e.g. 'Brave'; omit for their default."
+                ),
+            ),
             risk="sensitive",
             run=_open_url,
             side_effects=("apps", "network"),

@@ -77,6 +77,7 @@ class Services(Protocol):
     def browser_status(self) -> dict[str, Any]: ...
     def browser_open_window(self) -> dict[str, Any]: ...
     def browser_clear_data(self) -> dict[str, Any]: ...
+    def browser_sign_in(self, url: str = "") -> dict[str, Any]: ...
     def stop_browser_jobs(self) -> None: ...
     def skills_list(self) -> dict[str, Any]: ...
 
@@ -175,6 +176,11 @@ class RpcHandlers:
         h("browser.status", lambda p: app.browser_status())
         h("browser.open_window", lambda p: self._checked(app.browser_open_window))
         h("browser.clear_data", lambda p: self._checked(app.browser_clear_data))
+        # A plain window, with no automation, for sites that refuse one (ADR-0042 §3).
+        h(
+            "browser.sign_in",
+            lambda p: self._checked(lambda: app.browser_sign_in(str(p.get("url") or ""))),
+        )
         # Skills (ADR-0032): only the user changes them, from Settings.
         h("skills.list", lambda p: app.skills_list())
         h("skills.get", lambda p: self._checked(lambda: app.skill_get(str(p["name"]))))
