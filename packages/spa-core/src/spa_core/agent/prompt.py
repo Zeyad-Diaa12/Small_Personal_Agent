@@ -77,13 +77,14 @@ def routes(settings: Settings) -> str:
         "\nWhich way to act:",
         "- Finding something out on the web: research (web_search for one quick fact).",
     ]
-    other = "A browser the user names"
+    other = ""
     if settings.browser_use:
         kind = installed.KINDS.get(settings.browser, installed.KINDS["edge"])
         lines.append(f"- A website: SPA's browser ({kind.name}, its own window): browser_open.")
-        other += f" other than {kind.name}"
+        other = f" other than {kind.name}"
     lines.append(
-        f"- {other}: open_url with browser set to it"
+        f"- A site in a browser the user names{other}: open_url with the site's address and "
+        "browser set to it, never launch_app"
         + (", then work in its window with computer use." if settings.computer_use else ".")
         + " Never say you used a browser you did not use."
     )

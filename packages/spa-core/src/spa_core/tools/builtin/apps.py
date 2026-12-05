@@ -203,7 +203,16 @@ def _launch_app(a: dict[str, Any]) -> str:
     if code_hosts.is_interpreter(match.stem) or match.stem.lower().endswith(" prompt"):
         raise ToolFailed(SHELL_REFUSAL)  # e.g. "power" would match "Windows PowerShell"
     open_with_default_app(str(match))
-    return f"Started {match.stem}."
+    started = f"Started {match.stem}."
+    browser = next((full for bid, full, _ in NAMED_BROWSERS if bid in match.stem.lower()), None)
+    if browser is None:
+        return started
+    # Models started the browser for "play X on YouTube Music in Brave" (routing check,
+    # 2026-12-05) and then had no page: name the call that opens the site in it.
+    return (
+        f"{started} To open a website in it, call open_url with the site's address and "
+        f"browser '{match.stem}' ({browser})."
+    )
 
 
 def app_tools() -> list[Tool]:
@@ -225,7 +234,8 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "open_url",
-            "Open a web page in the user's own browser, or in the browser they name.",
+            "Open a website (e.g. Gmail, YouTube Music) in the user's own browser, or in the "
+            "browser they name: 'in Brave' sets browser to 'Brave'.",
             object_schema(
                 ["url"],
                 url=text_param("http or https address."),
@@ -241,7 +251,8 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "launch_app",
-            "Start an installed app by its Start-menu name, e.g. 'Spotify' or 'Notepad'.",
+            "Start an installed desktop app by its Start-menu name, e.g. 'Spotify' or "
+            "'Notepad'. Not for websites: a site, in any browser, goes to open_url.",
             object_schema(["name"], name=text_param("The app's name.")),
             risk="sensitive",
             run=_launch_app,

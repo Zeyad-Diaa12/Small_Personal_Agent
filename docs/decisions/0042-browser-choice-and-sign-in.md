@@ -53,10 +53,10 @@ Two other ways were considered:
    in and that it is SPA's own window. The model cannot claim another browser.
 5. **A browser the user names.** When the user asks for a browser that is not SPA's (for
    example "in Brave" while SPA's browser is Edge):
-   - SPA opens the page in that browser through computer use (`launch_app` with the address).
+   - SPA opens the page in that browser with `open_url` and its `browser` argument.
    - It works in that window like any other app, by its controls (ADR-0017), with the user's
      own sign-ins.
-   - With computer use off, SPA says it can only use its own browser.
+   - With computer use off, SPA can open the page there but not work in it.
 6. **One rule for which way to act**, in the prompt and kept short so 2B models follow it too:
    - a website: SPA's browser;
    - a browser the user names: that browser's window, through computer use;
@@ -74,3 +74,22 @@ Two other ways were considered:
 - Three profiles may hold sign-ins. Clearing data and uninstalling remove all of them.
 - Revisit if Playwright supports Brave by channel, or if sites stop accepting automated
   sessions signed in this way.
+
+## Note (2026-12-05): routing check on every local model
+
+The rule was checked on Qwen 3.5 2B, 4B and 9B and Gemma 4 E2B and E4B (Q4 GGUF, llama.cpp).
+Each got SPA's real prompt and tools and eight requests; only the first tool call was compared,
+and nothing ran.
+
+- Every model chose the right way for web research (English and Arabic), a website in SPA's
+  browser, and "what is on my screen".
+- For "play a song on YouTube Music in Brave", four models first called `launch_app` or SPA's
+  browser. Three changes fixed four of five:
+  - `open_url` names sites as examples and says how a named browser is set;
+  - `launch_app` says websites go to `open_url`;
+  - starting a browser with `launch_app` returns the `open_url` call that opens a site in it.
+
+  The rule's line now says "never launch_app".
+- "Make a .txt file with my shopping list" went straight to `write_file` on four models, even
+  with the tool saying to ask first. The new-file check (ADR-0027 note) is what makes SPA ask,
+  in both modes.
