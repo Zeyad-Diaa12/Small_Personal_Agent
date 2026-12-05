@@ -550,7 +550,8 @@ def test_auto_mode_asks_before_a_page_gets_the_users_file(
     h.settings.approval_mode = "auto"
     try:
         h.agent.submit("Tidy my notes, then look at the offer page.")
-        card = h.wait_for("approval.requested", timeout=60)
+        # Starting headless Chromium once took over 60 s on a busy CI runner (2026-12-05).
+        card = h.wait_for("approval.requested", timeout=180)
         assert card["tool"] == "browser_type" and card["for_site"] == "127.0.0.1"
         h.agent.respond(card["approval_id"], "reject")
         h.wait_for("task.completed", timeout=30)
