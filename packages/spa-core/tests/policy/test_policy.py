@@ -10,8 +10,9 @@ from spa_core.policy import Grants
 def test_read_only_runs_and_reversible_needs_allowed_folder(check, tools, tmp_path: Path) -> None:
     assert check(tools["list_files"], {"path": str(tmp_path)}).action == "allow"
     target = {"path": str(tmp_path / "a.txt"), "content": "x"}
-    assert check(tools["write_file"], target, allowed=[tmp_path]).action == "allow"
-    asked = check(tools["write_file"], target, allowed=[tmp_path / "other"])
+    said = f"write a.txt in {tmp_path.name}"
+    assert check(tools["write_file"], target, allowed=[tmp_path], user_words=said).action == "allow"
+    asked = check(tools["write_file"], target, allowed=[tmp_path / "other"], user_words=said)
     assert asked.action == "ask" and "always" not in asked.scopes
 
 

@@ -27,6 +27,7 @@ from spa_core.integrations.browser.session import (
     registrable_domain,
 )
 from spa_core.policy import danger
+from spa_core.policy.danger import host_of
 from spa_core.policy.paths import is_inside, normalize
 from spa_core.tools.base import NeedsUser, Tool, ToolFailed, object_schema, text_param, tool
 from spa_core.tools.builtin.skills import shield
@@ -52,12 +53,6 @@ def _number(description: str = "The element's number from the latest page read."
 def _domain(a: dict[str, Any]) -> str:
     """The registrable domain of a call's url argument."""
     return registrable_domain(str(a.get("url", "")))
-
-
-def host_of(url: str) -> str:
-    """The host a task grant names (ADR-0041 note): ``mail.google.com``, not ``google.com``,
-    so allowing one site never covers others on the same domain where anyone can publish."""
-    return (urlparse(url).hostname or "").lower().rstrip(".").removeprefix("www.")
 
 
 class _Browser:

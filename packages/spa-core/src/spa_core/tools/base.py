@@ -71,6 +71,8 @@ class Tool:
     always_ask: bool = False
     # Paths the call would change (for allowed areas, ADR-0012 §3).
     writes: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
+    # New files or folders the call would make: one the user did not name asks (ADR-0027 note).
+    creates: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # Paths the call would read (checked against off-limits folders).
     reads: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # A higher risk for particular arguments, e.g. overwriting an existing file.

@@ -87,6 +87,9 @@ CLASSIC = {"TabItem": ("SYSTABCONTROL32",), "ListItem": ("LISTBOX",)}
 KEYS = ("type_text", "press_key", "hotkey")
 RENUMBERED = "\nControls were renumbered; use labels, or read the window for numbers."
 FRONT = " (with a real click, the window in front for a moment)"
+IN_FRONT = " (sent with the window in front for a moment)"
+# The driver's answer when it cannot reach a window without bringing it forward.
+NO_ROUTE = "no background route"
 
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
 ARG_DOCS = {
@@ -246,7 +249,8 @@ class CuaDriver:
                 how = self._delivery(args, hit[0], driver_props)
             try:
                 pressed = self._space(args, hit[0]) if remote == "click" and not how else None
-                raw = pressed or json.loads(inner(args))  # structured=True, see server()
+                # structured=True, see server()
+                raw = pressed or json.loads(self._in_front(inner, args, driver_props))
             except Exception as exc:
                 if "timed out" not in str(exc).lower():
                     raise
@@ -254,6 +258,8 @@ class CuaDriver:
             out = str(raw.get("text") or "(no result)")
             if pressed:
                 how = SPACE
+            elif not how and args.get("delivery_mode") == "foreground":
+                how = IN_FRONT
             if remote == "get_window_state":
                 shot = bool(_images(raw.get("images")))
                 structured = raw.get("structured") or {}
@@ -446,6 +452,30 @@ class CuaDriver:
             )
         args["delivery_mode"] = "foreground"
         return FRONT
+
+    def _in_front(
+        self, inner: Callable[[dict[str, Any]], str], args: dict[str, Any], props: set[str]
+    ) -> str:
+        """Send an action; when the driver has no background route into the window (Electron
+        apps such as VS Code), send it again once with the window in front. Only SPA chooses
+        how input goes in, so a small model would retry the same call until its steps ran out
+        (ADR-0038 note, 2026-12-05)."""
+        try:
+            return inner(args)
+        except Exception as exc:
+            if (
+                NO_ROUTE not in str(exc).lower()
+                or "delivery_mode" not in props
+                or args.get("delivery_mode") == "foreground"
+            ):
+                raise
+            if not self.foreground():
+                raise ToolFailed(
+                    "This app takes input only with its window in front for a moment, and that "
+                    "is off in Settings > Computer use. Tell the user."
+                ) from exc
+        args["delivery_mode"] = "foreground"
+        return inner(args)
 
     def _to_waiting(self, remote: str, args: dict[str, Any]) -> str:
         """Keys sent to a window that a dialog of the same app has disabled go to that dialog:
