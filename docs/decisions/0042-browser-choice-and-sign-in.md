@@ -112,6 +112,15 @@ SPA never takes it for no results and does not try to get past it.
   This holds for any site; the tool descriptions no longer name example sites. Tools can give this kind of one-time hint from the user's own words
   (`steer`); the policy adds it only to calls it would allow or ask about, never to one it
   denies.
+- **An app the user did not name (2026-12-06).** "Play some music" started Spotify, which the
+  model picked. Now, when no word of the app's name is in what the user typed in the chat, the
+  first `launch_app` call is not run: the model is told to ask which app they want, and to
+  call again only if they named it in other words or told it to choose. The system prompt
+  adds: never pick an app, website, file or person the user did not name; ask one short
+  question with a few choices. On the local models, Qwen 3.5 4B and Gemma 4 E4B then ask
+  which app; Qwen 3.5 2B still drifts, but the guard keeps it from starting an app. The card for
+  starting a program now says "it starts a program on this computer" instead of "sensitive
+  action".
 - **Download links.** Clicking a link marked as a download now waits up to 30 s for the file
   to be saved before the click returns, so the result says what was downloaded. Before, the
   note arrived one step late, with the next call.

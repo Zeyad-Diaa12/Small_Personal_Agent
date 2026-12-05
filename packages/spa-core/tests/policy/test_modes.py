@@ -202,6 +202,31 @@ def test_starting_an_app_when_the_user_asked_for_a_website_is_steered_to_open_ur
         )
 
 
+def test_an_app_the_user_did_not_name_becomes_a_question(tools, check) -> None:
+    """ "play some music" started Spotify, picked by the model (reported 2026-12-06): an app the
+    user did not name asks them which one first. Once: the same call again goes ahead."""
+    launch = tools["launch_app"]
+    for words, app in (("play some music", "Spotify"), ("take a note", "Notepad")):
+        d = check(launch, {"name": app}, user_words=words)
+        assert d.clarify and "did not name" in d.clarify and "Ask" in d.clarify, words
+        assert d.clarify_key == f"launch:{app.lower()}"
+    # Named in their words, in any case or as part of a longer name: no question.
+    for words, app in (
+        ("play some music on Spotify", "Spotify"),
+        ("open word", "Microsoft Word"),
+        ("start the calculator", "Calculator"),
+        ("open notepad.exe", "notepad.exe"),
+    ):
+        assert check(launch, {"name": app}, user_words=words).clarify is None, words
+
+
+def test_starting_an_app_asks_why_in_plain_words(tools, check) -> None:
+    """The card said only "Sensitive action." (2026-12-06)."""
+    assert check(tools["launch_app"], {"name": "Spotify"}, user_words="open spotify").reason == (
+        "it starts a program on this computer"
+    )
+
+
 def test_a_search_or_fetch_can_be_allowed_for_its_site_for_the_task(tools, check) -> None:
     """Each new query used to ask again with only "Allow once" (reported 2026-12-05): the web
     tools now name the site they send to, so one "this task" grant covers the rest."""
