@@ -29,6 +29,7 @@ from spa_core import __version__
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.skills import SkillBook
+from spa_core.agent.undo import TaskUndo
 from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
@@ -153,7 +154,12 @@ class Application:
             on_history=self.chats.save_history,
             skills=SkillBook(self.skills, on),
             recall_search=self.chats.recall,  # the open chat only (ADR-0034)
+            record_change=self.chats.record_change,  # kept with the open chat (ADR-0045)
         )
+        self.task_undo = TaskUndo(
+            self.chats, busy=lambda: self.agent.busy, audit=self.audit, emit=self._agent_event,
+            note_history=self.agent.add_note,
+        )  # fmt: skip
         # A memory change shows in the running task's chat (with Undo) and in Settings.
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
         self._move_name_to_profile()

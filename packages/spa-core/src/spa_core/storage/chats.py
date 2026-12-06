@@ -276,6 +276,43 @@ class ChatStore:
             for r in rows
         ]
 
+    # ---- file changes (ADR-0045) ---------------------------------------------------------------
+    def add_change(self, chat_id: str, task: str, change: dict[str, Any]) -> None:
+        """Keep one file change of a task with its chat, so the task can be undone while the
+        chat exists; deleting the chat deletes its changes."""
+        payload = json.dumps({"task": task, **change}, ensure_ascii=False)
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'change', ?)",
+                (chat_id, payload),
+            )
+            self._db.commit()
+
+    def changes(self, chat_id: str, task: str) -> list[dict[str, Any]]:
+        """A task's file changes, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT payload FROM items WHERE chat_id = ? AND kind = 'change' ORDER BY seq",
+                (chat_id,),
+            ).fetchall()
+        found = [json.loads(r[0]) for r in rows]
+        return [{k: v for k, v in c.items() if k != "task"} for c in found if c["task"] == task]
+
+    def mark_undone(self, chat_id: str, task: str) -> bool:
+        """Record that a task was undone; False if it already was."""
+        with self._lock:
+            done = self._db.execute(
+                "SELECT payload FROM items WHERE chat_id = ? AND kind = 'undone'", (chat_id,)
+            ).fetchall()
+            if any(json.loads(r[0]).get("task") == task for r in done):
+                return False
+            self._db.execute(
+                "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'undone', ?)",
+                (chat_id, json.dumps({"task": task})),
+            )
+            self._db.commit()
+        return True
+
     def events(self, chat_id: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._db.execute(

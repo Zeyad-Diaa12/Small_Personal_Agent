@@ -34,8 +34,33 @@ export interface Excerpt {
   untrusted?: boolean; // a tool result: may hold text written by others
 }
 
+/** One file change of a task (ADR-0045). "permanent": deleted or replaced on a drive without a
+ * Recycle Bin, so it cannot be undone. */
+export interface FileChange {
+  kind: "created" | "moved" | "deleted" | "overwritten" | "permanent";
+  path: string;
+  to?: string;
+  folder?: boolean;
+}
+
+/** What a task changed, written by the core from its records, never by the model. */
+export interface TaskReport {
+  undo_key: string;
+  changes: FileChange[];
+  more: number; // changes beyond the listed ones
+  undoable: boolean;
+  untracked: { tool: string; source: string; count: number }[];
+}
+
+/** The result of Undo task: how many changes were reversed, and which were left, and why. */
+export interface UndoResult {
+  undo_key: string;
+  undone: number;
+  skipped: (FileChange & { why: string })[];
+}
+
 export interface ChatItem {
-  kind: "user" | "agent" | "tool" | "error" | "info" | "summary" | "recall" | "memory";
+  kind: "user" | "agent" | "tool" | "error" | "info" | "summary" | "recall" | "memory" | "report";
   text: string;
   detail?: string;
   raw?: string; // technical text behind a "Details" fold
@@ -44,6 +69,9 @@ export interface ChatItem {
   /** A memory change SPA made (ADR-0036): what Undo reverts, and whether it was undone. */
   change_id?: string;
   undone?: boolean;
+  /** A task's report (ADR-0045), and what Undo task did once it ran. */
+  report?: TaskReport;
+  undo?: UndoResult;
   time: number;
 }
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from spa_core.tools import changes
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -78,7 +80,8 @@ def _write_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if not path.parent.is_dir():
         raise ToolFailed(f"Error: folder not found: {path.parent}. Create it first.")
-    path.write_text(a["content"], encoding="utf-8")
+    with changes.writing(path):
+        path.write_text(a["content"], encoding="utf-8")
     return f"Wrote {len(a['content'])} characters to {path}."
 
 
@@ -86,14 +89,17 @@ def _append_to_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if not path.is_file():
         raise ToolFailed(f"Error: file not found: {path}")
-    with path.open("a", encoding="utf-8") as f:
-        f.write(a["text"])
+    old = path.read_bytes()
+    # The line endings of this system, as appending in text mode wrote them.
+    text = a["text"].replace("\r\n", "\n").replace("\n", os.linesep)
+    with changes.writing(path):  # the old version goes to the Recycle Bin, so undo has it
+        path.write_bytes(old + text.encode("utf-8"))
     return f"Appended to {path}."
 
 
 def _create_folder(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
-    path.mkdir(parents=True, exist_ok=True)
+    changes.make_folders(path)
     return f"Folder ready: {path}"
 
 
@@ -131,13 +137,15 @@ def _copy_file(a: dict[str, Any]) -> str:
     source, dest = _transfer_paths(a)
     if source.is_dir():
         raise ToolFailed("Error: copy_file copies files, not folders.")
-    shutil.copy2(source, dest)
+    with changes.writing(dest):
+        shutil.copy2(source, dest)
     return f"Copied to {dest}."
 
 
 def _move_file(a: dict[str, Any]) -> str:
     source, dest = _transfer_paths(a)
-    shutil.move(source, dest)
+    with changes.writing(dest, moved_from=source):
+        shutil.move(source, dest)
     return f"Moved to {dest}."
 
 
@@ -147,8 +155,9 @@ def _delete_file(a: dict[str, Any]) -> str:
         raise ToolFailed("Error: delete_file deletes single files only, not folders.")
     if not path.is_file():
         raise ToolFailed(f"Error: file not found: {path}")
-    path.unlink()
-    return f"Deleted {path}."
+    if changes.remove(path):
+        return f"Moved {path} to the Recycle Bin."
+    return f"Deleted {path} for good: its drive has no Recycle Bin."
 
 
 def _file_info(a: dict[str, Any]) -> str:
@@ -237,6 +246,8 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             writes=arg_paths("path"),
             creates=arg_paths("path"),
             risk_for=riskier_if_exists("destructive", "path"),
+            undoable=changes.recyclable("path"),
+            records_changes=True,
         ),
         tool(
             "append_to_file",
@@ -247,6 +258,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("path"),
+            records_changes=True,
         ),
         tool(
             "create_folder",
@@ -258,6 +270,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             companion_state="file_management",
             writes=arg_paths("path"),
             creates=arg_paths("path"),
+            records_changes=True,
         ),
         tool(
             "copy_file",
@@ -273,6 +286,8 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             writes=arg_paths("destination"),
             reads=arg_paths("source"),
             risk_for=riskier_if_exists("destructive", "destination"),
+            undoable=changes.recyclable("destination"),
+            records_changes=True,
         ),
         tool(
             "move_file",
@@ -287,15 +302,19 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             companion_state="file_management",
             writes=arg_paths("source", "destination"),
             risk_for=riskier_if_exists("destructive", "destination"),
+            undoable=changes.recyclable("destination"),
+            records_changes=True,
         ),
         tool(
             "delete_file",
-            "Delete one file permanently.",
+            "Delete one file. It goes to the Recycle Bin where its drive has one.",
             object_schema(["path"], path=path),
             risk="destructive",
             run=_delete_file,
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("path"),
+            undoable=changes.recyclable("path"),
+            records_changes=True,
         ),
     ]

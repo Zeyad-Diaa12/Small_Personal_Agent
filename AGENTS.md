@@ -71,7 +71,9 @@ results that name the real browser, and one short rule for browser, app, screens
 ChatGPT plan (Sign in with ChatGPT), always labelled, images off by default, and no Claude or
 Google subscriptions because their terms forbid it (ADR-0043), default apps or sites per kind of
 task kept in `memory.db`, set in Settings or saved by SPA with Undo when the user agrees
-(ADR-0044).
+(ADR-0044), deleted and overwritten files sent to the Recycle Bin, every file change recorded so
+the user can undo a whole task while its chat exists, and a task report written by code, not the
+model (ADR-0045).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

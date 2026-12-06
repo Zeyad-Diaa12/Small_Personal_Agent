@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from spa_core.tools import changes
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -59,7 +60,10 @@ def _zip_files(a: dict[str, Any]) -> str:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
             for source, name in files:
                 z.write(source, name)
-        finish_staged_file(part, dest, replace=a["_overwrite"])
+        if dest.exists() and not a["_overwrite"]:
+            raise ToolFailed(f"Error: {dest} appeared after the check. Nothing was changed.")
+        with changes.writing(dest):  # an older .zip of that name goes to the Recycle Bin
+            finish_staged_file(part, dest, replace=False)
     finally:
         part.unlink(missing_ok=True)
     return f"Created {dest} with {len(files)} files."
@@ -95,12 +99,15 @@ def _unzip(a: dict[str, Any]) -> str:
     if "_members" not in a:
         a = _unzip_plan(a)
     created: list[Path] = []
+    folders: list[Path] = []  # the folders extraction made, outermost first
     try:
         with zipfile.ZipFile(a["archive"]) as z:
             for member, target in a["_members"]:
                 if target.resolve() != target:
                     raise ToolFailed("Error: the extraction destination changed.")
+                missing = [p for p in (target.parent, *target.parent.parents) if not p.exists()]
                 target.parent.mkdir(parents=True, exist_ok=True)
+                folders.extend(reversed(missing))
                 with z.open(member) as src, target.open("xb") as out:
                     created.append(target)
                     shutil.copyfileobj(src, out, length=1024 * 1024)
@@ -108,6 +115,8 @@ def _unzip(a: dict[str, Any]) -> str:
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
+    for path in [*folders, *created]:  # undo removes the files, then the empty folders
+        changes.created(path)
     return f"Extracted {len(created)} files into {a['destination']}."
 
 
@@ -133,6 +142,8 @@ def archive_tools() -> list[Tool]:
             writes=arg_paths("destination"),
             reads=lambda a: [*a.get("paths", []), *(str(p) for p, _ in a.get("_files", []))],
             risk_for=riskier_if_exists("destructive", "destination"),
+            undoable=changes.recyclable("destination"),
+            records_changes=True,
         ),
         tool(
             "unzip",
@@ -152,5 +163,6 @@ def archive_tools() -> list[Tool]:
                 *(str(p) for _, p in a.get("_members", [])),
             ],
             reads=arg_paths("archive"),
+            records_changes=True,
         ),
     ]

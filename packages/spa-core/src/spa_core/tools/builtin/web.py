@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_core.policy.danger import host_of
+from spa_core.tools import changes
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -179,7 +180,10 @@ def _download_file(a: dict[str, Any]) -> str:
                 if size > MAX_DOWNLOAD_BYTES:
                     raise ToolFailed("Error: the download is larger than 500 MB; stopped.")
                 out.write(chunk)
-        finish_staged_file(part, dest, replace=a["_overwrite"])
+        if dest.exists() and not a["_overwrite"]:
+            raise ToolFailed(f"Error: {dest} appeared after the check. Nothing was changed.")
+        with changes.writing(dest):  # a file of that name goes to the Recycle Bin (ADR-0045)
+            finish_staged_file(part, dest, replace=False)
     finally:
         part.unlink(missing_ok=True)
     return f"Saved {dest} ({size / 1024**2:.1f} MB). It was not opened or run."
@@ -254,5 +258,7 @@ def web_tools() -> list[Tool]:
             data_egress="the URL is sent to its website",
             writes=arg_paths("destination"),
             risk_for=riskier_if_exists("destructive", "destination"),
+            undoable=changes.recyclable("destination"),
+            records_changes=True,
         ),
     ]

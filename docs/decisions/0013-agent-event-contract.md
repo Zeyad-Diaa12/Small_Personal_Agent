@@ -62,7 +62,8 @@ All of the following are mandatory and covered by tests:
 - **Commands (clients → agent)**, as requests: `instruction.submit`, `approval.respond`,
   `task.pause`, `task.resume`, `task.cancel`, `agent.stop` (kill switch), `state.get`.
   (Added by ADR-0040: `task.waiting`, `task.continued` and the `task.continue` command, for a
-  step only the user can do.)
+  step only the user can do. Added by ADR-0045: `task.report` after a task that changed
+  something, the `tasks.undo` command, and `task.undone` with what Undo task did.)
 
 ### 3. Semantics
 
