@@ -107,3 +107,9 @@ else in `spa_core`. An offline AST test (`packages/spa-core/tests/test_architect
 enforces the layer ranks, forbids `tools → policy` and `integrations → tools.builtin` imports,
 blocks cross-package `_private` imports, and checks that every source directory has a
 `README.md`.
+
+**Note (2026-12-06): `services/` layer and focused RPC routers.** As `app.py` grew past 1,000
+lines, its domain orchestration moved into `spa_core.services/` (`model_service`,
+`setup_service`, `mcp_service`, `skill_service`, `browser_service`) positioned between `agent/`
+and `api/`. `app.py` returns to being a composition root, and `api/handlers.py` delegates to
+domain routers in `api/routers/`, each declaring only the narrow `Protocol` it needs.

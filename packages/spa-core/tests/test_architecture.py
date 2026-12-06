@@ -21,10 +21,11 @@ LAYER_RANK: dict[str, int] = {
     "integrations": 3,
     "policy": 3,
     "agent": 4,
-    "api": 5,
-    "app": 6,
-    "cli": 7,
-    "__main__": 7,
+    "services": 5,
+    "api": 6,
+    "app": 7,
+    "cli": 8,
+    "__main__": 8,
 }
 
 
