@@ -306,6 +306,23 @@ class Agent:
             }
         self._report_usage(None)
 
+    def add_note(self, text: str) -> None:
+        """Add SPA's own note to the end of its last answer in the chat's history (after Undo
+        task, ADR-0045), so the next request knows. Not a new turn: some chat templates refuse
+        two answers in a row."""
+        with self._lock:
+            if self._task is not None:
+                raise RuntimeError("SPA is busy with a task.")
+            for i in range(len(self._history) - 1, -1, -1):
+                m = self._history[i]
+                if m.role == "assistant" and not m.tool_calls:
+                    self._history[i] = Message("assistant", f"{m.content}\n\n{text}".strip())
+                    break
+            else:
+                return
+            history = list(self._history)
+        self._on_history(history)
+
     @property
     def tainted(self) -> bool:
         return self._tainted

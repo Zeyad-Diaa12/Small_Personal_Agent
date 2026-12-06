@@ -53,7 +53,7 @@
 <section class="report" class:undone={!!undo} aria-label="What this task changed">
   <header>
     <Icon name="folder" size={12} />
-    <b>{undo ? "Undone" : total ? `Changed ${total} ${total === 1 ? "thing" : "things"} on this PC` : "Actions SPA could not track"}</b>
+    <b>{undo ? "Undone" : `Changed ${total} ${total === 1 ? "thing" : "things"} on this PC`}</b>
   </header>
 
   {#if report.changes.length}

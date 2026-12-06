@@ -3,17 +3,17 @@ file in a temporary folder and puts it back, so the bin ends as it started."""
 
 from __future__ import annotations
 
-import os
+import sys
 from pathlib import Path
 
 import pytest
-from spa_core.integrations.recycle_bin import WindowsBin, read_record
+from spa_core.integrations import recycle_bin
 
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="the Recycle Bin is Windows-only")
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the Recycle Bin is Windows-only")
 
 
 def test_recycle_and_restore_a_file(tmp_path: Path) -> None:
-    rb = WindowsBin()
+    rb = recycle_bin.default_bin()
     f = tmp_path / "spa-recycle-test.txt"
     f.write_text("restore me", encoding="utf-8")
     if not rb.can_recycle(f):
@@ -22,7 +22,7 @@ def test_recycle_and_restore_a_file(tmp_path: Path) -> None:
     try:
         assert not f.exists()
         assert record and rb.holds(record)
-        assert read_record(Path(record)).casefold() == str(f).casefold()
+        assert recycle_bin.read_record(Path(record)).casefold() == str(f).casefold()
     finally:
         if record and rb.holds(record):
             rb.restore(record, f)
@@ -31,4 +31,8 @@ def test_recycle_and_restore_a_file(tmp_path: Path) -> None:
 
 
 def test_network_paths_have_no_recycle_bin() -> None:
-    assert not WindowsBin().can_recycle(Path(r"\\server\share\file.txt"))
+    assert not recycle_bin.default_bin().can_recycle(Path(r"\\server\share\file.txt"))
+
+
+def test_other_systems_have_no_recycle_bin() -> None:
+    assert not recycle_bin.NoBin().can_recycle(Path("/home/user/file.txt"))

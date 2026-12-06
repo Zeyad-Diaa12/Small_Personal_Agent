@@ -47,9 +47,10 @@ class Untracked:
 
 
 def task_report(key: str, journal: Journal, untracked: Untracked) -> dict[str, Any] | None:
-    """The ``task.report`` event's payload, or None when the task changed nothing."""
+    """The ``task.report`` event's payload, or None when the task changed no files: the user
+    chose a report only then. The actions SPA could not track are listed in it."""
     changes, others = journal.changes, untracked.entries()
-    if not changes and not others:
+    if not changes:
         return None
     return {
         "undo_key": key,
