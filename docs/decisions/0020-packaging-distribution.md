@@ -93,3 +93,8 @@ Releases page, so every version and its download are in one place:
 - A release is made only when the maintainer pushes a tag. Nothing is published from a pull
   request or a branch.
 - SPA does not check the Releases page for updates; the updater in item 4 is still open.
+- (2026-12-06) After a preview is published, the next one raises the app's version first: the
+  companion (`tauri.conf.json`, `package.json`, `Cargo.toml`) and `spa-core`, which reports it.
+  Windows then lists the version a person has installed, and the preview number starts again
+  at 1 (`v0.2.0-preview.1` follows `v0.1.0-preview.2`). Updating is still running the new
+  installer over the old one, which keeps the person's data.

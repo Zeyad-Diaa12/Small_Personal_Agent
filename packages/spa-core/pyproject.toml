@@ -1,6 +1,6 @@
 [project]
 name = "spa-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "SPA agent core: controller, permission policy, tools, MCP client, memory and the companion connection"
 readme = "README.md"
 requires-python = ">=3.12"
