@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - All work lands on branch `feat/bundle-cua-driver` and goes in the single open PR (one PR at a time).
-- Commits: Conventional Commits, `git commit -s`, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commits: Conventional Commits, `git commit -s`.
 - Checks before every commit: `uv run --offline --no-sync ruff check`, `ruff format --check`, `pyright`, `pytest -q packages/spa-core eval`; companion changes also `pnpm check` in `companion/`.
 - New dependency: only `playwright` (Apache-2.0), added to `packages/spa-core/pyproject.toml`, with a note in ADR-0022.
 - SPA never downloads a browser. Edge first (`channel="msedge"`), then installed Chrome (`channel="chrome"`), else a clear error.
