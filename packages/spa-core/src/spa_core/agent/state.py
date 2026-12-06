@@ -41,6 +41,21 @@ def may_hold_untrusted(messages: list[Message]) -> bool:
 
 
 @dataclass
+class StepTrace:
+    """Lightweight record of one tool call for error recovery and post-task reflection."""
+
+    tool: str
+    args_preview: str
+    ok: bool
+    duration_ms: int = 0
+    error_category: str = ""
+    error_signature: str = ""
+    error_preview: str = ""
+    verified: bool = True
+    applied_fix_id: int | None = None
+
+
+@dataclass
 class SessionState:
     """State that lives across tasks in one open chat."""
 
@@ -58,6 +73,8 @@ class SessionState:
     skills_used: dict[str, None] = field(default_factory=dict)
     # Questions the model was told to ask in chat; kept across tasks for the user's reply.
     clarified: set[str] = field(default_factory=set)
+    # True if the previous task ended with an undo or rejected approval (ADR-0047 signal).
+    after_undo_or_reject: bool = False
 
     def load_history(
         self,
@@ -78,6 +95,7 @@ class SessionState:
             for c in m.tool_calls or ()
             if c.name == "use_skill"
         }
+        self.after_undo_or_reject = False
 
     def add_note(self, text: str) -> list[Message] | None:
         """Append SPA's own note to the end of its last answer (ADR-0045 Undo task)."""
@@ -116,6 +134,13 @@ class TaskRun:
         self.grants: set[str] = set()
         self.rejected: set[str] = set()
         self.deadline = deadline
+        self.steps: list[StepTrace] = []
+        self.skills_used: list[str] = []
+        self.applied_fixes: list[int] = []
+        self.after_undo_or_reject: bool = False
+        self.answer: str = ""
+        self.tainted_at_end: bool = False
+        self.completed: bool = False
 
     @property
     def id(self) -> str:

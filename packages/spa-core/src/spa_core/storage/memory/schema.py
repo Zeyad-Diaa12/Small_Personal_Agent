@@ -38,7 +38,18 @@ AGENT_FIELDS = tuple(f.key for f in PROFILE if f.agent)
 ALL_FACTS_CHARS = 1500
 FACTS_RANKED = 8
 FACT_CHARS = 300
+FACT_CATEGORIES = ("fact", "preference", "environment", "workflow")
+EPISODE_CHARS = 300
+EPISODES_PROMPT_CHARS = 500
+MAX_EPISODES_RECALL = 3
+MAX_SUGGESTIONS = 20
 UNDO_KEPT = 50
+
+# Error fixes must never store shell execution commands, URLs, or external hosts (ADR-0046).
+_UNSAFE_FIX = re.compile(
+    r"(?i)(\brun_command\b|https?://|ftp://|\bwww\.|\bcurl\b|\bwget\b|"
+    r"\binvoke-webrequest\b|\bpowershell\b|\bcmd\.exe\b|\brm\s+-rf\b|\bdel\s+/)"
+)
 
 STARTER_TASKS = ("Email", "Music", "Video", "Notes", "Chat", "Calendar", "Maps", "Web browser")
 MAX_DEFAULTS = 30
@@ -81,6 +92,27 @@ def check_text(text: str, limit: int, *, one_line: bool = True) -> str:
             "This looks like a password, key or card number; SPA never stores secrets."
         )
     return text
+
+
+def check_category(category: str) -> str:
+    """Normalize a memory fact category, defaulting unknown values to ``fact``."""
+    cat = (category or "fact").strip().lower()
+    return cat if cat in FACT_CATEGORIES else "fact"
+
+
+def has_unsafe_fix_pattern(text: str) -> bool:
+    """Whether ``text`` contains shell commands or external URLs disallowed in error fixes."""
+    return bool(_UNSAFE_FIX.search(text or ""))
+
+
+def check_episode_text(text: str, *, kind: str = "error_fix") -> str:
+    """Validate an episodic lesson or error fix against length, secret, and safety rules."""
+    cleaned = check_text(text, EPISODE_CHARS)
+    if not cleaned:
+        raise MemoryRefused("Nothing to save as a lesson.")
+    if kind == "error_fix" and has_unsafe_fix_pattern(cleaned):
+        raise MemoryRefused("Error fixes cannot contain shell commands or external web addresses.")
+    return cleaned
 
 
 def fts_query(text: str) -> str | None:

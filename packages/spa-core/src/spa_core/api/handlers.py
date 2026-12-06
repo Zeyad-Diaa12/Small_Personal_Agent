@@ -8,6 +8,7 @@ from typing import Any, Protocol
 from spa_core.api.routers import (
     agent_rpc,
     capabilities_rpc,
+    learning_rpc,
     memory_rpc,
     model_rpc,
     settings_rpc,
@@ -21,6 +22,7 @@ class Services(
     memory_rpc.MemoryApi,
     model_rpc.ModelApi,
     capabilities_rpc.CapabilitiesApi,
+    learning_rpc.LearningApi,
     Protocol,
 ):
     """Intersection of the focused router protocols (ISP)."""
@@ -39,6 +41,7 @@ class RpcHandlers:
         memory_rpc.register(server, self._app)
         model_rpc.register(server, self._app)
         capabilities_rpc.register(server, self._app)
+        learning_rpc.register(server, self._app)
 
     # Direct helper methods kept for callers and tests using RpcHandlers directly.
     def profile(self) -> dict[str, Any]:

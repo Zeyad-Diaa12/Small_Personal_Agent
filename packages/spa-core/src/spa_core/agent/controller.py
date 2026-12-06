@@ -52,7 +52,13 @@ from spa_core.agent.context_pipeline import (
 )
 from spa_core.agent.events import Emit
 from spa_core.agent.guards import FAILS_IN_A_ROW, LoopGuard
-from spa_core.agent.prompt import default_note, reply_language, system_prompt, with_notes
+from spa_core.agent.prompt import (
+    default_note,
+    reply_language,
+    system_prompt,
+    with_lessons,
+    with_notes,
+)
 from spa_core.agent.report import task_report
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.state import (
@@ -99,6 +105,8 @@ class Agent:
         skills: SkillBook | None = None,
         recall_search: Callable[[str, int], list[dict[str, Any]]] = lambda query, limit: [],
         record_change: Callable[[str, dict[str, Any]], None] = lambda key, change: None,
+        on_task_starting: Callable[[], None] = lambda: None,
+        on_task_finished: Callable[[TaskRun], None] = lambda run: None,
     ) -> None:
         self._settings = settings
         self._backend = backend
@@ -111,6 +119,8 @@ class Agent:
         self._skills = skills
         self._recall_search = recall_search
         self._record_change = record_change
+        self._on_task_starting = on_task_starting
+        self._on_task_finished = on_task_finished
 
         self._lock = threading.Lock()
         self._session = SessionState()
@@ -211,12 +221,15 @@ class Agent:
                 deadline=time.monotonic() + 600,
                 record_change=lambda k, c: self._record_change(k, c),
             )
+            run.after_undo_or_reject = self._session.after_undo_or_reject
+            self._session.after_undo_or_reject = False
             self._active_run = run
             self._last_run = run
             self._task = run.info
             self._session.said.append(text)
             self._cancel.clear()
             self._running.set()
+        self._on_task_starting()
         self._thread = threading.Thread(target=self._run, args=(run, text), daemon=True)
         self._thread.start()
         return {"task_id": task_id}
@@ -279,6 +292,7 @@ class Agent:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with a task.")
             updated = self._session.add_note(text)
+            self._session.after_undo_or_reject = True
             if updated is None:
                 return
         self._on_history(updated)
@@ -317,6 +331,11 @@ class Agent:
             return []
         return self._memory.for_task(instruction)
 
+    def _lessons(self, instruction: str) -> list[dict[str, Any]]:
+        if self._settings().memory_paused:
+            return []
+        return self._memory.episodes.recall_lessons(instruction)
+
     def _run(self, run: TaskRun, text: str) -> None:
         try:
             self._audit.write("instruction", task_id=run.id, text=text)
@@ -332,12 +351,19 @@ class Agent:
             finally:
                 self._event("task.failed", {"error": str(exc)})
         else:
+            run.completed = True
+            run.answer = answer
+            run.tainted_at_end = self._session.tainted
             self._audit.write("task_completed", task_id=run.id, answer=answer)
-            self._event("task.completed", {"answer": answer})
+            self._event(
+                "task.completed",
+                {"answer": answer, "saveable": len(run.steps) >= 2},
+            )
         finally:
             try:
                 self._report(run)
             finally:
+                run.tainted_at_end = self._session.tainted
                 with self._lock:
                     self._task = None
                     self._active_run = None
@@ -345,6 +371,7 @@ class Agent:
                 if not self.stopped:
                     self._set_state("idle")
                     self._emit("session.idle", {})
+                self._on_task_finished(run)
 
     def _report(self, run: TaskRun) -> None:
         """Emit ``task.report`` when files changed (ADR-0045)."""
@@ -386,7 +413,7 @@ class Agent:
         )
         shown = self._session.pieces.shorten(text, piece, with_end=True)
         first = (
-            with_notes(shown, self._notes(text))
+            with_lessons(with_notes(shown, self._notes(text)), self._lessons(text))
             + reply_language(text)
             + default_note(text, self._memory.defaults())
         )

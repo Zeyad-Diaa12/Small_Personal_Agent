@@ -11,8 +11,12 @@
   let { store }: { store: SettingsStore } = $props();
   const s = $derived(store.s);
 
-  type Note = { id: number; text: string; created: string; source: "you" | "chat" };
+  type Note = { id: number; text: string; created: string; source: "you" | "chat" | "learned"; category?: string };
+  type Episode = { id: number; kind: string; tool: string; task_summary: string; lesson: string; created: string; uses: number; active: boolean };
+  type Suggestion = { id: string; kind: string; summary: string; tainted: boolean; created: string };
   let notes = $state<Note[]>([]);
+  let episodes = $state<Episode[]>([]);
+  let suggestions = $state<Suggestion[]>([]);
   let chats = $state<number | null>(null);
   let confirmChats = $state(false);
   let confirmForget = $state(false);
@@ -28,6 +32,14 @@
   async function loadNotes(): Promise<void> {
     notes = (await core.request("memory.list")).notes;
   }
+  async function loadLearning(): Promise<void> {
+    const [ep, sg] = await Promise.all([
+      core.request("learning.episodes"),
+      core.request("learning.suggestions"),
+    ]);
+    episodes = ep.episodes ?? [];
+    suggestions = sg.suggestions ?? [];
+  }
   async function loadChats(): Promise<void> {
     chats = (await core.request("chats.list")).chats.length;
   }
@@ -35,12 +47,17 @@
   $effect(() => {
     if (core.connected) {
       void loadNotes();
+      void loadLearning();
       void loadChats();
     }
   });
   onMount(() => core.onEvent((m) => {
     if (m === "chats.changed") void loadChats();
     if (m === "memory.changed") void loadNotes();
+    if (m === "learning.changed" || m === "learning.suggestion" || m === "learning.suggestion_resolved") {
+      void loadLearning();
+      void loadNotes();
+    }
   }));
 
   async function run(call: () => Promise<unknown>): Promise<boolean> {
@@ -75,6 +92,20 @@
     if (await run(() => core.request("memory.delete", { id }))) notes = notes.filter((x) => x.id !== id);
   }
 
+  async function removeEpisode(id: number): Promise<void> {
+    if (await run(() => core.request("learning.delete_episode", { id }))) {
+      episodes = episodes.filter((x) => x.id !== id);
+    }
+  }
+
+  async function decideSuggestion(id: string, approve: boolean): Promise<void> {
+    const method = approve ? "learning.approve_suggestion" : "learning.dismiss_suggestion";
+    if (await run(() => core.request(method, { id }))) {
+      await loadLearning();
+      await loadNotes();
+    }
+  }
+
   async function deleteChats(): Promise<void> {
     confirmChats = false;
     if (await run(() => core.request("chats.delete_all"))) await loadChats();
@@ -82,7 +113,10 @@
 
   async function forgetEverything(): Promise<void> {
     confirmForget = false;
-    if (await run(() => core.request("memory.forget_everything"))) await loadNotes();
+    if (await run(() => core.request("memory.forget_everything"))) {
+      await loadNotes();
+      await loadLearning();
+    }
   }
 </script>
 
@@ -96,8 +130,41 @@
     </div>
     {#if s}<Switch on={!s.memory_paused} set={(v) => (s.memory_paused = !v)} label="Use memory" />{/if}
   </div>
+  {#if s}
+    <div class="field">
+      <div class="lbl">
+        <b>Learn from tasks</b>
+        <small>After error recoveries or corrections, SPA distills reusable fixes and preferences locally. Skill drafts always wait for your approval.</small>
+      </div>
+      <select bind:value={s.learning_mode} aria-label="Learn from tasks mode">
+        <option value="auto">Auto (ask when tainted)</option>
+        <option value="suggest">Always ask first</option>
+        <option value="off">Off</option>
+      </select>
+    </div>
+  {/if}
   <p class="note how">In a chat with only your words, SPA saves right away and shows Undo. Once a chat has read a web page, another app or the clipboard, it asks you first.</p>
 </section>
+
+{#if suggestions.length}
+  <section class="panel flush">
+    <div class="panel-top pad">
+      <h2><Icon name="brain" size={14} /> Pending review <span class="count">{suggestions.length}</span></h2>
+    </div>
+    <ul class="rows">
+      {#each suggestions as sg (sg.id)}
+        <li>
+          <span class="mtext">
+            {sg.summary}
+            <small>{sg.kind === "error_fix" ? "Error fix" : "Memory update"}{sg.tainted ? " · Read outside content" : ""} · {when(sg.created)}</small>
+          </span>
+          <button class="primary" onclick={() => decideSuggestion(sg.id, true)}>Approve</button>
+          <button class="ghost" onclick={() => decideSuggestion(sg.id, false)}>Dismiss</button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
 
 <section class="panel flush">
   <div class="panel-top pad">
@@ -115,7 +182,7 @@
           <button class="ghost" onclick={() => (editing = null)}>Cancel</button>
           <button class="primary" onclick={saveEdit}>Save</button>
         {:else}
-          <span class="mtext">{n.text}<small>{n.source === "you" ? "Added by you" : "Saved in a chat"} · {when(n.created)}</small></span>
+          <span class="mtext">{n.text}<small>{n.source === "you" ? "Added by you" : n.source === "learned" ? "Learned from a task" : "Saved in a chat"}{n.category && n.category !== "fact" ? ` · ${n.category}` : ""} · {when(n.created)}</small></span>
           <button class="ghost icon" onclick={() => (editing = { id: n.id, text: n.text })} aria-label="Edit">Edit</button>
           <button class="ghost icon" onclick={() => remove(n.id)} aria-label="Delete"><Icon name="trash" size={12} /></button>
         {/if}
@@ -128,6 +195,25 @@
     <input bind:value={draft} maxlength="300" placeholder="Add a fact, e.g. I'm allergic to peanuts" aria-label="New fact" />
     <button class="ghost" type="submit" disabled={!draft.trim()}><Icon name="plus" size={11} /> Add</button>
   </form>
+</section>
+
+<section class="panel flush">
+  <div class="panel-top pad">
+    <h2><Icon name="bolt" size={14} /> Learned fixes & lessons <span class="count">{episodes.length}</span></h2>
+  </div>
+  <ul class="rows">
+    {#each episodes as ep (ep.id)}
+      <li>
+        <span class="mtext">
+          {ep.lesson}
+          <small>{ep.tool ? `${ep.tool} · ` : ""}{ep.active ? `used ${ep.uses}×` : "inactive"} · {when(ep.created)}</small>
+        </span>
+        <button class="ghost icon" onclick={() => removeEpisode(ep.id)} aria-label="Delete lesson"><Icon name="trash" size={12} /></button>
+      </li>
+    {:else}
+      <li class="empty">No learned error fixes yet. When SPA recovers from a tool failure on this computer, it records the fix here.</li>
+    {/each}
+  </ul>
 </section>
 
 <section class="panel">

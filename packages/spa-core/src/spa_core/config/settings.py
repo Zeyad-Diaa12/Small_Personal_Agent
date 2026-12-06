@@ -115,6 +115,7 @@ _APP_NAME = re.compile(r"[\w .+-]{1,64}")
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 
 APPROVAL_MODES = ("manual", "auto")
+LEARNING_MODES = ("auto", "suggest", "off")  # ADR-0047
 OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 60, 200
 BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
 MAX_LOCAL_APPS = 50
@@ -169,6 +170,7 @@ class Settings:
     user_sites: list[str] = field(default_factory=list)
     enabled_skills: list[str] = field(default_factory=list)
     approval_mode: str = "manual"
+    learning_mode: str = "auto"
     max_steps: int = DEFAULT_STEPS
     memory_paused: bool = False
     user_name: str = ""
@@ -186,6 +188,8 @@ class Settings:
         self.enabled_skills = clean_names(self.enabled_skills, _SKILL_NAME, limit=MAX_SKILLS_ON)
         if self.approval_mode not in APPROVAL_MODES:
             self.approval_mode = "manual"
+        if self.learning_mode not in LEARNING_MODES:
+            self.learning_mode = "auto"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

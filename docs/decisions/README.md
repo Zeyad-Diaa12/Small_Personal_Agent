@@ -62,5 +62,8 @@ Every significant technical or design decision is recorded here as an
 | [0043](0043-cloud-model-providers.md) | Cloud models through OpenRouter and the ChatGPT plan | Accepted |
 | [0044](0044-default-apps.md) | Default apps and sites for kinds of tasks | Accepted |
 | [0045](0045-undo-and-task-report.md) | Undo a task's file changes, and a report of what changed | Accepted |
+| [0046](0046-step-verification-and-error-recovery.md) | Per-step verification and structured error recovery | Accepted |
+| [0047](0047-post-task-reflection-and-memory-evolution.md) | Post-task reflection and tailored memory evolution | Accepted |
+| [0048](0048-skill-drafting-and-patching.md) | Quarantined skill drafting, targeted patching, and rollback | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

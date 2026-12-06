@@ -73,7 +73,13 @@ Google subscriptions because their terms forbid it (ADR-0043), default apps or s
 task kept in `memory.db`, set in Settings or saved by SPA with Undo when the user agrees
 (ADR-0044), deleted and overwritten files sent to the Recycle Bin, every file change recorded so
 the user can undo a whole task while its chat exists, and a task report written by code, not the
-model (ADR-0045).
+model (ADR-0045), deterministic per-step verification, structured error classification, and
+past-fix recall in `memory.db` (ADR-0046), selective async post-task reflection behind a 0-token
+gate with tailored memory patching (`add`/`update`/`supersede`), cross-chat episodic lesson recall,
+and a taint firewall that auto-saves untainted fixes/facts with Undo while staging tainted
+proposals (ADR-0047), and Markdown-only quarantined skill drafting in `skills/_drafts/`, targeted
+skill patching with `skills/_history/` rollback, and per-skill quality stats that only the user
+can approve (ADR-0048).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
