@@ -11,6 +11,7 @@
   import ApprovalCard from "./ApprovalCard.svelte";
   import WaitingCard from "./WaitingCard.svelte";
   import { SUGGESTIONS, speakerLabel, when } from "./format";
+  import TaskReport from "./TaskReport.svelte";
   import ToolSteps from "./ToolSteps.svelte";
 
   let { onsuggest }: { onsuggest: (text: string) => void } = $props();
@@ -138,6 +139,8 @@
         {/if}
       </div>
       {#if undoErrors[item.change_id ?? ""]}<p class="mnote">{undoErrors[item.change_id ?? ""]}</p>{/if}
+    {:else if row.item.kind === "report" && row.item.report}
+      <TaskReport item={row.item} />
     {:else if row.item.kind === "recall"}
       {@const found = row.item.excerpts ?? []}
       {#if found.length}

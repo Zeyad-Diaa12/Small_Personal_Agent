@@ -4,7 +4,8 @@ export const RISK: Record<string, { label: string; tone: string }> = {
   read_only: { label: "Read-only", tone: "ok" },
   reversible: { label: "Reversible", tone: "rev" },
   sensitive: { label: "Sensitive", tone: "sens" },
-  destructive: { label: "Cannot be undone", tone: "dest" },
+  // The card's reason says whether the old file goes to the Recycle Bin (ADR-0045).
+  destructive: { label: "Deletes or replaces", tone: "dest" },
   unknown: { label: "Unknown risk", tone: "unk" },
 };
 
