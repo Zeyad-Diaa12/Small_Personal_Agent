@@ -19,6 +19,10 @@ and always asks before anything risky.**
 
 ---
 
+<p align="center">
+  <img src="docs/media/spa-tour.jpg" alt="Nine stills from SPA's launch video: the companion lands on the desktop, sorts files, uses a calculator, researches the web, connects to a calendar MCP server, runs a skill, asks before deleting files, and shows off its outfits and beds" width="900" />
+</p>
+
 ## What is SPA?
 
 SPA is an open-source personal AI agent that runs on your own computer. You talk to it in plain
@@ -57,6 +61,7 @@ data.
 | 🔌 **Connect tools** | Add tools through the [Model Context Protocol](https://modelcontextprotocol.io), on your computer or remote. |
 | 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks. Only you add or change them. |
 | 🧠 **Remember what matters** | Keeps a short "About you" profile, default apps for kinds of tasks, and notes you ask it to keep. You can see, edit and clear all of it. |
+| 🧾 **Handle long tasks** | Works through bigger jobs step by step, keeps track of what is done, and stops the moment you say so. |
 | 🙋 **Ask when unsure** | When a request is vague, SPA asks one short question instead of guessing. |
 
 ### Safety by design
@@ -78,7 +83,10 @@ data.
   recovering from an error, done.
 - Reacts to you: click, pat, drag it around, or double-click to chat.
 - Goes to sleep in its own bed after a while, and wakes when you need it.
-- Yours to style: hairstyle, face, outfit, colours, accessories, its bed, size and opacity.
+- Yours to style: 8 hairstyles, 4 outfits, 15 accessories, eyes, skin tone and any colour you
+  like, plus its size and opacity.
+- Even its bed: 7 bed styles, 6 quilt patterns, 4 decorations and 3 night effects, all in your
+  colours.
 
 ## How it works
 
