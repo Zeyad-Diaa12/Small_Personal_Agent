@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from collections.abc import Callable
 from datetime import datetime
@@ -89,8 +90,10 @@ def _append_to_file(a: dict[str, Any]) -> str:
     if not path.is_file():
         raise ToolFailed(f"Error: file not found: {path}")
     old = path.read_bytes()
+    # The line endings of this system, as appending in text mode wrote them.
+    text = a["text"].replace("\r\n", "\n").replace("\n", os.linesep)
     with changes.writing(path):  # the old version goes to the Recycle Bin, so undo has it
-        path.write_bytes(old + a["text"].encode("utf-8"))
+        path.write_bytes(old + text.encode("utf-8"))
     return f"Appended to {path}."
 
 

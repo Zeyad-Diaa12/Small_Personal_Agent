@@ -52,7 +52,7 @@ matching `$R…` file back. Only ctypes and the Windows API were used.
 - **B. Seven days.** Less to keep, but problems noticed later can't be undone.
 
 ### When the task report appears
-- **A. Only after a task that changed something (chosen).** Plain questions get no report.
+- **A. Only after a task that changed files (chosen).** Plain questions get no report.
 - **B. After every task.** Consistent, but adds noise.
 
 ## Decision
@@ -93,7 +93,7 @@ matching `$R…` file back. Only ctypes and the Windows API were used.
      log and sends events like any task (ADR-0013). It is not offered while a task runs in that
      chat.
    - A task stays undoable as long as its chat exists.
-4. **A task report after every task that changed something.**
+4. **A task report after every task that changed files.**
    - **Code writes it from the records and the audit log, not the model.** It appears as a
      short card under the answer and lists:
      - what changed;
@@ -101,8 +101,12 @@ matching `$R…` file back. Only ctypes and the Windows API were used.
      - what SPA could not track, such as commands that ran, actions in apps or the browser,
        and messages sent.
    - It ends with **Undo task**, or says why nothing can be undone.
-   - It appears when the task changed files through SPA's tools, or ran an action whose
-     effects SPA cannot track. Plain questions and read-only tasks get none.
+   - It appears only when the task changed files through SPA's tools. Actions SPA cannot
+     track are listed in it then, but they don't make a report of their own, so using an app
+     or browsing ends with the answer alone. Plain questions and read-only tasks get none.
+   - **The model learns of an undo.** A short note is added to the end of the chat's history,
+     saying which changes were reversed and which were left, so the next request in that chat
+     doesn't rely on paths that changed back.
 5. **Approvals don't change.** Deleting and overwriting still ask in Manual and Auto mode.
    The card now says where the file goes: "goes to the Recycle Bin" or "can't be undone: this
    drive has no Recycle Bin".

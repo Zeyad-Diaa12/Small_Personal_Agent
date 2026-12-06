@@ -44,34 +44,59 @@ def test_a_task_that_changed_files_ends_with_a_report(harness, tmp_path: Path) -
 def test_a_plain_question_gets_no_report(harness) -> None:
     h = harness([ModelResponse.of_text("Hello!")])
     h.agent.submit("hi")
-    h.wait_for("task.completed")
+    h.wait_for("session.idle")
     assert "task.report" not in h.methods()
 
 
-def test_actions_spa_cannot_track_are_named(harness, tmp_path: Path) -> None:
-    ran: list[str] = []
-    paint = tool(
-        "paint_wall",
-        "Paints a wall.",
-        {"type": "object", "properties": {}},
-        risk="reversible",
-        run=lambda a: ran.append("x") or "Painted.",
-        side_effects=("apps",),
-        source="Test app",
-    )
+PAINT = tool(
+    "paint_wall",
+    "Paints a wall.",
+    {"type": "object", "properties": {}},
+    risk="reversible",
+    run=lambda a: "Painted.",
+    side_effects=("apps",),
+    source="Test app",
+)
+
+
+def test_actions_spa_cannot_track_are_named_in_a_report(harness, tmp_path: Path) -> None:
+    (tmp_path / "ok").mkdir()
+    src = tmp_path / "ok" / "a.txt"
+    src.write_text("a")
     h = harness(
-        [ModelResponse.of_call("paint_wall", {}), ModelResponse.of_text("Done.")], extra=[paint]
+        [
+            ModelResponse.of_call("paint_wall", {}),
+            ModelResponse.of_call(
+                "copy_file", {"source": str(src), "destination": str(src) + ".bak"}
+            ),
+            ModelResponse.of_text("Done."),
+        ],
+        extra=[PAINT],
+    )
+    h.settings.approval_mode = "auto"
+    h.agent.submit("paint it and back it up")
+    report = h.wait_for("task.report")
+    assert [c["kind"] for c in report["changes"]] == ["created"]
+    assert report["untracked"] == [{"tool": "paint_wall", "source": "Test app", "count": 1}]
+
+
+def test_no_report_when_no_files_changed(harness) -> None:
+    """The user chose a report only when files changed (ADR-0045): using an app is not one."""
+    h = harness(
+        [ModelResponse.of_call("paint_wall", {}), ModelResponse.of_text("Done.")], extra=[PAINT]
     )
     h.settings.approval_mode = "auto"
     h.agent.submit("paint it")
-    report = h.wait_for("task.report")
-    assert report["changes"] == [] and report["undoable"] is False
-    assert report["untracked"] == [{"tool": "paint_wall", "source": "Test app", "count": 1}]
+    h.wait_for("session.idle")  # after the report would have come
+    assert "task.report" not in h.methods()
 
 
 # ---- Undo task ---------------------------------------------------------------------------------
 class Stub:
     busy = False
+
+
+NOTES: list[str] = []
 
 
 def _undo_setup(tmp_path: Path) -> tuple[TaskUndo, ChatSession, ChatStore, list[tuple[str, Any]]]:
@@ -84,7 +109,7 @@ def _undo_setup(tmp_path: Path) -> tuple[TaskUndo, ChatSession, ChatStore, list[
     session.record("instruction.received", {"task_id": "t1", "text": "tidy"})
     undo = TaskUndo(
         session, busy=lambda: Stub.busy, audit=AuditLog(tmp_path / "audit.jsonl"),
-        emit=lambda m, p: emitted.append((m, p)),
+        emit=lambda m, p: emitted.append((m, p)), note_history=NOTES.append,
     )  # fmt: skip
     return undo, session, store, emitted
 
@@ -112,6 +137,19 @@ def test_undo_task_reverses_the_changes_once(harness, tmp_path: Path) -> None:
     assert stored and stored[0]["params"]["undo_key"] == key  # a reopened chat shows it
     with pytest.raises(ValueError, match="already"):
         undo.undo(key)
+    assert str(f) in NOTES[-1] and "Undo task" in NOTES[-1]  # the model learns of it
+
+
+def test_an_undo_note_joins_the_last_answer_in_history(harness) -> None:
+    """The note is added to SPA's last answer, not as a new turn: some chat templates refuse
+    two assistant messages in a row."""
+    h = harness([ModelResponse.of_text("I renamed it.")])
+    h.agent.submit("rename it")
+    h.wait_for("session.idle")
+    h.agent.add_note("(Undo task: renamed it back.)")
+    last = h.agent._history[-1]
+    assert last.role == "assistant" and last.content.endswith("(Undo task: renamed it back.)")
+    assert sum(m.role == "assistant" for m in h.agent._history) == 1
 
 
 def test_undo_waits_for_the_running_task(tmp_path: Path) -> None:

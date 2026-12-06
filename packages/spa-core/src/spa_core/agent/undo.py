@@ -7,20 +7,31 @@ so a reopened chat shows what was undone.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.events import Emit
 from spa_core.storage.audit import AuditLog
-from spa_core.tools.changes import Change, undo
+from spa_core.tools.changes import Change, UndoResult, undo
 
 
 class TaskUndo:
-    def __init__(self, session: ChatSession, *, busy: Any, audit: AuditLog, emit: Emit) -> None:
+    def __init__(
+        self,
+        session: ChatSession,
+        *,
+        busy: Callable[[], bool],
+        audit: AuditLog,
+        emit: Emit,
+        note_history: Callable[[str], None] = lambda text: None,
+    ) -> None:
         self._session = session
         self._busy = busy
         self._audit = audit
         self._emit = emit
+        # Tells the model what Undo task did, so it does not rely on the old paths.
+        self._note_history = note_history
 
     def undo(self, key: str) -> dict[str, Any]:
         if self._busy():
@@ -45,5 +56,27 @@ class TaskUndo:
             skipped=result["skipped"],
         )  # fmt: skip
         self._session.note("task.undone", result)
+        self._note_history(history_note(outcome))
         self._emit("task.undone", result)
         return result
+
+
+def history_note(outcome: UndoResult, limit: int = 12) -> str:
+    """What the model is told after Undo task: each reversed change and each one left as it
+    is, with full paths, since those are what its earlier messages named."""
+
+    def line(c: Change) -> str:
+        if c.kind == "moved":
+            return f"{c.to} is back at {c.path}"
+        if c.kind == "created":
+            return f"{c.path} (made by that task) is gone again"
+        return f"{c.path} is restored"
+
+    lines = [f"- {line(c)}" for c in outcome.undone[:limit]]
+    lines += [f"- left as it is: {c.path} ({why})" for c, why in outcome.skipped[:limit]]
+    more = len(outcome.undone) + len(outcome.skipped) - len(lines)
+    if more > 0:
+        lines.append(f"- and {more} more")
+    return (
+        "(Note from SPA: the user pressed Undo task on an earlier task.\n" + "\n".join(lines) + ")"
+    )

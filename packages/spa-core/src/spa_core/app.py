@@ -157,8 +157,9 @@ class Application:
             record_change=self.chats.record_change,  # kept with the open chat (ADR-0045)
         )
         self.task_undo = TaskUndo(
-            self.chats, busy=lambda: self.agent.busy, audit=self.audit, emit=self._agent_event
-        )
+            self.chats, busy=lambda: self.agent.busy, audit=self.audit, emit=self._agent_event,
+            note_history=self.agent.add_note,
+        )  # fmt: skip
         # A memory change shows in the running task's chat (with Undo) and in Settings.
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
         self._move_name_to_profile()
