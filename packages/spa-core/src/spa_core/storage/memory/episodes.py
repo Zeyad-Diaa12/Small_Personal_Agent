@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from spa_core.shared.clock import utc_now
@@ -67,55 +69,46 @@ class EpisodeStore:
                         (tool_clean, sig_clean, summary_clean, lesson_clean),
                     )
                 self._db.commit()
-                self._undo.record(
-                    "episode_saved",
-                    episode_id=ep_id,
-                    text=lesson_clean,
-                    tool=tool_clean,
-                    learned=True,
-                    undo=lambda: self._restore_fix(
-                        ep_id,
-                        tool_clean,
-                        sig_clean,
-                        old_summary,
-                        old_lesson,
-                        old_active,
-                        old_failures,
-                    ),
-                )
-                return ep_id
-
-            cur = self._db.execute(
-                "INSERT INTO episodes "
-                "(kind, tool, error_signature, task_summary, lesson, outcome, source, created, "
-                "uses, failures, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1)",
-                (
-                    "error_fix",
+                undo: Callable[[], Any] = partial(
+                    self._restore_fix,
+                    ep_id,
                     tool_clean,
                     sig_clean,
-                    summary_clean,
-                    lesson_clean,
-                    "fixed",
-                    source,
-                    now,
-                ),
-            )
-            ep_id = int(cur.lastrowid or 0)
-            if self._fts:
-                self._db.execute(
-                    "INSERT INTO episodes_fts(rowid, tool, error_signature, task_summary, lesson) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (ep_id, tool_clean, sig_clean, summary_clean, lesson_clean),
+                    old_summary,
+                    old_lesson,
+                    old_active,
+                    old_failures,
                 )
-            self._db.commit()
+            else:
+                ep_id = self._insert_fix(tool_clean, sig_clean, summary_clean, lesson_clean, source)
+                undo = partial(self.delete, ep_id)
+        # Outside the lock: the undo stack takes the same lock to keep the change.
         self._undo.record(
             "episode_saved",
             episode_id=ep_id,
             text=lesson_clean,
             tool=tool_clean,
             learned=True,
-            undo=lambda: self.delete(ep_id),
+            undo=undo,
         )
+        return ep_id
+
+    def _insert_fix(self, tool: str, sig: str, summary: str, lesson: str, source: str) -> int:
+        """Insert a new error fix; the caller holds the lock."""
+        cur = self._db.execute(
+            "INSERT INTO episodes "
+            "(kind, tool, error_signature, task_summary, lesson, outcome, source, created, "
+            "uses, failures, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1)",
+            ("error_fix", tool, sig, summary, lesson, "fixed", source, utc_now()),
+        )
+        ep_id = int(cur.lastrowid or 0)
+        if self._fts:
+            self._db.execute(
+                "INSERT INTO episodes_fts(rowid, tool, error_signature, task_summary, lesson) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (ep_id, tool, sig, summary, lesson),
+            )
+        self._db.commit()
         return ep_id
 
     def save_lesson(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,6 +11,29 @@ import pytest
 from spa_core.storage.memory import Memory, MemoryRefused
 from spa_core.storage.skill_drafts import MAX_PENDING_DRAFTS, SkillDraftStore
 from spa_core.storage.skills import SkillStore, new_skill_text
+
+
+def test_saving_the_same_error_fix_twice_does_not_hang(tmp_path: Path) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    done = threading.Event()
+
+    def save_twice() -> None:
+        for lesson in ("Create the parent folder first.", "Create the folder, then write."):
+            mem.episodes.save_error_fix(
+                tool="write_file",
+                error_signature="write_file:NOT_FOUND:reports",
+                task_summary="Folder missing",
+                lesson=lesson,
+            )
+        done.set()
+
+    threading.Thread(target=save_twice, daemon=True).start()
+    assert done.wait(5), "the second save of the same error fix never returned"
+    try:
+        [episode] = mem.episodes.list()
+        assert episode["lesson"] == "Create the folder, then write."
+    finally:
+        mem.close()
 
 
 def test_memory_patches_categories_and_undo(tmp_path: Path) -> None:

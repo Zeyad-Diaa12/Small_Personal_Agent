@@ -1,25 +1,26 @@
 """Deterministic post-step verifier for high-impact built-in tools (ADR-0046).
 
-Checks real local state (disk existence, folder creation, move completion, non-zero exit text)
-in zero tokens right after a tool reports success so silent mistakes are caught immediately.
+Checks real local state (disk existence, folder creation, move completion) in zero tokens right
+after a tool reports success so silent mistakes are caught immediately.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from spa_core.tools.base import Tool
 
-_NONZERO_EXIT = re.compile(r"(?i)\bexit(?:ed with)? code\s+([1-9]\d*)\b")
-
 
 @dataclass(frozen=True)
 class VerificationResult:
     ok: bool
     detail: str = ""
+
+    def error_text(self, output: str) -> str:
+        """The step's error: what was checked, then what the tool itself said."""
+        return f"Error: {self.detail}\nWhat the tool said: {output}"
 
 
 def _abs_path(value: Any) -> Path | None:
@@ -67,10 +68,11 @@ def verify_step(tool: Tool, args: dict[str, Any], result: str) -> VerificationRe
 
     if name in ("copy_file", "move_file"):
         src = _abs_path(args.get("source"))
-        raw_dest = args.get("_dest") or args.get("destination")
-        dest = _abs_path(raw_dest)
+        dest = _abs_path(args.get("destination"))
         if dest is not None:
-            if src is not None and dest.is_dir():
+            # Prepared arguments already name the final path, which is a folder after moving
+            # one; raw arguments may name the folder the item went into.
+            if src is not None and not args.get("_prepared") and dest.is_dir():
                 dest = dest / src.name
             if not dest.exists():
                 return VerificationResult(
@@ -89,13 +91,6 @@ def verify_step(tool: Tool, args: dict[str, Any], result: str) -> VerificationRe
                     )
         return VerificationResult(True)
 
-    if name == "run_command":
-        m = _NONZERO_EXIT.search(result or "")
-        if m:
-            return VerificationResult(
-                False,
-                f"Verification failed: command exited with non-zero code {m.group(1)}.",
-            )
-        return VerificationResult(True)
-
+    # run_command needs no check here: it already fails on a non-zero exit code, and a finished
+    # command's output may itself mention another program's exit code.
     return VerificationResult(True)

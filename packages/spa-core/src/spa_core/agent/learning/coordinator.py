@@ -1,9 +1,11 @@
-"""Preemptable post-task learning coordinator with taint firewall (ADR-0047, ADR-0048)."""
+"""Post-task learning coordinator that reflects while SPA is idle, with taint firewall
+(ADR-0047, ADR-0048)."""
 
 from __future__ import annotations
 
 import threading
-from collections import OrderedDict
+import time
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from typing import Any
 
@@ -22,6 +24,10 @@ from spa_core.storage.skill_drafts import SkillDraft, SkillDraftStore
 from spa_core.storage.skills import SkillError, SkillStore
 
 MAX_RECENT_TRACES = 10
+# Reflection starts only after SPA has been idle this long, so a quick follow-up message does
+# not wait behind it (llama-server serves one request at a time).
+IDLE_BEFORE_REFLECT_S = 20.0
+MAX_PENDING = 3  # older gated tasks are dropped first
 
 
 class LearningCoordinator:
@@ -39,6 +45,7 @@ class LearningCoordinator:
         mask_secrets: Callable[[str], str],
         audit: AuditLog,
         emit: Callable[[str, dict[str, Any]], None],
+        idle_s: float = IDLE_BEFORE_REFLECT_S,
     ) -> None:
         self._settings = settings
         self._backend = backend
@@ -51,14 +58,31 @@ class LearningCoordinator:
         self._emit = emit
         self._advisor = RecoveryAdvisor(memory)
 
+        self._idle_s = idle_s
         self._lock = threading.Lock()
-        self._preempt = threading.Event()
+        self._changed = threading.Condition(self._lock)
+        self._busy = False  # a user task is running
+        self._stopped = False
+        self._last_finished = time.monotonic()
+        self._pending: deque[tuple[TaskTrace, tuple[str, ...]]] = deque(maxlen=MAX_PENDING)
         self._worker: threading.Thread | None = None
         self._recent: OrderedDict[str, TaskTrace] = OrderedDict()
 
     def preempt(self) -> None:
-        """Signal any running background reflection to yield to a new user task."""
-        self._preempt.set()
+        """A user task is starting: no reflection starts until SPA has been idle again.
+
+        llama-server runs one request at a time, so a reflection already running still
+        finishes first; it is bounded to ``REFLECTION_MAX_TOKENS``."""
+        with self._changed:
+            self._busy = True
+            self._changed.notify_all()
+
+    def stop(self) -> None:
+        """Drop pending reflections and let the worker end (shutdown)."""
+        with self._changed:
+            self._stopped = True
+            self._pending.clear()
+            self._changed.notify_all()
 
     def wait_idle(self, timeout: float = 5.0) -> None:
         """Wait for the current background reflection worker to finish (for shutdown/tests)."""
@@ -78,10 +102,15 @@ class LearningCoordinator:
 
     def on_task_finished(self, run: TaskRun) -> None:
         """Handle deterministic post-task telemetry and schedule reflection when gated in."""
+        with self._changed:
+            self._busy = False
+            self._last_finished = time.monotonic()
+            self._changed.notify_all()
         # 1. Deterministic 0-token updates: past-fix outcome decay & per-skill quality stats.
-        if run.applied_fixes:
+        # A task the user cancelled says nothing about whether a fix or a skill works.
+        if run.applied_fixes and not run.cancelled:
             self._advisor.record_outcome(run.applied_fixes, succeeded=run.completed)
-        if run.skills_used:
+        if run.skills_used and not run.cancelled:
             failed = [s for s in run.steps if not s.ok]
             last_err = failed[-1].error_preview if failed else ""
             skill_ok = run.completed and not failed
@@ -103,16 +132,16 @@ class LearningCoordinator:
         if self._backend() is None:
             return
 
-        # 3. Single preemptable background slot (never delays task.completed).
-        with self._lock:
-            if self._worker is not None and self._worker.is_alive():
+        # 3. One background worker that reflects only once SPA has been idle for a while.
+        with self._changed:
+            if self._stopped:
                 return
-            self._preempt.clear()
+            self._pending.append((trace, decision.reasons))
+            self._changed.notify_all()
+            if self._worker is not None:
+                return
             self._worker = threading.Thread(
-                target=self._run_background,
-                args=(trace, decision.reasons),
-                daemon=True,
-                name="spa-learning-reflect",
+                target=self._work, daemon=True, name="spa-learning-reflect"
             )
             self._worker.start()
 
@@ -144,10 +173,6 @@ class LearningCoordinator:
             self._audit.write("reflection_skipped", task_id=trace.task_id, error=str(exc))
             return {"skipped": True, "reason": "error"}
 
-        if self._preempt.is_set() and not focus_skill_only:
-            self._audit.write("reflection_preempted", task_id=trace.task_id)
-            return {"skipped": True, "reason": "preempted"}
-
         if not result.valid or result.empty:
             self._audit.write("reflection_skipped", task_id=trace.task_id, valid=result.valid)
             return {"skipped": True, "reason": "empty_or_invalid"}
@@ -156,6 +181,10 @@ class LearningCoordinator:
 
     def save_task_as_skill(self, task_id: str | None = None) -> SkillDraft:
         """Manually distill a recent completed task into a quarantined skill draft (ADR-0048)."""
+        with self._lock:
+            busy = self._busy
+        if busy:
+            raise SkillError("SPA is busy with a task. Save it as a skill when the task ends.")
         trace = self.recent_trace(task_id)
         if trace is None:
             raise SkillError("No recent completed multi-step task to save as a skill.")
@@ -168,8 +197,58 @@ class LearningCoordinator:
         )
 
     # ---- internals --------------------------------------------------------------------------
-    def _run_background(self, trace: TaskTrace, reasons: tuple[str, ...]) -> None:
-        self.process_trace(trace, reasons)
+    def _stage(
+        self,
+        trace: TaskTrace,
+        kind: str,
+        text: str,
+        payload: dict[str, Any],
+        summary: dict[str, Any],
+    ) -> None:
+        """Keep a proposal for the user to approve or dismiss."""
+        try:
+            staged = self._memory.suggestions.add(
+                kind=kind, summary=text, payload=payload, tainted=trace.tainted
+            )
+        except MemoryRefused as exc:
+            self._refused(trace, kind, exc)
+            return
+        summary["staged_suggestions"] += 1
+        self._audit.write(
+            "learning_suggestion_staged",
+            task_id=trace.task_id,
+            suggestion_id=staged["id"],
+            suggestion_kind=kind,
+            tainted=trace.tainted,
+        )
+        self._emit("learning.suggestion", staged)
+
+    def _refused(self, trace: TaskTrace, kind: str, exc: MemoryRefused) -> None:
+        self._audit.write(
+            "learning_refused", task_id=trace.task_id, suggestion_kind=kind, reason=str(exc)
+        )
+
+    def _work(self) -> None:
+        """Reflect on pending tasks one by one, each once SPA has been idle for ``idle_s``."""
+        while True:
+            with self._changed:
+                while True:
+                    if self._stopped or not self._pending:
+                        self._worker = None  # under the lock: the next task starts a new one
+                        return
+                    if self._busy:
+                        self._changed.wait()
+                        continue
+                    wait = self._idle_s - (time.monotonic() - self._last_finished)
+                    if wait > 0:
+                        self._changed.wait(wait)
+                        continue
+                    trace, reasons = self._pending.popleft()
+                    break
+            try:
+                self.process_trace(trace, reasons)
+            except Exception as exc:  # a bad reflection must not end the worker
+                self._audit.write("reflection_skipped", task_id=trace.task_id, error=str(exc))
 
     def _apply_result(
         self,
@@ -204,33 +283,32 @@ class LearningCoordinator:
                         episode_id=ep_id,
                         tool=ef.tool,
                     )
-                except MemoryRefused:
-                    pass
+                except MemoryRefused as exc:
+                    self._refused(trace, "error_fix", exc)
             else:
-                staged = self._memory.suggestions.add(
-                    kind="error_fix",
-                    summary=f"Fix for {ef.tool}: {ef.fix}",
-                    payload={
+                self._stage(
+                    trace,
+                    "error_fix",
+                    f"Fix for {ef.tool}: {ef.fix}",
+                    {
                         "tool": ef.tool,
                         "error_signature": ef.error_signature,
                         "symptom": ef.symptom,
                         "fix": ef.fix,
                     },
-                    tainted=trace.tainted,
+                    summary,
                 )
-                summary["staged_suggestions"] += 1
-                self._audit.write(
-                    "learning_suggestion_staged",
-                    task_id=trace.task_id,
-                    suggestion_id=staged["id"],
-                    suggestion_kind="error_fix",
-                    tainted=trace.tainted,
-                )
-                self._emit("learning.suggestion", staged)
 
         # 2. Memory patches
         for patch in result.memory_patches:
-            if auto_save:
+            # Auto-saving may refine what SPA learned itself, never a fact the user saved: a
+            # change to one of those waits for the user's approval.
+            own_fact = (
+                patch.op != "add"
+                and patch.target_id is not None
+                and self._memory.fact_source(patch.target_id) not in (None, "learned")
+            )
+            if auto_save and not own_fact:
                 try:
                     note_id = self._memory.patch_fact(
                         patch.op,
@@ -247,29 +325,21 @@ class LearningCoordinator:
                         op=patch.op,
                         category=patch.category,
                     )
-                except MemoryRefused:
-                    pass
+                except MemoryRefused as exc:
+                    self._refused(trace, "memory_patch", exc)
             else:
-                staged = self._memory.suggestions.add(
-                    kind="memory_patch",
-                    summary=patch.text,
-                    payload={
+                self._stage(
+                    trace,
+                    "memory_patch",
+                    patch.text,
+                    {
                         "op": patch.op,
                         "target_id": patch.target_id,
                         "category": patch.category,
                         "text": patch.text,
                     },
-                    tainted=trace.tainted,
+                    summary,
                 )
-                summary["staged_suggestions"] += 1
-                self._audit.write(
-                    "learning_suggestion_staged",
-                    task_id=trace.task_id,
-                    suggestion_id=staged["id"],
-                    suggestion_kind="memory_patch",
-                    tainted=trace.tainted,
-                )
-                self._emit("learning.suggestion", staged)
 
         # 3. Skill draft or patch — ALWAYS quarantined in skills/_drafts/ (ADR-0048)
         if result.skill_action is not None:

@@ -82,3 +82,15 @@ Small local models (2B–9B) handle failures much better when:
   breaks, preserving KV-cache stability on normal turns.
 - All data stays local in `memory.db`, is cleared by "Forget everything", and respects
   `memory_paused`.
+
+## Note (2026-12-06): checks corrected after review
+
+- `run_command` has no check after the step: the tool already fails on a non-zero exit code,
+  so the check only ever ran on commands that succeeded, and it failed those whose output
+  mentioned another program's exit code.
+- `move_file` and `copy_file` check the prepared destination as it is. Moving a folder was
+  reported as a failure, because the check looked for the folder inside itself.
+- A failed check keeps what the tool said after the check's own message, so the model still
+  sees the tool's output.
+- Saving an error fix that already exists no longer locks `memory.db`: the Undo entry is kept
+  after the database lock is released.

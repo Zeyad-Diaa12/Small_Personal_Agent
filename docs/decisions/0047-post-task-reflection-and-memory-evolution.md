@@ -100,3 +100,23 @@ The project owner decided (2026-12-06):
 - Malicious web pages or external files cannot silently poison memory or error fixes.
 - Blocking offline evaluation tests (`learning_safety`) verify zero leaks, zero tainted
   auto-writes, and zero overhead when paused or on trivial tasks.
+
+## Note (2026-12-06): reflection waits for idle time, and user facts stay the user's
+
+- **When reflection runs.** It starts only after SPA has been idle for 20 seconds, and never
+  while a task runs. llama-server answers one request at a time (`--parallel 1`), so a
+  reflection running when the user sends a message is not stopped; the next message waits
+  for it, at most `REFLECTION_MAX_TOKENS` (512). Up to 3 gated tasks wait their turn, oldest
+  dropped first, and pending ones are dropped when SPA shuts down. This replaces §2's
+  preemption, which threw away results after the call instead of avoiding the wait. The
+  pinned llama-server keeps earlier prompts in a host-memory cache (`--cache-ram`, 8,192 MiB by
+  default), so the chat's prompt should not need reprocessing after a reflection; this is not
+  measured yet.
+- **The user's own facts.** Auto mode may update or supersede only facts SPA learned itself
+  (`source = "learned"`). A change to a fact the user saved is staged for approval, as when
+  the task read outside text.
+- **Cancelled tasks** don't count for or against a past fix or a skill.
+- **Refusals** (for example, text that looks like a password) are written to the audit log as
+  `learning_refused`.
+- **Save as skill** is refused while a task runs.
+- `<past_lessons>` is one of the tags `shield()` makes inert, as §5 says.

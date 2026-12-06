@@ -183,6 +183,10 @@ class Memory:
     ) -> int:
         return self.facts.patch(op, text, target_id=target_id, category=category, source=source)
 
+    def fact_source(self, note_id: int) -> str | None:
+        """Who saved a fact (``chat``, ``you``, ``learned``, …); ``None`` if there is none."""
+        return self.facts.source(note_id)
+
     def delete(self, note_id: int) -> dict[str, Any] | None:
         return self.facts.delete(note_id)
 

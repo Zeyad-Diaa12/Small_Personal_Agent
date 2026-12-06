@@ -489,7 +489,7 @@ class Application:
 
     async def shutdown(self) -> None:
         self._closing.set()
-        self.learning.preempt()
+        self.learning.stop()
         self.agent.cancel()
         self.downloads.cancel()
         await asyncio.gather(
