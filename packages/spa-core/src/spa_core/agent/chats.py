@@ -33,6 +33,7 @@ RECORDED = frozenset(
         "task.completed",
         "task.failed",
         "task.cancelled",
+        "task.report",  # what the task changed, with Undo task (ADR-0045)
     }
 )
 
@@ -84,6 +85,23 @@ class ChatSession:
         seq = self._store.add_event(chat_id, method, params)
         if method == "instruction.received":
             self._task_seq = seq
+
+    def note(self, method: str, params: dict[str, Any]) -> None:
+        """Store an event that happened outside a task (Undo task) with the open chat."""
+        if self.active is not None:
+            self._store.add_event(self.active, method, params)
+
+    # ---- file changes, for Undo task (ADR-0045) ------------------------------------------------
+    def record_change(self, key: str, change: dict[str, Any]) -> None:
+        if self.active is not None:
+            self._store.add_change(self.active, key, change)
+
+    def changes(self, key: str) -> list[dict[str, Any]]:
+        return self._store.changes(self.active, key) if self.active else []
+
+    def claim_undo(self, key: str) -> bool:
+        """Mark the task undone; False if it already was (Undo works once)."""
+        return self.active is not None and self._store.mark_undone(self.active, key)
 
     def save_history(self, messages: list[Message]) -> None:
         if self.active is not None:

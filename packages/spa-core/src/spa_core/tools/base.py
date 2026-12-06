@@ -114,6 +114,12 @@ class Tool:
     # large tool sets don't fill the context. ``group`` is its heading in that catalog.
     deferred: bool = False
     group: str = ""
+    # For a call that deletes or replaces a file: whether the old file would go to the Recycle
+    # Bin (True) or be gone for good (False); None when it replaces nothing (ADR-0045).
+    undoable: Callable[[dict[str, Any]], bool | None] = field(default=lambda a: None)
+    # Whether the tool notes its file changes (``spa_core.tools.changes``), so a task can be
+    # undone; other tools with effects are named in the task report as not undoable.
+    records_changes: bool = False
     # Results with the same key replace each other within a task: an older read of the same
     # window becomes a short note (ADR-0029). None = keep every result.
     supersedes: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)

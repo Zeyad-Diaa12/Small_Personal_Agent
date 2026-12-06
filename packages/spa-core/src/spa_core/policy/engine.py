@@ -143,7 +143,14 @@ def _decide(
             "ask", risk, "files there run on their own later, so it always asks", ("once",)
         )
     if risk == "destructive":
-        return Decision("ask", risk, "deleting or overwriting asks every time", ("once",))
+        # The card says where the old file goes (ADR-0045); it asks either way.
+        undoable = tool.undoable(args)
+        where = (
+            "; the old file goes to the Recycle Bin, so it can be undone" if undoable
+            else "; this drive has no Recycle Bin, so it cannot be undone" if undoable is False
+            else ""
+        )  # fmt: skip
+        return Decision("ask", risk, f"deleting or overwriting asks every time{where}", ("once",))
     # A name and a place SPA chose itself: the user is asked in chat first, then by a card,
     # in both modes (ADR-0027 note).
     for p in map(normalize, tool.creates(args)):
