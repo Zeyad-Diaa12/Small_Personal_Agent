@@ -364,7 +364,7 @@
 
   <div class="stage" class:asleep={inBed} class:walking={sleepCtrl.phase === "walk"} bind:this={stageEl}>
     {#if dragOver && !dragOver.onChat}
-      <DropHint count={dragOver.count} images={dragOver.images} busy={core.busy} />
+      <DropHint count={dragOver.count} images={dragOver.images} {scale} {inBed} {bodyX} {stageW} />
     {/if}
     {#if menu}
       <CharacterMenu
