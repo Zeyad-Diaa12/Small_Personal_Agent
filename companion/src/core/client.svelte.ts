@@ -1,19 +1,14 @@
-// Connection to the SPA core (ADR-0013): JSON-RPC 2.0 over the local WebSocket.
-// The companion only displays what the core reports and sends the user's commands; the
-// character's state is derived from real events only (honest companion, ADR-0021).
+// Reactive projection of the SPA core's state (ADR-0013, ADR-0021).
+// Delegates WebSocket/JSON-RPC transport to `transport.ts` and transcript building to
+// `transcript.ts`.
 
-import { coreConnection } from "../platform/window";
 import { explain } from "./errors";
 import { applyEvent, replay } from "./transcript";
+import { RpcTransport, type QueuedEvent } from "./transport";
 import type { Anim, Approval, ChatItem, Prop } from "./types";
 
 export type * from "./types";
 export { explain } from "./errors";
-
-interface Pending {
-  resolve: (v: any) => void;
-  reject: (e: Error) => void;
-}
 
 const PROPS = new Set(["searching", "computer_use", "file_management", "mcp_connection"]);
 
@@ -39,126 +34,35 @@ class CoreClient {
   /** A step only the user can do (a password, a CAPTCHA); the task waits for Continue. */
   waiting = $state<string | null>(null);
   status = $state("");
-  /** How full the model's memory is (ADR-0037): the last prompt's size, the window, the summary point. */
+  /** How full the model's memory is (ADR-0037): last prompt size, window, summary point. */
   context = $state<{ tokens: number; window: number; point: number; estimated: boolean } | null>(null);
 
-  #ws: WebSocket | null = null;
-  #id = 1;
-  #pending = new Map<number, Pending>();
   #listeners = new Set<(method: string, params: any) => void>();
   #settle: ReturnType<typeof setTimeout> | null = null;
-  #retry = 500;
-  #starting = false;
+  #transport: RpcTransport;
 
-  /** Connect once. Safe to call again (a remounted component, a reconnect timer): while a
-   * connection is open or being set up, it does nothing, so events are never delivered twice. */
-  async start(): Promise<void> {
-    if (this.#ws || this.#starting) return;
-    this.#starting = true;
-    try {
-      const conn = await coreConnection();
-      await this.#open(conn.port, conn.token, conn.session_id);
-      this.#retry = 500;
-    } catch (e) {
-      this.connected = false;
-      this.anim = "sleeping";
-      this.error = String(e);
-      setTimeout(() => this.start(), this.#retry);
-      this.#retry = Math.min(this.#retry * 2, 10_000);
-    } finally {
-      this.#starting = false;
-    }
-  }
-
-  #open(port: number, token: string, expectedSession: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-      let ready = false;
-      let session: string | undefined;
-      const queued: { method: string; params: any }[] = [];
-      const timer = setTimeout(() => fail(new Error("The SPA core did not respond.")), 12_000);
-      const fail = (error: Error) => {
-        clearTimeout(timer);
-        reject(error);
-        ws.close();
-      };
-      ws.onopen = () =>
-        ws.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "auth", params: { token } }));
-      ws.onmessage = async (msg) => {
-        try {
-          const data = JSON.parse(String(msg.data));
-          if (!session) {
-            if (data.id !== 0 || data.result?.schema !== "spa.events/1" || !data.result.session_id) {
-              throw new Error("Could not authenticate to the SPA core.");
-            }
-            session = data.result.session_id;
-            if (expectedSession && session !== expectedSession) {
-              throw new Error("The SPA core session changed. Reconnecting…");
-            }
-            this.#ws = ws;
-            const state = await this.request("state.get");
-            const chat = await this.request("chats.current");
-            if (this.#ws !== ws || ws.readyState !== WebSocket.OPEN) return;
-            this.#sync(state, chat, queued);
-            ready = this.connected = true;
-            this.error = "";
-            clearTimeout(timer);
-            resolve();
-          } else if (!data.method) {
-            this.#onReply(data);
-          } else if (data.params?.session_id === session) {
-            if (ready) this.#onEvent(data.method, data.params);
-            else queued.push({ method: data.method, params: data.params });
-          }
-        } catch (e) {
-          fail(e instanceof Error ? e : new Error(String(e)));
-        }
-      };
-      ws.onclose = () => {
-        clearTimeout(timer);
-        if (this.#ws === ws) {
-          this.#ws = null;
-          this.connected = false;
-          for (const pending of this.#pending.values()) pending.reject(new Error("Disconnected."));
-          this.#pending.clear();
-        }
-        if (!ready) reject(new Error("Could not connect to the SPA core."));
-        else {
-          this.anim = "sleeping";
-          setTimeout(() => this.start(), 1000);
-        }
-      };
+  constructor() {
+    this.#transport = new RpcTransport({
+      onSynced: (state, chat, queued) => {
+        this.#sync(state, chat, queued);
+        this.connected = true;
+        this.error = "";
+      },
+      onEvent: (method, params) => this.#onEvent(method, params),
+      onDisconnected: (err) => {
+        this.connected = false;
+        this.anim = "sleeping";
+        if (err !== undefined) this.error = err;
+      },
     });
   }
 
-  #onReply(data: any): void {
-    const p = this.#pending.get(data.id);
-    if (!p) return;
-    this.#pending.delete(data.id);
-    if (data.error) p.reject(new Error(data.error.message));
-    else p.resolve(data.result);
+  start(): Promise<void> {
+    return this.#transport.start();
   }
 
   request<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-    const ws = this.#ws;
-    if (!ws) return Promise.reject(new Error("not connected to the SPA core"));
-    const id = this.#id++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(id);
-        reject(new Error("The SPA core did not respond."));
-      }, 30_000);
-      this.#pending.set(id, {
-        resolve: (value) => { clearTimeout(timer); resolve(value); },
-        reject: (error) => { clearTimeout(timer); reject(error); },
-      });
-      try {
-        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-      } catch (error) {
-        this.#pending.get(id)?.reject(new Error(String(error)));
-        this.#pending.delete(id);
-      }
-    });
+    return this.#transport.request<T>(method, params);
   }
 
   onEvent(fn: (method: string, params: any) => void): () => void {
@@ -167,7 +71,7 @@ class CoreClient {
   }
 
   // On (re)connect: snapshot, then follow events (ADR-0013 §3).
-  #sync(s: any, chat: any, queued: { method: string; params: any }[]): void {
+  #sync(s: any, chat: any, queued: QueuedEvent[]): void {
     this.model = s.model;
     this.stopped = s.agent.stopped;
     this.paused = s.agent.state === "paused";
@@ -190,7 +94,6 @@ class CoreClient {
     }
   }
 
-  /** Show the open chat as the core has it (after connecting, or when another chat opens). */
   async #loadChat(): Promise<void> {
     const c = await this.request("chats.current");
     this.chatId = c.id;
@@ -235,7 +138,6 @@ class CoreClient {
         break;
       case "tool.started":
         this.anim = "tool_use";
-        // SPA's browser (ADR-0040) is drawn with the searching prop: both are the web.
         this.prop = p.companion_state === "browsing" ? "searching" : PROPS.has(p.companion_state) ? p.companion_state : null;
         this.status = `Using ${p.tool}`;
         break;
@@ -320,9 +222,6 @@ class CoreClient {
     this.chat.push({ ...item, time: Date.now() });
   }
 
-  /** Send an instruction. The core echoes it as `instruction.received`, which puts it in the
-   * transcript (and in the chat's history); only a message that never arrived is added here. */
-  /** The user picked an approval mode; the core saves it and reports settings.changed. */
   async setApprovalMode(mode: "manual" | "auto"): Promise<void> {
     await this.request("approvals.set_mode", { mode });
     this.approvalMode = mode;

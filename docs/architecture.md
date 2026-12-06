@@ -79,9 +79,9 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 |---|---|
 | `src/main.ts` | Mounts the companion window, or the settings window for `#settings` |
 | `src/windows/` | `CompanionWindow.svelte`, `SettingsWindow.svelte`: composition only |
-| `src/core/` | `client.svelte.ts` (WebSocket + JSON-RPC), `types.ts`, `errors.ts` |
+| `src/core/` | `transport.ts` (WebSocket + JSON-RPC), `client.svelte.ts` (reactive state projection), `transcript.ts`, `types.ts`, `errors.ts` |
 | `src/platform/` | `window.ts`: typed wrappers for the Rust commands |
-| `src/features/character/` | sprite, speech bubble, chat badge, menu, gestures, sleep |
+| `src/features/character/` | sprite, speech bubble (`speech.svelte.ts`), chat badge, menu, gestures, window placement (`windowPlacement.svelte.ts`), sleep (`sleep.svelte.ts`) |
 | `src/features/chat/` | chat panel, messages, tool steps, approval card, task report with Undo task (`TaskReport`), composer, past chats (`ChatHistory`) |
 | `src/features/settings/` | settings shell, one component per page, form controls |
 | `src/ui/` | shared widgets: `Icon`, `RichText` |
