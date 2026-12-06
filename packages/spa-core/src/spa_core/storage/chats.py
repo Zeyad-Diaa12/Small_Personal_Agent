@@ -24,11 +24,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from spa_model import Message, ToolCall
+
+from spa_core.shared.clock import utc_now
+from spa_core.shared.text import clip_strings as _clip_strings
 
 MAX_STRING = 2_000  # characters kept of any string in a stored event
 MAX_TITLE = 80
@@ -62,19 +64,9 @@ def index_entry(method: str, params: dict[str, Any]) -> tuple[str, str] | None:
     return speaker, text
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 def clip_strings(value: Any, limit: int = MAX_STRING) -> Any:
     """``value`` with every string cut to ``limit`` characters (events can carry whole files)."""
-    if isinstance(value, str):
-        return value if len(value) <= limit else value[:limit] + "…"
-    if isinstance(value, dict):
-        return {k: clip_strings(v, limit) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [clip_strings(v, limit) for v in value]
-    return value
+    return _clip_strings(value, limit)
 
 
 def message_to_dict(m: Message) -> dict[str, Any]:
@@ -170,7 +162,7 @@ class ChatStore:
     # ---- chats ---------------------------------------------------------------------------------
     def create(self, title: str) -> str:
         chat_id = uuid.uuid4().hex[:12]
-        now = _now()
+        now = utc_now()
         with self._lock:
             self._db.execute(
                 "INSERT INTO chats (id, title, created, updated) VALUES (?, ?, ?, ?)",
@@ -243,7 +235,7 @@ class ChatStore:
             seq = int(cur.lastrowid or 0)
             if self.recall_ready:
                 self._index(seq, chat_id, method, payload["params"], payload["time"])
-            self._db.execute("UPDATE chats SET updated = ? WHERE id = ?", (_now(), chat_id))
+            self._db.execute("UPDATE chats SET updated = ? WHERE id = ?", (utc_now(), chat_id))
             self._db.commit()
         return seq
 

@@ -1,0 +1,13 @@
+# `spa_core.shared`
+
+Foundation-layer utilities shared across `spa_core` packages (ADR-0025 note, 2026-12-06).
+
+What belongs here:
+- Pure functions, constants and small value helpers with **no upward imports** into any other
+  `spa_core` package (not even `config/`).
+- Path normalization (`paths.py`), URL host/domain parsing (`urls.py`), prompt-block tag
+  shielding and string clipping (`text.py`), UTC timestamps (`clock.py`), and web-page action
+  signal classifiers (`page_signals.py`).
+
+What does **not** belong here:
+- Policy decisions, file/network I/O, settings, or state.

@@ -17,8 +17,8 @@ from typing import Any
 from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
-from spa_core.config.settings import is_loopback_url
 from spa_core.runtime.setup import available_runtime, is_gpu_build, is_vulkan
+from spa_core.shared.urls import is_loopback_url
 
 Status = dict[str, Any]
 ON_CPU = (

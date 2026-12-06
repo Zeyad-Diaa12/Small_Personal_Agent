@@ -28,7 +28,7 @@ from mcp.shared.auth import (
     OAuthToken,
 )
 
-from spa_core.config.settings import is_loopback_url
+from spa_core.shared.urls import is_loopback_url
 from spa_core.storage.secrets import SecretStore
 
 SIGN_IN_TIMEOUT = 300.0  # seconds the user has to finish signing in

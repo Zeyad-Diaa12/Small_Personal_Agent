@@ -30,7 +30,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from spa_model import BackendError
 
-from spa_core.config.settings import is_loopback_url
+from spa_core.shared.urls import is_loopback_url
 from spa_core.storage.secrets import SecretStore
 
 ISSUER = "https://auth.openai.com"

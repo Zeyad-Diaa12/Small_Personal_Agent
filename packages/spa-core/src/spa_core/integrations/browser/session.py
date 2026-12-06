@@ -7,7 +7,6 @@ use and starts again if the user closed its window. SPA never downloads a browse
 
 from __future__ import annotations
 
-import ipaddress
 import queue
 import shutil
 import subprocess
@@ -21,36 +20,27 @@ from urllib.parse import urlparse
 from playwright.sync_api import BrowserContext, Error, Frame, Page, Playwright, sync_playwright
 
 from spa_core.integrations.browser.installed import Launch
+from spa_core.shared.urls import SECOND_LEVEL, registrable_domain
+
+__all__ = [
+    "ACTION_TIMEOUT_MS",
+    "CHANNELS",
+    "CHANNEL_NAMES",
+    "SECOND_LEVEL",
+    "BrowserSession",
+    "BrowserUnavailable",
+    "registrable_domain",
+]
 
 T = TypeVar("T")
 
 CHANNELS = ("msedge", "chrome")
 CHANNEL_NAMES = {"msedge": "Microsoft Edge", "chrome": "Google Chrome"}
 ACTION_TIMEOUT_MS = 20_000
-# Second-level labels under a country code: "bbc.co.uk" is one site, not "co.uk".
-SECOND_LEVEL = frozenset({"co", "com", "org", "net", "gov", "edu", "ac"})
 
 
 class BrowserUnavailable(Exception):
     """The chosen browser could not be started (or is open for the user to sign in)."""
-
-
-def registrable_domain(url: str) -> str:
-    """The site a URL belongs to: ``mail.google.com`` -> ``google.com``; "" for no host."""
-    host = (urlparse(url).hostname or "").lower().rstrip(".")
-    if not host:
-        return ""
-    try:
-        ipaddress.ip_address(host)
-        return host
-    except ValueError:
-        pass
-    labels = host.split(".")
-    if len(labels) <= 2:
-        return host
-    if labels[-2] in SECOND_LEVEL and len(labels[-1]) == 2:
-        return ".".join(labels[-3:])
-    return ".".join(labels[-2:])
 
 
 class BrowserSession:

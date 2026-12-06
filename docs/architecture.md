@@ -35,7 +35,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py`, `private_text.py` (the user's own data in a call, ADR-0041), `danger.py` (page buttons that pay or delete, ADR-0041) |
 | infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `cloud.py` and `chatgpt_auth.py` (cloud models the user chose: OpenRouter and the ChatGPT plan, ADR-0043), `hardware.py` (probes), `profiles.py` (the model catalog, where each model runs here, vision projectors and their memory cost), `downloads.py` (checked downloads the user asked for, ADR-0030), `gguf.py`, `sizing.py`, `devices.py` and `benchmark.py` (model sizing from the file, GPUs, the speed test, ADR-0033) |
 | | `storage/` | `audit.py` (`AuditLog`), `memory.py` (the user's profile and saved facts, ADR-0036), `chats.py` (`ChatStore`: past chats and their recall index, ADR-0034), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031), `skills.py` (`SkillStore`: the user's skills, ADR-0032) |
-| foundation | `config/` | `settings.py` (typed settings), `store.py` (data folder, `config.json`) |
+| foundation | `config/`, `shared/` | `config/`: `settings.py` (typed settings), `store.py` (data folder, `config.json`). `shared/`: pure leaf utilities with no upward imports (`paths.py`, `urls.py`, `text.py` tag shielding & clipping, `clock.py`, `page_signals.py`). |
 
 ### A request, end to end
 

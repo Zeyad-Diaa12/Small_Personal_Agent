@@ -96,3 +96,14 @@ Option B.
   - A second process, besides the companion, needs the core's services. That might call for
     a service API.
   - Plugins from third parties become a goal (Option C).
+
+**Note (2026-12-06): `shared/` foundation leaf and CI boundary checks.** As built-in tools and
+integrations grew (ADR-0031–ADR-0045), a few pure helpers (`shield`, `host_of`, `is_inside`,
+`normalize`, web-page signal classifiers) ended up inside `policy/` and `tools/builtin/`, which
+pulled lateral imports from `tools/` into `policy/` and from `integrations/` into
+`tools/builtin/`. Pure zero-dependency helpers now live in a bottom foundation package,
+`spa_core.shared/` (`paths`, `urls`, `text`, `clock`, `page_signals`), which imports nothing
+else in `spa_core`. An offline AST test (`packages/spa-core/tests/test_architecture.py`) now
+enforces the layer ranks, forbids `tools → policy` and `integrations → tools.builtin` imports,
+blocks cross-package `_private` imports, and checks that every source directory has a
+`README.md`.

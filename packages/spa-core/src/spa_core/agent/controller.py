@@ -53,11 +53,11 @@ from spa_core.agent.skills import SkillBook
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, decide
-from spa_core.policy.paths import is_inside, normalize
+from spa_core.shared.paths import is_inside, normalize
+from spa_core.shared.text import shield
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import NeedsUser, Tool, ToolFailed, ToolText, images_of
-from spa_core.tools.builtin.skills import shield
 from spa_core.tools.changes import Journal, recording
 
 SUPERSEDED = "[An older read of this window; a newer one follows below.]"

@@ -18,9 +18,10 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from spa_core.shared.clock import utc_now
 
 _SECRET = re.compile(
     r"(?i)(password|passwort|passcode|\bpin\b|api[_ -]?key|secret|token|private key|"
@@ -95,10 +96,6 @@ def check_text(text: str, limit: int, *, one_line: bool = True) -> str:
     return text
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 _COMMON_WORDS = (
     "the and for are but not you your with this that what which who how why when where was "
     "were has have had can could would should will did does about from they them their its "
@@ -166,7 +163,7 @@ class Memory:
                 return int(same[0])
             cur = self._db.execute(
                 "INSERT INTO notes (text, created, source) VALUES (?, ?, ?)",
-                (text, _now(), source),
+                (text, utc_now(), source),
             )
             note_id = int(cur.lastrowid or 0)
             if self._fts:
@@ -305,7 +302,7 @@ class Memory:
                     "INSERT INTO profile (key, value, updated) VALUES (?, ?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
                     "updated = excluded.updated",
-                    (key, value, _now()),
+                    (key, value, utc_now()),
                 )
             else:
                 self._db.execute("DELETE FROM profile WHERE key = ?", (key,))
@@ -380,7 +377,7 @@ class Memory:
                     "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET "
                     "task = excluded.task, app = excluded.app, url = excluded.url, "
                     "browser = excluded.browser, updated = excluded.updated",
-                    (key, entry["task"], entry["app"], entry["url"], entry["browser"], _now()),
+                    (key, entry["task"], entry["app"], entry["url"], entry["browser"], utc_now()),
                 )
             else:
                 self._db.execute("DELETE FROM defaults WHERE key = ?", (key,))

@@ -31,9 +31,9 @@ from spa_model import ToolSpec
 
 from spa_core.config import McpServerSettings, mcp_url_problem
 from spa_core.integrations import mcp_oauth
+from spa_core.shared.text import shield
 from spa_core.storage.secrets import SecretStore
 from spa_core.tools.base import Tool, ToolFailed
-from spa_core.tools.builtin.skills import shield
 
 CALL_TIMEOUT = 60.0  # seconds, per MCP request
 

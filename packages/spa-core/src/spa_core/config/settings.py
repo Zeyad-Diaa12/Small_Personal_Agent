@@ -7,13 +7,15 @@ Settings are only changed by the user, through the companion's settings screen o
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import re
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlsplit
+
+from spa_core.shared.urls import is_loopback_url as is_loopback_url
+from spa_core.shared.urls import url_host as url_host
 
 COMPACT_MIN = 2048  # the lowest compaction point (ADR-0028)
 
@@ -168,24 +170,6 @@ def _names(values: Any, pattern: re.Pattern[str], *, fold: bool = False) -> list
                 seen.add(key.lower() if fold else key)
                 out.append(key)
     return out[:MAX_SKILLS_ON]
-
-
-def url_host(url: str) -> str:
-    try:
-        return (urlsplit(url.strip()).hostname or "").lower()
-    except ValueError:
-        return ""
-
-
-def is_loopback_url(url: str) -> bool:
-    """Whether the URL points at this computer (localhost, 127.0.0.0/8, ::1)."""
-    host = url_host(url)
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def mcp_url_problem(url: str) -> str | None:
