@@ -106,5 +106,6 @@ path.
 - [ ] Grow the suite: harder selection and argument cases, many more injection gates, multi-step cases.
 - [ ] Re-test Vulkan Flash Attention on newer llama.cpp builds; report the issue upstream if it persists.
 - [ ] Run the rest of the ADR-0004 shortlist (Granite, Phi, SmolLM for T1) and Qwen3 with thinking on.
-- [ ] Test grammar/JSON-schema-constrained tool calls.
+- [x] Test grammar/JSON-schema-constrained tool calls
+      ([2026-12-06](../2026-12-06-tool-call-constraints/README.md)).
 - [ ] Packaging ADR for GPU backends (Vulkan vs CUDA) once more data exists.

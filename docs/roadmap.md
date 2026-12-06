@@ -70,8 +70,11 @@ the user owns.
 ## Phase 5 — Dependable small-model work *(next)*
 *Can a 2B–9B model complete everyday tasks as reliably as a large one, and can the user always
 check and undo what it did?*
-- [ ] **Constrained decoding:** tool calls generated against their JSON schema, so they are
-      always valid (*ADR*).
+- [x] **Constrained decoding, measured first:** llama.cpp already holds Qwen3.5's tool calls to
+      the offered tools and argument names, and in 451 calls on the eval suites neither working
+      model sent a call that broke its schema. Forcing a schema turned wrong values into valid
+      but different ones, so SPA keeps checking every call and reporting errors to the model,
+      and never forces values ([experiment](../experiments/2026-12-06-tool-call-constraints/README.md)).
 - [ ] **Reflex path:** simple, unambiguous commands handled by deterministic code before the
       model is called (*ADR*).
 - [ ] **Undoable file work:** deletes go to the Recycle Bin; moves, renames and new files are

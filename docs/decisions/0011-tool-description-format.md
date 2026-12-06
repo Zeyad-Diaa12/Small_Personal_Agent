@@ -57,3 +57,10 @@ cannot reason over hundreds of tool descriptions at once. The model must stay sw
 (`https` only), with environment variables, headers or OAuth sign-in kept in an encrypted
 secret store. A remote server's tools name the host in `data_egress`. See
 [ADR-0031](0031-remote-mcp-servers-and-secrets.md).
+
+**Note (2026-12-06): no forced tool arguments.** Point 4 stays as it is: every call is checked,
+and an invalid call goes back to the model as an error. SPA does not force a tool's schema onto
+the model's output, and never sends `tool_choice: "required"`. In a test, forcing the schema
+turned values the model got wrong into valid but different ones, and `required` swapped in a
+different tool. Neither working model sent a call that broke its schema in 451 calls on the eval
+suites ([experiment](../../experiments/2026-12-06-tool-call-constraints/README.md)).
