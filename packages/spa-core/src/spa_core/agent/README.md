@@ -13,6 +13,8 @@ The agent controller loop (ADR-0016) and its collaborators:
 - `learning/` — selective post-task reflection, memory patching, and quarantined skill drafting/patching (ADR-0047, ADR-0048).
 - `context_pipeline.py` — `ContextPipeline` (budgeting, compaction, step folding, recall,
   screenshots, superseded reads, and history commits).
+- `attachments.py` — checks the images and file paths the user attached to a message
+  (ADR-0049).
 - Supporting modules: `approvals.py`, `chats.py`, `compaction.py`, `context.py`, `events.py`,
   `pieces.py`, `prompt.py`, `recall.py`, `report.py`, `skills.py`, `tool_finder.py`, `undo.py`.
 

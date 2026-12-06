@@ -21,6 +21,12 @@ export const sleepMove = (corner: string, animate: boolean) => invoke<void>("sle
 export const wakeMove = (animate: boolean) => invoke<void>("wake_move", { animate });
 /** Whether the left mouse button is held (the web view gets no events during an OS drag). */
 export const primaryButtonDown = () => invoke<boolean>("primary_button_down");
+/** Move the window with the cursor until the left button is released (the user's drag). */
+export const followDrag = () => invoke<void>("follow_drag");
+/** The Windows Open dialog over the companion; full paths, none if cancelled (ADR-0049). */
+export const pickAttachments = () => invoke<string[]>("pick_attachments");
+/** The bytes of an image file the user picked or dropped, to shrink before sending. */
+export const readImage = (path: string) => invoke<ArrayBuffer>("read_image", { path });
 export const openSettings = () => invoke<void>("open_settings");
 export async function openFirstChat() {
   const main = await Window.getByLabel("main");

@@ -4,8 +4,10 @@
 //!
 //! This file only builds the app. Each concern has its own module:
 //! `core_process` (the agent core), `placement` (where the window is), `input` (mouse state),
-//! `windows` (settings, show/hide, quit) and `tray` (tray menu and kill switch).
+//! `windows` (settings, show/hide, quit), `tray` (tray menu and kill switch) and `attach`
+//! (picking and reading what the user attaches to a message).
 
+mod attach;
 mod core_process;
 mod input;
 mod placement;
@@ -19,7 +21,11 @@ pub fn run() {
     tauri::Builder::default()
         .manage(core_process::CoreProcess::default())
         .manage(placement::Placement::default())
+        .manage(attach::Chosen::default())
+        .on_window_event(attach::on_window_event)
         .plugin(tray::kill_switch_plugin())
+        // Used from Rust only (attach.rs); the web view has no dialog permission (ADR-0049).
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             placement::home(app.handle());
             tray::install(app)?;
@@ -32,7 +38,10 @@ pub fn run() {
             placement::place_window,
             placement::sleep_move,
             placement::wake_move,
-            input::primary_button_down
+            placement::follow_drag,
+            input::primary_button_down,
+            attach::pick_attachments,
+            attach::read_image
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the SPA companion")

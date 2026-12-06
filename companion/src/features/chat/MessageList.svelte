@@ -117,7 +117,17 @@
     {#if row.kind === "tools"}
       <ToolSteps items={row.items} />
     {:else if row.item.kind === "user"}
-      <div class="msg user">{row.item.text}</div>
+      <div class="msg user">
+        {#if row.item.text}<span>{row.item.text}</span>{/if}
+        {#if row.item.attachments?.length}
+          <!-- Names only: attached images are never stored, so a chat shows that one was sent. -->
+          <ul class="attached" aria-label="Attached">
+            {#each row.item.attachments as a, i (i)}
+              <li title={a.path ?? a.name}><Icon name={a.kind === "image" ? "image" : a.kind === "folder" ? "folder" : "file"} size={11} />{a.name}</li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     {:else if row.item.kind === "agent"}
       {@const item = row.item}
       <div class="reply">
@@ -254,7 +264,16 @@
       100% calc(100% - var(--c)), calc(100% - var(--c)) calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%,
       var(--c) calc(100% - var(--c)), 0 calc(100% - var(--c)));
   }
-  .msg.user { align-self: flex-end; background: var(--navy); color: var(--cream); white-space: pre-wrap; }
+  .msg.user { align-self: flex-end; background: var(--navy); color: var(--cream); }
+  /* Only the user's words keep their line breaks; the markup around them must not add any. */
+  .msg.user > span { white-space: pre-wrap; }
+  .attached { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+  .msg.user span + .attached { margin-top: 6px; }
+  .attached li {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 6px; font-size: 11.5px;
+    background: rgba(255, 255, 255, 0.12); color: var(--cream); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .attached li :global(svg) { color: var(--gold); flex: none; }
   .msg.agent { align-self: flex-start; background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
   .msg.error { align-self: stretch; max-width: none; background: #fbe9e5; box-shadow: inset 4px 0 0 var(--dest); padding-left: 14px; color: #6e2a1f; }
   .msg.error b { display: block; font-size: 13px; }

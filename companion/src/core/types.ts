@@ -115,8 +115,21 @@ export interface ChatItem {
   suggestion?: LearningSuggestion;
   draft?: SkillDraft;
   resolved?: "approved" | "dismissed";
+  /** What the user attached to their message (ADR-0049): names only, never image bytes. */
+  attachments?: AttachmentInfo[];
   time: number;
 }
+
+export interface AttachmentInfo {
+  kind: "image" | "file" | "folder";
+  name: string;
+  path?: string;
+}
+
+/** One attachment as sent with ``instruction.submit`` (ADR-0049). */
+export type AttachmentWire =
+  | { kind: "image"; mime: "image/jpeg" | "image/png"; data: string; name: string }
+  | { kind: "file"; path: string };
 
 export interface CompanionPrefs {
   sleep_after_minutes: number;

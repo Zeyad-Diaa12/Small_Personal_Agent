@@ -196,6 +196,45 @@ pub(crate) async fn wake_move(app: AppHandle, animate: bool) -> Result<(), Strin
     .map_err(|e| e.to_string())?
 }
 
+/// Where the window goes when the cursor has moved from `start_cursor` to `cursor`: it keeps
+/// the offset it had from the cursor when the drag began.
+fn follow(start_window: (i32, i32), start_cursor: (i32, i32), cursor: (i32, i32)) -> (i32, i32) {
+    (
+        start_window.0 + cursor.0 - start_cursor.0,
+        start_window.1 + cursor.1 - start_cursor.1,
+    )
+}
+
+/// The user's drag: move the window with the cursor while the left button is held, and return
+/// when it is released. SPA moves the window itself rather than handing it to the system's
+/// move loop (`start_dragging`), which stopped moving this window after a WebView2 update.
+/// Fails where the cursor position is unknown, so the caller can fall back to that loop.
+#[tauri::command]
+pub(crate) async fn follow_drag(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let win = main_window(&app)?;
+        let start_cursor = crate::input::cursor_position().ok_or("cursor position unknown")?;
+        let start = win.outer_position().map_err(|e| e.to_string())?;
+        GLIDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // stop a walk in progress
+        let mut at = (start.x, start.y);
+        // A drag never outlasts two minutes, even if the button state reads wrong.
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        while crate::input::primary_button_down() && std::time::Instant::now() < deadline {
+            if let Some(cursor) = crate::input::cursor_position() {
+                let to = follow((start.x, start.y), start_cursor, cursor);
+                if to != at {
+                    let _ = win.set_position(PhysicalPosition::new(to.0, to.1));
+                    at = to;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// First start: the character stands at the bottom right, above the taskbar.
 pub(crate) fn home(app: &AppHandle) {
     let Ok(win) = main_window(app) else { return };
@@ -206,4 +245,16 @@ pub(crate) fn home(app: &AppHandle) {
     let x = area.0 + area.2 - size.width as i32 - margin;
     let y = area.1 + area.3 - size.height as i32;
     let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::follow;
+
+    #[test]
+    fn the_window_keeps_its_offset_from_the_cursor() {
+        assert_eq!(follow((100, 200), (150, 260), (150, 260)), (100, 200));
+        assert_eq!(follow((100, 200), (150, 260), (90, 300)), (40, 240));
+        assert_eq!(follow((-50, 10), (0, 0), (-20, -5)), (-70, 5));
+    }
 }

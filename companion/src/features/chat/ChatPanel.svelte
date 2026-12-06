@@ -5,6 +5,7 @@
   import { core } from "../../core/client.svelte";
   import ChatHeader from "./ChatHeader.svelte";
   import ChatHistory from "./ChatHistory.svelte";
+  import Icon from "../../ui/Icon.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
   import TaskBar from "./TaskBar.svelte";
@@ -12,14 +13,22 @@
   let {
     left,
     confirmQuit = $bindable(false),
+    dropping = false,
     onclose,
-  }: { left: boolean; confirmQuit?: boolean; onclose: () => void } = $props();
+  }: { left: boolean; confirmQuit?: boolean; dropping?: boolean; onclose: () => void } = $props();
 
   let composer: Composer | undefined = $state();
   let showHistory = $state(false);
 
   export function focus() {
     composer?.focus();
+  }
+
+  /** Attach dropped files to the message being written (ADR-0049). */
+  export async function attach(paths: string[]) {
+    showHistory = false;
+    await tick();
+    await composer?.attach(paths);
   }
 
   export async function showExample(example: string) {
@@ -44,8 +53,12 @@
       <MessageList onsuggest={(s) => composer?.send(s)} />
       <TaskBar />
       {#if !core.stopped}
-        <Composer bind:this={composer} />
+        <Composer bind:this={composer} {dropping} />
       {/if}
+    {/if}
+    {#if dropping}
+      <!-- Files dragged over the chat: show they will join the message being written. -->
+      <div class="drop-over" role="status"><span><Icon name="clip" size={11} />Drop to attach to your message</span></div>
     {/if}
   </section>
   <span class="tail" aria-hidden="true"></span>
@@ -70,7 +83,19 @@
       var(--step) 100%, var(--step) calc(100% - var(--step)), 0 calc(100% - var(--step))
     );
     box-shadow: inset 0 0 0 2px var(--navy);
+    position: relative;
   }
+  .drop-over {
+    position: absolute; inset: 8px; z-index: 20; display: grid; place-items: center; pointer-events: none;
+    border: 2px dashed var(--gold); background: rgba(251, 246, 234, 0.82);
+    animation: drop-glow 900ms steps(2) infinite alternate;
+  }
+  .drop-over span {
+    display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; font-weight: 800;
+    color: var(--cream); background: var(--navy); box-shadow: 2px 2px 0 rgba(18, 26, 44, 0.3);
+  }
+  .drop-over span :global(svg) { color: var(--gold); }
+  @keyframes drop-glow { to { border-color: var(--brown); background: rgba(246, 220, 154, 0.55); } }
 
   /* the tail points at the character's head, from the side of the bubble facing it */
   .tail {
@@ -80,6 +105,6 @@
   .bubble.left .tail { left: auto; right: 5px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 
   @media (prefers-reduced-motion: reduce) {
-    .bubble { animation: none !important; }
+    .bubble, .drop-over { animation: none !important; }
   }
 </style>

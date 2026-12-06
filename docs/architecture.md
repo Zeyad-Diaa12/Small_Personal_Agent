@@ -42,7 +42,7 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | composition root | `app.py` | `Application`: builds every service once and wires them together |
 | transport | `api/` | `server.py` WebSocket transport, `handlers.py` facade, `routers/` domain RPC routers (`agent_rpc`, `settings_rpc`, `memory_rpc`, `model_rpc`, `capabilities_rpc`, `learning_rpc`), `connection.py` |
 | application services | `services/` | `model_service.py` (local/cloud switching, catalog, vision), `setup_service.py` (downloads & speed tests), `mcp_service.py` (MCP lifecycle, secrets, OAuth, cua-driver), `skill_service.py`, `browser_service.py`, `learning_service.py` (draft/suggestion approvals, episodes, skill rollback) |
-| behaviour | `agent/` | `controller.py` (lifecycle & loop), `state.py` (`SessionState`, `TaskRun`, `StepTrace`), `guards.py` (`LoopGuard`), `step_executor.py` (`StepExecutor`), `verifier.py` (post-step checks, ADR-0046), `recovery.py` (error classification & past-fix advisor, ADR-0046), `learning/` (`trace.py`, `gate.py`, `reflector.py`, `distiller.py`, `coordinator.py`, ADR-0047–0048), `context_pipeline.py` (`ContextPipeline`), `approvals.py`, `context.py` (context budget & folding, ADR-0037), `pieces.py` (`read_more`, ADR-0037), `compaction.py`, `recall.py` (ADR-0034), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (ADR-0032), `prompt.py`, `events.py`, `chats.py`, `report.py` and `undo.py` (ADR-0045) |
+| behaviour | `agent/` | `controller.py` (lifecycle & loop), `state.py` (`SessionState`, `TaskRun`, `StepTrace`), `guards.py` (`LoopGuard`), `step_executor.py` (`StepExecutor`), `verifier.py` (post-step checks, ADR-0046), `recovery.py` (error classification & past-fix advisor, ADR-0046), `learning/` (`trace.py`, `gate.py`, `reflector.py`, `distiller.py`, `coordinator.py`, ADR-0047–0048), `context_pipeline.py` (`ContextPipeline`), `approvals.py`, `context.py` (context budget & folding, ADR-0037), `pieces.py` (`read_more`, ADR-0037), `attachments.py` (images and files attached to a message, ADR-0049), `compaction.py`, `recall.py` (ADR-0034), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (ADR-0032), `prompt.py`, `events.py`, `chats.py`, `report.py` and `undo.py` (ADR-0045) |
 | capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `changes.py` (file changes through the Recycle Bin, recorded for Undo task, ADR-0045), `builtin/` (one module per tool family; `browser/` subpackage drives SPA's browser, ADR-0040) |
 | | `integrations/` | `mcp.py`, `mcp_oauth.py` (ADR-0031); `cua/` (`driver.py`, `diffing.py`, `predicates.py`, `schema.py`, `constants.py`), `cua_tools.py`, `cua_grounding.py` (computer use through cua-driver, ADR-0026, ADR-0029, ADR-0035, ADR-0039); `private_windows.py`; `recycle_bin.py` (ADR-0045); `win32_ui.py` (ADR-0038); `browser/` (`session.py`, `reader.py`, `installed.py`, ADR-0040, ADR-0042) |
 | | `policy/` | `types.py` (`Decision`, `PolicyContext`, `PolicyRule`), `rules.py` (ordered `RULES`), `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py`, `private_text.py` (the user's own data in a call, ADR-0041), `danger.py` (re-exports page signals from `shared/`) |
@@ -52,8 +52,10 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 
 ### A request, end to end
 
-1. The companion sends `instruction.submit`. `api/server.py` authenticates the connection and
-   calls the handler in `api/handlers.py`, which calls `Agent.submit`.
+1. The companion sends `instruction.submit`, with any images and file paths the user attached
+   (ADR-0049). `api/server.py` authenticates the connection and calls the handler in
+   `api/handlers.py`, which calls `Agent.submit`; `agent/attachments.py` checks the attachments
+   before anything starts.
 2. `agent/controller.py` starts a task thread:
    - It builds the system prompt (`agent/prompt.py`).
    - It fits the request into the context window (`agent/context.py`), folding older steps of a long task and keeping big input aside (`agent/pieces.py`).
@@ -82,11 +84,11 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 | `src/core/` | `transport.ts` (WebSocket + JSON-RPC), `client.svelte.ts` (reactive state projection), `transcript.ts`, `types.ts`, `errors.ts` |
 | `src/platform/` | `window.ts`: typed wrappers for the Rust commands |
 | `src/features/character/` | sprite, speech bubble (`speech.svelte.ts`), chat badge, menu, gestures, window placement (`windowPlacement.svelte.ts`), sleep (`sleep.svelte.ts`) |
-| `src/features/chat/` | chat panel, messages, tool steps, approval card, learning review cards (`LearningCard`), task report with Undo task (`TaskReport`), composer, past chats (`ChatHistory`) |
+| `src/features/chat/` | chat panel, messages, tool steps, approval card, learning review cards (`LearningCard`), task report with Undo task (`TaskReport`), composer with attachments (`attachments.ts`, ADR-0049), past chats (`ChatHistory`) |
 | `src/features/settings/` | settings shell, one component per page, form controls |
 | `src/ui/` | shared widgets: `Icon`, `RichText` |
 | `src/styles/` | design tokens and base CSS |
-| `src-tauri/src/` | `lib.rs` (builds the app), `core_process.rs`, `placement.rs`, `input.rs`, `windows.rs`, `tray.rs` |
+| `src-tauri/src/` | `lib.rs` (builds the app), `core_process.rs`, `placement.rs`, `input.rs`, `windows.rs`, `tray.rs`, `attach.rs` (Open dialog and image reads, ADR-0049) |
 | `art/` | the sprite generator: `character/` package, props, `generate.py` |
 
 ## How to add…

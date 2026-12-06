@@ -22,7 +22,7 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 SCHEMA = "spa.events/1"
-MAX_MESSAGE_BYTES = 256 * 1024
+MAX_MESSAGE_BYTES = 4 * 1024 * 1024  # room for up to 4 attached images (ADR-0049)
 RATE_MESSAGES, RATE_WINDOW_S = 40, 10.0
 AUTH_TIMEOUT_S = 5.0
 # Tauri 2 serves the companion from these origins (Windows, macOS/Linux).

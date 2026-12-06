@@ -73,3 +73,8 @@ No new package is installed.
 Edge window for browser use ([ADR-0040](0040-browser-use.md)). It brings `greenlet` (MIT) and its own
 Node.js driver, which goes into the installer with its notices. It downloads no browser: SPA uses
 the Edge (or Chrome) already installed.
+
+**Note (2026-12-07): `tauri-plugin-dialog` in the companion.** `tauri-plugin-dialog` 2.9 (MIT or
+Apache-2.0) opens the Windows Open dialog for attachments ([ADR-0049](0049-chat-attachments.md)).
+It brings `rfd` (MIT) and `tauri-plugin-fs` (MIT or Apache-2.0). It is used from Rust only; the
+web view is granted no dialog or file permission.

@@ -9,7 +9,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
   const add = (item: Omit<ChatItem, "time">) => chat.push({ ...item, time });
   switch (method) {
     case "instruction.received":
-      add({ kind: "user", text: p.text });
+      add({ kind: "user", text: p.text ?? "", ...(p.attachments?.length ? { attachments: p.attachments } : {}) });
       break;
     case "agent.message":
       add({ kind: "agent", text: p.text });
