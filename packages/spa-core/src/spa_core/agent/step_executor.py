@@ -19,7 +19,9 @@ import jsonschema
 from spa_model import ToolCall
 
 from spa_core.agent.guards import LoopGuard
-from spa_core.agent.state import Cancelled, SessionState, TaskRun
+from spa_core.agent.recovery import RecoveryAdvisor
+from spa_core.agent.state import Cancelled, SessionState, StepTrace, TaskRun
+from spa_core.agent.verifier import verify_step
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, decide
 from spa_core.shared.paths import is_inside, normalize
@@ -67,6 +69,7 @@ class StepExecutor:
         self._ask_approval = ask_approval
         self._wait_for_user = wait_for_user
         self._user_words = user_words
+        self._advisor = RecoveryAdvisor(memory)
 
     def execute(
         self,
@@ -188,6 +191,7 @@ class StepExecutor:
             answer = self._ask_approval(tool, shown, decision)
             if answer != "approve":
                 rejected.add(tool.permission_key)
+                session.after_undo_or_reject = True
                 return (
                     "The user rejected this action. Do not try to do it another way: tell the "
                     "user what you could not do."
@@ -216,6 +220,7 @@ class StepExecutor:
             session.private = True
 
         started_at = time.monotonic()
+        verified = True
         try:
             self._checkpoint()
             try:
@@ -233,7 +238,19 @@ class StepExecutor:
                 session.private = True
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
                 result = shielded(result)
-            ok = True
+            check = verify_step(tool, args, str(result))
+            if check.ok:
+                ok = True
+            else:
+                verified = False
+                ok = False
+                result = f"Error: {check.detail}"
+                self._audit.write(
+                    "step_verification_failed",
+                    task_id=task_id,
+                    tool=tool.name,
+                    detail=check.detail,
+                )
         except Cancelled:
             raise
         except ToolFailed as exc:
@@ -242,6 +259,38 @@ class StepExecutor:
             result, ok = f"Error: {type(exc).__name__}: {exc}", False
 
         duration_ms = int((time.monotonic() - started_at) * 1000)
+        error_category = ""
+        error_signature = ""
+        applied_fix_id: int | None = None
+        raw_error = str(result) if not ok else ""
+        if not ok:
+            classified, result, applied_fix_id = self._advisor.advise(
+                tool.name, raw_error, memory_paused=s.memory_paused
+            )
+            error_category = classified.category
+            error_signature = classified.signature
+            if task is not None and applied_fix_id is not None:
+                task.applied_fixes.append(applied_fix_id)
+
+        if task is not None:
+            task.steps.append(
+                StepTrace(
+                    tool=tool.name,
+                    args_preview=_preview_args(call.arguments),
+                    ok=ok,
+                    duration_ms=duration_ms,
+                    error_category=error_category,
+                    error_signature=error_signature,
+                    error_preview=raw_error[:240],
+                    verified=verified,
+                    applied_fix_id=applied_fix_id,
+                )
+            )
+            if ok and tool.name == "use_skill":
+                skill_name = str((call.arguments or {}).get("name") or "")
+                if skill_name and skill_name not in task.skills_used:
+                    task.skills_used.append(skill_name)
+
         self._audit.write(
             "tool_result",
             task_id=task_id,
@@ -256,7 +305,11 @@ class StepExecutor:
             "tool.finished" if ok else "tool.failed",
             {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
         )
-        return result if ok else guard.record_failure(tool.name, result)
+        if ok:
+            return result
+        # Guard counts identical raw failures (ignoring dynamic hint suffix).
+        guarded = guard.record_failure(tool.name, raw_error)
+        return result if guarded == raw_error else guarded
 
     def _profile_values(self) -> tuple[str, ...]:
         """The About you values and saved facts, to spot them in what a call sends."""
@@ -267,3 +320,19 @@ class StepExecutor:
         self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)
         self._emit_task("tool.failed", {"tool": call.name, "preview": message})
         return message
+
+
+def _preview_args(arguments: dict[str, Any] | None) -> str:
+    """Compact one-line summary of call arguments for step traces (<= 160 chars)."""
+    if not arguments:
+        return ""
+    parts: list[str] = []
+    for k, v in arguments.items():
+        if str(k).startswith("_"):
+            continue
+        text = str(v).replace("\n", " ")
+        if len(text) > 50:
+            text = text[:47] + "..."
+        parts.append(f"{k}={text}")
+    out = ", ".join(parts)
+    return out[:160]

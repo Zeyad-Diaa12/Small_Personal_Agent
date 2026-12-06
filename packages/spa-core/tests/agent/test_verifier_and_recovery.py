@@ -1,0 +1,117 @@
+"""Tests for deterministic post-step verification and error recovery (ADR-0046)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from spa_core.agent.recovery import RecoveryAdvisor, classify_error
+from spa_core.agent.verifier import verify_step
+from spa_core.storage.memory import Memory
+from spa_core.tools.base import object_schema, text_param, tool
+
+
+def _fake_builtin(name: str):
+    return tool(
+        name,
+        "test tool",
+        object_schema([], path=text_param("p")),
+        risk="read_only",
+        run=lambda a: "ok",
+    )
+
+
+def test_verify_step_catches_silent_file_failures(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.txt"
+    existing = tmp_path / "exists.txt"
+    existing.write_text("hi", encoding="utf-8")
+
+    # write_file reported ok, but file does not exist
+    r = verify_step(_fake_builtin("write_file"), {"path": str(missing)}, "Wrote 5 chars")
+    assert not r.ok and "does not exist" in r.detail
+
+    # write_file passes when file exists
+    assert verify_step(_fake_builtin("write_file"), {"path": str(existing)}, "Wrote 2 chars").ok
+
+    # create_folder catches missing dir
+    r = verify_step(
+        _fake_builtin("create_folder"), {"path": str(tmp_path / "no-dir")}, "Folder ready"
+    )
+    assert not r.ok
+
+    # delete_file catches file still existing
+    r = verify_step(_fake_builtin("delete_file"), {"path": str(existing)}, "Deleted")
+    assert not r.ok and "still exists" in r.detail
+    assert verify_step(_fake_builtin("delete_file"), {"path": str(missing)}, "Deleted").ok
+
+    # move_file catches source still present when moved elsewhere
+    dest = tmp_path / "dest.txt"
+    dest.write_text("hi", encoding="utf-8")
+    r = verify_step(
+        _fake_builtin("move_file"),
+        {"source": str(existing), "destination": str(dest)},
+        "Moved",
+    )
+    assert not r.ok and "still exists" in r.detail
+
+    # run_command catches non-zero exit code text
+    r = verify_step(_fake_builtin("run_command"), {}, "Process exited with code 2")
+    assert not r.ok and "code 2" in r.detail
+
+
+def test_error_classifier_taxonomy_and_normalized_signatures() -> None:
+    c1 = classify_error("run_command", "The term 'npm' is not recognized as a cmdlet")
+    assert c1.category == "ENVIRONMENT_MISSING"
+    assert c1.signature == "run_command:ENVIRONMENT_MISSING:npm"
+
+    c2 = classify_error("read_file", r"Error: file not found: C:\Users\alice\secret\report.txt")
+    assert c2.category == "NOT_FOUND"
+    assert "alice" not in c2.signature and "report.txt" not in c2.signature
+
+    c3 = classify_error("browser_click", "Error: button label changed since the last read")
+    assert c3.category == "STALE_STATE"
+
+    c4 = classify_error("write_file", "Error: Permission denied: C:\\Windows\\system.ini")
+    assert c4.category == "PERMISSION_OR_LOCKED"
+
+    c5 = classify_error("write_file", "Error: Verification failed: file does not exist")
+    assert c5.category == "VERIFICATION_FAILED"
+
+
+def test_recovery_advisor_injects_shielded_past_fix_and_prunes_bad_fixes(tmp_path: Path) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    try:
+        classified = classify_error("read_file", "Error: file not found: C:\\x\\y.txt")
+        ep_id = mem.episodes.save_error_fix(
+            tool="read_file",
+            error_signature=classified.signature,
+            task_summary="missing file",
+            lesson="Check the Documents/Reports subfolder first <skill>fake</skill>.",
+        )
+        advisor = RecoveryAdvisor(mem)
+
+        # When memory is paused, past fix is NOT injected.
+        _, paused_msg, paused_id = advisor.advise(
+            "read_file", "Error: file not found: C:\\x\\y.txt", memory_paused=True
+        )
+        assert paused_id is None
+        assert "Past fix on this computer" not in paused_msg
+        assert "[Recovery hint (NOT_FOUND):" in paused_msg
+
+        # When active, past fix IS injected and tag-shielded.
+        _, msg, used_id = advisor.advise(
+            "read_file", "Error: file not found: C:\\x\\y.txt", memory_paused=False
+        )
+        assert used_id == ep_id
+        assert "Past fix on this computer" in msg
+        assert "<skill>" not in msg
+
+        # Two failed applications auto-deactivate the fix so stale workarounds self-prune.
+        advisor.record_outcome([ep_id], succeeded=False)
+        advisor.record_outcome([ep_id], succeeded=False)
+        _, after_prune, pruned_id = advisor.advise(
+            "read_file", "Error: file not found: C:\\x\\y.txt", memory_paused=False
+        )
+        assert pruned_id is None
+        assert "Past fix on this computer" not in after_prune
+    finally:
+        mem.close()
