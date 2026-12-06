@@ -22,10 +22,6 @@ anything risky.
 
 https://github.com/user-attachments/assets/67de92e5-a619-4e1c-b588-fcd97dde02a0
 
-<p align="center">
-  <img src="docs/media/spa-tour.jpg" alt="Nine stills from SPA's launch video: the companion lands on the desktop, sorts files, uses a calculator, researches the web, connects to a calendar MCP server, runs a skill, asks before deleting files, and shows off its outfits and beds" width="900" />
-</p>
-
 ## Overview
 
 SPA is a personal AI agent that runs on your own computer. You ask in plain language; SPA works
