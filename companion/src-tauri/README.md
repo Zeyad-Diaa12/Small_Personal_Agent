@@ -8,5 +8,6 @@ kill-switch shortcut, the settings window, and starting/stopping the agent core 
 `src/lib.rs` only builds the app; each concern has its own module: `core_process.rs` (start,
 find and stop the core), `placement.rs` (window size and position, gliding to sleep, and
 moving the window with the cursor while the user drags the character), `input.rs` (mouse
-button and cursor state), `windows.rs` (settings, show/hide, quit) and
-`tray.rs` (tray menu and kill-switch shortcut).
+button and cursor state), `windows.rs` (settings, show/hide, quit), `tray.rs` (tray menu and
+kill-switch shortcut) and `attach.rs` (the Open dialog and reading an attached image, ADR-0049;
+`tauri-plugin-dialog` is used from Rust only, and the web view has no dialog permission).

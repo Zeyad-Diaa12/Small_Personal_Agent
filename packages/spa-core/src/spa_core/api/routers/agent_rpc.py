@@ -20,6 +20,15 @@ class AgentApi(Protocol):
     def stop_browser_jobs(self) -> None: ...
 
 
+def _attachments(raw: Any) -> list[dict[str, Any]] | None:
+    """Images and files sent with a message (ADR-0049); the agent checks each one."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError("attachments must be a list")
+    return [a if isinstance(a, dict) else {"kind": "?"} for a in raw]
+
+
 def register(server: EventServer, app: AgentApi, chat_lock: RLock) -> None:
     def with_chat(call: Any) -> Any:
         with chat_lock:
@@ -27,7 +36,12 @@ def register(server: EventServer, app: AgentApi, chat_lock: RLock) -> None:
 
     agent, chats, h = app.agent, app.chats, server.handle
     h("state.get", lambda p: app.state())
-    h("instruction.submit", lambda p: with_chat(lambda: agent.submit(str(p["text"]))))
+    h(
+        "instruction.submit",
+        lambda p: with_chat(
+            lambda: agent.submit(str(p.get("text", "")), _attachments(p.get("attachments")))
+        ),
+    )
     h(
         "approval.respond",
         lambda p: agent.respond(

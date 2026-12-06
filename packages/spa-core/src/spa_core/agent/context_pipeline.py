@@ -309,9 +309,10 @@ class ContextPipeline:
 
     @staticmethod
     def show_screenshot(turn: list[Message], shots: list[tuple[str, Image]]) -> None:
-        """Show the newest screenshot; replace older ones with a note (ADR-0030)."""
+        """Show the newest screenshot; replace older ones with a note (ADR-0030). The user's
+        own message keeps the images they attached (ADR-0049)."""
         for i, m in enumerate(turn):
-            if m.images:
+            if i and m.images:
                 turn[i] = Message("user", SCREENSHOT_GONE)
         name, image = shots[-1]
         turn.append(Message("user", SCREENSHOT.format(tools=name), images=(image,)))

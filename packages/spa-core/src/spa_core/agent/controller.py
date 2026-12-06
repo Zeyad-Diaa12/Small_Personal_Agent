@@ -24,8 +24,10 @@ from spa_model import (
     ToolSpec,
 )
 
+from spa_core.agent import attachments as attachments_
 from spa_core.agent import compaction, pieces, recall
 from spa_core.agent.approvals import ApprovalBroker
+from spa_core.agent.attachments import Attached
 from spa_core.agent.context_pipeline import (
     COMPACT_MESSAGES as COMPACT_MESSAGES,
 )
@@ -202,9 +204,11 @@ class Agent:
         return self._session.private
 
     # ---- commands -------------------------------------------------------------------------
-    def submit(self, text: str) -> dict[str, Any]:
+    def submit(self, text: str, attachments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         text = text.strip()
-        if not text:
+        # Checked before anything starts: a refused attachment leaves no half-started task.
+        attached = attachments_.parse(attachments, sees_images=self._settings().model.sees_images())
+        if not text and not attached.meta:
             raise ValueError("empty instruction")
         with self._lock:
             if self.stopped:
@@ -226,11 +230,15 @@ class Agent:
             self._active_run = run
             self._last_run = run
             self._task = run.info
-            self._session.said.append(text)
+            if text:
+                self._session.said.append(text)
+            if attached.images:
+                # An image may show text written by others and the user's own data (ADR-0049).
+                self._session.tainted = self._session.private = True
             self._cancel.clear()
             self._running.set()
         self._on_task_starting()
-        self._thread = threading.Thread(target=self._run, args=(run, text), daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(run, text, attached), daemon=True)
         self._thread.start()
         return {"task_id": task_id}
 
@@ -336,12 +344,15 @@ class Agent:
             return []
         return self._memory.episodes.recall_lessons(instruction)
 
-    def _run(self, run: TaskRun, text: str) -> None:
+    def _run(self, run: TaskRun, text: str, attached: Attached | None = None) -> None:
+        attached = attached or Attached()
         try:
-            self._audit.write("instruction", task_id=run.id, text=text)
+            # Attachments are named, never stored: no image bytes in the audit log or events.
+            extra = {"attachments": attached.meta} if attached.meta else {}
+            self._audit.write("instruction", task_id=run.id, text=text, **extra)
             self._set_state("listening")
-            self._event("instruction.received", {"text": text})
-            answer = self._loop(run, text)
+            self._event("instruction.received", {"text": text, **extra})
+            answer = self._loop(run, text, attached)
         except Cancelled:
             run.cancelled = True
             self._audit.write("task_cancelled", task_id=run.id)
@@ -393,7 +404,8 @@ class Agent:
         if run is not None and run.deadline and time.monotonic() >= run.deadline:
             raise RuntimeError("SPA reached the task time limit.")
 
-    def _loop(self, run: TaskRun, text: str) -> str:
+    def _loop(self, run: TaskRun, text: str, attached: Attached | None = None) -> str:
+        attached = attached or Attached()
         s = self._settings()
         backend = self._backend()
         if backend is None:
@@ -413,12 +425,15 @@ class Agent:
             self._context.budget.chars(s.model.context, s.model.max_tokens) - fixed
         )
         shown = self._session.pieces.shorten(text, piece, with_end=True)
+        # What was attached is named in the message, and so in the saved chat (ADR-0049).
+        note = attached.note()
+        shown = shown + note if shown else note.lstrip("\n")
         first = (
             with_lessons(with_notes(shown, self._notes(text)), self._lessons(text))
             + reply_language(text)
             + default_note(text, self._memory.defaults())
         )
-        turn: list[Message] = [Message("user", first)]
+        turn: list[Message] = [Message("user", first, images=attached.images)]
         guard = LoopGuard(s.max_steps)
         started = self._skills.started(text) if self._skills else None
         if started:

@@ -5,7 +5,7 @@
 import { explain } from "./errors";
 import { applyEvent, replay } from "./transcript";
 import { RpcTransport, type QueuedEvent } from "./transport";
-import type { Anim, Approval, ChatItem, Prop } from "./types";
+import type { Anim, Approval, AttachmentInfo, AttachmentWire, ChatItem, Prop } from "./types";
 
 export type * from "./types";
 export { explain } from "./errors";
@@ -227,11 +227,15 @@ class CoreClient {
     this.approvalMode = mode;
   }
 
-  async submit(text: string): Promise<void> {
+  /** Start a task. ``attachments`` are images and files from the chat box (ADR-0049). */
+  async submit(text: string, attachments: AttachmentWire[] = []): Promise<void> {
     try {
-      await this.request("instruction.submit", { text });
+      await this.request("instruction.submit", attachments.length ? { text, attachments } : { text });
     } catch (e) {
-      this.add({ kind: "user", text });
+      const info: AttachmentInfo[] = attachments.map((a) =>
+        a.kind === "image" ? { kind: "image", name: a.name } : { kind: "file", name: a.path.split(/[\\/]/).pop() ?? a.path, path: a.path },
+      );
+      this.add({ kind: "user", text, ...(info.length ? { attachments: info } : {}) });
       this.add({ kind: "error", text: "Could not send that", detail: explain(String((e as Error).message ?? e)).text });
     }
   }
