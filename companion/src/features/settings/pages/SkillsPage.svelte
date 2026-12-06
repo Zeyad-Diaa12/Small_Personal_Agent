@@ -14,6 +14,14 @@
     name: string; description: string; source: string; files: string[]; scripts: string[];
     size: number; body_chars: number; enabled: boolean;
   };
+  type Draft = {
+    id: string; kind: "new" | "patch"; name: string; description: string; reason: string;
+    text: string; diff?: string; tainted: boolean; warnings?: string[]; created: string;
+  };
+  type SkillStat = {
+    skill_name: string; uses: number; successes: number; failures: number;
+    recent_failures: number; needs_review: boolean; last_error: string;
+  };
   const BODY_CAP = 12000;
   const TEMPLATE = `---
 name: my-skill
@@ -26,6 +34,9 @@ Steps for SPA to follow, in your own words.
 `;
 
   let skills = $state<Skill[]>([]);
+  let drafts = $state<Draft[]>([]);
+  let statsByName = $state<Record<string, SkillStat>>({});
+  let historyByName = $state<Record<string, number>>({});
   let loaded = $state(false);
   let error = $state("");
   let importPath = $state("");
@@ -36,11 +47,60 @@ Steps for SPA to follow, in your own words.
 
   async function load(): Promise<void> {
     try {
-      skills = (await core.request("skills.list")).skills;
+      const [sk, dr, st] = await Promise.all([
+        core.request("skills.list"),
+        core.request("learning.drafts"),
+        core.request("learning.skill_stats"),
+      ]);
+      skills = sk.skills;
+      drafts = dr.drafts ?? [];
+      const statsMap: Record<string, SkillStat> = {};
+      for (const row of (st.stats ?? []) as SkillStat[]) statsMap[row.skill_name] = row;
+      statsByName = statsMap;
+      const histEntries = await Promise.all(
+        skills.map(async (k) => {
+          const r = await core.request("learning.skill_history", { name: k.name }).catch(() => ({ history: [] }));
+          return [k.name, (r.history ?? []).length] as const;
+        }),
+      );
+      historyByName = Object.fromEntries(histEntries);
     } catch (e) {
       error = String((e as Error).message);
     } finally {
       loaded = true;
+    }
+  }
+
+  async function approveDraft(id: string): Promise<void> {
+    error = "";
+    try {
+      const res = await core.request("learning.approve_draft", { id, enable: true });
+      syncEnabled(await enabledNow());
+      store.flash(`Saved ${res.skill?.name ?? "skill"}`);
+      await load();
+    } catch (e) {
+      error = String((e as Error).message);
+    }
+  }
+
+  async function dismissDraft(id: string): Promise<void> {
+    error = "";
+    try {
+      await core.request("learning.dismiss_draft", { id });
+      await load();
+    } catch (e) {
+      error = String((e as Error).message);
+    }
+  }
+
+  async function revertSkill(name: string): Promise<void> {
+    error = "";
+    try {
+      await core.request("learning.revert_skill", { name });
+      store.flash(`Reverted ${name} to previous version`);
+      await load();
+    } catch (e) {
+      error = String((e as Error).message);
     }
   }
 
@@ -143,7 +203,14 @@ Steps for SPA to follow, in your own words.
   onMount(() => {
     load();
     return core.onEvent((method) => {
-      if (method === "skills.changed") load();
+      if (
+        method === "skills.changed" ||
+        method === "learning.changed" ||
+        method === "learning.draft_proposed" ||
+        method === "learning.draft_resolved"
+      ) {
+        load();
+      }
     });
   });
 </script>
@@ -196,7 +263,38 @@ Steps for SPA to follow, in your own words.
   </section>
 {/if}
 
+{#if drafts.length}
+  <section class="panel drafts">
+    <h2><Icon name="bolt" size={14} /> Drafts awaiting your approval ({drafts.length})</h2>
+    <p class="note top">
+      Drafts live in <code>skills/_drafts/</code> and never run until you approve them. Auto-drafted skills are Markdown-only.
+    </p>
+    {#each drafts as d (d.id)}
+      <div class="draft-card">
+        <div class="title">
+          <b>{d.name}</b>
+          <span class="chip">{d.kind === "patch" ? "patch" : "new draft"}</span>
+          {#if d.tainted}<span class="chip script">read outside content</span>{/if}
+        </div>
+        <p class="desc">{d.description || d.reason}</p>
+        {#if d.warnings?.length}<p class="note warn">{d.warnings.join(" ")}</p>{/if}
+        <details class="draft-preview">
+          <summary>{d.kind === "patch" && d.diff ? "View diff" : "Preview SKILL.md"}</summary>
+          <pre>{d.kind === "patch" && d.diff ? d.diff : d.text}</pre>
+        </details>
+        <div class="btns">
+          <button class="primary" onclick={() => approveDraft(d.id)}>
+            {d.kind === "patch" ? "Apply patch" : "Save & Enable"}
+          </button>
+          <button class="ghost" onclick={() => dismissDraft(d.id)}>Dismiss</button>
+        </div>
+      </div>
+    {/each}
+  </section>
+{/if}
+
 {#each skills as k (k.name)}
+  {@const st = statsByName[k.name]}
   <section class="panel skill" class:off={!k.enabled}>
     <div class="row">
       <Switch on={k.enabled} set={(v) => toggle(k, v)} label={`Use ${k.name}`} />
@@ -205,11 +303,15 @@ Steps for SPA to follow, in your own words.
           <b>{k.name}</b>
           <span class="chip" class:imported={k.source === "imported"}>{k.source === "imported" ? "imported" : "yours"}</span>
           {#if k.scripts.length}<span class="chip script">runs scripts</span>{/if}
+          {#if st?.needs_review}<span class="chip script">failed {st.recent_failures} runs — review</span>{/if}
           <span class="mono">{kb(k.size)}</span>
         </div>
         <p class="desc">{k.description}</p>
       </div>
       <div class="btns">
+        {#if historyByName[k.name]}
+          <button class="ghost" onclick={() => revertSkill(k.name)} title="Revert to previous version before patch">Revert</button>
+        {/if}
         <button class="ghost" onclick={() => edit(k.name)} disabled={!!editing}>Edit</button>
         {#if deleting === k.name}
           <button class="danger" onclick={() => remove(k.name)}>Delete for good</button>
@@ -250,6 +352,10 @@ Steps for SPA to follow, in your own words.
   .btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .icon { padding: 6px 8px; }
   .danger { background: var(--dest); color: #fff; border-color: var(--dest); }
+  .drafts { display: flex; flex-direction: column; gap: 10px; }
+  .draft-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--cream); box-shadow: inset 3px 0 0 var(--gold); }
+  .draft-preview summary { cursor: pointer; font-weight: 700; font-size: 12px; color: var(--navy); }
+  .draft-preview pre { margin: 6px 0 0; padding: 8px; background: #fff; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
   @container page (max-width: 600px) {
     .skill .row { grid-template-columns: auto minmax(0, 1fr); }
     .btns { grid-column: 2; justify-content: flex-start; }

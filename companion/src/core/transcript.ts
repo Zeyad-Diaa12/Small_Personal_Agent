@@ -2,7 +2,7 @@
 // live events and the stored events of a past chat, so a reopened chat looks exactly as it did.
 
 import { explain } from "./errors";
-import type { ChatItem, TaskReport, UndoResult } from "./types";
+import type { ChatItem, LearningSuggestion, SkillDraft, TaskReport, UndoResult } from "./types";
 
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
 export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date.now()): void {
@@ -34,7 +34,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       if (p.answer === "reject") add({ kind: "info", text: "You rejected the action." });
       break;
     case "task.completed":
-      add({ kind: "agent", text: p.answer });
+      add({ kind: "agent", text: p.answer, task_id: p.task_id ?? undefined, saveable: Boolean(p.saveable) });
       break;
     case "task.failed": {
       const why = explain(p.error);
@@ -57,10 +57,26 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       if (p.action === "undone") {
         const item = chat.find((c) => c.change_id === p.change_id);
         if (item) item.undone = true;
-      } else if (p.task_id && p.change_id) {
+      } else if ((p.task_id || p.learned) && p.change_id) {
         add({ kind: "memory", text: memoryText(p), detail: p.text || "(cleared)", change_id: p.change_id });
       }
       break;
+    case "learning.suggestion":
+      add({ kind: "suggestion", text: p.summary ?? "", suggestion: p as LearningSuggestion });
+      break;
+    case "learning.suggestion_resolved": {
+      const item = chat.find((c) => c.suggestion?.id === p.id);
+      if (item) item.resolved = p.decision;
+      break;
+    }
+    case "learning.draft_proposed":
+      add({ kind: "draft", text: p.name ?? "", draft: p as SkillDraft });
+      break;
+    case "learning.draft_resolved": {
+      const item = chat.find((c) => c.draft?.id === p.id);
+      if (item) item.resolved = p.decision;
+      break;
+    }
     case "task.report":
       // What the task changed, with Undo task (ADR-0045).
       add({ kind: "report", text: "", report: p as TaskReport });
@@ -83,7 +99,8 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
 export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile", "set_default_app"]);
 
 function memoryText(p: any): string {
-  if (p.action === "saved") return "Saved to memory";
+  if (p.action === "episode_saved") return "Learned a fix";
+  if (p.action === "saved") return p.learned ? "Learned preference" : "Saved to memory";
   if (p.action === "default") return "Saved as a default app"; // ADR-0044
   if (p.action === "forgot") return "Forgot";
   return p.text ? `Updated ${p.label}` : `Cleared ${p.label}`;

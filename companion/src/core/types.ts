@@ -59,8 +59,44 @@ export interface UndoResult {
   skipped: (FileChange & { why: string })[];
 }
 
+/** A staged memory patch or error-fix waiting for user approval (ADR-0047). */
+export interface LearningSuggestion {
+  id: string;
+  kind: "error_fix" | "memory_patch";
+  summary: string;
+  payload: Record<string, unknown>;
+  tainted: boolean;
+  created: string;
+}
+
+/** A quarantined skill draft or targeted skill patch in skills/_drafts/ (ADR-0048). */
+export interface SkillDraft {
+  id: string;
+  kind: "new" | "patch";
+  name: string;
+  description: string;
+  reason: string;
+  text: string;
+  diff?: string;
+  tainted: boolean;
+  warnings?: string[];
+  created: string;
+  source_task_id?: string;
+}
+
 export interface ChatItem {
-  kind: "user" | "agent" | "tool" | "error" | "info" | "summary" | "recall" | "memory" | "report";
+  kind:
+    | "user"
+    | "agent"
+    | "tool"
+    | "error"
+    | "info"
+    | "summary"
+    | "recall"
+    | "memory"
+    | "report"
+    | "suggestion"
+    | "draft";
   text: string;
   detail?: string;
   raw?: string; // technical text behind a "Details" fold
@@ -72,6 +108,13 @@ export interface ChatItem {
   /** A task's report (ADR-0045), and what Undo task did once it ran. */
   report?: TaskReport;
   undo?: UndoResult;
+  /** Multi-step task id eligible for one-click "Save as skill" (ADR-0048). */
+  task_id?: string;
+  saveable?: boolean;
+  /** Staged learning suggestion or quarantined skill draft (ADR-0047, ADR-0048). */
+  suggestion?: LearningSuggestion;
+  draft?: SkillDraft;
+  resolved?: "approved" | "dismissed";
   time: number;
 }
 

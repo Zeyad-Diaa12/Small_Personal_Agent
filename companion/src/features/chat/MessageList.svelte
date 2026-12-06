@@ -9,6 +9,7 @@
   import Icon from "../../ui/Icon.svelte";
   import RichText from "../../ui/RichText.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
+  import LearningCard from "./LearningCard.svelte";
   import WaitingCard from "./WaitingCard.svelte";
   import { SUGGESTIONS, speakerLabel, when } from "./format";
   import TaskReport from "./TaskReport.svelte";
@@ -49,6 +50,17 @@
     return out;
   });
 
+  // Manual "Save as skill" trigger on completed multi-step tasks (ADR-0048).
+  let savingSkill = $state<Record<string, "working" | "done" | string>>({});
+  async function saveAsSkill(taskId: string): Promise<void> {
+    savingSkill[taskId] = "working";
+    try {
+      await core.request("learning.save_task_as_skill", { task_id: taskId });
+      savingSkill[taskId] = "done";
+    } catch (e) {
+      savingSkill[taskId] = String((e as Error).message);
+    }
+  }
   // Undo a memory change SPA made (ADR-0036). The core forgets undo steps when it restarts;
   // then the change is edited in Settings > Memory instead.
   let undoErrors = $state<Record<string, string>>({});
@@ -110,11 +122,24 @@
       {@const item = row.item}
       <div class="reply">
         <div class="msg agent"><RichText text={item.text} /></div>
-        <button class="copy" class:done={copied === row.key} onclick={() => copy(row.key, item.text)}
-          aria-label={copied === row.key ? "Copied" : "Copy reply"} title="Copy reply">
-          <Icon name={copied === row.key ? "check" : "copy"} size={13} />
-          <span>{copied === row.key ? "Copied" : "Copy"}</span>
-        </button>
+        <div class="reply-actions">
+          <button class="copy" class:done={copied === row.key} onclick={() => copy(row.key, item.text)}
+            aria-label={copied === row.key ? "Copied" : "Copy reply"} title="Copy reply">
+            <Icon name={copied === row.key ? "check" : "copy"} size={13} />
+            <span>{copied === row.key ? "Copied" : "Copy"}</span>
+          </button>
+          {#if item.saveable && item.task_id}
+            {@const st = savingSkill[item.task_id]}
+            <button class="copy" class:done={st === "done"} disabled={st === "working" || st === "done"}
+              onclick={() => saveAsSkill(item.task_id!)} title="Draft a reusable skill from this task">
+              <Icon name="bolt" size={12} />
+              <span>{st === "working" ? "Drafting…" : st === "done" ? "Drafted" : "Save as skill"}</span>
+            </button>
+          {/if}
+        </div>
+        {#if item.task_id && savingSkill[item.task_id] && savingSkill[item.task_id] !== "working" && savingSkill[item.task_id] !== "done"}
+          <p class="mnote">{savingSkill[item.task_id]}</p>
+        {/if}
       </div>
     {:else if row.item.kind === "error"}
       <div class="msg error" role="alert">
@@ -141,6 +166,8 @@
       {#if undoErrors[item.change_id ?? ""]}<p class="mnote">{undoErrors[item.change_id ?? ""]}</p>{/if}
     {:else if row.item.kind === "report" && row.item.report}
       <TaskReport item={row.item} />
+    {:else if row.item.kind === "suggestion" || row.item.kind === "draft"}
+      <LearningCard item={row.item} />
     {:else if row.item.kind === "recall"}
       {@const found = row.item.excerpts ?? []}
       {#if found.length}
@@ -192,6 +219,7 @@
   .log :global(button) { user-select: none; }
   .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 88%; }
   .reply .msg { max-width: 100%; }
+  .reply-actions { display: flex; align-items: center; gap: 6px; }
   .copy {
     display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600;
     color: var(--muted); background: transparent; border: 0; opacity: 0; transition: opacity 120ms;
