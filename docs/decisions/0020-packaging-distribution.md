@@ -81,7 +81,7 @@ need a code-signing certificate and an updater key that the maintainer holds.
 
 **Note (2026-12-05): preview releases on GitHub.** Previews are published on the repository's
 Releases page, so every version and its download are in one place:
-- A tag `v<version>-preview.<n>`, where the version is the app's own from `tauri.conf.json`,
+- A tag `v<version>-preview`, where the version is the app's own from `tauri.conf.json`,
   runs the release build. Once the installer has passed the smoke test, the workflow publishes
   a GitHub release from that same build.
 - The release carries the installer, its SHA-256 file, the Windows quick start and the
@@ -95,6 +95,7 @@ Releases page, so every version and its download are in one place:
 - SPA does not check the Releases page for updates; the updater in item 4 is still open.
 - (2026-12-06) After a preview is published, the next one raises the app's version first: the
   companion (`tauri.conf.json`, `package.json`, `Cargo.toml`) and `spa-core`, which reports it.
-  Windows then lists the version a person has installed, and the preview number starts again
-  at 1 (`v0.2.0-preview.1` follows `v0.1.0-preview.2`). Updating is still running the new
-  installer over the old one, which keeps the person's data.
+  Windows then lists the version a person has installed. Since every preview has its own
+  version, the tag carries no preview number: `v0.2.0-preview` follows `v0.1.0-preview`, and
+  the release is titled "SPA Preview 0.2.0". Updating is still running the new installer over
+  the old one, which keeps the person's data.

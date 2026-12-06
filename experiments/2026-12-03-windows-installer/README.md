@@ -65,7 +65,7 @@ four minutes).
   - uninstalling while SPA runs closes it and removes everything.
 - **Release build:** `.github/workflows/release.yml` runs the build and the smoke test on a clean
   Windows runner (on `v*` tags, by hand, and on pull requests that change this build) and keeps
-  the installer, its checksum and the notices as a build artifact. A `v<version>-preview.<n>`
+  the installer, its checksum and the notices as a build artifact. A `v<version>-preview`
   tag also publishes that build on the repository's Releases page as an unsigned pre-release
   (ADR-0020 note, 2026-12-05). It does not sign.
 - The script runs in Windows PowerShell 5.1 and PowerShell 7, with or without its output
