@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,11 @@ from spa_core.agent.learning import (
     scrub_secrets,
     should_reflect,
 )
-from spa_core.agent.state import StepTrace
+from spa_core.agent.state import StepTrace, TaskRun
 from spa_core.app import Application
 from spa_core.config import Settings
 from spa_core.storage.audit import AuditLog
-from spa_core.storage.memory import Memory
+from spa_core.storage.memory import Memory, MemoryRefused
 from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillError, SkillStore, new_skill_text
 from spa_model import BackendInfo, ModelResponse
@@ -258,11 +259,187 @@ def test_coordinator_taint_firewall_and_preemption(tmp_path: Path) -> None:
         assert skills.list() == []  # STILL quarantined until user approves!
         assert drafts.list_drafts()[0].tainted is False
 
-        # 3. Preempted trace skips writes cleanly.
-        coord.preempt()
-        out_preempted = coord.process_trace(clean_trace, ("error_recovery",))
-        assert out_preempted["skipped"] is True and out_preempted["reason"] == "preempted"
+        # 3. The same fix learned again updates the saved one.
+        out_again = coord.process_trace(clean_trace, ("error_recovery",))
+        assert out_again["auto_saved_fixes"] == 1
+        assert len(mem.episodes.list()) == 1
     finally:
+        mem.close()
+
+
+def _coordinator(
+    tmp_path: Path, reply: str, *, idle_s: float = 0.0
+) -> tuple[LearningCoordinator, FakeReflectBackend, Memory, AuditLog]:
+    mem = Memory(tmp_path / "memory.db")
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    backend = FakeReflectBackend(reply)
+    coord = LearningCoordinator(
+        settings=lambda: Settings(learning_mode="auto"),
+        backend=lambda: backend,
+        memory=mem,
+        skills=SkillStore(tmp_path / "skills"),
+        drafts=SkillDraftStore(tmp_path / "skills"),
+        known_tools=lambda: {"read_file"},
+        mask_secrets=lambda t: t,
+        audit=audit,
+        emit=lambda m, p: None,
+        idle_s=idle_s,
+    )
+    return coord, backend, mem, audit
+
+
+def _finished_run(
+    task_id: str,
+    *,
+    steps: list[StepTrace],
+    completed: bool = True,
+    cancelled: bool = False,
+    applied: tuple[int, ...] = (),
+) -> TaskRun:
+    run = TaskRun(
+        task_id, "Build my weekly report", "k", deadline=0.0, record_change=lambda k, c: None
+    )
+    run.steps = list(steps)
+    run.completed = completed
+    run.cancelled = cancelled
+    run.applied_fixes = list(applied)
+    run.answer = "Done" if completed else ""
+    return run
+
+
+_RECOVERED = [
+    StepTrace("read_file", "path=a", ok=False, error_signature="read_file:NOT_FOUND:reports"),
+    StepTrace("read_file", "path=b", ok=True),
+]
+_PATCH_ONLY = json.dumps(
+    {"memory_patches": [{"op": "add", "category": "fact", "text": "Reports are in Documents."}]}
+)
+
+
+def _clean_trace() -> TaskTrace:
+    return TaskTrace(
+        task_id="t1",
+        instruction="Build my weekly report",
+        answer_preview="Done",
+        steps=tuple(_RECOVERED),
+        completed=True,
+    )
+
+
+def test_reflection_waits_until_spa_is_idle(tmp_path: Path) -> None:
+    coord, backend, mem, _ = _coordinator(tmp_path, _PATCH_ONLY, idle_s=0.3)
+    try:
+        coord.on_task_finished(_finished_run("t1", steps=_RECOVERED))
+        coord.preempt()  # the user sends the next task right away
+        time.sleep(0.6)
+        assert backend.calls == []  # never competes with a running task
+
+        coord.on_task_finished(_finished_run("t2", steps=[StepTrace("read_file", "", ok=True)]))
+        assert backend.calls == []  # waits for the idle time first
+        deadline = time.monotonic() + 5
+        while not backend.calls and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(backend.calls) == 1
+    finally:
+        coord.stop()
+        coord.wait_idle()
+        mem.close()
+
+
+def test_stop_drops_pending_reflection(tmp_path: Path) -> None:
+    coord, backend, mem, _ = _coordinator(tmp_path, _PATCH_ONLY, idle_s=0.3)
+    try:
+        coord.on_task_finished(_finished_run("t1", steps=_RECOVERED))
+        coord.stop()
+        coord.wait_idle(2.0)
+        time.sleep(0.4)
+        assert backend.calls == []
+    finally:
+        mem.close()
+
+
+def test_a_cancelled_task_does_not_count_against_a_past_fix(tmp_path: Path) -> None:
+    coord, _, mem, _ = _coordinator(tmp_path, _PATCH_ONLY)
+    try:
+        fix = mem.episodes.save_error_fix(
+            tool="read_file",
+            error_signature="read_file:NOT_FOUND:reports",
+            task_summary="Folder missing",
+            lesson="Look in Documents first.",
+        )
+        for i in range(2):
+            coord.on_task_finished(
+                _finished_run(f"c{i}", steps=[], completed=False, cancelled=True, applied=(fix,))
+            )
+        assert [e["id"] for e in mem.episodes.list(active_only=True)] == [fix]
+    finally:
+        coord.stop()
+        mem.close()
+
+
+def test_auto_learning_never_rewrites_a_fact_the_user_saved(tmp_path: Path) -> None:
+    coord, backend, mem, _ = _coordinator(tmp_path, "")
+    try:
+        own = mem.remember("Reports live on the Desktop.")
+        backend.reply = json.dumps(
+            {
+                "memory_patches": [
+                    {"op": "supersede", "target_id": own, "text": "Reports are in Documents."}
+                ]
+            }
+        )
+        out = coord.process_trace(_clean_trace(), ("error_recovery",))
+        assert out["auto_saved_facts"] == 0
+        assert out["staged_suggestions"] == 1
+        assert [n["text"] for n in mem.all()] == ["Reports live on the Desktop."]
+    finally:
+        mem.close()
+
+
+def test_auto_learning_may_refine_a_fact_it_learned(tmp_path: Path) -> None:
+    coord, backend, mem, _ = _coordinator(tmp_path, "")
+    try:
+        learned = mem.patch_fact("add", "Reports live on the Desktop.")
+        backend.reply = json.dumps(
+            {
+                "memory_patches": [
+                    {"op": "update", "target_id": learned, "text": "Reports are in Documents."}
+                ]
+            }
+        )
+        out = coord.process_trace(_clean_trace(), ("error_recovery",))
+        assert out["auto_saved_facts"] == 1
+        assert [n["text"] for n in mem.all()] == ["Reports are in Documents."]
+    finally:
+        mem.close()
+
+
+def test_a_refused_learned_fact_is_audited(tmp_path: Path) -> None:
+    coord, _, mem, audit = _coordinator(tmp_path, _PATCH_ONLY)
+    try:
+        mem.patch_fact = _refuse  # type: ignore[method-assign]
+        out = coord.process_trace(_clean_trace(), ("error_recovery",))
+        assert out["auto_saved_facts"] == 0
+        events = [json.loads(line) for line in audit.path.read_text("utf-8").splitlines()]
+        assert any(e.get("kind") == "learning_refused" for e in events)
+    finally:
+        mem.close()
+
+
+def _refuse(*args: Any, **kwargs: Any) -> int:
+    raise MemoryRefused("That looks like a password.")
+
+
+def test_save_as_skill_waits_for_the_running_task(tmp_path: Path) -> None:
+    coord, backend, mem, _ = _coordinator(tmp_path, _PATCH_ONLY, idle_s=60)
+    try:
+        coord.on_task_finished(_finished_run("t1", steps=_RECOVERED))
+        coord.preempt()  # a new task is running
+        with pytest.raises(SkillError, match="busy"):
+            coord.save_task_as_skill("t1")
+        assert backend.calls == []
+    finally:
+        coord.stop()
         mem.close()
 
 

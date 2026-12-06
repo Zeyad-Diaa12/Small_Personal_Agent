@@ -192,6 +192,11 @@ class FactStore:
                 self._db.commit()
         return picked
 
+    def source(self, note_id: int) -> str | None:
+        with self._lock:
+            note = self._get(note_id)
+        return note["source"] if note else None
+
     def _get(self, note_id: int) -> dict[str, Any] | None:
         row = self._db.execute(
             "SELECT id, text, created, source, category, uses, last_used FROM notes WHERE id = ?",

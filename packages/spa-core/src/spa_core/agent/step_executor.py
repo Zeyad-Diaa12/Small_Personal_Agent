@@ -244,7 +244,7 @@ class StepExecutor:
             else:
                 verified = False
                 ok = False
-                result = f"Error: {check.detail}"
+                result = check.error_text(str(result))
                 self._audit.write(
                     "step_verification_failed",
                     task_id=task_id,

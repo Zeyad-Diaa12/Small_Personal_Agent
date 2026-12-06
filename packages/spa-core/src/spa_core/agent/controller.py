@@ -343,6 +343,7 @@ class Agent:
             self._event("instruction.received", {"text": text})
             answer = self._loop(run, text)
         except Cancelled:
+            run.cancelled = True
             self._audit.write("task_cancelled", task_id=run.id)
             self._event("task.cancelled", {})
         except Exception as exc:

@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from spa_core.agent.recovery import RecoveryAdvisor, classify_error
-from spa_core.agent.verifier import verify_step
+from spa_core.agent.verifier import VerificationResult, verify_step
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import object_schema, text_param, tool
+from spa_core.tools.builtin.files import file_tools
 
 
 def _fake_builtin(name: str):
@@ -53,9 +54,40 @@ def test_verify_step_catches_silent_file_failures(tmp_path: Path) -> None:
     )
     assert not r.ok and "still exists" in r.detail
 
-    # run_command catches non-zero exit code text
-    r = verify_step(_fake_builtin("run_command"), {}, "Process exited with code 2")
-    assert not r.ok and "code 2" in r.detail
+    # run_command itself fails on a non-zero exit code, so a finished command's output is
+    # never second-guessed, even when it prints such text.
+    finished = "The command finished.\nchild process exited with code 2"
+    assert verify_step(_fake_builtin("run_command"), {}, finished).ok
+
+
+def test_verify_step_accepts_a_moved_folder(tmp_path: Path) -> None:
+    src = tmp_path / "a" / "x"
+    src.mkdir(parents=True)
+    (src / "f.txt").write_text("hi", encoding="utf-8")
+    (tmp_path / "b").mkdir()
+    move = {t.name: t for t in file_tools(lambda: [str(tmp_path)])}["move_file"]
+    args = move.prepare({"source": str(src), "destination": str(tmp_path / "b")})
+
+    out = move.run(args)
+
+    assert (tmp_path / "b" / "x" / "f.txt").is_file()
+    assert verify_step(move, args, out).ok
+
+
+def test_verify_step_accepts_a_file_moved_into_a_folder_with_raw_arguments(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "f.txt").write_text("hi", encoding="utf-8")
+    args = {"source": str(tmp_path / "f.txt"), "destination": str(tmp_path / "b")}
+    assert verify_step(_fake_builtin("move_file"), args, "Moved").ok
+
+
+def test_failed_verification_keeps_what_the_tool_said() -> None:
+    r = VerificationResult(False, "Verification failed: x is not a folder.")
+    text = r.error_text("Folder ready: x")
+    assert text.startswith("Error: Verification failed: x is not a folder.")
+    assert "Folder ready: x" in text
 
 
 def test_error_classifier_taxonomy_and_normalized_signatures() -> None:

@@ -141,6 +141,7 @@ class TaskRun:
         self.answer: str = ""
         self.tainted_at_end: bool = False
         self.completed: bool = False
+        self.cancelled: bool = False
 
     @property
     def id(self) -> str:
