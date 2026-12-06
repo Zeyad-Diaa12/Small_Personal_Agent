@@ -16,7 +16,7 @@ from spa_core.integrations.mcp import McpManager, server_name_problem
 from spa_core.policy import effective_risk, may_always_allow
 from spa_core.runtime.llama import LlamaServer
 from spa_core.storage import AuditLog, Memory
-from spa_core.storage.memory import PROFILE
+from spa_core.storage.memory import BROWSERS, PROFILE, STARTER_TASKS
 from spa_core.tools.base import RISKS
 from spa_core.tools.registry import ToolRegistry
 
@@ -74,9 +74,18 @@ class Services(Protocol):
 
     def mcp_sign_out(self, server_id: str) -> None: ...
 
+    def restart_model(self) -> None: ...
+    def cloud_status(self) -> dict[str, Any]: ...
+    def cloud_set_key(self, provider: str, value: str) -> None: ...
+    def cloud_delete_key(self, provider: str) -> None: ...
+    def cloud_models(self, provider: str) -> dict[str, Any]: ...
+    def cloud_sign_in(self) -> dict[str, Any]: ...
+    def cloud_sign_out(self) -> dict[str, Any]: ...
+
     def browser_status(self) -> dict[str, Any]: ...
     def browser_open_window(self) -> dict[str, Any]: ...
     def browser_clear_data(self) -> dict[str, Any]: ...
+    def browser_sign_in(self, url: str = "") -> dict[str, Any]: ...
     def stop_browser_jobs(self) -> None: ...
     def skills_list(self) -> dict[str, Any]: ...
 
@@ -141,8 +150,25 @@ class RpcHandlers:
         h("profile.get", lambda p: self.profile())
         h("profile.set", lambda p: self._checked(lambda: {
             "value": mem.set_profile(str(p["key"]), str(p.get("value", "")))}))  # fmt: skip
+        # Default apps and sites (ADR-0044): the user's edits, from Settings.
+        h("defaults.list", lambda p: {"defaults": mem.defaults(),
+            "starter": list(STARTER_TASKS), "browsers": BROWSERS})  # fmt: skip
+        h("defaults.set", lambda p: self._checked(lambda: mem.set_default(
+            str(p["task"]), app=str(p.get("app") or ""), url=str(p.get("url") or ""),
+            browser=str(p.get("browser") or ""))))  # fmt: skip
+        h("defaults.delete", lambda p: {"deleted": mem.delete_default(str(p["task"]))})
         h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
-        h("model.restart", lambda p: app.model.start(app.settings.model))
+        h("model.restart", lambda p: app.restart_model())
+        # Cloud models (ADR-0043): keys go in and never come back out; lists and sign-in only
+        # when the user presses their buttons.
+        h("cloud.status", lambda p: app.cloud_status())
+        h("cloud.set_key", lambda p: self._checked(
+            lambda: app.cloud_set_key(str(p["provider"]), str(p["value"]))))  # fmt: skip
+        h("cloud.delete_key", lambda p: self._checked(
+            lambda: app.cloud_delete_key(str(p["provider"]))))  # fmt: skip
+        h("cloud.models", lambda p: self._checked(lambda: app.cloud_models(str(p["provider"]))))
+        h("cloud.sign_in", lambda p: self._checked(app.cloud_sign_in))
+        h("cloud.sign_out", lambda p: self._checked(app.cloud_sign_out))
         h("model.vision", lambda p: app.vision_status())
         # A catalog alias ("model") or, from older companions, a family ("family").
         h("model.setup", lambda p: self._checked(lambda: app.inference_setup(_model_key(p))))
@@ -175,6 +201,11 @@ class RpcHandlers:
         h("browser.status", lambda p: app.browser_status())
         h("browser.open_window", lambda p: self._checked(app.browser_open_window))
         h("browser.clear_data", lambda p: self._checked(app.browser_clear_data))
+        # A plain window, with no automation, for sites that refuse one (ADR-0042 §3).
+        h(
+            "browser.sign_in",
+            lambda p: self._checked(lambda: app.browser_sign_in(str(p.get("url") or ""))),
+        )
         # Skills (ADR-0032): only the user changes them, from Settings.
         h("skills.list", lambda p: app.skills_list())
         h("skills.get", lambda p: self._checked(lambda: app.skill_get(str(p["name"]))))

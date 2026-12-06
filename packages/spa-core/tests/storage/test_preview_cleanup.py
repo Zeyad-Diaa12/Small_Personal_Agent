@@ -37,12 +37,16 @@ def test_browser_sign_ins_and_speed_test_results_are_removed(tmp_path: Path) -> 
     local, roaming = tmp_path / "local", tmp_path / "roaming"
     core = local / "SPA"
     cookies = _put(core / "browser" / "Default" / "Cookies")
+    # Each browser the user may choose has its own profile (ADR-0042).
+    others = [
+        _put(core / name / "Default" / "Cookies") for name in ("browser-chrome", "browser-brave")
+    ]
     speed = _put(core / "performance.json")
     speed_log = _put(core / "speed-test.log")
     remove_preview_data(local, roaming, {"models"})
     assert not speed.exists() and not speed_log.exists() and cookies.exists()
     remove_preview_data(local, roaming, {"preferences"})
-    assert not cookies.exists()
+    assert not cookies.exists() and not any(p.exists() for p in others)
     remove_preview_data(local, roaming, set(CATEGORIES))
     assert not core.exists()
 

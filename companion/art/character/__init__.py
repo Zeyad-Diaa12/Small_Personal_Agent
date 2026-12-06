@@ -11,7 +11,7 @@ and accessories) comes from variant sheets and colour slots, never from the agen
 | ``hair`` | every hairstyle's head, and the hair behind long styles |
 | ``face`` | face option layers: eye shapes, brows, blush, freckles, beard |
 | ``pose`` | ``Pose`` and ``build_body`` (layers the parts), ``finish`` (outlines) |
-| ``bed`` | the bed for the sleep scene and ``build_bed`` |
+| ``bed`` | the bed for the sleep scene, ``build_bed``, headboard and quilt pattern layers |
 | ``accessories`` | the accessory layers of each frame, each with its own colour slot |
 | ``states`` | every animation, listed in ``STATES`` |
 """
@@ -22,7 +22,7 @@ from pixelart import Canvas
 
 from character.bed import build_bed
 from character.hair import HEADS
-from character.palette import PALETTE, SIZE, SLOTS
+from character.palette import BED_SLOTS, PALETTE, SIZE, SLOTS
 from character.parts import TORSOS
 from character.pose import Pose, build_body
 from character.states import STATES
@@ -30,7 +30,10 @@ from character.states import STATES
 HAIRSTYLES = list(HEADS)
 OUTFIT_STYLES = list(TORSOS)
 
-__all__ = ["HAIRSTYLES", "OUTFIT_STYLES", "PALETTE", "SIZE", "SLOTS", "STATES", "Pose", "build"]
+__all__ = [
+    "BED_SLOTS", "HAIRSTYLES", "OUTFIT_STYLES", "PALETTE", "SIZE", "SLOTS", "STATES", "Pose",
+    "build",
+]  # fmt: skip
 
 
 def build(p: Pose) -> Canvas:

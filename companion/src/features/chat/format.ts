@@ -8,7 +8,8 @@ export const RISK: Record<string, { label: string; tone: string }> = {
   unknown: { label: "Unknown risk", tone: "unk" },
 };
 
-export const SCOPE: Record<string, string> = { once: "Allow once", task: "For this task", always: "Always" };
+// Each answer names what it allows: "For this task" alone did not say it allowed anything.
+export const SCOPE: Record<string, string> = { once: "Allow once", task: "Allow for this task", always: "Always allow" };
 
 export const SUGGESTIONS = [
   "What's on my Desktop?",

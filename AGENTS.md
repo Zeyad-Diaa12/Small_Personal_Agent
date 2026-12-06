@@ -64,7 +64,14 @@ time, still off until the user turns computer use on (ADR-0039), browser use thr
 in SPA's own Edge profile with a page reader adapted from browser-use and cua-driver for what
 lies outside the page (ADR-0040), Auto mode asking only for payments, deleting and running code,
 and after outside text asking to send only when the user's own data could go with it, once per
-site or app per task (ADR-0041).
+site or app per task (ADR-0041), SPA's browser chosen by the user from Edge, Chrome and Brave,
+always with SPA's own profile, a plain window for signing in where sites refuse automation,
+results that name the real browser, and one short rule for browser, app, screenshot or command
+(ADR-0042), cloud models only when the user turns them on, through OpenRouter (API key) or the
+ChatGPT plan (Sign in with ChatGPT), always labelled, images off by default, and no Claude or
+Google subscriptions because their terms forbid it (ADR-0043), default apps or sites per kind of
+task kept in `memory.db`, set in Settings or saved by SPA with Undo when the user agrees
+(ADR-0044).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

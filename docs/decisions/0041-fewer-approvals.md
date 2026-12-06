@@ -139,3 +139,8 @@ the page or any of its frames is one of the user's sites. The "known payment pro
 of item 2 is now checked: a page holding a frame from a provider on the list in
 `policy/danger.py` (Stripe, PayPal, Braintree, Adyen, Checkout.com, Square, Klarna, Google
 Pay, Paymob, PayTabs, HyperPay, Fawry) is a payment page.
+
+**Note (2026-12-05): one grant per search site.** `web_search`, `fetch_url` and the new
+`research` name the site they send to (DuckDuckGo, or the page's host), so after outside text
+and the user's data the card offers "this task" for that site instead of asking for every
+query. A search made only of the user's own words does not ask.

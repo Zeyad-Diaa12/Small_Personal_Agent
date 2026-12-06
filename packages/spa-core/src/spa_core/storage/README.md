@@ -1,7 +1,7 @@
 # storage/
 
-What the core keeps on disk: the audit log (`audit.py`), the user's profile and saved facts
-(`memory.py`, ADR-0036) and past chats (`chats.py`, with a full-text index of their messages
+What the core keeps on disk: the audit log (`audit.py`), the user's profile, saved facts
+and default apps (`memory.py`, ADR-0036, ADR-0044) and past chats (`chats.py`, with a full-text index of their messages
 for recall, ADR-0034), all local (ADR-0018), and the secrets the user gives MCP servers
 (`secrets.py`): keys, headers and sign-in tokens, encrypted for the Windows user and never
 shown again (ADR-0031), and the user's skills (`skills.py`): folders with a `SKILL.md`, changed

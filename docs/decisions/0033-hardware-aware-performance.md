@@ -133,3 +133,8 @@ From the experiment on an RTX 4060 Laptop GPU:
 - **Measured on the reference laptop** (i7-13700HX, RTX 4060 Laptop 8 GB, Qwen 3.5 4B,
   16k context): CPU 138 / 17 tokens per second (reading / writing), Vulkan 2,041 / 63.5,
   CUDA 2,731 / 70.6. The whole test took about 32 seconds.
+
+**Note (2026-12-05): falling back to the processor.** On another PC the Vulkan build stopped
+while loading the model, and SPA showed only an error. When llama-server exits while loading
+on a GPU, SPA keeps that log as `llama-server-gpu.log` and starts the model on the CPU build;
+the Model page says why and suggests a newer graphics driver.

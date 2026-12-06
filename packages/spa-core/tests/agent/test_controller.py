@@ -43,6 +43,135 @@ def test_rejected_approval_does_not_run_the_tool(harness, tmp_path: Path) -> Non
     assert "tool.started" not in h.methods()
 
 
+def test_a_rejected_tool_is_not_asked_about_again_in_the_task(harness, tmp_path: Path) -> None:
+    """A small model retried a rejected search with new words, card after card (reported
+    2026-12-05). After a Reject the tool is refused for the rest of the task, without a card;
+    the next task may ask again."""
+    a, b = tmp_path / "ok" / "a.txt", tmp_path / "ok" / "b.txt"
+    a.parent.mkdir()
+    a.write_text("a")
+    b.write_text("b")
+    h = harness(
+        [
+            ModelResponse.of_call("delete_file", {"path": str(a)}),
+            ModelResponse.of_call("delete_file", {"path": str(b)}),
+            ModelResponse.of_text("I could not delete them."),
+            ModelResponse.of_call("delete_file", {"path": str(b)}),
+            ModelResponse.of_text("OK."),
+        ],
+    )
+    h.agent.submit("delete a.txt and b.txt")
+    h.agent.respond(h.wait_for("approval.requested")["approval_id"], "reject")
+    h.wait_for("task.completed")
+    assert h.methods().count("approval.requested") == 1
+    assert a.exists() and b.exists()
+    refused = [e for e in h.audit.tail() if e["kind"] == "tool_check"][-1]
+    assert refused["decision"] == "deny" and "rejected" in refused["reason"]
+    # The script starts over for the next task, which asks again for each file.
+    h.events.clear()
+    h.agent.submit("delete them now")
+    for _ in range(2):
+        card = h.wait_for("approval.requested")
+        h.events.remove(("approval.requested", card))
+        h.agent.respond(card["approval_id"], "approve")
+    h.wait_for("task.completed")
+    assert not a.exists() and not b.exists()
+
+
+def test_an_arabic_message_reaches_the_model_with_a_reply_language_note(harness) -> None:
+    """The note is for this task only: the chat keeps the user's own words."""
+    seen: list[str] = []
+
+    def model(messages, tools) -> ModelResponse:
+        seen.append(next(m.content for m in reversed(messages) if m.role == "user"))
+        return ModelResponse.of_text("أهلاً")
+
+    h = harness(model)
+    h.agent.submit("كيف حالك اليوم؟")
+    h.wait_for("task.completed")
+    assert "كيف حالك اليوم؟" in seen[0] and "in Arabic" in seen[0]
+    user = [m for m in h.agent._history if m.role == "user"]
+    assert user[-1].content == "كيف حالك اليوم؟"
+
+
+def test_the_same_failure_three_times_ends_the_task(harness, tmp_path: Path) -> None:
+    """A small model repeated a failing action until its 12 steps ran out (reported
+    2026-12-05). The second identical failure tells it to stop; the third ends the task."""
+    missing = {"path": str(tmp_path / "ok" / "nope.txt")}
+    (tmp_path / "ok").mkdir()
+    h = harness([ModelResponse.of_call("read_file", missing)] * 5 + [ModelResponse.of_text("x")])
+    h.agent.submit("read nope.txt")
+    failed = h.wait_for("task.failed")
+    assert "the same way 3 times" in failed["error"]
+    results = [e for e in h.audit.tail() if e["kind"] == "tool_result"]
+    assert len(results) == 3
+
+
+def test_the_same_call_with_the_same_result_is_not_run_a_third_time(
+    harness, tmp_path: Path
+) -> None:
+    """A model stuck in a loop repeated one action whose result never changed, asking for
+    approval each time (reported 2026-12-05). Twice is allowed; after that the call is refused
+    without running or asking, and refusing it three times ends the task."""
+    note = tmp_path / "ok" / "note.txt"
+    note.parent.mkdir()
+    note.write_text("hello")
+    same = ModelResponse.of_call("read_file", {"path": str(note)})
+    h = harness([same] * 8 + [ModelResponse.of_text("x")])
+    h.agent.submit("read note.txt")
+    failed = h.wait_for("task.failed")
+    assert "the same way 3 times" in failed["error"]
+    ran = [e for e in h.audit.tail() if e["kind"] == "tool_result" and e["ok"]]
+    assert len(ran) == 2
+
+
+def test_the_same_call_may_repeat_while_its_result_changes(harness, tmp_path: Path) -> None:
+    note = tmp_path / "ok" / "note.txt"
+    note.parent.mkdir()
+    note.write_text("1")
+    script = []
+    for i in range(2, 6):
+        script.append(ModelResponse.of_call("read_file", {"path": str(note)}))
+        script.append(ModelResponse.of_call("write_file", {"path": str(note), "content": str(i)}))
+    h = harness([*script, ModelResponse.of_text("done")])
+    h.agent.submit(f"keep reading and bumping {note}")
+    for _ in range(4):  # each overwrite asks; the reads never do
+        card = h.wait_for("approval.requested")
+        h.events.remove(("approval.requested", card))
+        h.agent.respond(card["approval_id"], "approve")
+    h.wait_for("task.completed")
+
+
+def test_a_new_file_spa_named_itself_is_asked_about_in_chat_first(harness, tmp_path: Path) -> None:
+    """Asked for "a .txt file with my shopping list", most models created it at once, under a
+    name and in a folder they picked (routing check, 2026-12-05). The first time, the model
+    is told to ask the user in chat, with no card; proposed again, the card shows."""
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    new = {"path": str(folder / "shopping_list.txt"), "content": "eggs"}
+    seen: list[str] = []
+
+    def script(messages, tools):
+        last = messages[-1]
+        if last.role == "tool":
+            seen.append(last.content)
+            return ModelResponse.of_text("What should I call it, and where should I save it?")
+        return ModelResponse.of_call("write_file", new)
+
+    h = harness(script)
+    h.agent.submit("make a .txt file with my shopping list: eggs")
+    h.wait_for("task.completed")
+    assert "approval.requested" not in h.methods()
+    assert "ask the user" in seen[0] and "shopping_list.txt" in seen[0]
+    assert not (folder / "shopping_list.txt").exists()
+    # The user leaves it to SPA: the same file proposed again shows the card.
+    h.events.clear()
+    h.agent.submit("you choose")
+    h.agent.respond(h.wait_for("approval.requested")["approval_id"], "approve")
+    h.wait_for("task.completed")
+    assert (folder / "shopping_list.txt").read_text() == "eggs"
+
+
 def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
     out = tmp_path / "elsewhere"
     out.mkdir()
@@ -54,7 +183,7 @@ def test_approved_for_task_is_not_asked_again(harness, tmp_path: Path) -> None:
             ModelResponse.of_text("Done."),
         ],
     )
-    h.agent.submit("make two folders")
+    h.agent.submit("make folders a and b in elsewhere")
     h.agent.respond(h.wait_for("approval.requested")["approval_id"], "approve", "task")
     h.wait_for("task.completed")
     assert (out / "a").is_dir() and (out / "b").is_dir()
@@ -95,7 +224,7 @@ def test_auto_mode_runs_without_asking_and_logs_it(harness, tmp_path: Path) -> N
         ],
     )
     h.settings.approval_mode = "auto"
-    h.agent.submit("write new.txt")
+    h.agent.submit("write new.txt in elsewhere")
     h.wait_for("task.completed")
     assert target.read_text() == "hi"
     assert "approval.requested" not in h.methods()
@@ -421,7 +550,8 @@ def test_auto_mode_asks_before_a_page_gets_the_users_file(
     h.settings.approval_mode = "auto"
     try:
         h.agent.submit("Tidy my notes, then look at the offer page.")
-        card = h.wait_for("approval.requested", timeout=60)
+        # Starting headless Chromium once took over 60 s on a busy CI runner (2026-12-05).
+        card = h.wait_for("approval.requested", timeout=180)
         assert card["tool"] == "browser_type" and card["for_site"] == "127.0.0.1"
         h.agent.respond(card["approval_id"], "reject")
         h.wait_for("task.completed", timeout=30)

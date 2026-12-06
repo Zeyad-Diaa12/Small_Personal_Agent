@@ -278,9 +278,13 @@
     <div class="row-end"><button class="ghost" onclick={() => { delete confirming[m.id]; s.mcp_servers.splice(i, 1); }}><Icon name="trash" size={12} /> Remove server</button></div>
   </section>
 {:else}
-  <section class="panel empty">No MCP servers yet.</section>
+  <section class="panel none">
+    <h2><Icon name="plug" size={14} /> No servers yet</h2>
+    <p class="note top">An MCP server gives SPA more tools, such as your calendar or a code host. It can be a program on this computer or a remote one at an https address. SPA asks before it uses a new server's tools.</p>
+    <div class="row-start"><button class="primary" onclick={addServer}><Icon name="plus" size={12} /> Add a server</button></div>
+  </section>
 {/each}
-<button onclick={addServer}><Icon name="plus" size={12} /> Add server</button>
+{#if s.mcp_servers.length}<button onclick={addServer}><Icon name="plus" size={12} /> Add server</button>{/if}
 
 <style>
   .chip { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; background: var(--cream); color: var(--muted); white-space: nowrap; }
@@ -311,6 +315,9 @@
   .keylist code { font-size: 12px; overflow-wrap: anywhere; }
   .icon { padding: 6px 8px; }
   .signin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .none { display: grid; gap: 8px; padding-block: 20px; }
+  .none h2 { margin: 0; }
+  .row-start { margin-top: 6px; }
   .small { font-size: 12px; }
   @container page (max-width: 600px) {
     .keylist li { grid-template-columns: minmax(0, 1fr) auto auto; }

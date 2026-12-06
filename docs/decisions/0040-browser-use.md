@@ -193,3 +193,7 @@ what is on the page.
   same-named elements it listed, and refuses when their number changed. It marks password and
   card fields by asking the field itself. Typing always checks the field as it is now, so a
   field that became a password field after the read is still left to the user.
+
+**Note (2026-12-05):** [ADR-0042](0042-browser-choice-and-sign-in.md) lets the user choose the
+browser (Edge, Chrome or Brave, each with SPA's own profile) and adds a plain window for
+signing in where sites refuse an automated browser.

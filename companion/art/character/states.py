@@ -363,16 +363,122 @@ def yawn() -> Frames:
     ]
 
 
-def bed() -> Frames:
-    def f(breathe: int, zs: list[tuple[Grid, int, int]], mouth: str = "small") -> Pose:
-        return Pose(bed=True, eyes="sleep", mouth=mouth, breathe=breathe, extras=zs)
+# Added 2026-12-06: more answers to a click or a drag, picked at random by the companion.
+def surprised() -> Frames:
+    def f(eyes: str, mouth: str, dy: int, accent: int | None) -> Pose:
+        extras = [] if accent is None else [(ACCENT, 38, accent)]
+        return Pose(eyes=eyes, mouth=mouth, head_dy=dy, left="raise", right="raise",
+                    left_dy=dy, right_dy=dy - 1, extras=extras)  # fmt: skip
 
     return [
-        (f(0, [(Z_SMALL, 37, 7)]), 500),
-        (f(1, [(Z_SMALL, 38, 5), (Z_BIG, 41, 0)]), 500),
-        (f(1, [(Z_BIG, 41, 0)], "o"), 500),
-        (f(0, [(Z_SMALL, 37, 7), (Z_BIG, 42, 1)]), 500),
+        (f("wide", "o", -1, 2), 110),
+        (f("wide", "open", -1, 0), 170),
+        (f("wide", "o", 0, None), 160),
+        (Pose(eyes="blink", mouth="small"), 90),
+        (Pose(eyes="open", mouth="smile"), 260),
     ]
+
+
+def laugh() -> Frames:
+    # A belly laugh: shaking, eyes shut tight, a tear of joy on each side in turn.
+    def f(eyes: str, dy: int, drop: tuple[int, int] | None) -> Pose:
+        extras = [] if drop is None else [(DROP, *drop)]
+        return Pose(eyes=eyes, mouth="grin", body_dy=dy, head_dy=dy, extras=extras)
+
+    return [
+        (f("squint", 0, None), 110),
+        (f("happy", 1, (7, 12)), 110),
+        (f("squint", 0, (6, 14)), 110),
+        (f("happy", 1, (38, 12)), 110),
+        (f("squint", 0, (39, 14)), 110),
+        (f("happy", 1, None), 110),
+        (Pose(eyes="happy", mouth="smile"), 280),
+    ]
+
+
+def love() -> Frames:
+    # Heart eyes, and hearts floating up and away.
+    def f(dy: int, hearts: list[tuple[Grid, int, int]], eyes: str = "heart") -> Pose:
+        return Pose(eyes=eyes, mouth="smile", head_dy=dy, left="front", extras=hearts)
+
+    return [
+        (f(0, [(HEART_SMALL, 37, 12)]), 180),
+        (f(1, [(HEART_SMALL, 38, 9), (HEART_SMALL, 6, 13)]), 180),
+        (f(0, [(HEART, 37, 5), (HEART_SMALL, 5, 10)]), 180),
+        (f(1, [(HEART, 38, 2), (HEART, 3, 5)]), 180),
+        (f(0, [(HEART_SMALL, 40, 0), (HEART, 2, 2)]), 180),
+        (f(0, [(HEART_SMALL, 3, 0)], "happy"), 300),
+    ]
+
+
+def cheer() -> Frames:
+    # Both arms up in turn, a hop, and sparkles.
+    def f(lift: int, dy: int, sparks: list[tuple[Grid, int, int]], mouth: str = "open") -> Pose:
+        return Pose(
+            eyes="happy", mouth=mouth, left="raise", right="raise",
+            left_dy=-lift, right_dy=lift - 1, body_dy=dy, tap=lift == 1, tap_left=lift == 0,
+            extras=sparks,
+        )  # fmt: skip
+
+    return [
+        (f(0, 1, [(SPARKLE_SMALL, 4, 8)]), 130),
+        (f(1, 0, [(SPARKLE_BIG, 39, 4)]), 130),
+        (f(0, 1, [(SPARKLE_SMALL, 40, 10), (SPARKLE_BIG, 2, 3)]), 130),
+        (f(1, 0, [(SPARKLE_BIG, 40, 2)]), 130),
+        (f(0, 1, [(SPARKLE_SMALL, 3, 6)]), 130),
+        (f(1, 0, [], "smile"), 260),
+    ]
+
+
+def carried() -> Frames:
+    # The happy way to be dragged: arms up like on a ride, feet swinging, music notes.
+    def f(lift: int, dy: int, note: tuple[int, int] | None, eyes: str = "happy") -> Pose:
+        extras = [] if note is None else [(NOTE, *note)]
+        return Pose(
+            eyes=eyes, mouth="grin" if lift else "open", left="raise", right="raise",
+            left_dy=-1, right_dy=-1, body_dy=dy, tap=lift == 1, tap_left=lift == 0,
+            extras=extras,
+        )  # fmt: skip
+
+    return [
+        (f(0, 0, (39, 10)), 130),
+        (f(1, 1, (40, 8)), 130),
+        (f(0, 0, (41, 6)), 130),
+        (f(1, 1, (42, 4)), 130),
+        (f(0, 0, (4, 10)), 130),
+        (f(1, 1, (3, 8), "squint"), 130),
+        (f(0, 0, (2, 6)), 130),
+        (f(1, 1, None), 130),
+    ]
+
+
+# The sleep scene: Z's drift up from the pillow in turn, the quilt rises and falls slowly, and
+# now and then a little snore bubble grows and pops (2026-12-06).
+_Z_PATH = [(33, 12), (34, 10), (35, 8), (36, 6), (38, 5), (39, 3), (40, 2), (42, 0)]
+BUBBLES: list[Grid] = [
+    [".T.", "TwT", ".T."],
+    [".TT.", "Tw.T", "T..T", ".TT."],
+    [".TTT.", "Tw..T", "T...T", "T...T", ".TTT."],
+    ["T...T", ".....", "..T..", ".....", "T...T"],  # pop
+]
+
+
+def bed() -> Frames:
+    breathe = [0, 0, 1, 1, 1, 1, 0, 0]
+
+    def f(i: int) -> Pose:
+        zs: list[tuple[Grid, int, int]] = []
+        for k in (i, (i + 4) % 8):
+            x, y = _Z_PATH[k]
+            zs.append((Z_SMALL if k < 4 else Z_BIG, x, y))
+        bubble = {3: 0, 4: 1, 5: 2, 6: 3}.get(i)
+        if bubble is not None:
+            art = BUBBLES[bubble]
+            zs.append((art, 30 - len(art[0]) // 2, 30 - len(art) // 2))  # beside the mouth
+        mouth = "o" if bubble in (1, 2) else "small"
+        return Pose(bed=True, eyes="sleep", mouth=mouth, breathe=breathe[i], extras=zs, tick=i)
+
+    return [(f(i), 450) for i in range(8)]
 
 
 def walk() -> Frames:
@@ -409,6 +515,11 @@ STATES = {
     "held": held,
     "land": land,
     "yawn": yawn,
+    "surprised": surprised,
+    "laugh": laugh,
+    "love": love,
+    "cheer": cheer,
+    "carried": carried,
     "walk": walk,
     "bed": bed,
 }

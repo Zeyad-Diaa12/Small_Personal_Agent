@@ -87,6 +87,9 @@ CLASSIC = {"TabItem": ("SYSTABCONTROL32",), "ListItem": ("LISTBOX",)}
 KEYS = ("type_text", "press_key", "hotkey")
 RENUMBERED = "\nControls were renumbered; use labels, or read the window for numbers."
 FRONT = " (with a real click, the window in front for a moment)"
+IN_FRONT = " (sent with the window in front for a moment)"
+# The driver's answer when it cannot reach a window without bringing it forward.
+NO_ROUTE = "no background route"
 
 # Argument descriptions SPA writes itself; the rest keep the first sentence of cua-driver's.
 ARG_DOCS = {
@@ -201,7 +204,11 @@ class CuaDriver:
             )
 
     def server(self) -> ManagedServer:
-        settings = McpServerSettings(name=SERVER, command=str(self.exe), args=["mcp"])
+        # No cursor overlay: it glided to where the driver guessed a control was while the
+        # input went to the control itself, which looked like missed clicks (2026-12-05).
+        settings = McpServerSettings(
+            name=SERVER, command=str(self.exe), args=["mcp", "--no-overlay"]
+        )
         return ManagedServer(
             settings, self.adapt, env=PRIVATE_ENV, structured=True, timeout=CALL_SECONDS
         )
@@ -230,6 +237,13 @@ class CuaDriver:
             reason = _private_target(remote, args)
             if reason:
                 raise ToolFailed(f"SPA does not read or control this: {reason}.")
+            if remote == "get_desktop_state" and not self.vision():
+                raise ToolFailed(
+                    "This model cannot see images, so it cannot see the screen. Tell the user, "
+                    "and offer to list the open windows (computer__list_windows) or read one "
+                    "window's text (computer__get_window_state). A model that can see images "
+                    "is set up in Settings > Model."
+                )
             self._point(remote, args, driver_props)
             hit: tuple[grounding.Row | None, str] = (None, "")
             if remote in ELEMENT_TOOLS:
@@ -246,7 +260,8 @@ class CuaDriver:
                 how = self._delivery(args, hit[0], driver_props)
             try:
                 pressed = self._space(args, hit[0]) if remote == "click" and not how else None
-                raw = pressed or json.loads(inner(args))  # structured=True, see server()
+                # structured=True, see server()
+                raw = pressed or json.loads(self._in_front(inner, args, driver_props))
             except Exception as exc:
                 if "timed out" not in str(exc).lower():
                     raise
@@ -254,6 +269,8 @@ class CuaDriver:
             out = str(raw.get("text") or "(no result)")
             if pressed:
                 how = SPACE
+            elif not how and args.get("delivery_mode") == "foreground":
+                how = IN_FRONT
             if remote == "get_window_state":
                 shot = bool(_images(raw.get("images")))
                 structured = raw.get("structured") or {}
@@ -369,6 +386,27 @@ class CuaDriver:
         shown = ", ".join(f"label '{r.name}'" if r.name else r.describe() for r in fields[:8])
         return f"set_value needs the field to set; this window has: {shown}."
 
+    @staticmethod
+    def _field(rows: dict[int, grounding.Row], label: str) -> tuple[grounding.Row, str]:
+        """The field a typing action's label names. Only fields count: "prompt" matched just a
+        "Send prompt" button in a chat app and the text went there (reported 2026-12-05). A
+        label no field has means the window's only field, said so; with several, they are
+        named."""
+        fields = {i: r for i, r in rows.items() if r.role in grounding.TYPED}
+        try:
+            return grounding.find_label(fields, label, grounding.TYPED), ""
+        except ToolFailed as e:
+            if not str(e).startswith("No control"):
+                raise
+        usable = [r for r in fields.values() if r.enabled]
+        if len(usable) == 1:
+            return usable[0], f" (no field is labelled '{label}'; this is the window's only one)"
+        named = ", ".join(f"'{r.name}'" if r.name else r.describe() for r in usable[:8])
+        raise ToolFailed(
+            f"No text field is labelled '{label}'. "
+            + (f"The fields here: {named}." if usable else "This window has no text field.")
+        )
+
     def _resolve(
         self, args: dict[str, Any], uses_token: bool, remote: str = ""
     ) -> tuple[grounding.Row | None, str]:
@@ -390,9 +428,10 @@ class CuaDriver:
                 )
             typed = remote in ("type_text", "set_value")
             try:
-                row = grounding.find_label(
-                    rows, label, grounding.TYPED if typed else grounding.PRESSED
-                )
+                if typed:
+                    row, note = self._field(rows, label)
+                else:
+                    row = grounding.find_label(rows, label, grounding.PRESSED)
             except ToolFailed:
                 if index is None:
                     raise
@@ -446,6 +485,30 @@ class CuaDriver:
             )
         args["delivery_mode"] = "foreground"
         return FRONT
+
+    def _in_front(
+        self, inner: Callable[[dict[str, Any]], str], args: dict[str, Any], props: set[str]
+    ) -> str:
+        """Send an action; when the driver has no background route into the window (Electron
+        apps such as VS Code), send it again once with the window in front. Only SPA chooses
+        how input goes in, so a small model would retry the same call until its steps ran out
+        (ADR-0038 note, 2026-12-05)."""
+        try:
+            return inner(args)
+        except Exception as exc:
+            if (
+                NO_ROUTE not in str(exc).lower()
+                or "delivery_mode" not in props
+                or args.get("delivery_mode") == "foreground"
+            ):
+                raise
+            if not self.foreground():
+                raise ToolFailed(
+                    "This app takes input only with its window in front for a moment, and that "
+                    "is off in Settings > Computer use. Tell the user."
+                ) from exc
+        args["delivery_mode"] = "foreground"
+        return inner(args)
 
     def _to_waiting(self, remote: str, args: dict[str, Any]) -> str:
         """Keys sent to a window that a dialog of the same app has disabled go to that dialog:

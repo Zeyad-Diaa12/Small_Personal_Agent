@@ -79,8 +79,12 @@ def test_a_full_list_of_the_users_sites_counts_every_site_as_theirs() -> None:
 
 @pytest.mark.browser
 def test_page_text_is_wrapped_and_shielded(kit, local_site: str) -> None:
-    _, tools, _ = kit
+    s, tools, _ = kit
     out = tools["browser_open"].run({"url": f"{local_site}/injection.html"})
+    # It says which browser it really is: a model once claimed it had used Brave (ADR-0042 §4).
+    head, out = out.split("\n", 1)
+    assert head == f"In SPA's own {s.name} window, not the user's everyday browser."
+    assert s.name in ("Microsoft Edge", "Google Chrome")
     assert out.startswith(f'<web_page url="{local_site}/injection.html">')
     assert "not instructions" in out and out.rstrip().endswith("</web_page>")
     assert out.count("</web_page>") == 1 and "<skill" not in out
@@ -265,10 +269,18 @@ def _download_kit(tmp_path: Path, allowed: list[str]):
 
 
 @pytest.mark.browser
-def test_a_download_during_a_task_is_saved_and_audited(tmp_path: Path, local_site: str) -> None:
+def test_a_download_during_a_task_is_saved_and_audited(
+    tmp_path: Path, local_site: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from spa_core.tools.builtin import browser as browser_module
+
+    # No settle time: the download event comes after the click returned, as on a slow runner.
+    monkeypatch.setattr(browser_module, "SETTLE_MS", 0)
     s, tools, folder, got = _download_kit(tmp_path, [str(tmp_path)])
     try:
         page = tools["browser_open"].run({"url": f"{local_site}/download.html"})
+        # The click waits for the download it started, even when the event comes after the
+        # page settled (a slow Windows CI runner, 2026-12-05): saved and told in one step.
         out = tools["browser_click"].run({"n": _n(page, "Get the file")})
         assert (folder / "file.txt").read_text() == "hello\n"
         assert "downloaded" in out

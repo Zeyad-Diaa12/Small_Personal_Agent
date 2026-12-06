@@ -1,1 +1,2 @@
-"""SPA's browser (ADR-0040): its Edge session, page reader and the pieces the tools use."""
+"""SPA's browser (ADR-0040): the browser the user chose (ADR-0042) with SPA's own profile,
+the page reader and the pieces the tools use."""

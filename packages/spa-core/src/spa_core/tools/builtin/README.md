@@ -7,5 +7,5 @@ exports a `*_tools()` factory; `builtin_tools()` in `__init__.py` lists them all
 not in `builtin_tools()`: the app offers them only while a skill is turned on (ADR-0032).
 
 `browser.py` holds SPA's browser tools (`browser_open`, `browser_read`, `browser_click`,
-`browser_type` and the deferred ones). They drive SPA's own Edge profile through
+`browser_type` and the deferred ones). They drive SPA's own browser profile (ADR-0042) through
 `integrations/browser/` and are offered only while browser use is on (ADR-0040).

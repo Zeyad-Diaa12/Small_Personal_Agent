@@ -2,7 +2,9 @@
   // How the character behaves: when and where it sleeps, its size, and the gestures.
   import { emit } from "@tauri-apps/api/event";
   import { untrack } from "svelte";
+  import type { CompanionPrefs } from "../../../core/types";
   import Icon from "../../../ui/Icon.svelte";
+  import Sprite from "../../character/Sprite.svelte";
   import type { SettingsStore } from "../store.svelte";
 
   let { store }: { store: SettingsStore } = $props();
@@ -15,6 +17,9 @@
   ];
   // "Custom" is shown when the saved value is not one of the presets.
   let customSleep = $state(untrack(() => !SLEEP.includes(store.s.companion.sleep_after_minutes)));
+  const opacity = $derived(s.companion.opacity ?? 100);
+  const CHATTER: [CompanionPrefs["chatter"], string][] = [["off", "Never"], ["sometimes", "Sometimes"], ["often", "Often"]];
+  const chatter = $derived(s.companion.chatter ?? "sometimes");
 </script>
 
 <section class="panel">
@@ -66,16 +71,32 @@
       {/each}
     </div>
   </div>
+  <div class="field stack">
+    <div class="lbl"><b>Opacity · {opacity}%</b><small>See-through so it stays out of the way. It turns solid when your mouse is on it or you carry it.</small></div>
+    <div class="fade">
+      <span class="peek" aria-hidden="true"><span style="opacity:{opacity / 100}"><Sprite anim="idle" scale={1} look={s.companion.appearance} /></span></span>
+      <input type="range" min="30" max="100" step="5" value={opacity}
+        oninput={(e) => (s.companion.opacity = Number(e.currentTarget.value))} aria-label="Opacity, in percent" />
+    </div>
+  </div>
+  <div class="field">
+    <div class="lbl"><b>Says things</b><small>Little lines when you click it, carry it or leave it be. Never about work it isn't doing.</small></div>
+    <div class="seg" role="radiogroup" aria-label="Says things">
+      {#each CHATTER as [id, label]}
+        <button role="radio" aria-checked={chatter === id} class:on={chatter === id} onclick={() => (s.companion.chatter = id)}>{label}</button>
+      {/each}
+    </div>
+  </div>
 </section>
 
 <section class="panel">
   <h2><Icon name="info" size={14} /> Playing with it</h2>
   <ul class="gestures">
-    <li><kbd>Click</kbd><span>pokes it, or makes it giggle</span></li>
+    <li><kbd>Click</kbd><span>a surprise each time: a poke, a giggle, a jump, a laugh, a cheer or hearts</span></li>
     <li><kbd>Double-click</kbd><span>opens or closes the chat</span></li>
     <li><kbd>Three quick clicks</kbd><span>a pat on the head</span></li>
     <li><kbd>Lots of clicks</kbd><span>makes it dizzy</span></li>
-    <li><kbd>Drag</kbd><span>picks it up (it kicks and flails until you let go); the chat follows to the side facing the middle of the screen</span></li>
+    <li><kbd>Drag</kbd><span>picks it up: some days it flails, some days it enjoys the ride. The chat follows to the side facing the middle of the screen</span></li>
     <li><kbd>Right-click</kbd><span>menu: chat, sleep, settings, quit</span></li>
     <li><kbd>Esc</kbd><span>hides the chat</span></li>
   </ul>
@@ -99,6 +120,15 @@
   .stay { position: absolute; left: 50%; top: 50%; translate: -50% -60%; font-size: 11px; padding: 4px 8px; background: transparent; color: var(--cream); border: 2px dashed rgba(244, 236, 216, 0.35); }
   .stay.on { border: 2px solid var(--gold); color: var(--gold); background: rgba(227, 168, 50, 0.18); }
   .stay:hover:not(.on) { background: rgba(244, 236, 216, 0.08); }
+  /* opacity: the slider beside the character over a busy little desktop, so the effect shows */
+  .fade { display: flex; align-items: center; gap: 14px; }
+  .fade input { flex: 1; accent-color: var(--navy); }
+  .peek {
+    flex: none; width: 64px; height: 56px; display: grid; place-items: end center; overflow: hidden;
+    border: 2px solid var(--navy);
+    background: repeating-linear-gradient(135deg, #2f6f7d 0 8px, #2a3858 8px 16px);
+  }
+  .peek > span { display: block; transition: opacity 120ms linear; }
   .gestures { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
   .gestures li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: baseline; font-size: 13px; }
 </style>

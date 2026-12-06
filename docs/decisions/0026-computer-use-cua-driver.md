@@ -142,3 +142,8 @@ element number. Telemetry and update checks are still forced off.
 labels. Actions now also take a control's label, report what they hit and what changed (a diff
 read), default to the window read last, and take screenshot points only for a screenshot the
 model saw. See [ADR-0035](0035-grounded-computer-use.md).
+
+**Note (2026-12-05):** SPA starts the driver as `cua-driver mcp --no-overlay`. The driver's
+cursor overlay glided to where it guessed a control was, while the input went to the control
+itself through UI Automation; on another PC it stopped short of what was clicked, which looked
+like missed clicks. The companion already shows what SPA does (ADR-0021).

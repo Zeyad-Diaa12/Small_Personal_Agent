@@ -10,7 +10,7 @@ import hashlib
 import ipaddress
 import json
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlsplit
@@ -208,8 +208,15 @@ def mcp_url_problem(url: str) -> str | None:
 # How approvals work (ADR-0027): "manual" asks according to risk; "auto" runs everything
 # except code execution and payments without asking.
 APPROVAL_MODES = ("manual", "auto")
+# Steps one task may take (ADR-0016 note, 2026-12-06): 12 cut real research short, so the limit
+# is now a ceiling, and loops end on repeats and failures instead. A saved 12, the old default
+# that every copy wrote to config.json, becomes the new default.
+OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 60, 200
+BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
 
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
+CHATTER = ("off", "sometimes", "often")
+MIN_OPACITY = 30  # never so faint that it is lost on the desktop
 
 # The character's looks (ADR-0021 note, 2026-12-02). These lists match the variant sheets the
 # art generator writes (``companion/assets/sprites/spa-appearance.json``; a test checks it).
@@ -218,11 +225,21 @@ OUTFIT_STYLES = ("hoodie", "tshirt", "cardigan", "jacket")
 EYE_SHAPES = ("round", "sleepy", "sparkle")
 BROWS = ("none", "soft", "bold")
 ACCESSORIES = (
-    "hat", "crown", "bandana", "bow", "headphones", "glasses", "earrings", "scarf", "cape",
-    "backpack",
+    "hat", "crown", "bandana", "cat_ears", "bow", "flower", "headphones", "glasses", "earrings",
+    "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
 )  # fmt: skip
 # Worn on the same spot: only one of each group at a time.
-EXCLUSIVE_ACCESSORIES = (("hat", "crown", "bandana"),)
+EXCLUSIVE_ACCESSORIES = (
+    ("hat", "crown", "bandana", "cat_ears"),
+    ("scarf", "bowtie", "necklace"),
+)
+# The bed of the sleep scene (2026-12-06): a headboard, a quilt pattern, four colours, any
+# decorations and one night effect around it.
+BED_STYLES = ("planks", "arch", "spindles", "cozy", "castle", "canopy", "cloud")
+QUILT_PATTERNS = ("diamonds", "stripes", "checks", "dots", "stars", "plain")
+BED_COLORS = ("bed_frame", "quilt", "quilt_pattern", "pillow")
+BED_DECOR = ("lights", "bunting", "mobile", "teddy")
+BED_EFFECTS = ("none", "fireflies", "stars", "snow")
 # The single accessory colour of the first preview; moved onto each accessory when loaded.
 _OLD_ACCESSORY_DEFAULT = "#4660a0"
 _HEX = re.compile(r"#[0-9a-f]{6}")
@@ -270,6 +287,12 @@ def _hex(value: Any) -> str | None:
     return value if _HEX.fullmatch(value) else None
 
 
+def _slot_colors(colors: Any, slots: tuple[str, ...]) -> dict[str, str]:
+    """Valid "#rrggbb" colours of known slots, in the slots' order; the rest is dropped."""
+    given = colors if isinstance(colors, dict) else {}
+    return {s: c for s in slots if s in given and (c := _hex(given[s])) is not None}
+
+
 @dataclass
 class Appearance:
     """What the character looks like. Presentation only. Colours are "#rrggbb"; anything
@@ -294,6 +317,12 @@ class Appearance:
     beard_color: str = ""  # "" = the hair's colour
     # Accessory -> its colour; an accessory not listed keeps the art's default colour.
     accessory_colors: dict[str, str] = field(default_factory=dict)
+    bed_style: str = "planks"
+    quilt_pattern: str = "diamonds"
+    # Bed colour slot -> its colour; a slot not listed keeps the art's default colour.
+    bed_colors: dict[str, str] = field(default_factory=dict)
+    bed_decor: list[str] = field(default_factory=list)  # any of BED_DECOR
+    bed_effect: str = "none"  # one of BED_EFFECTS, around the bed
 
     COLORS = ("skin", "hair", "eyes", "outfit", "trim", "pants", "shoes")
 
@@ -318,10 +347,16 @@ class Appearance:
         for name in self.COLORS:
             setattr(self, name, _hex(getattr(self, name)) or defaults[name].default)
         self.beard_color = _hex(self.beard_color) or ""
-        colors = self.accessory_colors if isinstance(self.accessory_colors, dict) else {}
-        self.accessory_colors = {
-            a: c for a in ACCESSORIES if a in colors and (c := _hex(colors[a])) is not None
-        }
+        self.accessory_colors = _slot_colors(self.accessory_colors, ACCESSORIES)
+        if self.bed_style not in BED_STYLES:
+            self.bed_style = BED_STYLES[0]
+        if self.quilt_pattern not in QUILT_PATTERNS:
+            self.quilt_pattern = QUILT_PATTERNS[0]
+        self.bed_colors = _slot_colors(self.bed_colors, BED_COLORS)
+        decor = set(self.bed_decor) if isinstance(self.bed_decor, list | tuple) else set()
+        self.bed_decor = [d for d in BED_DECOR if d in decor]
+        if self.bed_effect not in BED_EFFECTS:
+            self.bed_effect = BED_EFFECTS[0]
 
     @classmethod
     def from_dict(cls, data: Any) -> Appearance:
@@ -346,6 +381,11 @@ class CompanionSettings:
     # Where it goes to sleep: a corner of the screen's work area, or "stay" where it is.
     sleep_corner: str = "bottom-right"
     scale: int = 3  # x2 or x3 (ADR-0023)
+    # How solid the character is, in percent (2026-12-06); it turns solid under the mouse.
+    opacity: int = 100
+    # How often it says something of its own when clicked, carried or left alone: "off",
+    # "sometimes" or "often". Never about work it is not doing (ADR-0021 note).
+    chatter: str = "sometimes"
     appearance: Appearance = field(default_factory=Appearance)
 
     def __post_init__(self) -> None:
@@ -355,11 +395,65 @@ class CompanionSettings:
         if self.sleep_corner not in SLEEP_CORNERS:
             self.sleep_corner = "bottom-right"
         self.scale = 2 if int(self.scale) == 2 else 3
+        try:
+            self.opacity = max(MIN_OPACITY, min(int(self.opacity), 100))
+        except (TypeError, ValueError):
+            self.opacity = 100
+        if self.chatter not in CHATTER:
+            self.chatter = "sometimes"
+
+
+# Cloud models (ADR-0043): where the model runs when not on this computer.
+CLOUD_PROVIDERS = {"openrouter": "OpenRouter", "chatgpt": "ChatGPT"}
+CHATGPT_CONTEXT = 128000  # OpenAI publishes no context size for the plan's models
+CLOUD_CONTEXT = 32768  # an OpenRouter model whose list entry gave none
+CLOUD_MAX_TOKENS = 8192  # room kept for the answer
+
+
+@dataclass
+class CloudSettings:
+    """A cloud model the user chose (ADR-0043). Keys and sign-ins live in the secret store."""
+
+    provider: str = ""  # "" = the model on this computer; else a CLOUD_PROVIDERS key
+    openrouter_model: str = ""
+    openrouter_context: int = 0  # from OpenRouter's model list
+    chatgpt_model: str = ""
+    # Per provider: whether screenshots and other images may go to it (off by default).
+    images: dict[str, bool] = field(default_factory=dict)
+    # OpenRouter: only providers that keep no data (``provider.zdr``).
+    zdr: bool = True
+
+    def __post_init__(self) -> None:
+        if self.provider not in CLOUD_PROVIDERS:
+            self.provider = ""
+        self.openrouter_model = str(self.openrouter_model or "")[:200]
+        self.chatgpt_model = str(self.chatgpt_model or "")[:200]
+        try:
+            self.openrouter_context = max(0, min(int(self.openrouter_context), 4_000_000))
+        except (TypeError, ValueError):
+            self.openrouter_context = 0
+        images = self.images if isinstance(self.images, dict) else {}
+        self.images = {k: True for k, v in images.items() if k in CLOUD_PROVIDERS and v is True}
+        self.zdr = self.zdr is not False
+
+    def model_name(self) -> str:
+        return self.openrouter_model if self.provider == "openrouter" else self.chatgpt_model
+
+    def context(self) -> int:
+        if self.provider == "chatgpt":
+            return CHATGPT_CONTEXT
+        return self.openrouter_context or CLOUD_CONTEXT
+
+    def label(self) -> str:
+        """What the chat, the menu and approval cards show: "Cloud · OpenRouter · a/b"."""
+        return f"Cloud · {CLOUD_PROVIDERS[self.provider]} · {self.model_name()}"
 
 
 @dataclass
 class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
+    # A cloud model instead of the local one, when the user chose it (ADR-0043).
+    cloud: CloudSettings = field(default_factory=CloudSettings)
     companion: CompanionSettings = field(default_factory=CompanionSettings)
     # Folders where reversible changes run without asking (ADR-0012 §3).
     allowed_folders: list[str] = field(default_factory=list)
@@ -378,8 +472,11 @@ class Settings:
     # Apps the user says keep what is typed into them on this computer, besides SPA's own
     # list (ADR-0027 note): typing into them never counts as sending data off.
     local_apps: list[str] = field(default_factory=list)
-    # Browser use in SPA's own Edge window (ADR-0040); off until the user turns it on.
+    # Browser use in SPA's own browser window (ADR-0040); off until the user turns it on.
     browser_use: bool = False
+    # Which browser SPA drives, always with SPA's own profile (ADR-0042): "auto" (Edge, else
+    # Chrome), "edge", "chrome" or "brave".
+    browser: str = "auto"
     # Sites the user uses themselves in SPA's browser (ADR-0040 §2); their pages count as the
     # user's own data (ADR-0041).
     user_sites: list[str] = field(default_factory=list)
@@ -387,19 +484,23 @@ class Settings:
     enabled_skills: list[str] = field(default_factory=list)
     # Manual or Auto approvals (ADR-0027); only the user changes it.
     approval_mode: str = "manual"
-    max_steps: int = 12
+    # A ceiling for one task, not a working budget: loops are stopped by what repeats or keeps
+    # failing (ADR-0016 note, 2026-12-06), so research can run long.
+    max_steps: int = DEFAULT_STEPS
     # While paused, SPA neither saves nor uses facts; the profile is still used (ADR-0036).
     memory_paused: bool = False
     # Moved into the profile in memory.db (ADR-0036); read once at start to move it there.
     user_name: str = ""
 
     def __post_init__(self) -> None:
-        self.max_steps = max(1, min(int(self.max_steps), 50))
+        self.max_steps = max(1, min(int(self.max_steps), MAX_STEPS))
         self.memory_paused = self.memory_paused is True
         self.computer_use = self.computer_use is True
         self.computer_foreground = self.computer_foreground is not False
         self.local_apps = clean_app_names(self.local_apps)
         self.browser_use = self.browser_use is True
+        if self.browser not in BROWSERS:
+            self.browser = "auto"
         self.user_sites = clean_sites(self.user_sites)
         self.enabled_skills = _names(self.enabled_skills, _SKILL_NAME)[:MAX_SKILLS_ON]
         if self.approval_mode not in APPROVAL_MODES:
@@ -408,18 +509,37 @@ class Settings:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def for_agent(self) -> Settings:
+        """The settings the agent works with: with a cloud model in use, its name, context and
+        image choice stand in for the local model's (ADR-0043). The saved settings keep the
+        local model as it was."""
+        c = self.cloud
+        if not c.provider:
+            return self
+        name = c.model_name()
+        view = replace(
+            self.model, alias=name, context=c.context(), max_tokens=CLOUD_MAX_TOKENS,
+            compact_at=0, external_url=f"cloud:{c.provider}",
+            vision={name: True} if c.images.get(c.provider) else {}, projectors={},
+        )  # fmt: skip
+        return replace(self, model=view)
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Settings:
         model = ModelSettings(**_known(ModelSettings, data.get("model", {})))
+        cloud = CloudSettings(**_known(CloudSettings, data.get("cloud", {})))
         companion = CompanionSettings(**_known(CompanionSettings, data.get("companion", {})))
         servers = [
             McpServerSettings(**_known(McpServerSettings, s)) for s in data.get("mcp_servers", [])
         ]
         rest = _known(cls, data)
+        if rest.get("max_steps") == OLD_DEFAULT_STEPS:  # the old default, saved by every copy
+            rest["max_steps"] = DEFAULT_STEPS
         rest.pop("model", None)
         rest.pop("mcp_servers", None)
         rest.pop("companion", None)
-        return cls(model=model, companion=companion, mcp_servers=servers, **rest)
+        rest.pop("cloud", None)
+        return cls(model=model, cloud=cloud, companion=companion, mcp_servers=servers, **rest)
 
 
 def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:

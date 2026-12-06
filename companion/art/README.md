@@ -45,11 +45,12 @@ through the outfit, so they read the same in every look.
 | Hairstyle: `tousled`, `neat`, `bob`, `spiky`, `ponytail`, `long`, `buzz`, `curly` | `hair.HEADS`; every head shares the face (checked by the generator). Long hair and the ponytail also have hair behind the body (`hair.BACK`), stamped first |
 | Outfit style: `hoodie`, `tshirt`, `cardigan`, `jacket` | `parts.TORSOS`, and `parts.arm_for` (cuff colour; bare forearms in a T-shirt) |
 | Face: eye shape (`round`, `sleepy`, `sparkle`), brows (`none`, `soft`, `bold`), blush, freckles, beard | `character/face.py`: one layer each. Eye shapes replace only open eyes; expressions stay shared. A fringe can hide the brows (`brows_hidden` in the JSON) |
-| Accessories: `hat`, `crown`, `bandana`, `bow`, `headphones`, `glasses`, `earrings`, `scarf`, `cape`, `backpack` | `character/accessories.py`: one or two layers each (the cape and backpack have a back layer), drawn per frame from the pose. Hat, crown and bandana are worn one at a time |
-| Colours | `palette.SLOTS`: each slot (hair, skin, eyes, outfit, trim, pants, shoes, beard, and every accessory) has its own base, shadow, highlight and outline keys. Accessory art uses the roles `!@#$`, translated to each accessory's keys |
+| Accessories: `hat`, `crown`, `bandana`, `cat_ears`, `bow`, `flower`, `headphones`, `glasses`, `earrings`, `scarf`, `bowtie`, `necklace`, `cape`, `backpack`, `wings` | `character/accessories.py`: one or two layers each (the cape, backpack and wings have a back layer), drawn per frame from the pose. `EXCLUSIVE` groups are worn one at a time: hat, crown, bandana and cat ears; scarf, bow tie and necklace |
+| The bed: headboard (`planks`, `arch`, `spindles`, `cozy`, `castle`, `canopy`, `cloud`), quilt pattern (`diamonds`, `stripes`, `checks`, `dots`, `stars`, `plain`), decorations (`lights`, `bunting`, `mobile`, `teddy`), an effect around it (`none`, `fireflies`, `stars`, `snow`) | `character/bed.py`: the pillow, quilt and frame are in the body sheet; headboards and hanging decorations are back layers, patterns, the teddy and effects front layers, drawn only in bed frames. `Pose.tick` (the frame's place in the loop) makes lights twinkle, flags flutter, the mobile sway and the effects move |
+| Colours | `palette.SLOTS`: each slot (hair, skin, eyes, outfit, trim, pants, shoes, beard, every accessory, and the bed's frame, quilt, quilt pattern and pillow) has its own base, shadow, highlight and outline keys. Accessory art uses the roles `!@#$`, translated to each accessory's keys. New accessories go at the end of `ACCESSORY_COLOURS`, so the keys of the others never move |
 
-The generator writes one indexed body sheet per hairstyle × outfit style and one per face or
-accessory layer (`look/spa-layer-*.png`), plus `spa-appearance.json`, and removes look sheets it
+The generator writes one indexed body sheet per hairstyle × outfit style and one per face,
+accessory or bed layer (`look/spa-layer-*.png`), plus `spa-appearance.json`, and removes look sheets it
 no longer writes. The companion paints them with the user's colours. It derives the shadow,
 highlight and outline from the chosen colour with the same offsets the default shades have, and
 keeps the hand-tuned defaults when a colour is not changed. The generator also checks that the

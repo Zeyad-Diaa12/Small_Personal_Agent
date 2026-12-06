@@ -13,6 +13,7 @@ When a question is resolved, write an ADR and move the row to **Resolved** with 
 
 | ID | Question | Decision |
 |----|----------|----------|
+| Q-021 | May users run SPA on cloud models? | Yes, when they turn it on: OpenRouter (API key) and the ChatGPT plan; no Claude or Google subscriptions (their terms forbid it); local stays the default: [ADR-0043](0043-cloud-model-providers.md) |
 | — | How do we record decisions? | [ADR-0001](0001-record-architecture-decisions.md) |
 | Q-001 | Which open-source license? | Apache-2.0 for code and docs, DCO for contributions; weights decided separately: [ADR-0002](0002-license-apache-2.md) |
 | Q-004 | What are the target hardware tiers? | Three tiers (T1 Light, T2 Standard as the main target, T3 Enhanced): [ADR-0003](0003-target-hardware-tiers.md) |

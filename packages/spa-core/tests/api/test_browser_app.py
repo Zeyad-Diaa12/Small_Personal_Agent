@@ -78,18 +78,27 @@ def test_browser_data_left_behind_is_an_error_not_cleared(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = Application(tmp_path)
-    monkeypatch.setattr(app.browser, "clear_data", lambda: False)
+    monkeypatch.setattr(app.browser, "clear_data", lambda folders=None: False)
     with pytest.raises(ValueError, match="still in use"):
         app.browser_clear_data()
     assert "browser_data_cleared" not in [e["kind"] for e in app.audit.tail()]
 
 
-def test_browser_status_says_whether_it_runs_and_lists_the_sites(tmp_path: Path) -> None:
+def test_browser_status_says_whether_it_runs_and_lists_the_sites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from spa_core.integrations.browser import installed
+
+    monkeypatch.setattr(installed, "find_program", {"brave.exe": Path("C:/b/brave.exe")}.get)
     app = Application(tmp_path)
     app._add_user_site("example.org")
     assert _call(app, "browser.status") == {
-        "running": False, "channel": None, "user_sites": ["example.org"],
+        "running": False, "channel": None, "name": None, "signing_in": False,
+        "installed": [{"id": "brave", "name": "Brave"}], "user_sites": ["example.org"],
     }  # fmt: skip
+    # Signing in needs browser use on (ADR-0042 §3).
+    with pytest.raises(ValueError, match="Turn on browser use"):
+        app.browser_sign_in("https://accounts.google.com/")
 
 
 def test_cancel_and_the_kill_switch_drop_queued_browser_jobs(

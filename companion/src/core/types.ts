@@ -6,7 +6,10 @@ export type Anim =
   // the companion's own sleep scene (real idleness, ADR-0021 note), never agent work:
   | "walk" | "bed";
 // Reactions answer the user's own mouse input (and waking from sleep), never agent work.
-export type Reaction = "poked" | "giggle" | "petted" | "dizzy" | "wave" | "held" | "land" | "yawn";
+export type Reaction =
+  | "poked" | "giggle" | "petted" | "dizzy" | "wave" | "held" | "land" | "yawn"
+  // added 2026-12-06, picked at random for a click or a drag
+  | "surprised" | "laugh" | "love" | "cheer" | "carried";
 export type Prop = "searching" | "computer_use" | "file_management" | "mcp_connection" | null;
 
 export interface Approval {
@@ -48,4 +51,8 @@ export interface CompanionPrefs {
   sleep_after_minutes: number;
   sleep_corner: "bottom-right" | "bottom-left" | "top-right" | "top-left" | "stay";
   scale: 2 | 3;
+  /** How solid the character is, 30-100 percent; solid while the mouse is on it. */
+  opacity: number;
+  /** How often it says something of its own; never about work it is not doing. */
+  chatter: "off" | "sometimes" | "often";
 }

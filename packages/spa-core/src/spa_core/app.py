@@ -23,6 +23,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from spa_model import BackendError
+
 from spa_core import __version__
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
@@ -33,9 +35,12 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_oauth
+from spa_core.integrations.browser import installed
 from spa_core.integrations.browser.session import BrowserSession, BrowserUnavailable
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.runtime import benchmark, setup
+from spa_core.runtime.chatgpt_auth import SignInFailed
+from spa_core.runtime.cloud import CloudModels
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
 from spa_core.runtime.hardware import Hardware, detect
 from spa_core.runtime.llama import LlamaServer
@@ -86,7 +91,7 @@ class Application:
         self.memory = Memory(folder / "memory.db")
         self.server = EventServer(secrets.token_urlsafe(32), secrets.token_hex(8), dev=dev)
         self.server.on_auth_failure = lambda r: self.audit.write("auth_failed", reason=r)
-        self.model = LlamaServer(folder, lambda s: self.server.emit("model.status", s))
+        self.model = LlamaServer(folder, self._on_llama_status)
         self.downloads = Downloads()
         self.setup_status: dict[str, Any] = {"state": "idle"}
         self._setup_lock = threading.Lock()
@@ -95,13 +100,21 @@ class Application:
         self._measure_cancel = threading.Event()
         self.secrets = self._open_secrets(folder)
         self.audit.mask = self.secrets.mask
+        # Cloud models the user chose instead of the local one (ADR-0043).
+        self.cloud = CloudModels(self.secrets, self.audit)
+        self._cloud_signing = threading.Lock()  # one ChatGPT sign-in at a time
         self.mcp = McpManager(self.server.emit, self.secrets)
         self.skills = SkillStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
         self._skill_tools = skill_tools(self.skills, on)
-        # SPA's own Edge window (ADR-0040); it starts on the first browser tool call.
+        # SPA's own browser window (ADR-0040), in the browser the user chose (ADR-0042); it
+        # starts on the first browser tool call.
         self._site_times: list[float] = []
-        self.browser = BrowserSession(folder / "browser", on_user_site=self._add_user_site)
+        self.browser = BrowserSession(
+            folder / "browser",
+            on_user_site=self._add_user_site,
+            launches=lambda: installed.launches(self.settings.browser, folder),
+        )
         self._browser_tools = browser_tools(
             self.browser,
             lambda: list(self.settings.user_sites),
@@ -129,8 +142,9 @@ class Application:
             private=lambda: self.agent.private,
         )
         self.agent = Agent(
-            settings=lambda: self.settings,
-            backend=lambda: self.model.backend,
+            # With a cloud model, the agent budgets for it and sends images only if allowed.
+            settings=lambda: self.settings.for_agent(),
+            backend=self._backend,
             tools=self.tools.enabled,
             audit=self.audit,
             memory=self.memory,
@@ -166,7 +180,7 @@ class Application:
             "version": __version__,
             "seq": self.server.seq,
             "agent": self.agent.snapshot(),
-            "model": self.model.status,
+            "model": self.model_status(),
             "mcp": self.mcp.status,
             "data_dir": str(self.folder),
         }
@@ -185,8 +199,7 @@ class Application:
             self.settings = new
             self.settings_revision = uuid.uuid4().hex
             self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
-            if new.model.server_config() != old.model.server_config():
-                self.model.start(new.model)
+            self._switch_model(old, new)
             for server in new.mcp_servers:
                 before = previous.get(server.id)
                 if before is None:
@@ -200,9 +213,104 @@ class Application:
             self._drop_unused_secrets(new)
             if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
                 self._start_mcp()
-            if old.browser_use and not new.browser_use:
+            # Off, or another browser chosen (ADR-0042): the next use starts the right one.
+            if (old.browser_use and not new.browser_use) or old.browser != new.browser:
                 threading.Thread(target=self.browser.close, daemon=True).start()
             self.server.emit("settings.changed", {"revision": self.settings_revision})
+
+    # ---- the model: on this computer or in the cloud (ADR-0043) -------------------------------
+    def _backend(self) -> Any:
+        if self.settings.cloud.provider:
+            return self.cloud.backend(self.settings.cloud)
+        return self.model.backend
+
+    def model_status(self) -> dict[str, Any]:
+        if self.settings.cloud.provider:
+            return self.cloud.model_status(self.settings.cloud)
+        return dict(self.model.status)
+
+    def _on_llama_status(self, status: dict[str, Any]) -> None:
+        # While a cloud model is in use, llama-server is stopped and its status is not shown.
+        if not self.settings.cloud.provider:
+            self.server.emit("model.status", status)
+
+    def _switch_model(self, old: Settings, new: Settings) -> None:
+        """Start, stop or keep llama-server for the user's new choice. Never on its own: only
+        the user's settings move between the local model and a cloud one."""
+        if new.cloud.provider:
+            if not old.cloud.provider:
+                self.model.stop()  # frees the memory the local model used
+            if new.cloud != old.cloud:
+                c = new.cloud
+                self.audit.write("cloud_model_chosen", provider=c.provider, model=c.model_name(),
+                                 images=bool(c.images.get(c.provider)), by="user")  # fmt: skip
+                self.server.emit("model.status", self.model_status())
+            return
+        if old.cloud.provider:
+            self.audit.write("cloud_model_off", provider=old.cloud.provider, by="user")
+            self.model.start(new.model)
+        elif new.model.server_config() != old.model.server_config():
+            self.model.start(new.model)
+
+    def restart_model(self) -> None:
+        if not self.settings.cloud.provider:
+            self.model.start(self.settings.model)
+
+    def cloud_status(self) -> dict[str, Any]:
+        return self.cloud.status(self.settings.cloud)
+
+    def _cloud_changed(self) -> None:
+        self.server.emit("cloud.changed", self.cloud_status())
+        self.server.emit("model.status", self.model_status())
+
+    def cloud_set_key(self, provider: str, value: str) -> None:
+        self.cloud.set_key(provider, value)
+        self.audit.write("cloud_key_saved", provider=provider, by="user")
+        self._cloud_changed()
+
+    def cloud_delete_key(self, provider: str) -> None:
+        self.cloud.delete_key(provider)
+        self.audit.write("cloud_key_removed", provider=provider, by="user")
+        self._cloud_changed()
+
+    def cloud_models(self, provider: str) -> dict[str, Any]:
+        """The models to choose from, fetched when the user asks for the list."""
+        try:
+            models = self.cloud.models(provider)
+        except BackendError as exc:
+            raise ValueError(self.secrets.mask(str(exc))[:300]) from exc
+        return {"models": models}
+
+    def cloud_sign_in(self) -> dict[str, Any]:
+        """Starts the ChatGPT sign-in the user asked for; the result arrives as events."""
+        if not self._cloud_signing.acquire(blocking=False):
+            return {"started": False}
+        emit = self.server.emit
+        self.audit.write("cloud_sign_in_started", provider="chatgpt", by="user")
+
+        def run() -> None:
+            try:
+                emit("cloud.sign_in", {"state": "waiting"})
+                account = self.cloud.auth.sign_in(webbrowser.open)
+            except (SignInFailed, BackendError) as exc:
+                detail = self.secrets.mask(str(exc))[:300]
+                self.audit.write("cloud_sign_in_failed", provider="chatgpt", error=detail)
+                emit("cloud.sign_in", {"state": "failed", "detail": detail})
+                return
+            finally:
+                self._cloud_signing.release()
+            self.audit.write("cloud_signed_in", provider="chatgpt")
+            emit("cloud.sign_in", {"state": "done", "account": account})
+            self._cloud_changed()
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"started": True}
+
+    def cloud_sign_out(self) -> dict[str, Any]:
+        revoked = self.cloud.auth.sign_out()
+        self.audit.write("cloud_signed_out", provider="chatgpt", revoked=revoked, by="user")
+        self._cloud_changed()
+        return {"revoked": revoked}
 
     # ---- MCP keys and sign-in (ADR-0031) --------------------------------------------------------
     def _open_secrets(self, folder: Path) -> SecretStore:
@@ -431,6 +539,7 @@ class Application:
                         )
                     data = self.settings.to_dict()
                     data["model"].update(chosen)
+                    data["cloud"]["provider"] = ""  # the user set up a model on this computer
                     self.apply_settings(Settings.from_dict(data))
                 self.audit.write("inference_setup_finished", model=alias)
                 status("configured")
@@ -516,6 +625,7 @@ class Application:
         with self.settings_lock:
             data = self.settings.to_dict()
             data["model"].update(chosen)
+            data["cloud"]["provider"] = ""  # choosing a local model switches back to it
             self.apply_settings(Settings.from_dict(data))
         self.audit.write("model_chosen", model=alias, context=chat_memory, by="user")
         return {"downloading": False, "started": True}
@@ -565,6 +675,9 @@ class Application:
             if self.measure_status["state"] == "measuring":
                 return {"started": False}
             m = self.settings.model
+            if self.settings.cloud.provider:
+                raise ValueError("The speed test is for the model on this computer. Switch to it "
+                                 "first.")  # fmt: skip
             if m.external_url:
                 raise ValueError("SPA measures only the model server it starts itself.")
             if not m.gguf_path or not Path(m.gguf_path).is_file():
@@ -632,6 +745,7 @@ class Application:
                 stopped_model
                 and not self._closing.is_set()
                 and self.model.status["state"] == "measuring"
+                and not self.settings.cloud.provider
             ):
                 self.model.start(self.settings.model)
 
@@ -742,8 +856,28 @@ class Application:
         return {
             "running": running,
             "channel": self.browser.channel if running else None,
+            "name": self.browser.name if running or self.browser.signing_in else None,
+            "signing_in": self.browser.signing_in,
+            # The browsers SPA can drive here, for the choice in Settings (ADR-0042).
+            "installed": [
+                {"id": b, "name": installed.KINDS[b].name} for b in installed.installed()
+            ],
             "user_sites": list(self.settings.user_sites),
         }
+
+    def browser_sign_in(self, url: str = "") -> dict[str, Any]:
+        """Open the chosen browser as a normal window on SPA's profile, so the user can sign
+        in where sites refuse a browser that software controls (ADR-0042 §3)."""
+        if not self.settings.browser_use:
+            raise ValueError("Turn on browser use first.")
+        if self.agent.busy:
+            raise ValueError("SPA is using its browser for a task. Try again when it is done.")
+        try:
+            name = self.browser.sign_in(url.strip())
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        self.audit.write("browser_sign_in", by="user", browser=name)
+        return self.browser_status()
 
     def browser_open_window(self) -> dict[str, Any]:
         """Open SPA's browser so the user can sign in to their sites (ADR-0040 §2)."""
@@ -765,7 +899,7 @@ class Application:
         user's sites stays; the user edits it on its own."""
         if self.agent.busy:
             raise ValueError("SPA is using its browser for a task. Try again when it is done.")
-        if not self.browser.clear_data():
+        if not self.browser.clear_data(installed.profiles(self.folder)):
             self.audit.write("browser_data_clear_failed", by="user")
             raise ValueError(
                 "Some of SPA's browser data is still in use, so not all of it was deleted. "
@@ -845,7 +979,7 @@ class Application:
         write_connection(self.folder / "connection.json", port, self.server)
         self.audit.write("core_started", port=port, version=__version__)
         print(f"spa-core {__version__} listening on 127.0.0.1:{port}", flush=True)
-        self.model.start(self.settings.model)
+        self.restart_model()  # not while a cloud model is in use (ADR-0043)
         self._start_mcp()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:

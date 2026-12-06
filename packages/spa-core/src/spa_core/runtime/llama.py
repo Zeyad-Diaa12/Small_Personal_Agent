@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import http.client
 import os
 import secrets
@@ -17,9 +18,17 @@ from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
 from spa_core.config.settings import is_loopback_url
-from spa_core.runtime.setup import available_runtime, is_vulkan
+from spa_core.runtime.setup import available_runtime, is_gpu_build, is_vulkan
 
 Status = dict[str, Any]
+ON_CPU = (
+    "Running on the processor: the graphics card could not load the model "
+    "(details in llama-server-gpu.log). A newer graphics driver may help."
+)
+
+
+class _LoadFailed(RuntimeError):
+    """llama-server stopped while it loaded the model."""
 
 
 def free_port() -> int:
@@ -96,7 +105,6 @@ class LlamaServer:
         old: subprocess.Popen[bytes] | None,
     ) -> None:
         self._terminate(old)
-        proc = None
         try:
             if m.external_url:
                 # Prompts must stay on this computer (local-first): no model server elsewhere.
@@ -113,6 +121,29 @@ class LlamaServer:
             if binary is None or problem:
                 self._publish(generation, "missing", m.alias, problem)
                 return
+            try:
+                self._run(m, generation, binary)
+            except _LoadFailed:
+                if not (m.gpu_layers > 0 and is_gpu_build(binary)):
+                    raise RuntimeError("llama-server exited. See llama-server.log.") from None
+                # The GPU could not load the model (an old or broken driver, too little GPU
+                # memory): keep its log and run on the processor (2026-12-05).
+                log = self._log_dir / "llama-server.log"
+                log.replace(self._log_dir / "llama-server-gpu.log")
+                cpu = available_runtime(self._log_dir, "") or binary
+                on_cpu = dataclasses.replace(m, gpu_layers=0, device="", llama_server=str(cpu))
+                try:
+                    self._run(on_cpu, generation, cpu, note=ON_CPU)
+                except _LoadFailed:
+                    raise RuntimeError("llama-server exited. See llama-server.log.") from None
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._publish(generation, "error", m.alias, str(exc))
+
+    def _run(self, m: ModelSettings, generation: int, binary: Path, note: str = "") -> None:
+        """Start llama-server and serve until it stops. ``_LoadFailed`` if it stopped while
+        loading the model; RuntimeError if it stopped later."""
+        proc = None
+        try:
             port = free_port()
             key = secrets.token_urlsafe(32)
             args = server_args(binary, m, port)
@@ -130,16 +161,14 @@ class LlamaServer:
             deadline = time.monotonic() + 180
             while self._generation == generation and time.monotonic() < deadline:
                 if proc.poll() is not None:
-                    raise RuntimeError("llama-server exited. See llama-server.log.")
+                    raise _LoadFailed
                 if _healthy(port):
-                    self._connect(m, generation, f"http://127.0.0.1:{port}/v1", key)
+                    self._connect(m, generation, f"http://127.0.0.1:{port}/v1", key, note)
                     proc.wait()
                     raise RuntimeError("llama-server exited. See llama-server.log.")
                 time.sleep(0.25)
             if self._generation == generation:
                 raise RuntimeError("llama-server did not become ready in 3 minutes.")
-        except (OSError, RuntimeError, ValueError) as exc:
-            self._publish(generation, "error", m.alias, str(exc))
         finally:
             if proc is not None:
                 with self._lock:
@@ -155,6 +184,7 @@ class LlamaServer:
         generation: int,
         base_url: str,
         key: str | None = None,
+        note: str = "",
     ) -> None:
         try:
             backend = OpenAICompatBackend(m.alias, base_url, api_key=key, engine="llama.cpp")
@@ -164,7 +194,7 @@ class LlamaServer:
         with self._lock:
             if self._generation == generation:
                 self.backend = backend
-                self._set("ready", m.alias)
+                self._set("ready", m.alias, note)
 
     def _publish(self, generation: int, state: str, alias: str, detail: str) -> None:
         with self._lock:

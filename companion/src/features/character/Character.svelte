@@ -12,6 +12,7 @@
     dragging,
     sleeping,
     scale,
+    opacity = 100,
     ondown,
     onmove,
     onup,
@@ -27,6 +28,8 @@
     dragging: boolean;
     sleeping: boolean;
     scale: number;
+    /** How solid the character is, in percent; solid under the mouse and while carried. */
+    opacity?: number;
     ondown: (e: PointerEvent) => void;
     onmove: (e: PointerEvent) => void;
     onup: () => void;
@@ -35,10 +38,15 @@
     onactivate: () => void;
     onreactionend: () => void;
   } = $props();
+
+  // Carried along while the mouse button is held: either reaction loops until it is let go.
+  const looping = $derived(dragging && (reaction === "held" || reaction === "carried"));
 </script>
 
 <div
   class="character"
+  class:solid={dragging}
+  style="--alpha:{Math.max(30, Math.min(100, opacity)) / 100}"
   role="button"
   tabindex="0"
   aria-label={sleeping ? "SPA is asleep. Click to wake it." : "SPA. Double-click to open or close the chat, right-click for more."}
@@ -51,14 +59,20 @@
 >
   {#key bump}
     <div class="motion m-{reaction ?? 'none'}" class:carried={dragging}>
-      <Sprite {anim} {prop} {reaction} {scale} loop={reaction === "held" && dragging} {onreactionend} />
+      <Sprite {anim} {prop} {reaction} {scale} loop={looping} {onreactionend} />
     </div>
   {/key}
   <span class="shadow" class:far={dragging} aria-hidden="true" style="left:{7 * scale}px; width:{34 * scale}px"></span>
 </div>
 
 <style>
-  .character { position: relative; cursor: grab; touch-action: none; outline: none; padding-bottom: 8px; transition: padding 300ms ease-out, opacity 700ms ease-out, filter 700ms ease-out; }
+  .character {
+    position: relative; cursor: grab; touch-action: none; outline: none; padding-bottom: 8px;
+    opacity: var(--alpha, 1);
+    transition: padding 300ms ease-out, opacity 400ms ease-out, filter 700ms ease-out;
+  }
+  /* the user's opacity setting: solid again under the mouse, while carried or focused */
+  .character:hover, .character.solid, .character:focus-visible { opacity: 1; transition-duration: 300ms, 150ms, 700ms; }
   .character:active { cursor: grabbing; }
   .character:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
   .motion { position: relative; z-index: 1; transform-origin: 37.5% 100%; }
@@ -69,10 +83,22 @@
   .shadow.far { scale: 0.7 1; opacity: 0.5; }
 
   /* Asleep in bed: the bed stands on the window's bottom edge (the taskbar in a bottom
-     corner), and the whole scene dims a little. The stage (in the window) sets the class. */
-  :global(.stage.asleep) .character { padding-bottom: 0; opacity: 0.72; filter: saturate(0.7) brightness(0.95); }
-  :global(.stage.asleep) .character:hover { opacity: 0.92; }
+     corner), the scene dims into night colours, and a soft moonlit glow breathes behind the
+     bed. The stage (in the window) sets the class. */
+  :global(.stage.asleep) .character {
+    padding-bottom: 0; opacity: calc(var(--alpha, 1) * 0.78);
+    filter: saturate(0.72) brightness(0.93) hue-rotate(-8deg);
+  }
+  :global(.stage.asleep) .character:hover { opacity: 0.94; filter: saturate(0.85) brightness(0.98); }
   :global(.stage.asleep) .shadow { opacity: 0; }
+  .character::before {
+    content: ""; position: absolute; left: 4%; right: 22%; bottom: 0; height: 70%;
+    border-radius: 50% 50% 0 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at 50% 70%, rgba(150, 160, 230, 0.28), rgba(150, 160, 230, 0) 70%);
+    transition: opacity 1200ms ease-out;
+  }
+  :global(.stage.asleep) .character::before { opacity: 1; animation: moonglow 3600ms ease-in-out infinite; }
+  @keyframes moonglow { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
   :global(.stage.walking) .motion { animation: stroll 480ms steps(4) infinite; }
   @keyframes stroll { 0%, 100% { translate: 0 0; } 25% { translate: 0 -3px; } 50% { translate: 0 0; } 75% { translate: 0 -3px; } }
 
@@ -85,6 +111,22 @@
   .m-land { animation: squash 420ms steps(5) both; }
   .m-wave { animation: bob 700ms steps(6) both; }
   .m-yawn { animation: stretch 900ms steps(6) both; }
+  .m-surprised { animation: startle 640ms steps(7) both; }
+  .m-laugh { animation: rattle 880ms steps(8) both; }
+  .m-love { animation: float 1200ms steps(8) both; }
+  .m-cheer { animation: hop2 800ms steps(8) both; }
+  .m-carried.carried { animation: ride 1040ms steps(8) infinite; }
+  @keyframes startle { 0%, 100% { translate: 0 0; } 20% { translate: 0 -15px; scale: 0.95 1.07; } 50% { translate: 0 -6px; } 75% { translate: 0 0; scale: 1.06 0.94; } }
+  @keyframes rattle { 0%, 100% { translate: 0 0; } 12%, 62% { translate: -3px -3px; } 37%, 87% { translate: 3px 0; } 25%, 75% { translate: 0 -3px; } }
+  @keyframes float { 0%, 100% { translate: 0 0; } 30% { translate: 0 -6px; scale: 1.03 1.03; } 60% { translate: 0 -9px; } 85% { translate: 0 -3px; } }
+  @keyframes hop2 { 0%, 50%, 100% { translate: 0 0; } 20%, 70% { translate: 0 -12px; scale: 0.97 1.04; } 45%, 95% { scale: 1.04 0.96; } }
+  /* happily along for the ride: a big, easy swing, higher at the middle */
+  @keyframes ride {
+    0%, 100% { translate: -9px -12px; }
+    25% { translate: 0 -18px; scale: 1.02 0.99; }
+    50% { translate: 9px -12px; }
+    75% { translate: 0 -15px; scale: 1.02 0.99; }
+  }
   @keyframes hop { 0%, 100% { translate: 0 0; } 30% { translate: 0 -12px; scale: 0.97 1.04; } 60% { translate: 0 -6px; } 85% { translate: 0 0; scale: 1.04 0.96; } }
   @keyframes wiggle { 0%, 100% { translate: 0 0; } 20%, 60% { translate: -3px 0; } 40%, 80% { translate: 3px 0; } }
   @keyframes bob { 0%, 100% { translate: 0 0; } 25%, 75% { translate: 0 -6px; } 50% { translate: 0 -3px; } }
@@ -100,7 +142,7 @@
   @keyframes stretch { 0% { translate: 0 0; } 40% { translate: 0 -6px; scale: 0.97 1.05; } 100% { translate: 0 0; } }
 
   @media (prefers-reduced-motion: reduce) {
-    .motion, :global(.stage.walking) .motion { animation: none !important; }
+    .motion, :global(.stage.walking) .motion, .character::before { animation: none !important; }
     .character { transition: none; }
   }
 </style>

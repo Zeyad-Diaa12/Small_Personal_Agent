@@ -11,7 +11,8 @@ depend on a specific model or inference engine.
 | `spa_model.types` | `Message`, `ToolSpec` (MCP tool shape), `ToolCall`, `ModelResponse`, `GenerationConfig`, `BackendInfo` |
 | `spa_model.backend` | `ModelBackend` protocol, `BackendError` |
 | `spa_model.scripted` | `ScriptedBackend`: deterministic, model-free backend for tests |
-| `spa_model.openai_compat` | `OpenAICompatBackend`: talks to an OpenAI-compatible chat endpoint such as **llama.cpp's `llama-server`** |
+| `spa_model.openai_compat` | `OpenAICompatBackend`: talks to an OpenAI-compatible chat endpoint such as **llama.cpp's `llama-server`**, or OpenRouter (ADR-0043) |
+| `spa_model.responses` | `ResponsesBackend`: OpenAI's Responses API as the ChatGPT plan route uses it (streaming, `store: false`, tools in one namespace; ADR-0043) |
 
 No third-party runtime dependencies (standard library only).
 

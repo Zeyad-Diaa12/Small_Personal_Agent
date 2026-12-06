@@ -127,3 +127,10 @@ ADR-0026, ADR-0027).
 (a status line) and compare two full reads when rows were renumbered; classic tabs and list items get a
 real click; buttons are pressed with Space; a driver call that hangs restarts the driver; and the suite
 has six harder Test Pad tasks.
+
+## Note (2026-12-05)
+
+Typing actions (`type_text`, `set_value`) match a label only against fields (Edit, Document,
+ComboBox). In a chat app, "prompt" matched just a "Send prompt" button and the text went
+there. A label no field has means the window's only field, and the result says so; with
+several fields the error names them.

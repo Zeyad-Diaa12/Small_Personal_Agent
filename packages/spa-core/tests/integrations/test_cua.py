@@ -100,6 +100,22 @@ def test_every_tool_is_offered_except_the_held_back_ones(driver: cua.CuaDriver) 
     assert all(len(t.spec.description) <= 220 for t in tools.values() if t)
 
 
+def test_the_screen_is_one_step_away_and_honest_without_vision(
+    driver: cua.CuaDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked what was on the screen, a model listed window titles: the screenshot tool had to
+    be found first (reported 2026-12-05). It is offered every step; without vision it says
+    the model cannot see, instead of sending an image nobody looks at."""
+    monkeypatch.setattr("spa_core.integrations.private_windows.private_on_screen", lambda: None)
+    shot = driver.adapt(remote("get_desktop_state", images=1))
+    assert shot is not None and not shot.deferred
+    with pytest.raises(ToolFailed, match="cannot see images"):
+        shot.run({})
+    assert "get_desktop_state" not in SENT
+    driver.vision = lambda: True
+    assert images_of(shot.run({}))
+
+
 def test_a_tool_spa_does_not_know_is_deferred_with_unknown_risk(driver: cua.CuaDriver) -> None:
     tool = driver.adapt(remote("brand_new_tool"))
     assert tool is not None and tool.deferred and tool.risk == "unknown"
@@ -179,7 +195,10 @@ def test_telemetry_is_turned_off_and_confirmed() -> None:
 
 def test_driver_processes_get_the_private_environment(driver: cua.CuaDriver) -> None:
     server = driver.server()
-    assert server.env == cua.PRIVATE_ENV and server.settings.args == ["mcp"]
+    # No cursor overlay: it glided to where the driver thought a control was while the real
+    # input went to the control itself, and on another PC it stopped short of what was
+    # clicked (reported 2026-12-05). The companion shows what SPA does.
+    assert server.env == cua.PRIVATE_ENV and server.settings.args == ["mcp", "--no-overlay"]
     assert cua.PRIVATE_ENV["CUA_DRIVER_RS_TELEMETRY_ENABLED"] == "0"
     assert cua.PRIVATE_ENV["CUA_DRIVER_RS_UPDATE_CHECK"] == "0"
 
@@ -368,6 +387,7 @@ def test_full_screen_capture_is_refused_while_a_private_window_shows(
     from spa_core.integrations import private_windows as pw
 
     side = {"type": "object", "properties": {"max_image_dimension": {"type": "integer"}}}
+    driver.vision = lambda: True
     shot = driver.adapt(remote("get_desktop_state", side, images=1))
     assert shot is not None
     monkeypatch.setattr(pw, "private_on_screen", lambda: "a private window is on screen")

@@ -12,6 +12,7 @@ is only a confirmation. What may run without asking:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_core.integrations import code_hosts
+from spa_core.integrations.browser import installed
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -125,11 +127,91 @@ def _open_path(a: dict[str, Any]) -> str:
     return f"Opened the {kind} {path} for the user."
 
 
+# Browsers the user may name for open_url (ADR-0042 §5): SPA's choices, and Firefox.
+NAMED_BROWSERS = [(k.id, k.name, k.program) for k in installed.KINDS.values()] + [
+    ("firefox", "Mozilla Firefox", "firefox.exe")
+]
+
+
+# A web address in the user's words: a scheme, "www.", or a common top-level domain (not a
+# file name like notes.txt).
+WEB_ADDRESS = re.compile(
+    r"https?://|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|app|dev|co|edu|gov"
+    r"|me|tv|info|xyz|uk|de|fr|eg|sa|ae|in|us|ca|au)\b"
+)
+# Words that ask for a site rather than an app ("موقع" is Arabic for site).
+WEBSITE_WORDS = frozenset({"website", "websites", "site", "webpage", "web", "موقع"})
+
+
+def _named(app: str, words: set[str]) -> bool:
+    """Whether the user's words name the app: any word of its name ("word" for "Microsoft
+    Word"), leaving out the vendor and the file extension."""
+    parts = set(re.findall(r"\w+", app.removesuffix(".exe"))) - {"microsoft", "exe", "app"}
+    return bool(parts & words)
+
+
+def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
+    """The user asked for a website (named a browser, gave an address, or said "website") and
+    the model starts some other app: Qwen 3.5 2B started a desktop app of the same name as the
+    site (routing check, 2026-12-05). Any site, not one example."""
+    said = user_words.lower()
+    words = set(re.findall(r"\w+", said))
+    app = " ".join(str(a.get("name", "")).lower().split())
+    if any(bid in app for bid, _, _ in NAMED_BROWSERS) or "browser" in app:
+        return None  # starting a browser is fine: its result names open_url
+    named = next((bid for bid, _, _ in NAMED_BROWSERS if bid in words), None)
+    if named:
+        short = named.capitalize()
+        where = f" and browser '{short}'"
+        why = f"the user asked for {short}"
+    elif WEB_ADDRESS.search(said) or words & WEBSITE_WORDS:
+        where, why = "", "the user asked for a website"
+    elif _named(app, words):
+        return None
+    else:
+        # An app the model picked for a request that named none (2026-12-06).
+        return (
+            f"Not started: the user did not name {a.get('name')}. Ask them in one short question "
+            f"which app they want (you may suggest {a.get('name')}) and wait for the answer. If "
+            "they named it in other words, or told you to choose, call launch_app again.",
+            f"launch:{app}",
+        )
+    return (
+        f"Not started: {why}. To open the site, call open_url with its address{where}. If they "
+        f"really meant the {a.get('name')} desktop app, call launch_app again.",
+        f"launch:{app}",
+    )
+
+
+def _named_browser(name: str) -> tuple[str, Path]:
+    """The installed browser the user named ("Brave", "chrome"), and its program."""
+    wanted = " ".join(name.lower().split())
+    for bid, full, program in NAMED_BROWSERS:
+        if wanted in (bid, full.lower()) or bid in wanted.split():
+            path = installed.find_program(program)
+            if path is None:
+                break
+            return full, path
+    here = [full for _, full, program in NAMED_BROWSERS if installed.find_program(program)]
+    raise ToolFailed(
+        f"Error: {name} is not installed here. Installed browsers: {', '.join(here) or 'none'}."
+    )
+
+
 def _open_url(a: dict[str, Any]) -> str:
     url = str(a["url"]).strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ToolFailed("Error: only http and https web addresses can be opened.")
+    browser = str(a.get("browser") or "").strip()
+    if browser:
+        full, program = _named_browser(browser)
+        subprocess.Popen([str(program), url])  # noqa: S603 - an installed browser, no shell
+        return (
+            f"Opened {url} in {full}, the user's own browser with their sign-ins. SPA's browser "
+            f"tools cannot read it: to work in it, find its window with computer__list_windows "
+            f"(app '{full}') and use computer use."
+        )
     if not webbrowser.open(url):
         raise ToolFailed("Error: no web browser could be started.")
     return f"Opened {url} in the user's web browser."
@@ -172,7 +254,16 @@ def _launch_app(a: dict[str, Any]) -> str:
     if code_hosts.is_interpreter(match.stem) or match.stem.lower().endswith(" prompt"):
         raise ToolFailed(SHELL_REFUSAL)  # e.g. "power" would match "Windows PowerShell"
     open_with_default_app(str(match))
-    return f"Started {match.stem}."
+    started = f"Started {match.stem}."
+    browser = next((full for bid, full, _ in NAMED_BROWSERS if bid in match.stem.lower()), None)
+    if browser is None:
+        return started
+    # Models started the browser for a site in it (routing check, 2026-12-05) and then had
+    # no page: name the call that opens the site in it.
+    return (
+        f"{started} To open a website in it, call open_url with the site's address and "
+        f"browser '{match.stem}' ({browser})."
+    )
 
 
 def app_tools() -> list[Tool]:
@@ -194,8 +285,15 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "open_url",
-            "Open a web page in the user's web browser.",
-            object_schema(["url"], url=text_param("http or https address.")),
+            "Open any website by its address in the user's own browser, or in the browser "
+            "they name: 'in Brave' sets browser to 'Brave'.",
+            object_schema(
+                ["url"],
+                url=text_param("http or https address."),
+                browser=text_param(
+                    "The browser the user named, e.g. 'Brave'; omit for their default."
+                ),
+            ),
             risk="sensitive",
             run=_open_url,
             side_effects=("apps", "network"),
@@ -204,10 +302,12 @@ def app_tools() -> list[Tool]:
         ),
         tool(
             "launch_app",
-            "Start an installed app by its Start-menu name, e.g. 'Spotify' or 'Notepad'.",
+            "Start an installed desktop app by its Start-menu name, e.g. 'Notepad' or "
+            "'Word'. Not for websites: a site, in any browser, goes to open_url.",
             object_schema(["name"], name=text_param("The app's name.")),
             risk="sensitive",
             run=_launch_app,
+            steer=_launch_steer,
             side_effects=("apps",),
             companion_state="tool_use",
         ),

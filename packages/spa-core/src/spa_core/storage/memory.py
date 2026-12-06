@@ -59,6 +59,25 @@ FACTS_RANKED = 8
 FACT_CHARS = 300
 UNDO_KEPT = 50
 
+# Default apps and sites (ADR-0044): empty slots the Default apps page starts with, the
+# limits, and the browsers a site may name (those open_url takes), by id and shown name.
+STARTER_TASKS = ("Email", "Music", "Video", "Notes", "Chat", "Calendar", "Maps", "Web browser")
+MAX_DEFAULTS = 30
+TASK_CHARS, APP_CHARS, URL_CHARS = 40, 80, 200
+BROWSERS = {"edge": "Edge", "chrome": "Chrome", "brave": "Brave", "firefox": "Firefox"}
+_BROWSER_NAMES = {
+    **{k: k for k in BROWSERS},
+    **{v.lower(): k for k, v in BROWSERS.items()},
+    "microsoft edge": "edge", "google chrome": "chrome", "mozilla firefox": "firefox",
+}  # fmt: skip
+
+
+def describe_default(d: dict[str, str]) -> str:
+    """ "Music → Spotify", or "Email → https://mail.google.com in Brave"."""
+    target = d["app"] or d["url"]
+    where = f" in {BROWSERS[d['browser']]}" if d.get("browser") else ""
+    return f"{d['task']} → {target}{where}"
+
 
 class MemoryRefused(ValueError):
     pass
@@ -108,6 +127,9 @@ class Memory:
             " id INTEGER PRIMARY KEY, text TEXT NOT NULL, created TEXT NOT NULL);"
             "CREATE TABLE IF NOT EXISTS profile ("
             " key TEXT PRIMARY KEY, value TEXT NOT NULL, updated TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS defaults ("
+            " key TEXT PRIMARY KEY, task TEXT NOT NULL, app TEXT NOT NULL, url TEXT NOT NULL,"
+            " browser TEXT NOT NULL, updated TEXT NOT NULL);"
         )
         columns = {r[1] for r in self._db.execute("PRAGMA table_info(notes)")}
         if "source" not in columns:  # notes from before ADR-0036 were all saved in chats
@@ -238,6 +260,7 @@ class Memory:
         with self._lock:
             self._db.execute("DELETE FROM notes")
             self._db.execute("DELETE FROM profile")
+            self._db.execute("DELETE FROM defaults")
             if self._fts:
                 self._db.execute("INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')")
             self._db.commit()
@@ -288,6 +311,81 @@ class Memory:
                 self._db.execute("DELETE FROM profile WHERE key = ?", (key,))
             self._db.commit()
         return row[0] if row else ""
+
+    # ---- default apps and sites (ADR-0044) --------------------------------------------------
+    def defaults(self) -> list[dict[str, str]]:
+        """The defaults, by task name."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT task, app, url, browser FROM defaults ORDER BY key"
+            ).fetchall()
+        return [{"task": r[0], "app": r[1], "url": r[2], "browser": r[3]} for r in rows]
+
+    def set_default(
+        self, task: str, *, app: str = "", url: str = "", browser: str = "", by_agent: bool = False
+    ) -> dict[str, str]:
+        """Use an app, or a website (in a browser, if named), for a kind of task. A task of the
+        same name in any case is replaced. SPA's changes can be undone."""
+        task = check_text(task, TASK_CHARS)
+        app = check_text(app, APP_CHARS)
+        url = url.strip()
+        if not task:
+            raise MemoryRefused("Name the task, such as Music or Email.")
+        if bool(app) == bool(url):
+            raise MemoryRefused("Give either an app or a website address, not both.")
+        if url:
+            if len(url) > URL_CHARS or any(c.isspace() for c in url):
+                raise MemoryRefused(f"Use a web address of at most {URL_CHARS} characters.")
+            if not re.match(r"(?i)https?://[^/?#]+", url):
+                raise MemoryRefused("A website needs an http:// or https:// address.")
+            check_text(url, URL_CHARS)
+        wanted = " ".join(browser.lower().split())
+        if wanted and app:
+            raise MemoryRefused("A browser can only be set for a website.")
+        if wanted and wanted not in _BROWSER_NAMES:
+            raise MemoryRefused(f"The browser can be {', '.join(BROWSERS.values())}.")
+        entry = {"task": task, "app": app, "url": url, "browser": _BROWSER_NAMES.get(wanted, "")}
+        key = task.casefold()
+        with self._lock:
+            count = self._db.execute("SELECT COUNT(*) FROM defaults").fetchone()[0]
+            exists = self._db.execute("SELECT 1 FROM defaults WHERE key = ?", (key,)).fetchone()
+        if not exists and count >= MAX_DEFAULTS:
+            raise MemoryRefused(f"There can be at most {MAX_DEFAULTS} default apps.")
+        previous = self._write_default(key, entry)
+        if by_agent:
+            self._changed(
+                "default", task=task, text=describe_default(entry),
+                undo=lambda: self._write_default(key, previous),
+            )  # fmt: skip
+        else:
+            self._notify({"action": "default", "task": task})
+        return entry
+
+    def delete_default(self, task: str) -> bool:
+        """Remove a default (only the user, from Settings)."""
+        if self._write_default(" ".join(task.split()).casefold(), None) is None:
+            return False
+        self._notify({"action": "default", "task": task})
+        return True
+
+    def _write_default(self, key: str, entry: dict[str, str] | None) -> dict[str, str] | None:
+        """Write or delete one default; returns the one it replaced."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT task, app, url, browser FROM defaults WHERE key = ?", (key,)
+            ).fetchone()
+            if entry:
+                self._db.execute(
+                    "INSERT INTO defaults (key, task, app, url, browser, updated) "
+                    "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET "
+                    "task = excluded.task, app = excluded.app, url = excluded.url, "
+                    "browser = excluded.browser, updated = excluded.updated",
+                    (key, entry["task"], entry["app"], entry["url"], entry["browser"], _now()),
+                )
+            else:
+                self._db.execute("DELETE FROM defaults WHERE key = ?", (key,))
+            self._db.commit()
+        return dict(zip(("task", "app", "url", "browser"), row, strict=True)) if row else None
 
     # ---- undo -------------------------------------------------------------------------------
     def undo(self, change_id: str) -> bool:

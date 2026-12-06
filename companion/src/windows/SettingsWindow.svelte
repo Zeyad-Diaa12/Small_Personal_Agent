@@ -8,6 +8,7 @@
   import { NAV, TITLES, type Tab } from "../features/settings/format";
   import AboutPage from "../features/settings/pages/AboutPage.svelte";
   import AboutYouPage from "../features/settings/pages/AboutYouPage.svelte";
+  import DefaultAppsPage from "../features/settings/pages/DefaultAppsPage.svelte";
   import ActivityPage from "../features/settings/pages/ActivityPage.svelte";
   import AppearancePage from "../features/settings/pages/AppearancePage.svelte";
   import CompanionPage from "../features/settings/pages/CompanionPage.svelte";
@@ -27,7 +28,7 @@
 
   const PAGES: Record<Exclude<Tab, "start">, Component<{ store: SettingsStore }>> = {
     companion: CompanionPage, appearance: AppearancePage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
-    computer: ComputerPage, browser: BrowserPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
+    computer: ComputerPage, browser: BrowserPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, defaults: DefaultAppsPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
   };
 
   const store = new SettingsStore();
@@ -39,7 +40,7 @@
   let welcome = $state(!welcomeDone());
   let wasConnected = false;
   const status = $derived(!core.connected ? "Core disconnected" :
-    core.model.state === "ready" ? "Model ready" :
+    core.model.state === "ready" ? (core.model.cloud ? `Cloud model ready · ${core.model.cloud}` : "Model ready") :
     core.model.state === "starting" ? "Starting model" :
     core.model.state === "measuring" ? "Measuring speed" :
     core.model.state === "missing" ? "Model setup" : "Model needs attention");
