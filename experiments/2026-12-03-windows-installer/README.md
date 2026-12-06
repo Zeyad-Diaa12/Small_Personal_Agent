@@ -64,7 +64,8 @@ four minutes).
   - when the companion ends, its core stops and removes `connection.json`;
   - uninstalling while SPA runs closes it and removes everything.
 - **Release build:** `.github/workflows/release.yml` runs the build and the smoke test on a clean
-  Windows runner (on `v*` tags, by hand, and on pull requests that change this build) and keeps
+  Windows runner (on `v*` tags, and by hand: a change to this build is checked with
+  `gh workflow run release.yml --ref <branch>` before it merges) and keeps
   the installer, its checksum and the notices as a build artifact. A `v<version>-preview`
   tag also publishes that build on the repository's Releases page as an unsigned pre-release
   (ADR-0020 note, 2026-12-05). It does not sign.

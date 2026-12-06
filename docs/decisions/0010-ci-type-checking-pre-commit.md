@@ -64,3 +64,24 @@ fails when a committed sprite sheet differs from what the art generator draws.
 **Note (2026-12-04, ADR-0020):** a second workflow, `release.yml`, builds and smoke-tests the
 Windows installer on tags, by hand, and on pull requests that change the installer build. It
 needs no secrets and publishes nothing; its output is a build artifact.
+
+**Note (2026-12-06): fewer Actions minutes.** The private repository used 90% of its 2,000
+monthly minutes in early December. A CI run cost about 39 billed minutes, 30 of them on
+Windows. Each PR paid that on every push, and once more after the merge. So, as the
+consequences above allowed:
+
+- A first `changes` job reads `git diff` against the PR's base, or against the previous `main`.
+  Python tests run only when `packages/`, `eval/`, `pyproject.toml` or `uv.lock` changed. The
+  companion job runs only when `companion/` changed. Lint and pyright always run on Ubuntu.
+- pytest runs on Ubuntu with Python 3.12 and the latest Python. On pull requests it also runs
+  on Windows with Python 3.12, the Python the installer ships. The decision above still holds
+  across the set: Windows plus another OS, Python 3.12 plus the latest.
+- The Windows jobs run only on pull requests. A push to `main` gets lint and the Ubuntu tests,
+  since its change was already tested in its PR.
+- `release.yml` no longer runs on pull requests. A change to the installer build is checked
+  by running it by hand on its branch (`gh workflow run release.yml --ref <branch>`).
+- Every job has a timeout, so a stuck run can't use up minutes.
+
+A Python-only PR push now costs about 21 billed minutes instead of 39, and the merge about 9
+instead of 39. If the repository becomes public, standard runners cost no minutes and this
+note can be revisited.

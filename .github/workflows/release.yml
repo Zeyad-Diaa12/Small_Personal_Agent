@@ -8,12 +8,8 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-  # A change to the installer build is checked the same way before it merges.
-  pull_request:
-    paths:
-      - "experiments/2026-12-03-windows-installer/**"
-      - "companion/vite.config.ts"
-      - ".github/workflows/release.yml"
+  # A change to the installer build is checked by running this workflow by hand on its branch
+  # before it merges: `gh workflow run release.yml --ref <branch>` (ADR-0010 note, 2026-12-06).
 
 permissions:
   contents: read
