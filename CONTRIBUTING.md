@@ -4,7 +4,8 @@ Thank you for helping build SPA! It is a developer preview. Code, tests, art, do
 are all welcome, as long as they keep SPA private, safe and honest.
 
 Read [AGENTS.md](AGENTS.md) before your first change. It is the single rulebook for humans and AI
-coding agents. This page is the practical guide.
+coding agents. This page is the practical guide. Everyone taking part follows the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to contribute
 
@@ -21,11 +22,8 @@ coding agents. This page is the practical guide.
 ## Security
 
 Do **not** report security problems in a public issue. Use GitHub's
-[private vulnerability reporting](../../security/advisories/new) instead. Include what is
-affected, how to reproduce it, and the impact you see. Examples are a way around an approval, a
-prompt injection that leads to action, data leaving the device unexpectedly, or a secret written
-to disk or logs. You will get a reply, and you will be credited when the fix ships, unless you
-prefer not to be.
+[private vulnerability reporting](../../security/advisories/new) instead. [SECURITY.md](SECURITY.md)
+says what to include and what counts as a security bug.
 
 ## Set up
 
