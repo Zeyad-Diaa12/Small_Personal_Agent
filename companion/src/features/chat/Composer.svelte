@@ -13,7 +13,8 @@
   let drafts = $state<Draft[]>([]);
   let reading = $state(0); // images still being shrunk
   let notice = $state("");
-  let dropping = $state(false);
+  // Files are being dragged over the chat (the companion window watches drops, ADR-0049).
+  let { dropping = false }: { dropping?: boolean } = $props();
   let sees: boolean | null = null; // whether the model in use can see images; asked when needed
 
   const NO_VISION = "This model can't see images. Turn on “Let SPA see screenshots” in Settings › Model.";
@@ -84,29 +85,13 @@
     input?.focus();
   }
 
-  let unlistenDrop: (() => void) | undefined;
-  onMount(() => {
-    // Files dropped on the window come from the shell with their full paths (ADR-0049).
-    import("@tauri-apps/api/webview")
-      .then(({ getCurrentWebview }) =>
-        getCurrentWebview().onDragDropEvent((ev) => {
-          const p = ev.payload;
-          if (p.type === "over" || p.type === "enter") dropping = ready && !core.busy;
-          else if (p.type === "leave") dropping = false;
-          else if (p.type === "drop") {
-            dropping = false;
-            if (ready && !core.busy && p.paths.length) addPaths(p.paths);
-          }
-        }),
-      )
-      .then((stop) => (unlistenDrop = stop))
-      .catch(() => {}); // outside the companion shell (tests in a browser): no drops
-    return core.onEvent((m) => { if (m === "settings.changed" || m === "model.status") sees = null; });
-  });
-  onDestroy(() => {
-    unlistenDrop?.();
-    drafts.forEach(release);
-  });
+  /** Files dropped on the window (the companion window routes them here) or picked. */
+  export function attach(paths: string[]): Promise<void> {
+    return addPaths(paths);
+  }
+
+  onMount(() => core.onEvent((m) => { if (m === "settings.changed" || m === "model.status") sees = null; }));
+  onDestroy(() => drafts.forEach(release));
   let input: HTMLTextAreaElement | undefined = $state();
   let modeOpen = $state(false);
   let skills = $state<{ name: string; description: string }[]>([]);

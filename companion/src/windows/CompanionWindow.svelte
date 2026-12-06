@@ -2,6 +2,7 @@
   // The transparent main window: composes the character, speech bubble, menu, and chat panel
   // (ADR-0025 §4). Sleep, speech, and window placement live in features/character/.
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
   import { core } from "../core/client.svelte";
@@ -9,7 +10,7 @@
   import Character from "../features/character/Character.svelte";
   import CharacterMenu from "../features/character/CharacterMenu.svelte";
   import ChatBadge from "../features/character/ChatBadge.svelte";
-  import { CLICK, DRAG, PET, nextRemark, pickNew, type LineKind } from "../features/character/chatter";
+  import { CLICK, DRAG, DROP, PET, nextRemark, pickNew, type LineKind } from "../features/character/chatter";
   import { look } from "../features/character/look.svelte";
   import { SleepController } from "../features/character/sleep.svelte";
   import { SpeechController } from "../features/character/speech.svelte";
@@ -76,6 +77,32 @@
   }
   const toggleChat = () => (open ? closeChat() : openChat());
 
+  // ---- files dropped on the window (ADR-0049) ------------------------------------------------
+  let dropOnChat = $state(false); // files are being dragged over the open chat
+  let peeked = false; // the character already noticed this drag
+
+  /** Whether a drop point (physical pixels in the window) is over the open chat. */
+  function overChat(pos: { x: number; y: number }): boolean {
+    if (!open) return false;
+    const el = document.elementFromPoint(pos.x / devicePixelRatio, pos.y / devicePixelRatio);
+    return !!el?.closest('[aria-label="SPA chat"]');
+  }
+
+  /** On the open chat, files join the message being written. Anywhere else, even asleep in
+   * bed, the character catches them with a random reaction and opens a new chat with them;
+   * while a task runs they wait in the current chat's message box instead. */
+  async function filesDropped(paths: string[], onChat: boolean): Promise<void> {
+    sleepCtrl.touch();
+    if (onChat) return void chat?.attach(paths);
+    if (sleepCtrl.sleeping) await sleepCtrl.wake();
+    react(pickNew("drop", DROP));
+    speak("catch", true);
+    if (core.connected && !core.busy) await core.request("chats.new").catch(() => {});
+    await openChat(false);
+    await tick();
+    await chat?.attach(paths);
+  }
+
   const sleepCtrl: SleepController = new SleepController({
     canSleep: () => !dragging && !core.busy && !core.approvals.length && core.waiting === null && !confirmQuit,
     isChatOpen: () => open,
@@ -136,6 +163,27 @@
           moveTimer = setTimeout(() => open && !dragging && place(true), 300);
         })
         .then((f) => offs.push(f));
+      // The shell gives dropped files with their full paths, wherever they land on the window.
+      getCurrentWebview()
+        .onDragDropEvent((ev) => {
+          const p = ev.payload;
+          if (p.type === "enter" || p.type === "over") {
+            dropOnChat = overChat(p.position);
+            if (!dropOnChat && !peeked && !sleepCtrl.sleeping) {
+              peeked = true;
+              react("surprised");
+              speak("peek");
+            }
+          } else if (p.type === "leave") {
+            dropOnChat = peeked = false;
+          } else {
+            const onChat = overChat(p.position);
+            dropOnChat = peeked = false;
+            if (p.paths.length) filesDropped(p.paths, onChat);
+          }
+        })
+        .then((f) => offs.push(f))
+        .catch(() => {});
     } catch {
       /* outside Tauri */
     }
@@ -284,7 +332,7 @@
   style="--stage-w:{stageW}px; --stage-h:{stageH}px; --chat-w:{CHAT_W}px; --chat-h:{CHAT_H}px; --body-x:{bodyX}px; --head-top:{headTop}px; --say-top:{sayTop}px"
 >
   {#if open}
-    <ChatPanel bind:this={chat} bind:confirmQuit left={placement.chatLeft} onclose={closeChat} />
+    <ChatPanel bind:this={chat} bind:confirmQuit left={placement.chatLeft} dropping={dropOnChat} onclose={closeChat} />
   {/if}
 
   <div class="stage" class:asleep={inBed} class:walking={sleepCtrl.phase === "walk"}>

@@ -8,7 +8,7 @@ import type { AttachmentWire } from "../../core/types";
 export const MAX_IMAGES = 4;
 export const MAX_FILES = 10;
 const MAX_SIDE = 1280;
-const MAX_BYTES = 1_400_000; // under the core's 1.5 MB limit
+const MAX_BYTES = 650_000; // under the core's 700 KB limit, so 4 images fit in one message
 const IMAGE_FILE = /\.(png|jpe?g|gif|bmp|webp)$/i;
 
 export interface Draft {
@@ -70,7 +70,7 @@ export async function shrinkImage(source: Blob, name: string): Promise<Draft> {
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   let jpeg = await encode(canvas, 0.9);
-  for (const q of [0.75, 0.6]) if (jpeg.size > MAX_BYTES) jpeg = await encode(canvas, q);
+  for (const q of [0.75, 0.6, 0.45]) if (jpeg.size > MAX_BYTES) jpeg = await encode(canvas, q);
   if (jpeg.size > MAX_BYTES) throw new Error("That image is too big to send.");
   return { id: ++nextId, kind: "image", name, data: await base64(jpeg), thumb: URL.createObjectURL(jpeg) };
 }

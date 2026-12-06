@@ -21,6 +21,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(core_process::CoreProcess::default())
         .manage(placement::Placement::default())
+        .manage(attach::Chosen::default())
+        .on_window_event(attach::on_window_event)
         .plugin(tray::kill_switch_plugin())
         // Used from Rust only (attach.rs); the web view has no dialog permission (ADR-0049).
         .plugin(tauri_plugin_dialog::init())

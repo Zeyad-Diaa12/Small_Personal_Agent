@@ -36,9 +36,14 @@ message. The WebSocket also caps one message at 256 KB, which a screenshot excee
 ## Decision
 
 1. **Ways to attach.** A paper-clip button opens the Windows Open dialog; Ctrl+V pastes an image
-   from the clipboard; files dropped on the chat attach too. Each attachment shows as a chip
-   (a thumbnail for an image) that can be removed before sending. A message may be attachments
-   alone.
+   from the clipboard; files dropped on the open chat attach to the message being written. Each
+   attachment shows as a chip (a thumbnail for an image) that can be removed before sending. A
+   message may be attachments alone.
+   - **Dropped on the character.** Files dropped anywhere else on the companion, with the chat
+     closed or even while the character sleeps in bed, open a **new chat** with them attached
+     (the character wakes first). The character catches them with a reaction and a line picked
+     at random each time; both answer the user's own drop (ADR-0021), never agent work. While a
+     task runs no new chat can start, so the files wait in the current chat's message box.
 2. **Images.** Pasted images, and picked or dropped image files (PNG, JPEG, GIF, BMP, WebP), are
    shrunk in the companion to at most 1280 pixels on the longest side and sent as JPEG, at most
    4 per message. They are sent only while vision is active for the model in use (ADR-0030; for
@@ -54,12 +59,14 @@ message. The WebSocket also caps one message at 256 KB, which a screenshot excee
    chat history keeps the user's words plus a line such as "[Attached: 1 image]"; events and
    the audit log carry each attachment's kind and name (and a file's path), never its bytes.
 6. **Transport.** `instruction.submit` takes an optional `attachments` list. The WebSocket
-   message cap rises from 256 KB to 4 MB, and the core refuses an image over 1.5 MB, a type
-   other than PNG or JPEG, or more than the counts above.
+   message cap rises from 256 KB to 4 MB. The core refuses an image over 700 KB (so four still
+   fit in one message after base64), a type other than PNG or JPEG, or more than the counts
+   above. The companion lowers the JPEG quality until an image fits.
 7. **Least privilege.** The companion shell gains two commands of its own: one opens the Open
    dialog (through `tauri-plugin-dialog`, MIT or Apache-2.0, used from Rust only; the web view
-   gets no dialog permission) and one reads an image file the user picked or dropped, capped at
-   25 MB and to image extensions.
+   gets no dialog permission) and one reads an image file, capped at 25 MB and to image
+   extensions. It reads only a path the user picked in that dialog or dropped on the window,
+   which the shell itself records; any other path is refused.
 
 ## Consequences
 

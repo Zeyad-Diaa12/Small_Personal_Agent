@@ -24,6 +24,13 @@ export const LINES = {
     "Nighty night!", "Snooze mode!", "Bedtime!", "Dreaming of bytes…", "Off to dreamland!",
   ],
   morning: ["I'm up!", "Yawn… hi!", "Ready!", "Good morning!", "Ready when you are!"],
+  // A file or image dropped on the character (ADR-0049): it opens a new chat with it.
+  catch: [
+    "Ooh, for me?", "Got it!", "Special delivery!", "Nice catch!", "What's this?", "Ooh, shiny!",
+    "Into the chat it goes!", "Thanks!", "Caught it!", "Let's take a look!",
+  ],
+  // Something is being dragged over the character.
+  peek: ["Ooh, what's that?", "For me?", "Drop it here!", "I'll catch it!"],
 };
 export type LineKind = keyof typeof LINES;
 
@@ -44,6 +51,8 @@ export const line = (kind: LineKind) => pickNew(`line:${kind}`, LINES[kind]);
 export const CLICK: Reaction[] = ["poked", "giggle", "surprised", "laugh", "cheer", "love"];
 export const PET: Reaction[] = ["petted", "love"];
 export const DRAG: Reaction[] = ["held", "carried"];
+/** Reactions to a file or image dropped on the character, one picked at random each time. */
+export const DROP: Reaction[] = ["surprised", "cheer", "laugh", "love", "giggle", "wave"];
 
 /** How likely a reaction comes with words, for each "Says things" choice. Sleep and waking
  * always say their line unless it is off. */

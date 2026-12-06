@@ -65,7 +65,6 @@ def test_images_are_refused_when_the_model_cannot_see() -> None:
         ({"kind": "image", "mime": "image/png", "data": base64.b64encode(b"abc").decode()},
          "not a valid image"),
         ({"kind": "file", "path": "relative.txt"}, "full path"),
-        ({"kind": "file", "path": "C:/no/such/place/x.txt"}, "not found"),
         ({"kind": "other"}, "unknown attachment"),
     ],
 )  # fmt: skip
@@ -74,12 +73,24 @@ def test_bad_attachments_are_refused(item: dict, message: str) -> None:
         parse([item], sees_images=True)
 
 
+def test_a_missing_file_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="not found"):
+        parse([{"kind": "file", "path": str(tmp_path / "missing.txt")}], sees_images=True)
+
+
 def test_limits() -> None:
     with pytest.raises(ValueError, match="at most"):
         parse([_image()] * (MAX_IMAGES + 1), sees_images=True)
     big = PNG + b"\x00" * MAX_IMAGE_BYTES
     with pytest.raises(ValueError, match="too big"):
         parse([_image(big)], sees_images=True)
+
+
+def test_the_most_images_still_fit_in_one_websocket_message() -> None:
+    from spa_core.api.server import MAX_MESSAGE_BYTES
+
+    base64_size = MAX_IMAGES * MAX_IMAGE_BYTES * 4 // 3
+    assert base64_size + 64_000 < MAX_MESSAGE_BYTES  # room for the text and the JSON around it
 
 
 def test_path_limit(tmp_path: Path) -> None:

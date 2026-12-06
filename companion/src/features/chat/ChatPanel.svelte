@@ -12,14 +12,22 @@
   let {
     left,
     confirmQuit = $bindable(false),
+    dropping = false,
     onclose,
-  }: { left: boolean; confirmQuit?: boolean; onclose: () => void } = $props();
+  }: { left: boolean; confirmQuit?: boolean; dropping?: boolean; onclose: () => void } = $props();
 
   let composer: Composer | undefined = $state();
   let showHistory = $state(false);
 
   export function focus() {
     composer?.focus();
+  }
+
+  /** Attach dropped files to the message being written (ADR-0049). */
+  export async function attach(paths: string[]) {
+    showHistory = false;
+    await tick();
+    await composer?.attach(paths);
   }
 
   export async function showExample(example: string) {
@@ -44,7 +52,7 @@
       <MessageList onsuggest={(s) => composer?.send(s)} />
       <TaskBar />
       {#if !core.stopped}
-        <Composer bind:this={composer} />
+        <Composer bind:this={composer} {dropping} />
       {/if}
     {/if}
   </section>

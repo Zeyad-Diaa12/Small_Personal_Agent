@@ -17,7 +17,9 @@ from spa_model import Image
 
 MAX_IMAGES = 4
 MAX_PATHS = 10
-MAX_IMAGE_BYTES = 1_500_000  # the companion sends JPEGs of at most 1280 px, far below this
+# The companion sends JPEGs of at most 1280 px, usually far smaller. Four at this size still fit
+# in one WebSocket message (MAX_MESSAGE_BYTES) after base64.
+MAX_IMAGE_BYTES = 700_000
 _MAGIC = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
 NO_VISION = (
     "This model cannot see images. Turn on 'Let SPA see screenshots' in Settings > Model, "
