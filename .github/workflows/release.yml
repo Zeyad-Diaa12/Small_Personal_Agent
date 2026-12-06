@@ -1,6 +1,6 @@
 # Release build (ADR-0020): build the Windows installer on a clean runner, install it, check
 # that its core and llama.cpp start, uninstall it, and keep the installer, its checksum and the
-# third-party notices as a build artifact. A tag v<version>-preview.<n> also publishes that
+# third-party notices as a build artifact. A tag v<version>-preview also publishes that
 # build as a GitHub pre-release (ADR-0020 note, 2026-12-05). Signing is still open.
 name: Release build
 
@@ -37,8 +37,8 @@ jobs:
         run: |
           $version = (Get-Content companion/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $tag = $env:TAG
-          if ($tag -notmatch "^v$([regex]::Escape($version))-preview\.\d+$") {
-            throw "Tag $tag does not match v$version-preview.<n> (the app's version is $version)."
+          if ($tag -ne "v$version-preview") {
+            throw "Tag $tag does not match v$version-preview (the app's version is $version)."
           }
       - uses: astral-sh/setup-uv@v10.4.0
         with:
@@ -99,6 +99,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          VERSION="${TAG#v}"
+          VERSION="${VERSION%-preview}"
           cat > notes.md <<'EOF'
           **A preview of SPA for Windows 10 and 11 (x64).** Download `SPA-Preview_…_x64-setup.exe` and run it; it installs for your Windows user only.
 
@@ -107,7 +109,7 @@ jobs:
           - `windows-quick-start.md` explains setup, uninstalling and what each data choice removes. The `.sha256` file holds the installer's checksum.
           EOF
           gh release create "$TAG" release/* \
-            --title "SPA Preview ${TAG#v}" \
+            --title "SPA Preview ${VERSION}" \
             --prerelease \
             --verify-tag \
             --notes-file notes.md \
