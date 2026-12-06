@@ -19,3 +19,26 @@ pub(crate) fn primary_button_down() -> bool {
         false
     }
 }
+
+/// The cursor's position on the screen in physical pixels, where the system can tell.
+pub(crate) fn cursor_position() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetCursorPos(point: *mut Point) -> i32;
+        }
+        let mut point = Point { x: 0, y: 0 };
+        // SAFETY: GetCursorPos writes one POINT into the struct it is given.
+        (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}

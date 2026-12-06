@@ -21,6 +21,8 @@ export const sleepMove = (corner: string, animate: boolean) => invoke<void>("sle
 export const wakeMove = (animate: boolean) => invoke<void>("wake_move", { animate });
 /** Whether the left mouse button is held (the web view gets no events during an OS drag). */
 export const primaryButtonDown = () => invoke<boolean>("primary_button_down");
+/** Move the window with the cursor until the left button is released (the user's drag). */
+export const followDrag = () => invoke<void>("follow_drag");
 export const openSettings = () => invoke<void>("open_settings");
 export async function openFirstChat() {
   const main = await Window.getByLabel("main");

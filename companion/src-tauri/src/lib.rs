@@ -32,6 +32,7 @@ pub fn run() {
             placement::place_window,
             placement::sleep_move,
             placement::wake_move,
+            placement::follow_drag,
             input::primary_button_down
         ])
         .build(tauri::generate_context!())

@@ -6,6 +6,7 @@ kill-switch shortcut, the settings window, and starting/stopping the agent core 
 `app-icon.png` (made from the first idle frame) with `pnpm tauri icon src-tauri/app-icon.png -o src-tauri/icons`.
 
 `src/lib.rs` only builds the app; each concern has its own module: `core_process.rs` (start,
-find and stop the core), `placement.rs` (window size and position, gliding to sleep),
-`input.rs` (mouse state during an OS drag), `windows.rs` (settings, show/hide, quit) and
+find and stop the core), `placement.rs` (window size and position, gliding to sleep, and
+moving the window with the cursor while the user drags the character), `input.rs` (mouse
+button and cursor state), `windows.rs` (settings, show/hide, quit) and
 `tray.rs` (tray menu and kill-switch shortcut).

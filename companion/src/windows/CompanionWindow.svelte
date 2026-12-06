@@ -17,7 +17,7 @@
   import { WindowPlacement } from "../features/character/windowPlacement.svelte";
   import ChatPanel from "../features/chat/ChatPanel.svelte";
   import { FIRST_CHAT_EXAMPLE, walkthroughState, welcomeDone } from "../features/settings/walkthrough";
-  import { openSettings, primaryButtonDown, quitApp } from "../platform/window";
+  import { followDrag, openSettings, primaryButtonDown, quitApp } from "../platform/window";
 
   const CHAT_W = 360;
   const CHAT_H = 540;
@@ -212,9 +212,14 @@
     const how = pickNew("drag", DRAG);
     react(how);
     speak(how === "held" ? "scared" : "carried");
-    getCurrentWindow().startDragging().catch(() => {});
-    await wait(120);
-    while (await primaryButtonDown().catch(() => false)) await wait(80);
+    // SPA moves the window with the cursor until the button is released. Where it can't read
+    // the cursor, the system's own move loop takes the drag, and SPA watches the button.
+    const followed = await followDrag().then(() => true, () => false);
+    if (!followed) {
+      getCurrentWindow().startDragging().catch(() => {});
+      await wait(120);
+      while (await primaryButtonDown().catch(() => false)) await wait(80);
+    }
     dragging = false;
     react("land");
     speak("land");
