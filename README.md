@@ -9,7 +9,7 @@ It works with your files, apps and the web, runs on your own computer, and alway
 anything risky.
 
 [![CI](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.1.0--preview.2-e3a832)](../../releases)
+[![Release](https://img.shields.io/badge/release-v0.2.0--preview.1-e3a832)](../../releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1f2a44)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078d4)](docs/windows-quick-start.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)](pyproject.toml)
