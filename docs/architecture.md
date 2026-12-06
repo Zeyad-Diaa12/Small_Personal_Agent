@@ -20,6 +20,18 @@ are in [ADR-0025](decisions/0025-code-structure-and-layering.md).
 The companion only shows what the core reports and sends the user's commands (honest
 companion, ADR-0021). The core is the single source of truth.
 
+## Capability Map (Conceptual Roles vs. Code)
+
+SPA targets 8–16 GB consumer PCs (ADR-0003), so logical capabilities share one process and
+avoid loading extra models unless needed:
+
+| Capability | Backing implementation | Where it lives |
+|---|---|---|
+| **SPA Runtime** | Hardware-aware local llama.cpp + optional cloud models, policy & undo journal | `runtime/`, `policy/`, `tools/changes.py` |
+| **SPA Core & Vision** | Active 2B–9B GGUF model + on-demand `mmproj` vision projector (ADR-0030) | `runtime/llama.py`, `agent/` |
+| **SPA Context Engine** | Prompt assembly, token budgets, compaction, folding, memory & recall | `agent/context_pipeline.py`, `agent/prompt.py`, `storage/memory.py` |
+| **SPA Reflex / Expert / Skill Compiler** | Deterministic fast-path, on-demand escalation, and error/skill learning *(planned, Phase 5 & 8)* | Extends `agent/` (`step_executor.py`, `guards.py`, future `learning/`) |
+
 ## Core: `packages/spa-core/src/spa_core/`
 
 Layers from top to bottom. A module imports only from its own layer or the layers below.
@@ -28,14 +40,15 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 |---|---|---|
 | entry | `cli.py`, `__main__.py` | `spa-core` command: parses arguments, runs `Application` |
 | composition root | `app.py` | `Application`: builds every service once and wires them together |
-| transport | `api/` | `server.py` WebSocket transport, `handlers.py` RPC methods, `connection.py` |
-| behaviour | `agent/` | `controller.py` (the loop), `approvals.py`, `context.py` (context budget, folding a long running task, ADR-0037), `pieces.py` (big input kept aside and read with `read_more`, ADR-0037), `compaction.py` (summarizing long chats), `recall.py` (looking back at their summarized part, ADR-0034), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (the skill list and `/skill-name`, ADR-0032), `prompt.py`, `events.py`, `chats.py` (the open chat: recording and switching), `report.py` and `undo.py` (the task report and Undo task, ADR-0045) |
-| capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `changes.py` (file changes through the Recycle Bin, recorded for Undo task, ADR-0045), `builtin/` (one module per tool family; `browser.py` drives SPA's browser, ADR-0040) |
-| | `integrations/` | `mcp.py`: tools from MCP servers, on this computer or remote; `mcp_oauth.py`: signing in to them (ADR-0031); `cua.py`, `cua_tools.py` and `cua_grounding.py`: computer use through cua-driver (bundled by the installer, ADR-0039), its tool catalog, and grounding actions in what a window shows (ADR-0026, ADR-0029, ADR-0035); `private_windows.py`: windows that are off-limits; `recycle_bin.py`: the Windows Recycle Bin (ADR-0045); `win32_ui.py`: a window's classic controls as the window manager shows them, for dialogs that block the driver and classic tabs (ADR-0038); `browser/`: SPA's own browser through Playwright, its profile and the page reader (ADR-0040); `installed.py` finds Edge, Chrome and Brave and names SPA's profile for each (ADR-0042) |
-| | `policy/` | `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py`, `private_text.py` (the user's own data in a call, ADR-0041), `danger.py` (page buttons that pay or delete, ADR-0041) |
+| transport | `api/` | `server.py` WebSocket transport, `handlers.py` facade, `routers/` domain RPC routers (`agent_rpc`, `settings_rpc`, `memory_rpc`, `model_rpc`, `capabilities_rpc`), `connection.py` |
+| application services | `services/` | `model_service.py` (local/cloud switching, catalog, vision), `setup_service.py` (downloads & speed tests), `mcp_service.py` (MCP lifecycle, secrets, OAuth, cua-driver), `skill_service.py`, `browser_service.py` |
+| behaviour | `agent/` | `controller.py` (lifecycle & loop), `state.py` (`SessionState`, `TaskRun`), `guards.py` (`LoopGuard`), `step_executor.py` (`StepExecutor`), `context_pipeline.py` (`ContextPipeline`), `approvals.py`, `context.py` (context budget & folding, ADR-0037), `pieces.py` (`read_more`, ADR-0037), `compaction.py`, `recall.py` (ADR-0034), `tool_finder.py` (`find_tools`, ADR-0029), `skills.py` (ADR-0032), `prompt.py`, `events.py`, `chats.py`, `report.py` and `undo.py` (ADR-0045) |
+| capabilities | `tools/` | `base.py` (`Tool`, risks, schema helpers), `registry.py`, `changes.py` (file changes through the Recycle Bin, recorded for Undo task, ADR-0045), `builtin/` (one module per tool family; `browser/` subpackage drives SPA's browser, ADR-0040) |
+| | `integrations/` | `mcp.py`, `mcp_oauth.py` (ADR-0031); `cua/` (`driver.py`, `diffing.py`, `predicates.py`, `schema.py`, `constants.py`), `cua_tools.py`, `cua_grounding.py` (computer use through cua-driver, ADR-0026, ADR-0029, ADR-0035, ADR-0039); `private_windows.py`; `recycle_bin.py` (ADR-0045); `win32_ui.py` (ADR-0038); `browser/` (`session.py`, `reader.py`, `installed.py`, ADR-0040, ADR-0042) |
+| | `policy/` | `types.py` (`Decision`, `PolicyContext`, `PolicyRule`), `rules.py` (ordered `RULES`), `engine.py` (`decide`), `paths.py` (secret and off-limits paths), `grants.py`, `private_text.py` (the user's own data in a call, ADR-0041), `danger.py` (re-exports page signals from `shared/`) |
 | infrastructure | `runtime/` | `llama.py` (`LlamaServer`), `cloud.py` and `chatgpt_auth.py` (cloud models the user chose: OpenRouter and the ChatGPT plan, ADR-0043), `hardware.py` (probes), `profiles.py` (the model catalog, where each model runs here, vision projectors and their memory cost), `downloads.py` (checked downloads the user asked for, ADR-0030), `gguf.py`, `sizing.py`, `devices.py` and `benchmark.py` (model sizing from the file, GPUs, the speed test, ADR-0033) |
-| | `storage/` | `audit.py` (`AuditLog`), `memory.py` (the user's profile and saved facts, ADR-0036), `chats.py` (`ChatStore`: past chats and their recall index, ADR-0034), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031), `skills.py` (`SkillStore`: the user's skills, ADR-0032) |
-| foundation | `config/` | `settings.py` (typed settings), `store.py` (data folder, `config.json`) |
+| | `storage/` | `audit.py` (`AuditLog`), `memory/` (`facts.py`, `profile.py`, `defaults.py`, `undo.py`, `schema.py`, ADR-0036, ADR-0044), `chats.py` (`ChatStore`: past chats and their recall index, ADR-0034), `secrets.py` (`SecretStore`: MCP keys and sign-ins, encrypted, ADR-0031), `skills.py` (`SkillStore`: the user's skills, ADR-0032) |
+| foundation | `config/`, `shared/` | `config/`: `settings.py`, `models.py`, `mcp.py`, `companion.py`, `store.py` (`config.json`). `shared/`: pure leaf utilities with no upward imports (`paths.py`, `urls.py`, `text.py` tag shielding & clipping, `clock.py`, `page_signals.py`). |
 
 ### A request, end to end
 
@@ -66,9 +79,9 @@ Layers from top to bottom. A module imports only from its own layer or the layer
 |---|---|
 | `src/main.ts` | Mounts the companion window, or the settings window for `#settings` |
 | `src/windows/` | `CompanionWindow.svelte`, `SettingsWindow.svelte`: composition only |
-| `src/core/` | `client.svelte.ts` (WebSocket + JSON-RPC), `types.ts`, `errors.ts` |
+| `src/core/` | `transport.ts` (WebSocket + JSON-RPC), `client.svelte.ts` (reactive state projection), `transcript.ts`, `types.ts`, `errors.ts` |
 | `src/platform/` | `window.ts`: typed wrappers for the Rust commands |
-| `src/features/character/` | sprite, speech bubble, chat badge, menu, gestures, sleep |
+| `src/features/character/` | sprite, speech bubble (`speech.svelte.ts`), chat badge, menu, gestures, window placement (`windowPlacement.svelte.ts`), sleep (`sleep.svelte.ts`) |
 | `src/features/chat/` | chat panel, messages, tool steps, approval card, task report with Undo task (`TaskReport`), composer, past chats (`ChatHistory`) |
 | `src/features/settings/` | settings shell, one component per page, form controls |
 | `src/ui/` | shared widgets: `Icon`, `RichText` |

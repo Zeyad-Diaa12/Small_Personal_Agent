@@ -7,6 +7,19 @@ import sys
 from pathlib import Path
 
 from spa_core.config.store import data_dir
+from spa_core.shared.paths import is_inside, normalize
+
+__all__ = [
+    "AUTOSTART_NAMES",
+    "AUTOSTART_SUBPATHS",
+    "SECRET_NAMES",
+    "SECRET_SUBPATHS",
+    "is_autostart",
+    "is_inside",
+    "is_secret",
+    "normalize",
+    "off_limits_folders",
+]
 
 
 def off_limits_folders() -> list[Path]:
@@ -82,15 +95,3 @@ def is_autostart(path: Path) -> bool:
         if any("/".join(sub) in joined for sub in AUTOSTART_SUBPATHS):
             return True
     return False
-
-
-def is_inside(path: Path, folder: Path) -> bool:
-    try:
-        path.resolve(strict=False).relative_to(folder.resolve(strict=False))
-    except ValueError:
-        return False
-    return True
-
-
-def normalize(value: str) -> Path:
-    return Path(value).expanduser()

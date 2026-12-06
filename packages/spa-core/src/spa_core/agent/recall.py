@@ -23,8 +23,8 @@ from typing import Any
 
 from spa_model import Message, ToolSpec
 
+from spa_core.shared.text import shield
 from spa_core.tools.base import Tool
-from spa_core.tools.builtin.skills import shield
 
 NAME = "recall_chat"
 AUTO_COUNT = 3

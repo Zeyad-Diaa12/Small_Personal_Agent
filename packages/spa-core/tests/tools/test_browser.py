@@ -364,13 +364,13 @@ def test_typing_into_another_sites_frame_is_judged_by_that_site(kit, local_site:
 def test_a_payment_providers_frame_makes_the_page_a_payment_page(
     kit, local_site: str, monkeypatch
 ) -> None:
-    from spa_core.policy import danger
+    from spa_core.shared import page_signals
 
     s, tools, _ = kit
     page = _open_with_frame(s, tools, local_site)
     go = {"n": _n(page, "Continue")}
     assert not tools["browser_click"].pays(go)
-    monkeypatch.setattr(danger, "PAYMENT_HOSTS", ("localhost",))
+    monkeypatch.setattr(page_signals, "PAYMENT_HOSTS", ("localhost",))
     assert tools["browser_click"].pays(go)
 
 

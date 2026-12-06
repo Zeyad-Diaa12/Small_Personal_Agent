@@ -1,5 +1,8 @@
 # policy/
 
-The permission policy (ADR-0012): `decide` (allow, ask or deny), off-limits and secret paths,
-and the grants the user gave. `decide` also applies the approval mode: Manual or Auto
-(ADR-0027).
+The permission policy (ADR-0012):
+- `types.py` — `Decision`, `PolicyContext`, `PolicyRule`.
+- `rules.py` — ordered, single-responsibility rule functions (`RULES`) evaluated top to bottom.
+- `engine.py` — `decide`, `effective_risk`, `may_always_allow`, wiring `RULES` and tool steering.
+- `paths.py`, `grants.py`, `private_text.py`, `danger.py` — path guards, user grants, private-text
+  matching, and page-signal re-exports.

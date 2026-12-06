@@ -1,0 +1,171 @@
+"""Memory facade (ADR-0018, ADR-0036, ADR-0044): profile, saved facts, and default apps."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from spa_core.storage.memory.defaults import DefaultAppStore
+from spa_core.storage.memory.facts import FactStore
+from spa_core.storage.memory.profile import ProfileStore
+from spa_core.storage.memory.schema import (
+    AGENT_FIELDS as AGENT_FIELDS,
+)
+from spa_core.storage.memory.schema import (
+    ALL_FACTS_CHARS as ALL_FACTS_CHARS,
+)
+from spa_core.storage.memory.schema import (
+    APP_CHARS as APP_CHARS,
+)
+from spa_core.storage.memory.schema import (
+    BROWSERS as BROWSERS,
+)
+from spa_core.storage.memory.schema import (
+    FACT_CHARS as FACT_CHARS,
+)
+from spa_core.storage.memory.schema import (
+    FACTS_RANKED as FACTS_RANKED,
+)
+from spa_core.storage.memory.schema import (
+    FIELDS as FIELDS,
+)
+from spa_core.storage.memory.schema import (
+    MAX_DEFAULTS as MAX_DEFAULTS,
+)
+from spa_core.storage.memory.schema import (
+    PROFILE as PROFILE,
+)
+from spa_core.storage.memory.schema import (
+    STARTER_TASKS as STARTER_TASKS,
+)
+from spa_core.storage.memory.schema import (
+    TASK_CHARS as TASK_CHARS,
+)
+from spa_core.storage.memory.schema import (
+    UNDO_KEPT as UNDO_KEPT,
+)
+from spa_core.storage.memory.schema import (
+    URL_CHARS as URL_CHARS,
+)
+from spa_core.storage.memory.schema import (
+    Field as Field,
+)
+from spa_core.storage.memory.schema import (
+    MemoryRefused as MemoryRefused,
+)
+from spa_core.storage.memory.schema import (
+    check_text as check_text,
+)
+from spa_core.storage.memory.schema import (
+    describe_default as describe_default,
+)
+from spa_core.storage.memory.undo import UndoStack
+
+
+class Memory:
+    """Facade over local SQLite stores for facts, user profile, default apps, and undo."""
+
+    def __init__(self, path: Path) -> None:
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.executescript(
+            "CREATE TABLE IF NOT EXISTS notes ("
+            " id INTEGER PRIMARY KEY, text TEXT NOT NULL, created TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS profile ("
+            " key TEXT PRIMARY KEY, value TEXT NOT NULL, updated TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS defaults ("
+            " key TEXT PRIMARY KEY, task TEXT NOT NULL, app TEXT NOT NULL, url TEXT NOT NULL,"
+            " browser TEXT NOT NULL, updated TEXT NOT NULL);"
+        )
+        columns = {r[1] for r in self._db.execute("PRAGMA table_info(notes)")}
+        if "source" not in columns:
+            self._db.execute("ALTER TABLE notes ADD COLUMN source TEXT NOT NULL DEFAULT 'chat'")
+        self._fts = self._open_fts()
+        self._db.commit()
+
+        self._undo_stack = UndoStack(self._lock)
+        self.facts = FactStore(self._db, self._lock, self._fts, self._undo_stack)
+        self.profiles = ProfileStore(self._db, self._lock, self._undo_stack)
+        self.default_apps = DefaultAppStore(self._db, self._lock, self._undo_stack)
+
+    @property
+    def listener(self) -> Callable[[dict[str, Any]], None]:
+        return self._undo_stack.listener
+
+    @listener.setter
+    def listener(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        self._undo_stack.listener = fn
+
+    def _open_fts(self) -> bool:
+        try:
+            self._db.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5("
+                "text, content='notes', content_rowid='id', "
+                "tokenize='unicode61 remove_diacritics 2')"
+            )
+            self._db.execute("INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')")
+            return True
+        except sqlite3.OperationalError:
+            return False
+
+    # ---- facts ------------------------------------------------------------------------------
+    def remember(self, text: str, *, source: str = "chat") -> int:
+        return self.facts.remember(text, source=source)
+
+    def update(self, note_id: int, text: str) -> bool:
+        return self.facts.update(note_id, text)
+
+    def delete(self, note_id: int) -> dict[str, Any] | None:
+        return self.facts.delete(note_id)
+
+    def forget(self, note_id: int) -> dict[str, Any] | None:
+        return self.facts.forget(note_id)
+
+    def all(self) -> list[dict[str, Any]]:
+        return self.facts.all()
+
+    def search(self, query: str, limit: int = FACTS_RANKED) -> list[dict[str, Any]]:
+        return self.facts.search(query, limit=limit)
+
+    def for_task(self, instruction: str) -> list[dict[str, Any]]:
+        return self.facts.for_task(instruction)
+
+    def forget_everything(self) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM notes")
+            self._db.execute("DELETE FROM profile")
+            self._db.execute("DELETE FROM defaults")
+            if self._fts:
+                self._db.execute("INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')")
+            self._db.commit()
+            self._undo_stack.clear()
+        self._undo_stack.notify({"action": "cleared"})
+
+    # ---- profile ----------------------------------------------------------------------------
+    def profile(self) -> dict[str, str]:
+        return self.profiles.get()
+
+    def set_profile(self, key: str, value: str, *, by_agent: bool = False) -> str:
+        return self.profiles.set(key, value, by_agent=by_agent)
+
+    # ---- defaults ---------------------------------------------------------------------------
+    def defaults(self) -> list[dict[str, str]]:
+        return self.default_apps.list()
+
+    def set_default(
+        self, task: str, *, app: str = "", url: str = "", browser: str = "", by_agent: bool = False
+    ) -> dict[str, str]:
+        return self.default_apps.set(task, app=app, url=url, browser=browser, by_agent=by_agent)
+
+    def delete_default(self, task: str) -> bool:
+        return self.default_apps.delete(task)
+
+    # ---- undo & close -----------------------------------------------------------------------
+    def undo(self, change_id: str) -> bool:
+        return self._undo_stack.undo(change_id)
+
+    def close(self) -> None:
+        self._db.close()

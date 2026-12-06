@@ -13,8 +13,8 @@ from typing import Any
 
 from spa_core.config import Settings
 from spa_core.integrations.browser import installed
+from spa_core.shared.text import shield
 from spa_core.storage.memory import BROWSERS, PROFILE
-from spa_core.tools.builtin.skills import shield
 
 SYSTEM_PROMPT = """You are SPA, a small personal agent running locally on the user's computer.
 Always reply in the same language as the user's message. Work step by step: use the tools \

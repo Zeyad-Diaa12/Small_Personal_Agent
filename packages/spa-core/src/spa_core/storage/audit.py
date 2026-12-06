@@ -6,9 +6,10 @@ import json
 import re
 import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from spa_core.shared.clock import utc_now
 
 _MAX_FIELD = 4000
 _MAX_TAIL_BYTES = 4 * 1024**2
@@ -39,7 +40,7 @@ class AuditLog:
         self._lock = threading.Lock()
 
     def write(self, kind: str, **data: Any) -> dict[str, Any]:
-        entry = {"time": datetime.now(UTC).isoformat(timespec="seconds"), "kind": kind}
+        entry = {"time": utc_now(), "kind": kind}
         entry.update(_clip(data, self.mask))
         with self._lock, self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
