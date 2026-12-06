@@ -215,6 +215,8 @@ OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 60, 200
 BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
 
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
+CHATTER = ("off", "sometimes", "often")
+MIN_OPACITY = 30  # never so faint that it is lost on the desktop
 
 # The character's looks (ADR-0021 note, 2026-12-02). These lists match the variant sheets the
 # art generator writes (``companion/assets/sprites/spa-appearance.json``; a test checks it).
@@ -223,11 +225,21 @@ OUTFIT_STYLES = ("hoodie", "tshirt", "cardigan", "jacket")
 EYE_SHAPES = ("round", "sleepy", "sparkle")
 BROWS = ("none", "soft", "bold")
 ACCESSORIES = (
-    "hat", "crown", "bandana", "bow", "headphones", "glasses", "earrings", "scarf", "cape",
-    "backpack",
+    "hat", "crown", "bandana", "cat_ears", "bow", "flower", "headphones", "glasses", "earrings",
+    "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
 )  # fmt: skip
 # Worn on the same spot: only one of each group at a time.
-EXCLUSIVE_ACCESSORIES = (("hat", "crown", "bandana"),)
+EXCLUSIVE_ACCESSORIES = (
+    ("hat", "crown", "bandana", "cat_ears"),
+    ("scarf", "bowtie", "necklace"),
+)
+# The bed of the sleep scene (2026-12-06): a headboard, a quilt pattern, four colours, any
+# decorations and one night effect around it.
+BED_STYLES = ("planks", "arch", "spindles", "cozy", "castle", "canopy", "cloud")
+QUILT_PATTERNS = ("diamonds", "stripes", "checks", "dots", "stars", "plain")
+BED_COLORS = ("bed_frame", "quilt", "quilt_pattern", "pillow")
+BED_DECOR = ("lights", "bunting", "mobile", "teddy")
+BED_EFFECTS = ("none", "fireflies", "stars", "snow")
 # The single accessory colour of the first preview; moved onto each accessory when loaded.
 _OLD_ACCESSORY_DEFAULT = "#4660a0"
 _HEX = re.compile(r"#[0-9a-f]{6}")
@@ -275,6 +287,12 @@ def _hex(value: Any) -> str | None:
     return value if _HEX.fullmatch(value) else None
 
 
+def _slot_colors(colors: Any, slots: tuple[str, ...]) -> dict[str, str]:
+    """Valid "#rrggbb" colours of known slots, in the slots' order; the rest is dropped."""
+    given = colors if isinstance(colors, dict) else {}
+    return {s: c for s in slots if s in given and (c := _hex(given[s])) is not None}
+
+
 @dataclass
 class Appearance:
     """What the character looks like. Presentation only. Colours are "#rrggbb"; anything
@@ -299,6 +317,12 @@ class Appearance:
     beard_color: str = ""  # "" = the hair's colour
     # Accessory -> its colour; an accessory not listed keeps the art's default colour.
     accessory_colors: dict[str, str] = field(default_factory=dict)
+    bed_style: str = "planks"
+    quilt_pattern: str = "diamonds"
+    # Bed colour slot -> its colour; a slot not listed keeps the art's default colour.
+    bed_colors: dict[str, str] = field(default_factory=dict)
+    bed_decor: list[str] = field(default_factory=list)  # any of BED_DECOR
+    bed_effect: str = "none"  # one of BED_EFFECTS, around the bed
 
     COLORS = ("skin", "hair", "eyes", "outfit", "trim", "pants", "shoes")
 
@@ -323,10 +347,16 @@ class Appearance:
         for name in self.COLORS:
             setattr(self, name, _hex(getattr(self, name)) or defaults[name].default)
         self.beard_color = _hex(self.beard_color) or ""
-        colors = self.accessory_colors if isinstance(self.accessory_colors, dict) else {}
-        self.accessory_colors = {
-            a: c for a in ACCESSORIES if a in colors and (c := _hex(colors[a])) is not None
-        }
+        self.accessory_colors = _slot_colors(self.accessory_colors, ACCESSORIES)
+        if self.bed_style not in BED_STYLES:
+            self.bed_style = BED_STYLES[0]
+        if self.quilt_pattern not in QUILT_PATTERNS:
+            self.quilt_pattern = QUILT_PATTERNS[0]
+        self.bed_colors = _slot_colors(self.bed_colors, BED_COLORS)
+        decor = set(self.bed_decor) if isinstance(self.bed_decor, list | tuple) else set()
+        self.bed_decor = [d for d in BED_DECOR if d in decor]
+        if self.bed_effect not in BED_EFFECTS:
+            self.bed_effect = BED_EFFECTS[0]
 
     @classmethod
     def from_dict(cls, data: Any) -> Appearance:
@@ -351,6 +381,11 @@ class CompanionSettings:
     # Where it goes to sleep: a corner of the screen's work area, or "stay" where it is.
     sleep_corner: str = "bottom-right"
     scale: int = 3  # x2 or x3 (ADR-0023)
+    # How solid the character is, in percent (2026-12-06); it turns solid under the mouse.
+    opacity: int = 100
+    # How often it says something of its own when clicked, carried or left alone: "off",
+    # "sometimes" or "often". Never about work it is not doing (ADR-0021 note).
+    chatter: str = "sometimes"
     appearance: Appearance = field(default_factory=Appearance)
 
     def __post_init__(self) -> None:
@@ -360,6 +395,12 @@ class CompanionSettings:
         if self.sleep_corner not in SLEEP_CORNERS:
             self.sleep_corner = "bottom-right"
         self.scale = 2 if int(self.scale) == 2 else 3
+        try:
+            self.opacity = max(MIN_OPACITY, min(int(self.opacity), 100))
+        except (TypeError, ValueError):
+            self.opacity = 100
+        if self.chatter not in CHATTER:
+            self.chatter = "sometimes"
 
 
 # Cloud models (ADR-0043): where the model runs when not on this computer.

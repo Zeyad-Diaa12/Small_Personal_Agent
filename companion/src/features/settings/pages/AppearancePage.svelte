@@ -5,8 +5,8 @@
   import Icon from "../../../ui/Icon.svelte";
   import type { Anim } from "../../../core/types";
   import {
-    ACCESSORIES, BROWS, BROWS_HIDDEN, colorOf, COLORS, DEFAULT_LOOK, defaultColor, EYE_SHAPES,
-    HAIRSTYLES, normalize, OUTFIT_STYLES, withAccessory, type Appearance, type Color,
+    ACCESSORIES, BED_DECOR, BED_EFFECTS, BED_STYLES, BROWS, BROWS_HIDDEN, colorOf, COLORS, DEFAULT_LOOK, defaultColor, EYE_SHAPES,
+    EXCLUSIVE, HAIRSTYLES, normalize, OUTFIT_STYLES, QUILT_PATTERNS, withAccessory, type Appearance, type Color,
   } from "../../character/appearance";
   import Sprite from "../../character/Sprite.svelte";
   import Switch from "../controls/Switch.svelte";
@@ -22,6 +22,11 @@
     round: "Round", sleepy: "Sleepy", sparkle: "Sparkle", none: "None", soft: "Soft", bold: "Bold",
     hat: "Beanie", crown: "Crown", bandana: "Bandana", bow: "Bow", headphones: "Headphones", glasses: "Glasses",
     earrings: "Earrings", scarf: "Scarf", cape: "Cape", backpack: "Backpack",
+    cat_ears: "Cat ears", flower: "Flower clip", bowtie: "Bow tie", necklace: "Necklace", wings: "Wings",
+    planks: "Planks", arch: "Arch", spindles: "Spindles", cozy: "Cushioned", castle: "Castle", canopy: "Canopy", cloud: "Cloud",
+    lights: "Fairy lights", bunting: "Bunting", mobile: "Star mobile", teddy: "Teddy bear",
+    fireflies: "Fireflies", snow: "Snow",
+    diamonds: "Diamonds", stripes: "Stripes", checks: "Checks", dots: "Dots", stars: "Stars", plain: "Plain",
   };
   const name = (k: string) => NAMES[k] ?? k;
 
@@ -36,9 +41,16 @@
   };
   const ACCENT = ["#4660a0", "#a63d2d", "#3f7a4a", "#e3a832", "#6a5c80", "#1f2a44", "#f4ecd8", "#d8607a"];
   const LABEL: Record<string, string> = { skin: "Skin", hair: "Hair", eyes: "Eyes", outfit: "Outfit", trim: "Trim", pants: "Pants", shoes: "Shoes" };
+  // The bed's colours, with swatches that suit each part.
+  const BED: [string, string, string[]][] = [
+    ["bed_frame", "Frame", ["#9c663c", "#6e4428", "#d8b48a", "#3d3a4a", "#b8bcc8", "#f4ecd8", "#2f6f7d"]],
+    ["quilt", "Quilt", ["#4e70aa", "#a63d2d", "#3f7a4a", "#6a5c80", "#e3a832", "#d8607a", "#f4ecd8"]],
+    ["quilt_pattern", "Pattern", ["#e3a832", "#f4ecd8", "#d8607a", "#1f2a44", "#9fd8e0", "#3f7a4a"]],
+    ["pillow", "Pillow", ["#fbf8f0", "#f4ecd8", "#d8e4f4", "#f8d8e0", "#e0f0d8", "#3d3a4a"]],
+  ];
 
-  type Tab = "body" | "hair" | "face" | "outfit" | "accessories";
-  const TABS: [Tab, string][] = [["body", "Body"], ["hair", "Hair"], ["face", "Face"], ["outfit", "Outfit"], ["accessories", "Accessories"]];
+  type Tab = "body" | "hair" | "face" | "outfit" | "accessories" | "bed";
+  const TABS: [Tab, string][] = [["body", "Body"], ["hair", "Hair"], ["face", "Face"], ["outfit", "Outfit"], ["accessories", "Accessories"], ["bed", "Bed"]];
   let tab = $state<Tab>("body");
 
   const PRESETS: [string, Partial<Appearance>][] = [
@@ -99,6 +111,14 @@
   function setAccessoryColor(item: string, c: string): void {
     edit({ accessory_colors: { ...look.accessory_colors, [item]: c } });
   }
+  function setBedColor(slot: string, c: string): void {
+    edit({ bed_colors: { ...(look.bed_colors ?? {}), [slot]: c } });
+  }
+  // Choosing the bed shows the sleep scene in the preview.
+  function showBed(): void {
+    cycling = false;
+    shown = SHOW.findIndex(([a]) => a === "bed");
+  }
 
   // Randomize, keeping what the user locked.
   let keepColours = $state(false);
@@ -118,8 +138,22 @@
       for (const c of COLORS) next[c] = pick(SWATCHES[c]);
       next.beard_color = "";
       next.accessory_colors = Object.fromEntries(ACCESSORIES.map((a) => [a, pick(ACCENT)]));
+      next.bed_colors = Object.fromEntries(BED.map(([slot, , sw]) => [slot, pick(sw)]));
+    }
+    if (!keepShape) {
+      next = {
+        ...next, bed_style: pick(BED_STYLES), quilt_pattern: pick(QUILT_PATTERNS), bed_effect: pick(BED_EFFECTS),
+        bed_decor: BED_DECOR.filter(() => chance(0.4)),
+      };
     }
     change(next);
+  }
+
+  /** "Beanie, crown and bandana sit on the same spot, so one at a time." for any group. */
+  function sameSpot(group: string[]): string {
+    const names = group.map((g, i) => (i ? name(g).toLowerCase() : name(g)));
+    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+    return `${list} sit on the same spot, so one at a time.`;
   }
 
   const hiddenBrows = $derived(look.brows !== "none" && (BROWS_HIDDEN[look.brows] ?? []).includes(look.hairstyle));
@@ -219,7 +253,7 @@
       <div class="tabs" role="tablist" aria-label="Parts of the look">
         {#each TABS as [id, label], i}
           <button id="tab-{id}" role="tab" aria-selected={tab === id} aria-controls="pane-{id}" tabindex={tab === id ? 0 : -1} class:on={tab === id}
-            onclick={() => (tab = id)} onkeydown={(e) => onTabKey(e, i)}>{label}</button>
+            onclick={() => { tab = id; if (id === "bed") showBed(); }} onkeydown={(e) => onTabKey(e, i)}>{label}</button>
         {/each}
       </div>
 
@@ -256,6 +290,52 @@
           {#each ["outfit", "trim", "pants", "shoes"] as const as c}
             {@render swatchRow(LABEL[c], look[c], SWATCHES[c], (v) => edit({ [c]: v }))}
           {/each}
+        {:else if tab === "bed"}
+          <div class="choice">
+            <b>Headboard</b>
+            <div class="tiles" role="radiogroup" aria-label="Headboard">
+              {#each BED_STYLES as b}
+                <button class="tile" role="radio" aria-checked={look.bed_style === b} class:on={look.bed_style === b} onclick={() => { edit({ bed_style: b }); showBed(); }}>{name(b)}</button>
+              {/each}
+            </div>
+          </div>
+          <div class="choice">
+            <b>Quilt</b>
+            <div class="tiles" role="radiogroup" aria-label="Quilt">
+              {#each QUILT_PATTERNS as q}
+                <button class="tile quilt" role="radio" aria-checked={look.quilt_pattern === q} class:on={look.quilt_pattern === q}
+                  onclick={() => { edit({ quilt_pattern: q }); showBed(); }}>
+                  <i class="qp {q}" style="--q:{colorOf(look, 'quilt')}; --p:{colorOf(look, 'quilt_pattern')}" aria-hidden="true"></i>{name(q)}
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="choice">
+            <b>Extras</b>
+            <div class="items" role="group" aria-label="Bed decorations">
+              {#each BED_DECOR as d}
+                {@const on = look.bed_decor.includes(d)}
+                <button class="item" class:on aria-pressed={on} onclick={() => { edit({ bed_decor: on ? look.bed_decor.filter((x) => x !== d) : [...look.bed_decor, d] }); showBed(); }}>
+                  <span>{name(d)}</span>
+                  {#if on}<Icon name="check" size={11} />{/if}
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="choice">
+            <b>Around it</b>
+            <div class="seg" role="radiogroup" aria-label="Around the bed">
+              {#each BED_EFFECTS as e}
+                <button role="radio" aria-checked={look.bed_effect === e} class:on={look.bed_effect === e} onclick={() => { edit({ bed_effect: e }); showBed(); }}>{name(e)}</button>
+              {/each}
+            </div>
+          </div>
+          {#each BED as [slot, label, sw]}
+            {#if slot !== "quilt_pattern" || look.quilt_pattern !== "plain"}
+              {@render swatchRow(label, colorOf(look, slot), [defaultColor(slot), ...sw.filter((c) => c !== defaultColor(slot))], (c) => { setBedColor(slot, c); showBed(); })}
+            {/if}
+          {/each}
+          <p class="note">The bed only shows while SPA sleeps, after the time you set on the Companion page.</p>
         {:else}
           <div class="items" role="group" aria-label="Accessories">
             {#each ACCESSORIES as acc}
@@ -267,7 +347,9 @@
               </button>
             {/each}
           </div>
-          <p class="note">Beanie, crown and bandana sit on the same spot, so one at a time.</p>
+          {#each EXCLUSIVE as group}
+            <p class="note">{sameSpot(group)}</p>
+          {/each}
           {#if colourItem}
             <div class="item-colour">
               {#if worn.length > 1}
@@ -359,7 +441,7 @@
   .tabs button:focus-visible { outline: 3px solid var(--navy); outline-offset: -3px; }
   .pane { padding-top: 6px; }
 
-  .choice { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
+  .choice { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
   .pane > :first-child { border-top: 0; }
   .choice b, .colour b, .toggle b { font-size: 13px; }
   .choice .seg { justify-self: start; }
@@ -367,12 +449,21 @@
   .tile { padding: 7px 6px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); }
   .tile:hover:not(.on) { border-color: var(--navy); }
   .tile.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
+  /* a little square of each quilt pattern, in the quilt's own colours */
+  .tile.quilt { display: flex; align-items: center; gap: 6px; text-align: left; }
+  .qp { flex: none; width: 14px; height: 14px; border: 2px solid var(--navy); background-color: var(--q); image-rendering: pixelated; }
+  .tile.on .qp { border-color: var(--cream); }
+  .qp.diamonds { background-image: linear-gradient(45deg, transparent 42%, var(--p) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--p) 42% 58%, transparent 58%); background-size: 7px 7px; }
+  .qp.stripes { background-image: linear-gradient(90deg, transparent 40%, var(--p) 40% 70%, transparent 70%); background-size: 5px 100%; }
+  .qp.checks { background-image: linear-gradient(90deg, var(--p) 2px, transparent 2px), linear-gradient(var(--p) 2px, transparent 2px); background-size: 6px 6px; }
+  .qp.dots { background-image: radial-gradient(var(--p) 1.2px, transparent 1.6px); background-size: 5px 5px; }
+  .qp.stars { background-image: radial-gradient(var(--p) 1.8px, transparent 2.2px); background-size: 8px 8px; background-position: 1px 1px; }
   .hint { margin: -4px 0 4px 74px; font-size: 12px; }
 
   .toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; padding: 10px 0; border-top: 2px solid var(--cream); }
   .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; background: var(--paper); border: 2px solid var(--cream); }
 
-  .colour { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
+  .colour { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
   .colour b { overflow-wrap: anywhere; }
   .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .sw, .pick span { width: 24px; height: 24px; padding: 0; border: 2px solid var(--navy); background: var(--c); box-shadow: inset 0 0 0 2px #fff; }

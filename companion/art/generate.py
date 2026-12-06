@@ -30,7 +30,7 @@ from pathlib import Path
 
 import character
 import props
-from character import accessories, face, parts
+from character import accessories, bed, face, parts
 from character.hair import HEADS
 from pixelart import (
     Canvas,
@@ -110,14 +110,30 @@ def _over(canvas: Canvas, layer: Canvas) -> Canvas:
     return canvas
 
 
+BED_BACK = [
+    *(bed.BED_LAYERS[s] for s in bed.BED_STYLES),
+    *(bed.DECOR_LAYERS[d] for d in bed.DECOR_BACK),
+]
+BED_FRONT = [
+    *bed.QUILT_LAYERS.values(),
+    *(bed.DECOR_LAYERS[d] for d in bed.BED_DECOR if d not in bed.DECOR_BACK),
+    *bed.EFFECT_LAYERS.values(),
+]
+
+
 def character_sheet() -> Sheet:
     """Every state in the default look (the preview, and the companion's fast path): the
-    default body with the default face layer (blush)."""
+    default headboard behind the default body, then the default face layer (blush) and the
+    default quilt pattern."""
+    headboard = bed.BED_LAYERS[bed.BED_STYLES[0]]
+    pattern = bed.QUILT_LAYERS[bed.QUILT_PATTERNS[0]]
     rows = []
     for state, make in character.STATES.items():
         cells = []
         for i, (pose, duration) in enumerate(make()):
-            canvas = _over(character.build(pose), face.layers(pose)["blush"])
+            drawn = bed.layers(pose)
+            canvas = _over(drawn[headboard], character.build(pose))
+            canvas = _over(_over(canvas, face.layers(pose)["blush"]), drawn[pattern])
             _check(canvas, character.PALETTE, f"{state} {i}")
             cells.append((to_rgba(canvas, character.PALETTE), duration))
         rows.append((state, cells))
@@ -147,12 +163,12 @@ def body_sheets() -> list[Sheet]:
 
 def layer_sheets() -> list[Sheet]:
     """One indexed sheet per face and accessory layer, frame for frame with the body sheets."""
-    names = [*accessories.BACK, *accessories.FRONT, *face.LAYERS]
+    names = [*BED_BACK, *accessories.BACK, *accessories.FRONT, *face.LAYERS, *BED_FRONT]
     rows: dict[str, list[tuple[str, list[tuple[bytes, int]]]]] = {n: [] for n in names}
     for state, make in character.STATES.items():
         cells: dict[str, list[tuple[bytes, int]]] = {n: [] for n in names}
         for i, (pose, duration) in enumerate(make()):
-            drawn = accessories.layers(pose) | face.layers(pose)
+            drawn = accessories.layers(pose) | face.layers(pose) | bed.layers(pose)
             for n in names:
                 _check(drawn[n], character.PALETTE, f"{n} {state} {i}")
                 cells[n].append((to_rgba(drawn[n], INDEX), duration))
@@ -193,11 +209,21 @@ def appearance_json() -> bytes:
         },
         "accessories": accessories.ACCESSORIES,
         "exclusive": accessories.EXCLUSIVE,
+        # the bed (ADR-0021 note, 2026-12-06): a headboard, a quilt pattern and four colours
+        "bed_styles": bed.BED_STYLES,
+        "quilt_patterns": bed.QUILT_PATTERNS,
+        "bed_decor": bed.BED_DECOR,
+        "bed_effects": bed.BED_EFFECTS,
+        "bed_colors": character.BED_SLOTS,
         "body": "look/spa-body-{hairstyle}-{outfit_style}.png",
         "layers": {
-            "back": accessories.BACK,
-            "front": [*face.LAYERS, *accessories.FRONT],
+            "back": [*BED_BACK, *accessories.BACK],
+            "front": [*face.LAYERS, *accessories.FRONT, *BED_FRONT],
             "of": accessories.LAYERS,
+            "bed": bed.BED_LAYERS,
+            "quilt": bed.QUILT_LAYERS,
+            "decor": bed.DECOR_LAYERS,
+            "effect": bed.EFFECT_LAYERS,
             "file": "look/spa-layer-{layer}.png",
         },
     }

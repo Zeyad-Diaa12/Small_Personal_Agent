@@ -29,6 +29,12 @@ export interface Appearance {
   shoes: string;
   beard_color: string; // "" = the hair's colour
   accessory_colors: Record<string, string>; // missing = the accessory's default colour
+  // The bed (2026-12-06): headboard, quilt pattern, and its colours (missing = the default).
+  bed_style: string;
+  quilt_pattern: string;
+  bed_colors: Record<string, string>;
+  bed_decor: string[]; // any of BED_DECOR
+  bed_effect: string; // one of BED_EFFECTS
 }
 
 type Defaults = Record<string, string>;
@@ -42,6 +48,12 @@ export const ACCESSORIES = meta.accessories;
 export const EXCLUSIVE = meta.exclusive as string[][];
 /** Brow style -> hairstyles whose fringe hides it. */
 export const BROWS_HIDDEN = meta.brows_hidden as Record<string, string[]>;
+export const BED_STYLES = meta.bed_styles;
+export const QUILT_PATTERNS = meta.quilt_patterns;
+/** The bed's colour slots: frame, quilt, quilt pattern, pillow. */
+export const BED_COLORS = meta.bed_colors;
+export const BED_DECOR = meta.bed_decor;
+export const BED_EFFECTS = meta.bed_effects;
 /** The art's default colour of a slot (a body colour, "beard" or an accessory). */
 export const defaultColor = (slot: string): string => DEFAULTS[slot];
 
@@ -57,7 +69,21 @@ export const DEFAULT_LOOK: Appearance = {
   ...(Object.fromEntries(COLORS.map((c) => [c, DEFAULTS[c]])) as Record<Color, string>),
   beard_color: "",
   accessory_colors: {},
+  bed_style: meta.bed_styles[0],
+  quilt_pattern: meta.quilt_patterns[0],
+  bed_colors: {},
+  bed_decor: [],
+  bed_effect: meta.bed_effects[0],
 };
+
+/** Only colours of known slots that differ from the art's default, so equal looks compare equal. */
+function changedColors(given: Record<string, string> | undefined, slots: string[]) {
+  return Object.fromEntries(
+    Object.entries(given ?? {})
+      .map(([k, v]) => [k, String(v).toLowerCase()])
+      .filter(([k, v]) => slots.includes(k) && v !== DEFAULTS[k]),
+  );
+}
 
 /** A look as saved by the core, with anything missing filled in from the default. */
 export function normalize(a: Partial<Appearance> | null | undefined): Appearance {
@@ -66,12 +92,12 @@ export function normalize(a: Partial<Appearance> | null | undefined): Appearance
     Object.entries(DEFAULT_LOOK).map(([k, v]) => [k, given[k] ?? v]),
   ) as unknown as Appearance;
   out.accessories = ACCESSORIES.filter((x) => a?.accessories?.includes(x));
-  // Only colours that differ from the art's default count, so equal looks compare equal.
-  out.accessory_colors = Object.fromEntries(
-    Object.entries(a?.accessory_colors ?? {})
-      .map(([k, v]) => [k, v.toLowerCase()])
-      .filter(([k, v]) => ACCESSORIES.includes(k) && v !== DEFAULTS[k]),
-  );
+  out.accessory_colors = changedColors(a?.accessory_colors, ACCESSORIES);
+  out.bed_colors = changedColors(a?.bed_colors, BED_COLORS);
+  if (!BED_STYLES.includes(out.bed_style)) out.bed_style = BED_STYLES[0];
+  if (!QUILT_PATTERNS.includes(out.quilt_pattern)) out.quilt_pattern = QUILT_PATTERNS[0];
+  out.bed_decor = BED_DECOR.filter((d) => a?.bed_decor?.includes(d));
+  if (!BED_EFFECTS.includes(out.bed_effect)) out.bed_effect = BED_EFFECTS[0];
   return out;
 }
 
@@ -88,6 +114,7 @@ export function withAccessory(a: Appearance, item: string, on: boolean): Appeara
 export function colorOf(a: Appearance, slot: string): string {
   if (slot === "beard") return a.beard_color || a.hair;
   if ((COLORS as string[]).includes(slot)) return a[slot as Color];
+  if (BED_COLORS.includes(slot)) return a.bed_colors?.[slot] ?? DEFAULTS[slot];
   return a.accessory_colors[slot] ?? DEFAULTS[slot];
 }
 
@@ -194,11 +221,22 @@ function faceLayers(a: Appearance): string[] {
   return out;
 }
 
-/** The layers of a look, bottom to top: back accessories, the body, face options and front
- * accessories. */
+/** The layers of a look, bottom to top: the headboard and back accessories, the body, face
+ * options, front accessories and the quilt's pattern. */
 export function layerFiles(a: Appearance): string[] {
   const of = meta.layers.of as Record<string, string[]>;
-  const on = new Set([...a.accessories.flatMap((acc) => of[acc] ?? []), ...faceLayers(a)]);
+  const bed = (meta.layers.bed as Record<string, string>)[a.bed_style];
+  const quilt = (meta.layers.quilt as Record<string, string>)[a.quilt_pattern];
+  const decor = meta.layers.decor as Record<string, string>;
+  const effect = (meta.layers.effect as Record<string, string>)[a.bed_effect];
+  const on = new Set([
+    ...a.accessories.flatMap((acc) => of[acc] ?? []),
+    ...faceLayers(a),
+    ...(bed ? [bed] : []),
+    ...(quilt ? [quilt] : []),
+    ...a.bed_decor.map((d) => decor[d]).filter(Boolean),
+    ...(effect ? [effect] : []),
+  ]);
   const enabled = (layer: string) => on.has(layer);
   const file = (layer: string) => meta.layers.file.replace("{layer}", layer.replaceAll("_", "-"));
   return [
