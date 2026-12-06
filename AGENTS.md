@@ -158,6 +158,12 @@ Examples: `docs(adr): add ADR-0002 on inference engine`, `exp(tool-calling): bas
 - **Don't add dependencies, manifests, frameworks or top-level directories** without an
   accepted ADR.
 - **Verify before claiming done:** run whatever tests/linters exist; report failures honestly.
+  Check visible changes visually, too.
+- **Fix the harness, not the example.** A reported chat where the model failed is evidence of a
+  general gap. Fix the cause for every case, with neutral examples. Never hard-code the reported
+  task, site, app or wording into prompts, tools or code.
+- **Tests stay offline.** Tests never contact real websites or services, use only local
+  addresses, and keep their data in a temporary folder.
 - **Don't commit or push unless asked.** Never force-push `main`. Never skip hooks.
 - **Never put personal details** (names, emails, paths from a contributor's machine) into
   committed files, except in git authorship metadata.
