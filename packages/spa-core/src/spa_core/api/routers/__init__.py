@@ -3,9 +3,17 @@
 from spa_core.api.routers import (
     agent_rpc,
     capabilities_rpc,
+    learning_rpc,
     memory_rpc,
     model_rpc,
     settings_rpc,
 )
 
-__all__ = ["agent_rpc", "capabilities_rpc", "memory_rpc", "model_rpc", "settings_rpc"]
+__all__ = [
+    "agent_rpc",
+    "capabilities_rpc",
+    "learning_rpc",
+    "memory_rpc",
+    "model_rpc",
+    "settings_rpc",
+]

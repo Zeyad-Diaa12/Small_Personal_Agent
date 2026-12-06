@@ -20,6 +20,7 @@ from typing import Any
 from spa_core import __version__
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
+from spa_core.agent.learning import LearningCoordinator
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.undo import TaskUndo
 from spa_core.api.connection import write_connection
@@ -35,6 +36,7 @@ from spa_core.runtime.llama import LlamaServer
 from spa_core.services import (
     BrowserService,
     InferenceSetupService,
+    LearningService,
     McpService,
     ModelService,
     SkillService,
@@ -42,6 +44,7 @@ from spa_core.services import (
 from spa_core.services.model_service import name_known_model
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
+from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
 from spa_core.tools import builtin_tools
 from spa_core.tools.builtin.browser import browser_tools
@@ -72,6 +75,7 @@ class Application:
         self.model = LlamaServer(folder, lambda status: self.models.on_llama_status(status))
         self.mcp = McpManager(lambda m, p: self.server.emit(m, p), self.secrets)
         self.skills = SkillStore(folder / "skills")
+        self.skill_drafts = SkillDraftStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
         self._skill_tools = skill_tools(self.skills, on)
 
@@ -105,6 +109,17 @@ class Application:
             tainted=lambda: self.agent.tainted,
             private=lambda: self.agent.private,
         )
+        self.learning = LearningCoordinator(
+            settings=lambda: self.settings.for_agent(),
+            backend=self._backend,
+            memory=self.memory,
+            skills=self.skills,
+            drafts=self.skill_drafts,
+            known_tools=lambda: set(self.tools.by_name()),
+            mask_secrets=lambda text: self.secrets.mask(text),
+            audit=self.audit,
+            emit=self._agent_event,
+        )
         self.agent = Agent(
             settings=lambda: self.settings.for_agent(),
             backend=self._backend,
@@ -117,6 +132,8 @@ class Application:
             skills=SkillBook(self.skills, on),
             recall_search=self.chats.recall,
             record_change=self.chats.record_change,
+            on_task_starting=self.learning.preempt,
+            on_task_finished=self.learning.on_task_finished,
         )
         self.task_undo = TaskUndo(
             self.chats,
@@ -184,6 +201,16 @@ class Application:
             settings_lock=self.settings_lock,
             agent_busy=lambda: self.agent.busy,
             audit=self.audit,
+        )
+        self.learning_service = LearningService(
+            memory=self.memory,
+            skills=self.skills,
+            drafts=self.skill_drafts,
+            skill_service=self.skill_service,
+            coordinator=self.learning,
+            get_settings=get_settings,
+            audit=self.audit,
+            emit=self._agent_event,
         )
 
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
@@ -389,6 +416,45 @@ class Application:
     def browser_clear_data(self) -> dict[str, Any]:
         return self.browser_service.clear_data()
 
+    def learning_status(self) -> dict[str, Any]:
+        return self.learning_service.status()
+
+    def learning_episodes(self) -> dict[str, Any]:
+        return self.learning_service.list_episodes()
+
+    def learning_delete_episode(self, episode_id: int) -> dict[str, Any]:
+        return self.learning_service.delete_episode(episode_id)
+
+    def learning_suggestions(self) -> dict[str, Any]:
+        return self.learning_service.list_suggestions()
+
+    def learning_approve_suggestion(self, suggestion_id: str) -> dict[str, Any]:
+        return self.learning_service.approve_suggestion(suggestion_id)
+
+    def learning_dismiss_suggestion(self, suggestion_id: str) -> dict[str, Any]:
+        return self.learning_service.dismiss_suggestion(suggestion_id)
+
+    def learning_drafts(self) -> dict[str, Any]:
+        return self.learning_service.list_drafts()
+
+    def learning_approve_draft(self, draft_id: str, enable: bool = True) -> dict[str, Any]:
+        return self.learning_service.approve_draft(draft_id, enable=enable)
+
+    def learning_dismiss_draft(self, draft_id: str) -> dict[str, Any]:
+        return self.learning_service.dismiss_draft(draft_id)
+
+    def learning_skill_history(self, name: str) -> dict[str, Any]:
+        return self.learning_service.skill_history(name)
+
+    def learning_revert_skill(self, name: str, version: str | None = None) -> dict[str, Any]:
+        return self.learning_service.revert_skill(name, version)
+
+    def learning_skill_stats(self) -> dict[str, Any]:
+        return self.learning_service.skill_stats()
+
+    def learning_save_task_as_skill(self, task_id: str | None = None) -> dict[str, Any]:
+        return self.learning_service.save_task_as_skill(task_id)
+
     # ---- life cycle ------------------------------------------------------------------------
     async def run(self, port: int = 0, *, managed: bool = False) -> None:
         stop = asyncio.Event()
@@ -423,9 +489,11 @@ class Application:
 
     async def shutdown(self) -> None:
         self._closing.set()
+        self.learning.preempt()
         self.agent.cancel()
         self.downloads.cancel()
         await asyncio.gather(
+            asyncio.to_thread(self.learning.wait_idle, 2.0),
             asyncio.to_thread(self.model.stop),
             asyncio.to_thread(self.mcp_service.stop),
             asyncio.to_thread(self.browser.close),

@@ -7,7 +7,10 @@ The agent controller loop (ADR-0016) and its collaborators:
   (fresh per-task journal, grants, rejections, deadline).
 - `guards.py` — `LoopGuard` (step/call budgets, repeated-error and repeated-result stoppers).
 - `step_executor.py` — `StepExecutor` (schema validation → policy → approval → journaled run →
-  tag shielding and audit timing).
+  post-step verification, recovery hints, tag shielding, and audit timing).
+- `verifier.py` — deterministic post-step checks for built-in file and shell tools (ADR-0046).
+- `recovery.py` — `ErrorClassifier`, normalized `error_signature`, and past-fix advisor (ADR-0046).
+- `learning/` — selective post-task reflection, memory patching, and quarantined skill drafting/patching (ADR-0047, ADR-0048).
 - `context_pipeline.py` — `ContextPipeline` (budgeting, compaction, step folding, recall,
   screenshots, superseded reads, and history commits).
 - Supporting modules: `approvals.py`, `chats.py`, `compaction.py`, `context.py`, `events.py`,
