@@ -19,6 +19,9 @@
   import ChatPanel from "../features/chat/ChatPanel.svelte";
   import { FIRST_CHAT_EXAMPLE, walkthroughState, welcomeDone } from "../features/settings/walkthrough";
   import { followDrag, openSettings, primaryButtonDown, quitApp } from "../platform/window";
+  import DropFlight from "../features/character/DropFlight.svelte";
+  import DropHint from "../features/character/DropHint.svelte";
+  import { isImageFile } from "../features/chat/attachments";
 
   const CHAT_W = 360;
   const CHAT_H = 540;
@@ -78,8 +81,29 @@
   const toggleChat = () => (open ? closeChat() : openChat());
 
   // ---- files dropped on the window (ADR-0049) ------------------------------------------------
-  let dropOnChat = $state(false); // files are being dragged over the open chat
-  let peeked = false; // the character already noticed this drag
+  // Files being dragged over the window: where they would land and what they are.
+  let dragOver = $state<{ onChat: boolean; count: number; images: number } | null>(null);
+  const dropOnChat = $derived(dragOver?.onChat === true);
+  // Dropped files flying in; the drop is handled once they land.
+  let flight = $state<{ id: number; from: Point; to: Point; kinds: ("image" | "file")[]; land: () => void } | null>(null);
+  let stageEl: HTMLDivElement | undefined = $state();
+  type Point = { x: number; y: number };
+
+  /** Where dropped files fly to: the chat's message box, or the character's hands. */
+  function landingPoint(onChat: boolean): Point {
+    const box = onChat ? document.querySelector(".composer")?.getBoundingClientRect() : null;
+    if (box) return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    const stage = stageEl?.getBoundingClientRect();
+    if (!stage) return { x: innerWidth / 2, y: innerHeight / 2 };
+    return { x: stage.left + bodyX, y: stage.top + stageH - 8 - 24 * scale };
+  }
+
+  /** Play the flight from the drop point; resolves when the files have landed. */
+  function fly(from: Point, onChat: boolean, paths: string[]): Promise<void> {
+    const kinds = paths.map((p) => (isImageFile(p) ? "image" : "file") as "image" | "file");
+    flight?.land(); // a drop during another's flight: the earlier files land at once
+    return new Promise((land) => (flight = { id: Date.now(), from, to: landingPoint(onChat), kinds, land }));
+  }
 
   /** Whether a drop point (physical pixels in the window) is over the open chat. */
   function overChat(pos: { x: number; y: number }): boolean {
@@ -167,19 +191,22 @@
       getCurrentWebview()
         .onDragDropEvent((ev) => {
           const p = ev.payload;
-          if (p.type === "enter" || p.type === "over") {
-            dropOnChat = overChat(p.position);
-            if (!dropOnChat && !peeked && !sleepCtrl.sleeping) {
-              peeked = true;
-              react("surprised");
-              speak("peek");
-            }
+          if (p.type === "enter") {
+            // A drop target that answers: the zone and tag show what a drop will do.
+            const images = p.paths.filter(isImageFile).length;
+            dragOver = { onChat: overChat(p.position), count: p.paths.length, images };
+            sleepCtrl.touch();
+            if (!dragOver.onChat && !sleepCtrl.sleeping) react("surprised");
+          } else if (p.type === "over") {
+            if (dragOver) dragOver = { ...dragOver, onChat: overChat(p.position) };
           } else if (p.type === "leave") {
-            dropOnChat = peeked = false;
+            dragOver = null;
           } else {
             const onChat = overChat(p.position);
-            dropOnChat = peeked = false;
-            if (p.paths.length) filesDropped(p.paths, onChat);
+            dragOver = null;
+            if (!p.paths.length) return;
+            const at = { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio };
+            fly(at, onChat, p.paths).then(() => filesDropped(p.paths, onChat));
           }
         })
         .then((f) => offs.push(f))
@@ -335,7 +362,10 @@
     <ChatPanel bind:this={chat} bind:confirmQuit left={placement.chatLeft} dropping={dropOnChat} onclose={closeChat} />
   {/if}
 
-  <div class="stage" class:asleep={inBed} class:walking={sleepCtrl.phase === "walk"}>
+  <div class="stage" class:asleep={inBed} class:walking={sleepCtrl.phase === "walk"} bind:this={stageEl}>
+    {#if dragOver && !dragOver.onChat}
+      <DropHint count={dragOver.count} images={dragOver.images} busy={core.busy} />
+    {/if}
     {#if menu}
       <CharacterMenu
         chatOpen={open}
@@ -350,7 +380,7 @@
         onquit={() => { menu = false; open ? (confirmQuit = true) : quitApp(); }}
       />
     {/if}
-    <SpeechBubble said={speech.said} />
+    <SpeechBubble said={dragOver && !dragOver.onChat ? null : speech.said} />
     {#if showPeek}
       <ChatBadge alert={core.approvals.length > 0 || core.waiting !== null} {unread} onclick={() => openChat()} />
     {/if}
@@ -372,6 +402,16 @@
       onreactionend={() => (reaction = null)}
     />
   </div>
+  {#if flight}
+    {#key flight.id}
+      <DropFlight
+        from={flight.from}
+        to={flight.to}
+        kinds={flight.kinds}
+        onend={() => { const land = flight?.land; flight = null; land?.(); }}
+      />
+    {/key}
+  {/if}
 </main>
 
 <style>

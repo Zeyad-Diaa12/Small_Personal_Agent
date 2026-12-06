@@ -44,6 +44,11 @@ message. The WebSocket also caps one message at 256 KB, which a screenshot excee
      (the character wakes first). The character catches them with a reaction and a line picked
      at random each time; both answer the user's own drop (ADR-0021), never agent work. While a
      task runs no new chat can start, so the files wait in the current chat's message box.
+   - **Feedback while dragging.** Files dragged over the character show a drop zone and a tag
+     over its head ("Drop it here!", what a drop will do and how many items); over the open
+     chat, a panel-wide "Drop to attach" overlay. On release, small file cards fly from the drop
+     point into the character's hands or the message box and land with a burst of sparkles
+     before the chat opens. With reduced motion the flight is skipped.
 2. **Images.** Pasted images, and picked or dropped image files (PNG, JPEG, GIF, BMP, WebP), are
    shrunk in the companion to at most 1280 pixels on the longest side and sent as JPEG, at most
    4 per message. They are sent only while vision is active for the model in use (ADR-0030; for

@@ -29,8 +29,6 @@ export const LINES = {
     "Ooh, for me?", "Got it!", "Special delivery!", "Nice catch!", "What's this?", "Ooh, shiny!",
     "Into the chat it goes!", "Thanks!", "Caught it!", "Let's take a look!",
   ],
-  // Something is being dragged over the character.
-  peek: ["Ooh, what's that?", "For me?", "Drop it here!", "I'll catch it!"],
 };
 export type LineKind = keyof typeof LINES;
 
