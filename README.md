@@ -16,7 +16,8 @@ anything risky.
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-3f7a4a)](CONTRIBUTING.md)
 
 [**Download**](#-download) · [**Features**](#-features) · [**Quick start**](#-quick-start) ·
-[**Architecture**](#-architecture) · [**Roadmap**](#-roadmap) · [**Contributing**](#-contributing)
+[**Architecture**](#-architecture) · [**Roadmap**](#-roadmap) · [**Contributing**](#-contributing) ·
+[**Security**](#-security)
 
 </div>
 
@@ -40,7 +41,7 @@ really doing**, so a glance at the character tells you the truth.
 | 🙋 **You stay in charge** | Risky actions wait for your approval. Pause, stop or undo at any time, with a global stop key. |
 | 🔍 **Open and inspectable** | Every action lands in an activity log you can read. Every technical choice is argued in a public [decision record](docs/decisions/). |
 | 🧠 **Small models, strong harness** | Careful context, safe tools and clear limits get the most out of small language models, without relying on one model's quirks. |
-| 💻 **Runs on ordinary hardware** | Built for everyday laptops: 8 GB of RAM, no graphics card required. Memory, speed and energy are measured. |
+| 💻 **Runs on ordinary hardware** | Built for everyday laptops: 8 GB of RAM, no graphics card required. SPA sizes the model to your memory and can test its speed on your machine. |
 | 🎨 **Pleasant to live with** | A companion with personality that you can style, not a black box. |
 
 ### Where SPA is going
@@ -53,7 +54,7 @@ guide what comes next:
 
 - **A harness built for small models**, so a model that fits on a laptop does work that usually
   needs a data centre.
-- **A companion that is the control center**: drop work on it, approve from it, and see what is
+- **A companion that is the control centre**: drop work on it, approve from it, and see what is
   running at a glance.
 - **Execution you can check and undo**: the code, not the model, decides whether a step
   worked, and file changes can be rolled back.
@@ -75,7 +76,13 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 | 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks, in the open Agent Skills format. Only you add or change them. |
 | 🧠 **Remember what matters** | An "About you" profile, default apps for kinds of tasks, and notes you ask it to keep. You can see, edit and clear all of it. |
 | 🧾 **Handle long tasks** | Works through bigger jobs step by step, keeps track of what is done, and stops the moment you say so. |
+| ↩️ **Undo a task** | Every file change is recorded. One click in the task report puts them all back, and deleted files go to the Recycle Bin. |
+| 📎 **Show it files and screenshots** ⁺ | Paste a screenshot, pick files, or drop them on the character to start a chat. Images stay on your computer and are never saved. |
+| 📈 **Learn from its mistakes** ⁺ | Checks each step, remembers what fixed a failure, and suggests lessons and skills that you approve. |
 | ☁️ **Cloud models, if you want** | Optional and off by default. Cloud replies are always labelled. |
+
+⁺ On `main` now; arrives in the next preview. Everything else is in the
+[latest release](../../releases).
 
 ### Safety by design
 
@@ -91,11 +98,29 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
   files or logs.
 - **Activity log and a stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>).
 
+### What leaves your computer
+
+Nothing, until you ask for something that needs the internet. Then only this:
+
+| When | What is sent, and where |
+|---|---|
+| You set up a model | The model file you approved downloads from Hugging Face (the starters are about 1.3 to 2.9 GB). The faster graphics-card runtime, if you choose it, comes from the official llama.cpp release on GitHub. Every file is checked against a pinned SHA-256. |
+| You turn on vision | The model's vision file downloads from Hugging Face, after you press its button. |
+| SPA searches or reads the web | Searches go to DuckDuckGo; pages are fetched from their own sites. |
+| SPA uses the browser | Its own browser profile visits the sites the task needs. |
+| You add a remote MCP server | What SPA sends to that server's tools goes to its address (HTTPS only). |
+| You turn on a cloud model | Your chat goes to the provider you chose: OpenRouter, or OpenAI through your ChatGPT plan. Images go only if you allow it. |
+| You install SPA | If Windows lacks the WebView2 runtime, the installer fetches it from Microsoft. Windows 11 already has it. |
+
+There is no telemetry, no crash reporting and no automatic update check. Approval cards say
+where data would go before it is sent.
+
 ### The companion
 
 - Shows the agent's real state: listening, thinking, planning, using a tool, waiting for you,
   recovering from an error, done.
-- Reacts to you: click, pat, drag it around, or double-click to chat.
+- Reacts to you: click, pat, drag it around, double-click to chat, or drop files on it to start
+  a chat about them ⁺.
 - Goes to sleep in its own bed after a while, and wakes when you need it.
 - **Yours to style:** 8 hairstyles, 4 outfits, 15 accessories, eyes, skin tone and any colour you
   like, plus its size and opacity.
@@ -118,8 +143,16 @@ installer, its SHA-256 checksum, a quick start guide and the third-party notices
 
 > [!NOTE]
 > SPA is a developer preview. The installers are not signed yet, so Windows SmartScreen warns
-> before the first run. Check the checksum. If your organisation blocks unsigned apps, wait for a
-> signed build.
+> before the first run. If your organisation blocks unsigned apps, wait for a signed build.
+
+**Check the download** before you run it. In PowerShell, in the folder you saved it to:
+
+```powershell
+Get-FileHash .\SPA-Preview_0.2.0_x64-setup.exe -Algorithm SHA256
+```
+
+The hash must match the one in the `.sha256` file on the release page. Then run the installer.
+When SmartScreen says *Windows protected your PC*, select **More info**, then **Run anyway**.
 
 ## 🚀 Quick start
 
@@ -158,6 +191,17 @@ uv run pyright                      # types
 uv run pytest                       # tests (offline, no real services)
 cd companion; pnpm check            # Svelte and TypeScript types
 ```
+
+## ⚠️ Known limitations
+
+- **Small models make mistakes.** SPA checks its work and asks before anything risky, but read
+  what it did, especially for long or unusual tasks. Undo task is there when a file change was
+  wrong.
+- **Windows 11 on Intel or AMD only** for now. macOS, Linux and Arm PCs are planned.
+- **Unsigned preview builds**, so SmartScreen warns on the first run (see [Download](#-download)).
+- **Some apps are hard to read.** Windows that draw their own controls may need vision turned on,
+  and some sites refuse automated browsers when you sign in; SPA then opens a plain window where
+  you sign in yourself.
 
 ## 🏗️ Architecture
 
@@ -198,10 +242,10 @@ SPA is built in phases, each framed as a question to answer. The full plan is in
 - [x] **Agent loop:** files, web, approvals, audit log, stop key, MCP, skills, memory, cloud models
 - [x] **Companion:** a character driven by real agent events, fully customisable
 - [x] **Computer use:** app windows and the browser *(hardening continues)*
-- [ ] **Dependable small-model work** *(next)*: always-valid tool calls, a fast path for simple
-      commands, checks after every step, and "undo this task"
-- [ ] **The companion as the control center:** drop files on it, a summon hotkey, a task panel,
-      zero-setup model choice, voice
+- [ ] **Dependable small-model work** *(next)*: always-valid tool calls and a fast path for simple
+      commands. *Done:* checks after every step, and undo this task.
+- [ ] **The companion as the control centre:** a summon hotkey, a task panel, zero-setup model
+      choice, voice. *Done:* drop files on it.
 - [ ] **Awareness, by permission:** opt-in context, proactivity levels, a resource manager
 - [ ] **Learning from the user:** Teach Mode, a private timeline, adapters trained for SPA
 - [ ] **Ecosystem:** macOS and Linux, a portable profile, working with other agents
@@ -212,16 +256,18 @@ Contributions of every size are welcome: bug reports, fixes, features, tests, re
 pixel art, docs and translations. Start with [**CONTRIBUTING.md**](CONTRIBUTING.md). It explains
 how to set up, the checks to run, and the few rules that keep SPA private, safe and honest.
 
-- 🐛 **Found a bug?** [Open an issue](../../issues) with what you asked, what happened and what
-  you expected.
+- 🐛 **Found a bug?** [Open an issue](../../issues/new/choose): the form asks what you asked,
+  what happened and what you expected.
 - 💡 **Have an idea?** Open an issue first, so we can agree on the approach before you build it.
 - 🧭 **Big change?** Technical choices are recorded as [decision records](docs/decisions/), so
   propose one before you build.
 
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## 🔒 Security
 
-Please report security problems privately, as described in
-[CONTRIBUTING.md](CONTRIBUTING.md#security), and not in a public issue.
+Please report security problems privately, through GitHub's private vulnerability reporting, as
+described in the [security policy](SECURITY.md). Do not open a public issue for them.
 
 ## 🎨 The logo
 
