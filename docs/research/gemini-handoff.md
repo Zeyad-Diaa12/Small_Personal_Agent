@@ -318,7 +318,10 @@ pnpm tauri dev                 # companion + core (dev)
 ```
 
 **Checks to run before calling anything done.** CI runs the same: pre-commit and pyright on
-Ubuntu, and pytest on Windows and Ubuntu.
+Ubuntu, and pytest on Ubuntu and, on pull requests, Windows. The repository is private, so
+Actions minutes are limited and Windows minutes count double. CI runs only the jobs for the
+areas that changed, and the installer build runs only on tags or by hand (ADR-0010 note,
+2026-12-06). Push to a PR's branch in batches rather than after every small fix.
 
 ```powershell
 uv run pre-commit run --all-files
