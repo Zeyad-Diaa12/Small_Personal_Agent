@@ -35,6 +35,39 @@ range of tasks.
 The user experience should feel like interacting with a small intelligent companion living on
 the user's computer rather than another conventional chatbot application.
 
+### Positioning (2026-12-06)
+
+> **Small model. Big capabilities. Your intelligence.**
+
+SPA is a **local-first, model-independent personal intelligence layer for the user's own
+computer**. It should feel like part of the computer, not another app to open. It does not
+compete on who has the largest general model. It competes on delivering the most useful,
+dependable and personal help on the user's own device, with the least computing power.
+
+Its work follows three verbs, always with the user's permission:
+
+- **Observe:** understand what the user is doing and what is on screen, when they allow it,
+  with the cheapest signal that works.
+- **Learn:** turn what the user shows, asks and approves into reusable skills and memory that
+  belong to the user.
+- **Act:** carry out tasks in files, apps, the browser and connected tools, check the result,
+  and make it undoable wherever possible.
+
+Four things set SPA apart. Everything else (MCP, tool calling, chat memory) is necessary but no
+longer a reason to choose an agent:
+
+1. **A harness built for small models.** Structure, constrained output, deterministic steps and
+   verification let a small model do what usually needs a large one.
+2. **A companion that is the control center.** The character shows the agent's real state and is
+   where the user drops work, approves actions and sees what is running.
+3. **Execution the user can check and undo.** The model is never the final judge of its own
+   success; actions are checked, logged and reversible where the platform allows.
+4. **Intelligence the user owns.** Memory, skills and preferences stay on the device, survive a
+   model change, and can be exported.
+
+The reasoning behind this, and how each idea maps to what exists, is in
+[research/positioning.md](research/positioning.md).
+
 ## 3. Intended capabilities
 
 ### Reasoning and autonomous execution
@@ -85,7 +118,9 @@ exists directly within the user's desktop environment — the visual embodiment 
 giving it a recognizable personality and making interactions engaging, intuitive and expressive.
 
 Initial visual inspiration: a small pixel-art human character, like a retro video-game companion.
-The final character design, animation style, and implementation are **not yet determined**.
+The design direction is now decided: an original 48×48 pixel-art character drawn at ×2 or ×3
+and driven only by real events ([ADR-0021](decisions/0021-character-design-direction.md),
+[ADR-0023](decisions/0023-companion-sprite-size.md)).
 
 ### Dynamic character behavior
 Appearance, animations, expressions, accessories and surrounding icons change according to the
@@ -183,11 +218,11 @@ Potential long-term deliverables:
 - User-facing applications and customization capabilities.
 
 ## 8. Current stage
-Understand the vision and establish a flexible, modular, extensible environment for
-research-driven experimentation and iterative development — covering both the underlying
-intelligence and the desktop experience.
+*(Updated 2026-12-06.)* SPA runs as a Windows developer preview (version 0.2.0). The agent core,
+the companion, local inference, files, web research, app windows, the browser, MCP servers,
+skills, memory, approvals, the audit log and optional cloud models are built. The languages,
+runtimes, frameworks and policies behind them are recorded in [decisions/](decisions/). The
+final base model is still open ([open-questions.md](decisions/open-questions.md), Q-002).
 
-No models, parameter counts, languages, frameworks, libraries, architectural patterns,
-inference engines, training methods, animation technologies, UI frameworks, operating systems,
-or deployment strategies have been finalized. All are decided progressively — see
-[decisions/open-questions.md](decisions/open-questions.md).
+The next stage makes small-model work dependable and undoable, then makes the companion the
+main way people use SPA. The order and the remaining phases are in [roadmap.md](roadmap.md).

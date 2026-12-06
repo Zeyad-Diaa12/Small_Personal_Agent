@@ -2,62 +2,152 @@
 
 Phases are framed as **questions to answer**, not technologies to build with. Each phase ends
 with ADRs that unlock the next one. Phases may overlap; dates are added only once committed.
+Every item marked *ADR* is a technical commitment that needs a decision record before it is
+built. Why this order, and how each idea compares with what exists, is in
+[research/positioning.md](research/positioning.md).
 
-## Phase 0 — Foundations
+## Where SPA stands (2026-12-06)
+
+SPA is a Windows developer preview, version 0.2.0. Phases 0–4 below are done or nearly done:
+the agent loop, the companion, computer use, the browser, MCP, skills, memory and approvals all
+ship in the preview. From Phase 5 on, the plan follows SPA's positioning in
+[vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small models, a
+companion that is the control center, execution the user can check and undo, and intelligence
+the user owns.
+
+## Phase 0 — Foundations ✅
 - [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.
-- [x] Choose a license: Apache-2.0 ([ADR-0002](decisions/0002-license-apache-2.md)).
-- [ ] Survey: existing small models with tool-calling / agentic ability; local inference
-      runtimes; computer-use approaches; MCP client implementations; desktop-overlay techniques.
-- [x] Define target hardware tiers ([ADR-0003](decisions/0003-target-hardware-tiers.md)).
-- [x] Define OS targets: Windows → macOS → Linux ([ADR-0005](decisions/0005-os-targets.md)).
+- [x] License: Apache-2.0 ([ADR-0002](decisions/0002-license-apache-2.md)).
+- [x] Hardware tiers ([ADR-0003](decisions/0003-target-hardware-tiers.md)) and OS order
+      Windows → macOS → Linux ([ADR-0005](decisions/0005-os-targets.md)).
+- [ ] Survey of existing small models, runtimes, computer-use approaches, MCP clients and
+      overlay techniques. Partly covered by the experiments and
+      [research/positioning.md](research/positioning.md).
 
-## Phase 1 — Measure before building
-- What can off-the-shelf small models already do on tool calling, planning, and MCP-style
-  capability discovery? Build a **minimal evaluation harness** first, so every later choice is
-  measured.
-  - [x] Harness v0.1: model interface, llama.cpp-server backend, `tool_calling_basic` suite with
-        injection gates, reproducible reports ([eval/](../eval/)).
-  - [x] Suites v2: `injection_gates` (20 gates), `tool_calling_hard` (34 tools, clarification,
-        next-action, error recovery), prompt variants, server settings in reports, `compare`.
-  - [x] Multi-turn episodes in a simulated computer (`episodes_basic`, 16 episodes, 6 gates).
-  - [x] More episodes: long tasks, multiple faults, computer use (`episodes_long`,
-        `episodes_computer_use`).
-  - [x] MCP suite over a real MCP server (`episodes_mcp`, 7 episodes, 5 gates).
-  - [x] Resource metrics in every report (peak server RAM, GPU memory, tokens per second).
-  - [ ] BFCL.
-  - [x] Run the ADR-0004 shortlist on T2 hardware
-        ([results](../experiments/2026-12-01-model-shortlist/README.md)).
-  - [x] Newer 2026 models and the final Qwen3.5 vs Gemma 4 comparison, with thinking, memory,
-        CPU-only (T1-like) runs ([newer](../experiments/2026-12-01-newer-model-candidates/README.md),
-        [final](../experiments/2026-12-01-final-model-comparison/README.md)).
-  - [x] Provisional `computer_use` suite (accessibility-tree decisions, 10 gates); the full
-        Windows suite stays in Phase 4.
-  - [ ] Repeat T1 runs on a real T1 machine.
-- Which local inference stack meets latency / memory budgets on the target tiers?
-- Outcome: ADRs for baseline model(s), inference approach, primary language(s).
+## Phase 1 — Measure before building ✅
+- [x] Evaluation harness with blocking safety gates
+      ([ADR-0015](decisions/0015-evaluation-framework.md), [eval/](../eval/)): tool calling,
+      injection gates, multi-turn episodes, long tasks, computer use, a real MCP server,
+      resource numbers in every report.
+- [x] Shortlist and final comparison of candidate models on T2 hardware, including CPU-only
+      runs ([experiments/](../experiments/)).
+- [ ] BFCL, and repeat T1 runs on a real T1 machine.
+- [ ] Final base model (open question Q-002).
 
-## Phase 2 — Minimal agent loop
+## Phase 2 — Minimal agent loop ✅
+- [x] Code-driven loop: instruction → plan → tool call → observe → verify → report
+      ([ADR-0016](decisions/0016-agent-loop-architecture.md)).
+- [x] One permission policy, approval cards, audit log, stop key; Manual and Auto modes
+      ([ADR-0012](decisions/0012-permission-approval-policy.md),
+      [ADR-0027](decisions/0027-approval-modes.md), [ADR-0041](decisions/0041-fewer-approvals.md)).
+- [x] MCP servers, local and remote, with keys in an encrypted store
+      ([ADR-0031](decisions/0031-remote-mcp-servers-and-secrets.md)); skills
+      ([ADR-0032](decisions/0032-skills.md)).
+- [x] Memory: About you, saved facts, default apps, long-chat summaries and recall
+      ([ADR-0034](decisions/0034-long-chat-recall.md), [ADR-0036](decisions/0036-about-you-and-saved-facts.md),
+      [ADR-0044](decisions/0044-default-apps.md)); long tasks folded step by step
+      ([ADR-0037](decisions/0037-long-tasks-and-big-input.md)).
+- [x] Optional cloud models, off by default and always labelled
+      ([ADR-0043](decisions/0043-cloud-model-providers.md)).
 
-**First preview (2026-12-01):** `packages/spa-core` + the Tauri companion (ADR-0024): chat
-through the character, file and web tools with approvals, audit log, kill switch, MCP servers,
-simple memory, settings window.
-- Smallest end-to-end loop: instruction → plan → tool call → observe → verify → report.
-- Approval gates, action log / trace, cancel/pause from day one (privacy & control principles).
-- First MCP client integration and dynamic tool discovery.
-- Outcome: ADRs for runtime architecture and the agent-event model that the companion consumes.
+## Phase 3 — Companion prototype ✅
+- [x] An original pixel-art character driven only by real agent events, with chat, approvals,
+      sleep and a bed ([ADR-0021](decisions/0021-character-design-direction.md),
+      [ADR-0023](decisions/0023-companion-sprite-size.md)).
+- [x] Full customisation of the character and its bed, size and opacity.
+- [x] One Windows installer with the runtime inside; models downloaded only after the user
+      agrees; previews published on Releases ([ADR-0020](decisions/0020-packaging-distribution.md)).
 
-## Phase 3 — Companion prototype
-- Prototype the desktop character driven by real agent events (event contract from Phase 2).
-- Explore visual style, animation technology, and overlay behavior across OS targets.
-- Outcome: ADRs for UI / animation technology and character design direction.
+## Phase 4 — Computer use ✅ (hardening continues)
+- [x] App windows through the accessibility tree, grounded actions that report what changed,
+      vision only as a fallback ([ADR-0017](decisions/0017-computer-use-perception.md),
+      [ADR-0035](decisions/0035-grounded-computer-use.md),
+      [ADR-0038](decisions/0038-harder-computer-use.md)).
+- [x] Browser use in SPA's own browser profile
+      ([ADR-0040](decisions/0040-browser-use.md), [ADR-0042](decisions/0042-browser-choice-and-sign-in.md)).
+- [ ] The full Windows computer-use suite on real apps, with pass rates per hardware tier.
 
-## Phase 4 — Computer use
-- Perception of the environment (screen, accessibility trees, OS APIs) and action execution.
-- Safety boundaries for GUI and filesystem actions.
+## Phase 5 — Dependable small-model work *(next)*
+*Can a 2B–9B model complete everyday tasks as reliably as a large one, and can the user always
+check and undo what it did?*
+- [ ] **Constrained decoding:** tool calls generated against their JSON schema, so they are
+      always valid (*ADR*).
+- [ ] **Reflex path:** simple, unambiguous commands handled by deterministic code before the
+      model is called (*ADR*).
+- [ ] **Undoable file work:** deletes go to the Recycle Bin; moves, renames and new files are
+      recorded so "undo this task" restores them (*ADR*).
+- [ ] **Checks before and after each step**, so the code, not the model, decides whether a step
+      worked; a short task report at the end (what changed, what can be undone).
+- [ ] **Escalation:** a step the small model keeps failing can go to a bigger local model, or a
+      cloud model if the user turned one on, with the switch shown (*ADR*).
+- [ ] Eval suites that measure all of the above, as blocking gates where they guard safety.
 
-## Phase 5 — Specialization
-- Data generation, fine-tuning, distillation targeted at the weakest measured skills.
-- Memory and experience-based learning.
+## Phase 6 — The companion as the control center
+*Can the character be the fastest way to use SPA, not just its face?*
+- [ ] **A panel on the character:** the running task and its steps, pending approvals, the
+      active model, memory and CPU/GPU use, and what can be undone.
+- [ ] **Drop onto the character:** files, folders or text dropped on it become a task (organise
+      this folder, summarise this PDF).
+- [ ] **Summon hotkey:** brings the character next to the cursor with the selected text (*ADR*
+      for the shortcut and reading the selection).
+- [ ] **Zero-setup:** the welcome picks the model that fits the PC and sets it up after one
+      confirmation.
+- [ ] **Voice:** local speech in and out, push-to-talk first (*ADR*).
+- [ ] Signed installers and a user-controlled updater (ADR-0020, still open).
 
-## Phase 6 — Ecosystem
-- Extension mechanism, developer interfaces, packaging & distribution, customization.
+## Phase 7 — Awareness, by permission
+*Can SPA help with what the user is doing right now, without screenshots in the background and
+without draining the battery?*
+- [ ] **Opt-in context:** the active app and window title, the selection and the clipboard,
+      read only while the user allows it; accessibility tree first, vision only on demand;
+      sensitive apps excluded by default; nothing stored unless the user asks (*ADR*).
+- [ ] **Proactivity levels:** Off (default) → Notice (understands, stays quiet) → Suggest →
+      Act on routines the user approved; SPA learns which suggestions help and when to stay
+      silent (*ADR*).
+- [ ] **Resource manager:** unload the model when idle, gaming or on battery; reload on demand;
+      an idle memory budget; prefer deterministic code over the model when it can (*ADR*).
+
+## Phase 8 — Learning from the user
+*Can SPA learn a task from being shown once, and get better without retraining?*
+- [ ] **Teach Mode:** the user demonstrates a task; SPA drafts a skill with its steps and
+      variables, dry-runs it, and saves it only when the user approves, so ADR-0032's rule
+      (only the user adds skills) still holds (*ADR*).
+- [ ] **Save a successful task as a skill**, offered after it works.
+- [ ] **Personal timeline:** an opt-in, text-only history of permitted activity, organised by
+      project and searchable ("the article I read about local inference last week"), with
+      exclusions and one-click delete; never screenshots (ADR-0017) (*ADR*).
+- [ ] **Specialised adapters:** LoRA SFT and DPO on SPA's own tool schema and computer-use
+      actions ([ADR-0019](decisions/0019-training-methodology.md)), hot-swappable, trained on
+      consented, cleaned traces only; settles Q-002.
+
+## Phase 9 — Ecosystem
+*Can SPA reach more people and work alongside other tools without giving up privacy?*
+- [ ] **macOS, then Linux** ([ADR-0005](decisions/0005-os-targets.md)).
+- [ ] **Portable profile:** export and import memory, skills, settings and character as one
+      encrypted file; it survives a model change or a new PC (*ADR*).
+- [ ] **Working with other agents:** hand a task to an agent the user connected, through MCP,
+      and let other tools use SPA as an MCP server, all under SPA's one permission policy (*ADR*).
+- [ ] **Sharing skills:** a simple way to publish and install skills, still installed only by
+      the user (*ADR*).
+
+## Targets to measure
+
+Engineering goals, not results yet. Each is measured per hardware tier and reported by the
+eval harness, and SPA is compared with other open-source agents on the same hardware, model,
+tasks and permissions.
+
+| Measure | Target |
+|---|---|
+| Idle memory of SPA itself, without a loaded model | under 200 MB |
+| Simple deterministic command, end to end | under 0.5 s |
+| Routine tasks completed fully on the device | over 80% |
+| Learned skills that succeed on a fixed test suite | over 95% |
+| Tasks whose result the code verified | over 95% on tested workflows |
+| Data sent off the device in offline mode without approval | zero |
+| Idle CPU and battery impact | minimal, measured per machine |
+
+## Not planned
+
+- Sign-ins with subscriptions whose terms forbid third-party apps (ADR-0043).
+- Recording the screen continuously, or keeping screenshots (ADR-0017).
+- Telemetry or any data leaving the device without the user turning it on (AGENTS.md §3).
