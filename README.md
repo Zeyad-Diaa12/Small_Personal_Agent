@@ -43,6 +43,25 @@ really doing**, so a glance at the character tells you the truth.
 | 💻 **Runs on ordinary hardware** | Built for everyday laptops: 8 GB of RAM, no graphics card required. Memory, speed and energy are measured. |
 | 🎨 **Pleasant to live with** | A companion with personality that you can style, not a black box. |
 
+### Where SPA is going
+
+> **Small model. Big capabilities. Your intelligence.**
+
+SPA aims to be a personal intelligence layer for your own computer: it **observes** what you
+allow, **learns** how you work, and **acts** for you, checking its work as it goes. Four ideas
+guide what comes next:
+
+- **A harness built for small models**, so a model that fits on a laptop does work that usually
+  needs a data centre.
+- **A companion that is the control center**: drop work on it, approve from it, and see what is
+  running at a glance.
+- **Execution you can check and undo**: the code, not the model, decides whether a step
+  worked, and file changes can be rolled back.
+- **Intelligence you own**: memory, skills and preferences stay on your device, survive a model
+  change, and can be exported.
+
+The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the plan.
+
 ## ✨ Features
 
 | | |
@@ -175,13 +194,17 @@ go deeper.
 SPA is built in phases, each framed as a question to answer. The full plan is in
 [docs/roadmap.md](docs/roadmap.md).
 
-- [x] **Foundations:** license, decision process, hardware and OS targets
-- [x] **Measure before building:** an evaluation harness with safety gates, run on candidate models
-- [x] **Minimal agent loop:** files, web, approvals, audit log, stop key, MCP, memory
-- [x] **Companion prototype:** a character driven by real agent events
-- [ ] **Computer use:** dependable work in any app window *(in progress)*
-- [ ] **Specialization:** fine-tuning a small model on SPA's weakest measured skills
-- [ ] **Ecosystem:** macOS and Linux, signed builds, extension points
+- [x] **Foundations and measurement:** decision process, an evaluation harness with safety gates
+- [x] **Agent loop:** files, web, approvals, audit log, stop key, MCP, skills, memory, cloud models
+- [x] **Companion:** a character driven by real agent events, fully customisable
+- [x] **Computer use:** app windows and the browser *(hardening continues)*
+- [ ] **Dependable small-model work** *(next)*: always-valid tool calls, a fast path for simple
+      commands, checks after every step, and "undo this task"
+- [ ] **The companion as the control center:** drop files on it, a summon hotkey, a task panel,
+      zero-setup model choice, voice
+- [ ] **Awareness, by permission:** opt-in context, proactivity levels, a resource manager
+- [ ] **Learning from the user:** Teach Mode, a private timeline, adapters trained for SPA
+- [ ] **Ecosystem:** macOS and Linux, a portable profile, working with other agents
 
 ## 🤝 Contributing
 
