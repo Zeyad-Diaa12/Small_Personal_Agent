@@ -309,6 +309,8 @@ EYES: dict[str, Grid] = {
     "happy": ["SKS", "KSK", "SSS", "SSS"],
     "squint": ["SSS", "KKK", "KKK", "SSS"],
     "dizzy": ["KSK", "SKS", "KSK", "SSS"],
+    "heart": ["SSS", "rSr", "rrr", "SrS"],
+    "star": ["SYS", "YwY", "SYS", "SSS"],
 }
 
 MOUTHS: dict[str, Grid] = {
@@ -319,6 +321,7 @@ MOUTHS: dict[str, Grid] = {
     "frown": ["SSKKSS", "SKSSKS", "SSSSSS"],
     "small": ["SSSSSS", "SSKKSS", "SSSSSS"],
     "wavy": ["SSSSSS", "KSKKSK", "SKSSKS"],
+    "grin": ["KKKKKK", "KMMMMK", "SKMMKS"],
 }
 
 GLASSES: Grid = [  # head-local, placed at (8, 11); "!" is the glasses' colour slot

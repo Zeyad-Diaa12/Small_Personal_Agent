@@ -61,7 +61,50 @@ def test_appearance_choices_match_the_art() -> None:
     }
     # The beard follows the hair until the user picks its own colour.
     assert defaults.beard_color == "" and meta["defaults"]["beard"] == defaults.hair
-    assert set(meta["defaults"]) == {*meta["colors"], "beard", *meta["accessories"]}
+    assert list(settings.BED_STYLES) == meta["bed_styles"]
+    assert list(settings.QUILT_PATTERNS) == meta["quilt_patterns"]
+    assert list(settings.BED_COLORS) == meta["bed_colors"]
+    assert list(settings.BED_DECOR) == meta["bed_decor"]
+    assert list(settings.BED_EFFECTS) == meta["bed_effects"]
+    assert (defaults.bed_decor, defaults.bed_effect) == ([], meta["bed_effects"][0])
+    assert (defaults.bed_style, defaults.quilt_pattern) == (
+        meta["bed_styles"][0], meta["quilt_patterns"][0],
+    )  # fmt: skip
+    assert set(meta["defaults"]) == {
+        *meta["colors"], "beard", *meta["accessories"], *meta["bed_colors"],
+    }  # fmt: skip
+
+
+def test_the_bed_is_validated() -> None:
+    from spa_core.config.settings import Appearance
+
+    a = Appearance.from_dict({
+        "bed_style": "cozy", "quilt_pattern": "tartan",
+        "bed_colors": {"quilt": "#AA0000", "pillow": "white", "curtains": "#000000"},
+    })  # fmt: skip
+    assert (a.bed_style, a.quilt_pattern) == ("cozy", "diamonds")
+    assert a.bed_colors == {"quilt": "#aa0000"}
+    assert Appearance.from_dict({"bed_style": 3}).bed_style == "planks"
+    wild = Appearance.from_dict({
+        "bed_style": "castle", "bed_decor": ["teddy", "lights", "disco", "teddy"],
+        "bed_effect": "lava",
+    })  # fmt: skip
+    assert (wild.bed_style, wild.bed_decor, wild.bed_effect) == (
+        "castle", ["lights", "teddy"], "none",
+    )  # fmt: skip
+    assert Appearance.from_dict({"bed_decor": "lights", "bed_effect": "snow"}).bed_decor == []
+
+
+def test_opacity_and_chatter_are_clamped() -> None:
+    def companion(**given: object):
+        return Settings.from_dict({"companion": given}).companion
+
+    assert (companion().opacity, companion().chatter) == (100, "sometimes")
+    assert companion(opacity=5).opacity == 30  # never so faint it is lost
+    assert companion(opacity=250).opacity == 100
+    assert companion(opacity="half").opacity == 100
+    assert companion(chatter="always").chatter == "sometimes"
+    assert companion(chatter="off", opacity=60) == companion(chatter="off", opacity=60.0)
 
 
 def test_face_options_and_accessory_colours_are_validated() -> None:
@@ -70,7 +113,7 @@ def test_face_options_and_accessory_colours_are_validated() -> None:
     a = Appearance.from_dict({
         "eye_shape": "starry", "brows": "bold", "blush": "yes", "freckles": True, "beard": 1,
         "beard_color": "#AA5500", "accessories": ["crown", "bandana", "bow", "hat"],
-        "accessory_colors": {"bow": "#FF0088", "crown": "gold", "wings": "#000000"},
+        "accessory_colors": {"bow": "#FF0088", "crown": "gold", "jetpack": "#000000"},
     })  # fmt: skip
     assert (a.eye_shape, a.brows, a.blush, a.freckles, a.beard) == (
         "round", "bold", True, True, False,
@@ -79,6 +122,9 @@ def test_face_options_and_accessory_colours_are_validated() -> None:
     # One of the hat, crown and bandana at a time: the first in the art's order stays.
     assert a.accessories == ["hat", "bow"]
     assert a.accessory_colors == {"bow": "#ff0088"}
+    # Things worn at the neck are a group too.
+    neck = Appearance.from_dict({"accessories": ["necklace", "bowtie", "wings", "cat_ears"]})
+    assert neck.accessories == ["cat_ears", "bowtie", "wings"]
 
 
 def test_the_old_single_accessory_colour_moves_onto_each_accessory() -> None:

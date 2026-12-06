@@ -46,6 +46,7 @@ class Pose:
     tap_left: bool = False  # left foot lifted
     bed: bool = False  # tucked into bed (sleep scene)
     breathe: int = 0  # bed: blanket raised by this many pixels
+    tick: int = 0  # bed: the frame's place in the loop, for decorations and night effects
     extras: list[tuple[Grid, int, int]] = field(default_factory=list)
     # The look the user chose (ADR-0021 note): set by the generator for each variant sheet.
     hair: str = "tousled"

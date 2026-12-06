@@ -1,7 +1,7 @@
 {
   "version": 2,
   "frames": "spa-companion.json",
-  "keys": "KHhLOSsomBM1wJjAaqZdz8Cc56RPpn9WG7234DYyTtEeNVXFfUIrlbgikuvx\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120\u0121\u0122\u0123\u0124\u0125\u0126\u0127",
+  "keys": "KHhLOSsomBM1wJjAaqZdz8Cc56RPpn9WG7234DYyTtEeNVXFfUIrlbgiQku0vx+=~\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012a\u012b\u012c\u012d\u012e\u012f\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013a\u013b",
   "palette": {
     "K": "#2b1d1c",
     "H": "#8b4a2b",
@@ -59,10 +59,15 @@
     "b": "#9c663c",
     "g": "#6e4428",
     "i": "#c48a56",
+    "Q": "#fbf8f0",
     "k": "#d6cebe",
     "u": "#4e70aa",
+    "0": "#3a5688",
     "v": "#e3a832",
     "x": "#f6f0e2",
+    "+": "#b07848",
+    "=": "#825432",
+    "~": "#d6f08c",
     "\u0100": "#4660a0",
     "\u0101": "#304276",
     "\u0102": "#708cc8",
@@ -102,7 +107,27 @@
     "\u0124": "#f5c542",
     "\u0125": "#d39a2a",
     "\u0126": "#fff0aa",
-    "\u0127": "#7a5014"
+    "\u0127": "#7a5014",
+    "\u0128": "#484050",
+    "\u0129": "#302a38",
+    "\u012a": "#f0a0ac",
+    "\u012b": "#1e1a24",
+    "\u012c": "#c496e6",
+    "\u012d": "#966abe",
+    "\u012e": "#e8cefa",
+    "\u012f": "#462c60",
+    "\u0130": "#c83a46",
+    "\u0131": "#962430",
+    "\u0132": "#ec6e74",
+    "\u0133": "#50141c",
+    "\u0134": "#ecba52",
+    "\u0135": "#c48c2e",
+    "\u0136": "#ffe496",
+    "\u0137": "#6e4618",
+    "\u0138": "#f8f6f0",
+    "\u0139": "#cec8d6",
+    "\u013a": "#ffffff",
+    "\u013b": "#6e6882"
   },
   "slots": {
     "hair": {
@@ -146,6 +171,22 @@
       "base": "2",
       "shadow": "3",
       "outline": "4"
+    },
+    "bed_frame": {
+      "base": "b",
+      "shadow": "g",
+      "highlight": "i"
+    },
+    "quilt": {
+      "base": "u",
+      "shadow": "0"
+    },
+    "quilt_pattern": {
+      "base": "v"
+    },
+    "pillow": {
+      "base": "Q",
+      "shadow": "k"
     },
     "cape": {
       "base": "\u0100",
@@ -206,6 +247,36 @@
       "shadow": "\u0125",
       "highlight": "\u0126",
       "outline": "\u0127"
+    },
+    "cat_ears": {
+      "base": "\u0128",
+      "shadow": "\u0129",
+      "highlight": "\u012a",
+      "outline": "\u012b"
+    },
+    "flower": {
+      "base": "\u012c",
+      "shadow": "\u012d",
+      "highlight": "\u012e",
+      "outline": "\u012f"
+    },
+    "bowtie": {
+      "base": "\u0130",
+      "shadow": "\u0131",
+      "highlight": "\u0132",
+      "outline": "\u0133"
+    },
+    "necklace": {
+      "base": "\u0134",
+      "shadow": "\u0135",
+      "highlight": "\u0136",
+      "outline": "\u0137"
+    },
+    "wings": {
+      "base": "\u0138",
+      "shadow": "\u0139",
+      "highlight": "\u013a",
+      "outline": "\u013b"
     }
   },
   "defaults": {
@@ -217,6 +288,10 @@
     "pants": "#34313f",
     "shoes": "#f5f3ee",
     "beard": "#8b4a2b",
+    "bed_frame": "#9c663c",
+    "quilt": "#4e70aa",
+    "quilt_pattern": "#e3a832",
+    "pillow": "#fbf8f0",
     "cape": "#4660a0",
     "hat": "#c44840",
     "scarf": "#e3a832",
@@ -226,7 +301,12 @@
     "bow": "#e86082",
     "crown": "#f5c542",
     "bandana": "#408c70",
-    "earrings": "#f5c542"
+    "earrings": "#f5c542",
+    "cat_ears": "#484050",
+    "flower": "#c496e6",
+    "bowtie": "#c83a46",
+    "necklace": "#ecba52",
+    "wings": "#f8f6f0"
   },
   "colors": [
     "skin",
@@ -275,24 +355,81 @@
     "hat",
     "crown",
     "bandana",
+    "cat_ears",
     "bow",
+    "flower",
     "headphones",
     "glasses",
     "earrings",
     "scarf",
+    "bowtie",
+    "necklace",
     "cape",
-    "backpack"
+    "backpack",
+    "wings"
   ],
   "exclusive": [
     [
       "hat",
       "crown",
-      "bandana"
+      "bandana",
+      "cat_ears"
+    ],
+    [
+      "scarf",
+      "bowtie",
+      "necklace"
     ]
+  ],
+  "bed_styles": [
+    "planks",
+    "arch",
+    "spindles",
+    "cozy",
+    "castle",
+    "canopy",
+    "cloud"
+  ],
+  "quilt_patterns": [
+    "diamonds",
+    "stripes",
+    "checks",
+    "dots",
+    "stars",
+    "plain"
+  ],
+  "bed_decor": [
+    "lights",
+    "bunting",
+    "mobile",
+    "teddy"
+  ],
+  "bed_effects": [
+    "none",
+    "fireflies",
+    "stars",
+    "snow"
+  ],
+  "bed_colors": [
+    "bed_frame",
+    "quilt",
+    "quilt_pattern",
+    "pillow"
   ],
   "body": "look/spa-body-{hairstyle}-{outfit_style}.png",
   "layers": {
     "back": [
+      "bed_planks",
+      "bed_arch",
+      "bed_spindles",
+      "bed_cozy",
+      "bed_castle",
+      "bed_canopy",
+      "bed_cloud",
+      "decor_lights",
+      "decor_bunting",
+      "decor_mobile",
+      "wings",
       "cape_back",
       "backpack_back"
     ],
@@ -305,15 +442,28 @@
       "brows_soft",
       "brows_bold",
       "backpack_front",
+      "necklace",
       "scarf",
+      "bowtie",
       "cape_front",
       "earrings",
       "glasses",
       "bandana",
+      "cat_ears",
       "hat",
+      "flower",
       "bow",
       "crown",
-      "headphones"
+      "headphones",
+      "quilt_diamonds",
+      "quilt_stripes",
+      "quilt_checks",
+      "quilt_dots",
+      "quilt_stars",
+      "decor_teddy",
+      "night_fireflies",
+      "night_stars",
+      "night_snow"
     ],
     "of": {
       "cape": [
@@ -333,8 +483,14 @@
       "bandana": [
         "bandana"
       ],
+      "cat_ears": [
+        "cat_ears"
+      ],
       "bow": [
         "bow"
+      ],
+      "flower": [
+        "flower"
       ],
       "headphones": [
         "headphones"
@@ -347,7 +503,43 @@
       ],
       "scarf": [
         "scarf"
+      ],
+      "bowtie": [
+        "bowtie"
+      ],
+      "necklace": [
+        "necklace"
+      ],
+      "wings": [
+        "wings"
       ]
+    },
+    "bed": {
+      "planks": "bed_planks",
+      "arch": "bed_arch",
+      "spindles": "bed_spindles",
+      "cozy": "bed_cozy",
+      "castle": "bed_castle",
+      "canopy": "bed_canopy",
+      "cloud": "bed_cloud"
+    },
+    "quilt": {
+      "diamonds": "quilt_diamonds",
+      "stripes": "quilt_stripes",
+      "checks": "quilt_checks",
+      "dots": "quilt_dots",
+      "stars": "quilt_stars"
+    },
+    "decor": {
+      "lights": "decor_lights",
+      "bunting": "decor_bunting",
+      "mobile": "decor_mobile",
+      "teddy": "decor_teddy"
+    },
+    "effect": {
+      "fireflies": "night_fireflies",
+      "stars": "night_stars",
+      "snow": "night_snow"
     },
     "file": "look/spa-layer-{layer}.png"
   }
