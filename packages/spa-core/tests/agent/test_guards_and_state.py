@@ -1,0 +1,55 @@
+"""Direct unit tests for ``LoopGuard``, ``SessionState``, and ``TaskRun``."""
+
+from __future__ import annotations
+
+import pytest
+from spa_core.agent.guards import FAILS_IN_A_ROW, LoopGuard
+from spa_core.agent.state import OutOfSteps, SessionState
+from spa_model import Message, ToolCall
+
+
+def test_loop_guard_blocks_third_identical_result_and_stops_on_repeats() -> None:
+    guard = LoopGuard(max_calls=10)
+    call = ToolCall("read_file", {"path": "/a"}, '{"path": "/a"}', "c1")
+    assert guard.check_duplicate_call(call) is None
+    guard.record_call_result(call, "same")
+    assert guard.check_duplicate_call(call) is None
+    guard.record_call_result(call, "same")
+
+    # Third identical call returns a refusal error (counts as failure 1).
+    first_refusal = guard.check_duplicate_call(call)
+    assert first_refusal is not None and "same result both times" in first_refusal
+    # Fourth gets the repeat warning (failure 2).
+    second_refusal = guard.check_duplicate_call(call)
+    assert second_refusal is not None and "failed the same way before" in second_refusal
+    # Fifth stops the task (failure 3).
+    with pytest.raises(OutOfSteps):
+        guard.check_duplicate_call(call)
+
+
+def test_loop_guard_tracks_consecutive_failures_and_call_budget() -> None:
+    guard = LoopGuard(max_calls=2)
+    guard.consume_call()
+    guard.consume_call()
+    with pytest.raises(OutOfSteps):
+        guard.consume_call()
+
+    for _ in range(FAILS_IN_A_ROW - 1):
+        assert not guard.note_step_outcome("Error: boom")
+    assert not guard.note_step_outcome("ok")
+    for _ in range(FAILS_IN_A_ROW - 1):
+        assert not guard.note_step_outcome("Error: still failing")
+    assert guard.note_step_outcome("Error: eighth failure")
+
+
+def test_session_state_load_history_resets_ephemeral_chat_state() -> None:
+    session = SessionState()
+    session.said.append("hello")
+    session.loaded["computer__click"] = None
+    session.load_history([Message("user", "hi"), Message("assistant", "hey")])
+    assert session.said == []
+    assert session.loaded == {}
+    assert not session.tainted
+    assert not session.private
+    assert session.add_note("(undone)") is not None
+    assert "(undone)" in session.history[-1].content

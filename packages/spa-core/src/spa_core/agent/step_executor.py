@@ -1,0 +1,269 @@
+"""Single-step tool execution pipeline (ADR-0011, ADR-0012, ADR-0032, ADR-0045).
+
+Every tool call goes through one unbypassable sequence:
+1. Tool lookup, JSON schema validation, and ``tool.prepare``;
+2. Duplicate-call loop guard;
+3. Permission policy check, clarification, and user approval when needed;
+4. Execution inside the file-change ``Journal`` (plus ``NeedsUser`` wait);
+5. Tag shielding, timing/audit logging, companion events, and failure counting.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+from spa_model import ToolCall
+
+from spa_core.agent.guards import LoopGuard
+from spa_core.agent.state import Cancelled, SessionState, TaskRun
+from spa_core.config import Settings
+from spa_core.policy import Decision, Grants, decide
+from spa_core.shared.paths import is_inside, normalize
+from spa_core.shared.text import shield
+from spa_core.storage.audit import AuditLog
+from spa_core.storage.memory import Memory
+from spa_core.tools.base import NeedsUser, Tool, ToolFailed, ToolText, images_of
+from spa_core.tools.changes import recording
+
+
+def shielded(result: str) -> str:
+    """A tool result with fake ``<skill>`` blocks made inert, keeping attached images."""
+    text = shield(str(result))
+    return ToolText(text, images_of(result)) if images_of(result) else text
+
+
+def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
+    """Whether the call reads a file outside the allowed folders (it may come from anyone)."""
+    folders = [Path(f) for f in allowed]
+    return any(not any(is_inside(normalize(p), f) for f in folders) for p in tool.reads(args))
+
+
+class StepExecutor:
+    """Validates, policy-checks, approves, runs, journals, and audits one tool call."""
+
+    def __init__(
+        self,
+        *,
+        settings: Callable[[], Settings],
+        audit: AuditLog,
+        memory: Memory,
+        emit_task: Callable[[str, dict[str, Any]], None],
+        set_state: Callable[[str], None],
+        checkpoint: Callable[[], None],
+        ask_approval: Callable[[Tool, dict[str, Any], Decision], str],
+        wait_for_user: Callable[[NeedsUser], str],
+        user_words: Callable[[], str],
+    ) -> None:
+        self._settings = settings
+        self._audit = audit
+        self._memory = memory
+        self._emit_task = emit_task
+        self._set_state = set_state
+        self._checkpoint = checkpoint
+        self._ask_approval = ask_approval
+        self._wait_for_user = wait_for_user
+        self._user_words = user_words
+
+    def execute(
+        self,
+        call: ToolCall,
+        tools: dict[str, Tool],
+        *,
+        session: SessionState,
+        task: TaskRun | None,
+        guard: LoopGuard,
+    ) -> str:
+        """Run ``call`` through validation, policy, approval, execution, and loop guards."""
+        tool = tools.get(call.name)
+        if tool is None:
+            return self._invalid(call, f"Error: there is no tool named {call.name!r}.")
+        if call.arguments is None:
+            return self._invalid(call, "Error: invalid arguments: not a JSON object.")
+        try:
+            jsonschema.validate(call.arguments, tool.spec.input_schema)
+        except jsonschema.ValidationError as exc:
+            return self._invalid(call, f"Error: invalid arguments: {exc.message}")
+
+        try:
+            args = tool.prepare(call.arguments)
+        except (ToolFailed, OSError, ValueError) as exc:
+            return self._invalid(call, f"Error: {exc}")
+
+        s = self._settings()
+        if tool.server_identity and not any(
+            m.enabled and m.identity() == tool.server_identity for m in s.mcp_servers
+        ):
+            return self._invalid(call, "Error: the MCP server configuration changed.")
+
+        duplicate = guard.check_duplicate_call(call)
+        if duplicate is not None:
+            return duplicate
+
+        result = self._checked(call, tool, args, s, session=session, task=task, guard=guard)
+        guard.record_call_result(call, result)
+        return result
+
+    def _checked(
+        self,
+        call: ToolCall,
+        tool: Tool,
+        args: dict[str, Any],
+        s: Settings,
+        *,
+        session: SessionState,
+        task: TaskRun | None,
+        guard: LoopGuard,
+    ) -> str:
+        """The policy check, approval card if needed, and guarded execution."""
+        task_id = task.id if task is not None else None
+        task_grants = task.grants if task is not None else set()
+        rejected = task.rejected if task is not None else set()
+
+        grants = Grants(always=set(s.always_allow), task=task_grants)
+        decision = decide(
+            tool,
+            args,
+            allowed_folders=s.allowed_folders,
+            overrides=s.risk_overrides,
+            grants=grants,
+            mode=s.approval_mode,
+            tainted=session.tainted,
+            trusted_sources=frozenset(
+                m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
+            ),
+            private=session.private,
+            user_words=self._user_words(),
+            # Apps the user chose as defaults count as named (ADR-0044).
+            chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
+            profile_values=self._profile_values() if session.tainted else (),
+        )
+        key = decision.clarify_key
+        if decision.action != "deny" and decision.clarify and key and key not in session.clarified:
+            # A question for the user in chat before any card (ADR-0027 note), or a hint
+            # from their own words (ADR-0042 note): once, then the call goes its way.
+            session.clarified.add(key)
+            self._audit.write(
+                "tool_check",
+                task_id=task_id,
+                tool=tool.name,
+                arguments=call.arguments,
+                decision="clarify",
+                risk=decision.risk,
+                reason=decision.reason,
+                rule=decision.rule,
+            )
+            return decision.clarify
+        if decision.action == "ask" and tool.permission_key in rejected:
+            # A small model retries a rejected action with new arguments; the user's no
+            # stands for the rest of the task (ADR-0012 note, 2026-12-05).
+            decision = Decision(
+                "deny",
+                decision.risk,
+                "you rejected this action earlier in this task",
+                rule="rejected_in_task",
+            )
+        self._audit.write(
+            "tool_check",
+            task_id=task_id,
+            tool=tool.name,
+            arguments=call.arguments,
+            decision=decision.action,
+            risk=decision.risk,
+            reason=decision.reason,
+            rule=decision.rule,
+        )
+        if decision.action == "deny":
+            self._emit_task("tool.blocked", {"tool": tool.name, "reason": decision.reason})
+            return guard.record_failure(
+                tool.name,
+                f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry.",
+            )
+        approved_by = "auto" if decision.reason == "auto mode" else "policy"
+        if decision.action == "ask":
+            shown = {k: v for k, v in args.items() if not k.startswith("_")}
+            answer = self._ask_approval(tool, shown, decision)
+            if answer != "approve":
+                rejected.add(tool.permission_key)
+                return (
+                    "The user rejected this action. Do not try to do it another way: tell the "
+                    "user what you could not do."
+                )
+            approved_by = "user"
+
+        self._checkpoint()
+        if tool.server_identity and not any(
+            m.enabled and m.identity() == tool.server_identity for m in self._settings().mcp_servers
+        ):
+            return self._invalid(call, "Error: the MCP server configuration changed.")
+        self._set_state("tool_use")
+        self._emit_task(
+            "tool.started",
+            {
+                "tool": tool.name,
+                "arguments": call.arguments,
+                "risk": decision.risk,
+                "companion_state": tool.companion_state,
+                "source": tool.source,
+            },
+        )
+        if tool.untrusted or _reads_outside(tool, args, s.allowed_folders):
+            session.tainted = True
+        if tool.private(args) or tool.reads(args):
+            session.private = True
+
+        started_at = time.monotonic()
+        try:
+            self._checkpoint()
+            try:
+                if task is not None:
+                    with recording(task.journal):  # file changes, for Undo task (ADR-0045)
+                        result = tool.run(args)
+                else:
+                    result = tool.run(args)
+            except NeedsUser as need:
+                result = self._wait_for_user(need)
+            finally:
+                if task is not None:
+                    task.untracked.note(tool, args, decision.risk)
+            if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
+                session.private = True
+            if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
+                result = shielded(result)
+            ok = True
+        except Cancelled:
+            raise
+        except ToolFailed as exc:
+            result, ok = str(exc), False
+        except Exception as exc:
+            result, ok = f"Error: {type(exc).__name__}: {exc}", False
+
+        duration_ms = int((time.monotonic() - started_at) * 1000)
+        self._audit.write(
+            "tool_result",
+            task_id=task_id,
+            tool=tool.name,
+            ok=ok,
+            approved_by=approved_by,
+            duration_ms=duration_ms,
+            result=str(result),
+            images=len(images_of(result)),  # never the images themselves
+        )
+        self._emit_task(
+            "tool.finished" if ok else "tool.failed",
+            {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
+        )
+        return result if ok else guard.record_failure(tool.name, result)
+
+    def _profile_values(self) -> tuple[str, ...]:
+        """The About you values and saved facts, to spot them in what a call sends."""
+        values = [v for v in self._memory.profile().values() if v]
+        return (*values, *(str(f["text"]) for f in self._memory.all()))
+
+    def _invalid(self, call: ToolCall, message: str) -> str:
+        self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)
+        self._emit_task("tool.failed", {"tool": call.name, "preview": message})
+        return message
