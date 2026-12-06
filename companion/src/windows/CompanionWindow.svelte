@@ -10,6 +10,7 @@
   import Character from "../features/character/Character.svelte";
   import CharacterMenu from "../features/character/CharacterMenu.svelte";
   import ChatBadge from "../features/character/ChatBadge.svelte";
+  import { CLICK, DRAG, PET, line, nextRemark, pickNew, speaks, type LineKind } from "../features/character/chatter";
   import { look } from "../features/character/look.svelte";
   import SpeechBubble from "../features/character/SpeechBubble.svelte";
   import ChatPanel from "../features/chat/ChatPanel.svelte";
@@ -19,7 +20,9 @@
   // ---- layout: the window is only as big as the character, plus the chat when it is open ---
   const CHAT_W = 360;
   const CHAT_H = 540;
-  let prefs = $state<CompanionPrefs>({ sleep_after_minutes: 5, sleep_corner: "bottom-right", scale: 3 });
+  let prefs = $state<CompanionPrefs>({
+    sleep_after_minutes: 5, sleep_corner: "bottom-right", scale: 3, opacity: 100, chatter: "sometimes",
+  });
   const scale = $derived(prefs.scale);
   const stageW = $derived(64 * scale + 8);
   const stageH = $derived(72 * scale + 14);
@@ -52,14 +55,15 @@
   let ignoreMovesUntil = 0;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const NIGHT = ["Nap time!", "Sweet dreams!", "Zzz… o'clock", "Five more minutes…", "Recharging…", "Nighty night!", "Snooze mode!", "Bedtime!", "Dreaming of bytes…", "Off to dreamland!"];
-  const MORNING = ["I'm up!", "Yawn… hi!", "Ready!", "Back to work!", "Good morning!"];
-  const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
   let sayTimer: ReturnType<typeof setTimeout> | null = null;
   function say(t: string, ms = 2800) {
     said = { text: t, id: Date.now() };
     if (sayTimer) clearTimeout(sayTimer);
     sayTimer = setTimeout(() => (said = null), ms);
+  }
+  /** Words of its own, as often as the user chose ("Says things"); never about work. */
+  function speak(kind: LineKind, always = false, ms?: number) {
+    if (speaks(prefs.chatter, always)) say(line(kind), ms);
   }
 
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -117,7 +121,7 @@
     await ownMove(() => sleepMove(prefs.sleep_corner, !reduced)).catch(() => {});
     if (!sleeping || waking) return; // woken on the way
     phase = "bed";
-    say(pick(NIGHT));
+    speak("night", true);
   }
 
   let waking = false;
@@ -128,7 +132,7 @@
     if (phase === "bed") {
       phase = null;
       react("yawn");
-      say(pick(MORNING), 1800);
+      speak("morning", true, 1800);
       await wait(reduced ? 0 : 900);
     }
     phase = "walk";
@@ -193,6 +197,18 @@
       const after = prefs.sleep_after_minutes * 60_000;
       if (after > 0 && !sleeping && Date.now() - lastActive > after) sleep();
     }, 5_000);
+    // Now and then, in a quiet moment, a remark of its own: only while nothing is happening,
+    // so it never sits on top of real work, a question or the chat.
+    let remarkTimer: ReturnType<typeof setTimeout> | null = null;
+    const planRemark = () => {
+      const ms = nextRemark(prefs.chatter);
+      remarkTimer = setTimeout(() => {
+        const quiet = !sleeping && !dragging && !open && !menu && !confirmQuit && !reaction && !said;
+        if (quiet && !core.busy && !core.approvals.length && core.waiting === null) speak("idle", true);
+        planRemark();
+      }, ms ?? 60_000); // when off, look again in a minute in case the user turns it on
+    };
+    planRemark();
     const key = (e: KeyboardEvent) => {
       touch();
       if (e.key !== "Escape") return;
@@ -206,6 +222,7 @@
       un.forEach((p) => p.then((f) => f()));
       offs.forEach((f) => f());
       clearInterval(idle);
+      if (remarkTimer) clearTimeout(remarkTimer);
       removeEventListener("keydown", key);
       removeEventListener("pointermove", touch);
     };
@@ -230,7 +247,6 @@
   let down: { x: number; y: number } | null = null;
   let streak = 0;
   let lastClick = 0;
-  let lastSingle: Reaction = "giggle";
   let chatTimer: ReturnType<typeof setTimeout> | null = null;
 
   function onDown(e: PointerEvent) {
@@ -248,7 +264,9 @@
   }
   async function startDrag() {
     dragging = true;
-    react("held");
+    const how = pickNew("drag", DRAG); // scared or enjoying the ride, at random
+    react(how);
+    speak(how === "held" ? "scared" : "carried");
     getCurrentWindow().startDragging().catch(() => {});
     // The OS owns the drag, so the page gets no pointer-up and the window may sit still while
     // the button is held: ask whether the button is still down, and only then let go.
@@ -256,6 +274,7 @@
     while (await primaryButtonDown().catch(() => false)) await wait(80);
     dragging = false;
     react("land");
+    speak("land");
     touch();
     ignoreMovesUntil = performance.now() + 300;
     if (open) place(true); // the chat follows to the side facing the middle of the screen
@@ -270,14 +289,19 @@
     if (chatTimer) clearTimeout(chatTimer);
     if (streak >= 7) {
       react("dizzy");
+      speak("dizzy");
       streak = 0;
     } else if (streak >= 3) {
-      if (reaction !== "petted") react("petted");
+      if (!reaction || !PET.includes(reaction)) {
+        react(pickNew("pet", PET));
+        speak("pet");
+      }
     } else if (streak === 2) {
       chatTimer = setTimeout(toggleChat, 300); // a double click opens or closes the chat
     } else {
-      lastSingle = lastSingle === "poked" ? "giggle" : Math.random() < 0.5 ? "poked" : "giggle";
-      react(lastSingle);
+      const r = pickNew("click", CLICK); // never the same one twice running
+      react(r);
+      speak(r === "love" ? "pet" : "click");
     }
   }
   function onEnter() {
@@ -295,6 +319,16 @@
   // In bed the head lies lower: the speech pop-up sits above wherever the head is.
   const sayTop = $derived(inBed ? stageH - 36 * scale : headTop);
   const showPeek = $derived(!open && !sleeping && !menu && !dragging && !said);
+  // The menu's top line: the chat header's words, from the core's real state (ADR-0021).
+  const menuState = $derived<[string, "ok" | "work" | "ask" | "off"]>(
+    !core.connected ? ["Waking up", "off"]
+    : core.stopped ? ["Stopped", "off"]
+    : core.approvals.length || core.waiting !== null ? ["Waiting for you", "ask"]
+    : core.busy ? [core.status || "Working", "work"]
+    : core.model.state === "ready" ? ["Ready", "ok"]
+    : core.model.state === "starting" ? ["Loading the model", "work"]
+    : ["No model running", "off"],
+  );
 </script>
 
 <main
@@ -310,8 +344,12 @@
       <CharacterMenu
         chatOpen={open}
         canSleep={!core.busy && core.approvals.length === 0 && core.waiting === null}
+        status={menuState[0]}
+        tone={menuState[1]}
+        busy={core.busy && !core.stopped}
         onchat={() => { menu = false; toggleChat(); }}
         onsleep={() => { menu = false; sleep(); }}
+        onstop={() => { menu = false; void core.request("agent.stop"); }}
         onsettings={() => { menu = false; openSettings(); }}
         onquit={() => { menu = false; open ? (confirmQuit = true) : quitApp(); }}
       />
@@ -328,6 +366,7 @@
       {dragging}
       {sleeping}
       {scale}
+      opacity={prefs.opacity ?? 100}
       ondown={onDown}
       onmove={onMove}
       onup={onUp}

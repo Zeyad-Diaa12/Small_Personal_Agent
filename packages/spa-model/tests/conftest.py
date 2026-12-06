@@ -19,6 +19,7 @@ Handler = Callable[[dict[str, Any]], tuple[int, Any]]
 class FakeServer:
     base_url: str
     requests: list[dict[str, Any]] = field(default_factory=list)
+    headers: list[dict[str, str]] = field(default_factory=list)  # of every request
     handler: Handler = lambda payload: (200, {"choices": [{"message": {"content": "ok"}}]})
     models_body: Any = field(default_factory=lambda: {"data": [{"id": "fake-model"}]})
     props_body: Any = None  # llama.cpp /props; None -> 404 like non-llama.cpp servers
@@ -42,6 +43,7 @@ def fake_server() -> Iterator[FakeServer]:
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            state.headers.append(dict(self.headers))
             body = state.props_body if self.path == "/props" else state.models_body
             if body is None:
                 self.send_error(404)
@@ -57,6 +59,7 @@ def fake_server() -> Iterator[FakeServer]:
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length))
             state.requests.append(payload)
+            state.headers.append(dict(self.headers))
             status, body = state.handler(payload)
             raw = body.encode() if isinstance(body, str) else json.dumps(body).encode()
             self.send_response(status)

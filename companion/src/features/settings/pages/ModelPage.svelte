@@ -7,6 +7,7 @@
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
+  import CloudPanel from "./CloudPanel.svelte";
   import SpeedPanel from "./SpeedPanel.svelte";
   import type { SettingsStore } from "../store.svelte";
 
@@ -62,7 +63,8 @@
     const where = current ? ` ${current.runs === "partial" && current.layers_total
       ? `partly on the GPU (${current.gpu_layers} of ${current.layers_total} layers)` : WHERE[current.runs]}` : "";
     switch (core.model.state) {
-      case "ready": return where ? `Ready, running${where}.` : "Ready.";
+      // A note from the core wins: the GPU failed and the model runs on the processor.
+      case "ready": return core.model.detail ? `Ready. ${core.model.detail}` : where ? `Ready, running${where}.` : "Ready.";
       case "starting": return `Loading${where ? `, to run${where}` : ""}…`;
       case "measuring": return "Paused while SPA measures its speed.";
       case "missing": return s?.model?.gguf_path ? core.model.detail : "Choose a model below to get started.";
@@ -189,14 +191,19 @@
   function setCompact(v: number) {
     s.model.compact_at = Math.max(COMPACT_MIN, Math.min(compactTop, Math.round(v / 256) * 256));
   }
+
+  // While a cloud model is in use (ADR-0043) the local model is stopped, so its settings wait.
+  const cloudOn = $derived(!!s.cloud?.provider);
 </script>
 
+{#if !guided}<CloudPanel {store} />{/if}
+
+{#if !cloudOn}
 <!-- The model in use: its state, one fix when it cannot start, and its settings that apply at once. -->
 <section class="panel now" aria-labelledby="now-title">
   <div class="now-head">
     <span class="led" class:ok={core.model.state === "ready"} class:wait={core.model.state === "starting" || measuring}></span>
     <div class="lbl">
-      <small class="eyebrow">Your model</small>
       <h2 id="now-title">{current?.label ?? (s.model.gguf_path ? s.model.alias : "No model yet")}</h2>
       <small role="status">{stateLine}</small>
     </div>
@@ -362,19 +369,19 @@
         <label>CPU threads <small>blank = automatic</small><input type="number" min="1" value={s.model.threads ?? ""} oninput={(e) => (s.model.threads = e.currentTarget.value ? Number(e.currentTarget.value) : null)} /></label>
         <label>Chat memory <small>tokens</small><input type="number" min="2048" step="1024" bind:value={s.model.context} /></label>
         <label>Answer length <small>max tokens</small><input type="number" min="128" bind:value={s.model.max_tokens} /></label>
-        <label>Steps per task<input type="number" min="1" max="50" bind:value={s.max_steps} /></label>
+        <label>Most steps per task <small>a ceiling; loops stop on their own</small><input type="number" min="1" max="200" bind:value={s.max_steps} /></label>
         <div class="inline"><Switch on={s.model.reasoning} set={(v) => (s.model.reasoning = v)} label="Reasoning" /><span>Reasoning <small>slower, sometimes better</small></span></div>
       {/if}
     </div>
   </details>
 </section>
+{/if}
 
 <style>
   .now-head { display: flex; align-items: center; gap: 12px; }
   .now-head .lbl { flex: 1; }
   .now-head h2 { margin: 0; font-size: 18px; }
   .now-head .led { width: 10px; height: 10px; align-self: center; }
-  .eyebrow { font-size: 10.5px !important; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
   .now-head + .field { margin-top: 10px; }
   .now .seg button:disabled { opacity: .55; }
   .tip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; background: var(--gold-soft); border: 2px solid var(--navy); font-size: 12.5px; line-height: 1.45; }

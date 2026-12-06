@@ -257,7 +257,7 @@
         <div class="apps">
           <div>
             <b>Let me use websites</b>
-            <span>I open pages in my own Edge window, separate from yours, and never type passwords or card details. Sign in there from Settings → Browser.</span>
+            <span>I open pages in my own browser window, separate from yours, and never type passwords or card details. Sign in there from Settings → Browser.</span>
           </div>
           <Switch on={!!store.s?.browser_use} set={(v) => void setUse("browser_use", v)} label="Let SPA use websites" disabled={!store.s || store.saving} />
         </div>

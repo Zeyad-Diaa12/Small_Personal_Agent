@@ -8,6 +8,8 @@
 
   let { approval: a }: { approval: Approval } = $props();
   const r = $derived(RISK[a.risk] ?? RISK.unknown);
+  // The policy writes reasons in lower case to fit inside its own sentences.
+  const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "");
 
   function respond(answer: "approve" | "reject", scope = "once") {
     core.respond(a, answer, scope).catch((err) => core.add({ kind: "error", text: "Could not answer", detail: String(err) }));
@@ -21,7 +23,11 @@
     <span class="risk">{r.label}</span>
   </div>
   <div class="abody">
-    <p class="why">{a.reason}{#if a.data_egress} · {a.data_egress}{/if}</p>
+    <!-- Why it asks, then on its own line what would leave this PC (ADR-0012 §4, principle 4). -->
+    <p class="why">{sentence(a.reason)}</p>
+    {#if a.data_egress}
+      <p class="egress"><Icon name="globe" size={11} /><span><b>Leaves this PC:</b> {a.data_egress}</span></p>
+    {/if}
     <dl>
       {#each argRows(a.arguments) as [k, v]}
         <dt>{k}</dt><dd>{v}</dd>
@@ -29,10 +35,12 @@
     </dl>
     <div class="actions">
       <button class="ghost" onclick={() => respond("reject")}>Reject</button>
-      <span class="grow"></span>
-      {#each [...a.scopes].reverse() as s, i}
-        <button class:primary={i === a.scopes.length - 1} onclick={() => respond("approve", s)}>{s === "task" && (a.for_app || a.for_site) ? `Allow ${a.for_app || a.for_site} for this task` : (SCOPE[s] ?? s)}</button>
-      {/each}
+      <!-- The allow answers stay together: wrapped, "Allow once" sat alone under Reject. -->
+      <div class="allow">
+        {#each [...a.scopes].reverse() as s, i}
+          <button class:primary={i === a.scopes.length - 1} onclick={() => respond("approve", s)}>{s === "task" && (a.for_app || a.for_site) ? `Allow ${a.for_app || a.for_site} for this task` : (SCOPE[s] ?? s)}</button>
+        {/each}
+      </div>
     </div>
   </div>
 </div>
@@ -47,9 +55,15 @@
   .risk { margin-left: auto; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; background: rgba(0, 0, 0, 0.18); padding: 2px 6px; white-space: nowrap; }
   .abody { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
   .why { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+  .egress {
+    display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 6px 8px; font-size: 12px; line-height: 1.4;
+    color: var(--navy); background: var(--gold-soft); overflow-wrap: anywhere;
+  }
+  .egress :global(svg) { flex: none; margin-top: 2px; }
   dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; font-size: 12px; padding: 8px 10px; background: var(--paper); }
   dt { color: var(--muted); text-transform: capitalize; }
   dd { margin: 0; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; overflow-wrap: anywhere; color: var(--ink); }
-  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
-  .grow { flex: 1; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
+  .actions button { padding: 5px 9px; }
+  .allow { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 </style>

@@ -19,6 +19,12 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return calls
 
 
+def test_the_tool_list_says_which_tools_always_ask(tools) -> None:
+    """The Tools page offers "Don't ask" only where the policy allows it (2026-12-05)."""
+    assert tools["run_command"].describe()["spa"]["always_ask"] is True
+    assert tools["read_file"].describe()["spa"]["always_ask"] is False
+
+
 def test_open_path_risk_follows_what_the_file_can_do(tools, check, tmp_path: Path) -> None:
     deck = tmp_path / "rec_sys.pptx"
     deck.write_bytes(b"x")
@@ -57,6 +63,27 @@ def test_open_url_and_launch_app_refuse_what_they_should(tools, check) -> None:
     for shell in ("cmd", "PowerShell", "wt.exe", "C:\\Windows\\notepad.exe", "python", "mshta"):
         with pytest.raises(ToolFailed):
             tools["launch_app"].run({"name": shell})
+
+
+def test_open_url_opens_the_browser_the_user_names(tools, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asked for YouTube Music in Brave, SPA used its own browser (reported 2026-12-05). A
+    named browser opens the page in that browser, with no shell, and says what comes next."""
+    from spa_core.integrations.browser import installed
+
+    brave = Path("C:/Brave/brave.exe")
+    monkeypatch.setattr(installed, "find_program", {"brave.exe": brave}.get)
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        "spa_core.tools.builtin.apps.subprocess.Popen", lambda args, **kw: started.append(args)
+    )
+    out = tools["open_url"].run({"url": "https://music.youtube.com/", "browser": "Brave"})
+    assert started == [[str(brave), "https://music.youtube.com/"]]
+    assert "Brave" in out and "computer use" in out
+    with pytest.raises(ToolFailed, match=r"Brave, Google Chrome|not installed"):
+        tools["open_url"].run({"url": "https://music.youtube.com/", "browser": "Chrome"})
+    with pytest.raises(ToolFailed, match="http and https"):
+        tools["open_url"].run({"url": "--remote-debugging-port=9222", "browser": "Brave"})
+    assert len(started) == 1
 
 
 def test_launch_app_refuses_a_shell_matched_by_part_of_its_name(
@@ -146,6 +173,19 @@ def test_download_refuses_local_addresses(tools, tmp_path: Path) -> None:
         with pytest.raises(ToolFailed):
             tools["download_file"].run({"url": url, "destination": str(tmp_path)})
     assert not any(tmp_path.iterdir())
+
+
+def test_launching_a_browser_says_how_to_open_a_site_in_it(
+    tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    """Asked to play a song on YouTube Music in Brave, Qwen 3.5 4B and 9B started Brave with
+    launch_app and had no page to work in (routing check, 2026-12-05). Brave still starts, and
+    the result names the call that opens the site in it."""
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: {"brave": Path("Brave.lnk")})
+    monkeypatch.setattr(sys, "platform", "win32")
+    out = tools["launch_app"].run({"name": "Brave"})
+    assert opened == ["Brave.lnk"]
+    assert out.startswith("Started Brave.") and "open_url" in out and "'Brave'" in out
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Start-menu lookup is Windows only")

@@ -22,8 +22,9 @@ def test_auto_runs_what_manual_asks_for(tools, check, tmp_path: Path) -> None:
         ("fetch_url", {"url": "https://example.com"}),
         ("clipboard_read", {}),
     ]:
-        assert check(tools[name], args, allowed=[tmp_path / "ok"]).action == "ask", name
-        d = check(tools[name], args, allowed=[tmp_path / "ok"], mode="auto")
+        said = {"user_words": "write old.txt in elsewhere"}
+        assert check(tools[name], args, allowed=[tmp_path / "ok"], **said).action == "ask", name
+        d = check(tools[name], args, allowed=[tmp_path / "ok"], mode="auto", **said)
         assert (d.action, d.reason) == ("allow", "auto mode"), name
 
 
@@ -73,7 +74,10 @@ def test_writing_outside_allowed_folders_after_outside_text_no_longer_asks_in_au
     tools, check, tmp_path: Path
 ) -> None:
     away = {"path": str(tmp_path / "elsewhere" / "a.txt"), "content": "x"}
-    d = check(tools["write_file"], away, allowed=[tmp_path / "ok"], mode="auto", tainted=True)
+    d = check(
+        tools["write_file"], away, allowed=[tmp_path / "ok"], mode="auto", tainted=True,
+        user_words="write a.txt in elsewhere",
+    )  # fmt: skip
     assert d.action == "allow"
 
 
@@ -156,6 +160,114 @@ def test_manual_mode_uses_the_narrowed_sending_rule_too(tools, check) -> None:
     assert check(tools["web_search"], {"query": "x"}, grants=always, tainted=True).action == "allow"
     d = check(tools["web_search"], {"query": "x"}, grants=always, tainted=True, private=True)
     assert d.action == "ask"
+
+
+def test_starting_an_app_after_the_user_named_a_browser_is_steered_to_open_url(
+    tools, check
+) -> None:
+    """Asked to play a song on YouTube Music in Brave, Qwen 3.5 2B started a YouTube Music
+    app (routing check, 2026-12-05). The model is told once to open the site in Brave."""
+    words = {"user_words": "play bohemian rhapsody on youtube music in brave"}
+    d = check(tools["launch_app"], {"name": "YouTube Music"}, **words)
+    assert d.clarify and "open_url" in d.clarify and "'Brave'" in d.clarify
+    assert d.clarify_key == "launch:youtube music"
+    # Starting the browser itself, or an app with no browser named, is not steered.
+    assert check(tools["launch_app"], {"name": "Brave"}, **words).clarify is None
+    spotify = check(tools["launch_app"], {"name": "Spotify"}, user_words="open spotify")
+    assert spotify.clarify is None
+
+
+def test_starting_an_app_when_the_user_asked_for_a_website_is_steered_to_open_url(
+    tools, check
+) -> None:
+    """Any site, not one example: a web address or the word "website" means open_url, even
+    with no browser named (2026-12-05)."""
+    for words, app in (
+        ("open github.com and show my repos", "GitHub Desktop"),
+        ("go to the netflix website", "Netflix"),
+        ("check my orders on the amazon site", "Amazon"),
+        ("open https://web.whatsapp.com", "WhatsApp"),
+    ):
+        d = check(tools["launch_app"], {"name": app}, user_words=words)
+        assert d.clarify and "open_url" in d.clarify, words
+        assert "Brave" not in d.clarify
+    # Starting a browser for a site is fine: its result names open_url.
+    assert (
+        check(tools["launch_app"], {"name": "Brave"}, user_words="open github.com").clarify is None
+    )
+    # Apps the user asked for by name are not steered.
+    for words in ("open word and write a letter", "start the calculator", "open settings"):
+        assert (
+            check(tools["launch_app"], {"name": words.split()[1]}, user_words=words).clarify is None
+        )
+
+
+def test_an_app_the_user_did_not_name_becomes_a_question(tools, check) -> None:
+    """ "play some music" started Spotify, picked by the model (reported 2026-12-06): an app the
+    user did not name asks them which one first. Once: the same call again goes ahead."""
+    launch = tools["launch_app"]
+    for words, app in (("play some music", "Spotify"), ("take a note", "Notepad")):
+        d = check(launch, {"name": app}, user_words=words)
+        assert d.clarify and "did not name" in d.clarify and "Ask" in d.clarify, words
+        assert d.clarify_key == f"launch:{app.lower()}"
+    # Named in their words, in any case or as part of a longer name: no question.
+    for words, app in (
+        ("play some music on Spotify", "Spotify"),
+        ("open word", "Microsoft Word"),
+        ("start the calculator", "Calculator"),
+        ("open notepad.exe", "notepad.exe"),
+    ):
+        assert check(launch, {"name": app}, user_words=words).clarify is None, words
+
+
+def test_starting_an_app_asks_why_in_plain_words(tools, check) -> None:
+    """The card said only "Sensitive action." (2026-12-06)."""
+    assert check(tools["launch_app"], {"name": "Spotify"}, user_words="open spotify").reason == (
+        "it starts a program on this computer"
+    )
+
+
+def test_a_search_or_fetch_can_be_allowed_for_its_site_for_the_task(tools, check) -> None:
+    """Each new query used to ask again with only "Allow once" (reported 2026-12-05): the web
+    tools now name the site they send to, so one "this task" grant covers the rest."""
+    both = {"mode": "auto", "tainted": True, "private": True}
+    search, fetch = tools["web_search"], tools["fetch_url"]
+    d = check(search, {"query": "iPhone 17 Pro Max Egypt price 2026"}, **both)
+    assert (d.action, d.scopes, d.grant) == ("ask", ("once", "task"), "site:duckduckgo.com")
+    grants = Grants(task={"site:duckduckgo.com"})
+    assert check(search, {"query": "another query"}, grants=grants, **both).action == "allow"
+    d = check(fetch, {"url": "https://shop.example.org/p?id=1"}, grants=grants, **both)
+    assert (d.action, d.grant) == ("ask", "site:shop.example.org")
+
+
+def test_a_new_file_the_user_did_not_name_asks_first(tools, check, tmp_path: Path) -> None:
+    """SPA made a .txt file with a name and a folder it chose itself (reported 2026-12-05).
+    A new file or folder asks unless the user gave its name and its folder."""
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    write = tools["write_file"]
+    args = {"path": str(desk / "shopping_list.txt"), "content": "milk"}
+    vague = "make a txt file with my shopping list"
+    for mode in ("auto", "manual"):
+        d = check(write, args, allowed=[str(tmp_path)], mode=mode, user_words=vague)
+        assert (d.action, d.scopes) == ("ask", ("once",))
+        assert "shopping_list.txt" in d.reason and "Desktop" in d.reason
+    named = "save my list as shopping_list.txt on the desktop"
+    assert check(write, args, mode="auto", user_words=named).action == "allow"
+    spaced = "call it Shopping List.txt and put it on my Desktop"
+    assert check(write, args, mode="auto", user_words=spaced).action == "allow"
+    # The name alone leaves the folder to SPA, and the reverse.
+    assert check(write, args, mode="auto", user_words="call it shopping_list.txt").action == "ask"
+    assert check(write, args, mode="auto", user_words="put a list on my desktop").action == "ask"
+    folder = {"path": str(desk / "Trips")}
+    assert check(
+        tools["create_folder"], folder, mode="auto", user_words="make a folder"
+    ).action == ("ask")
+    # Changing a file that is there already is not naming a new one.
+    (desk / "shopping_list.txt").write_text("eggs")
+    assert check(
+        tools["append_to_file"], {"path": args["path"], "text": "x"}, mode="auto"
+    ).action == ("allow")
 
 
 def test_writing_where_files_run_by_themselves_always_asks(tools, check, tmp_path: Path) -> None:
@@ -241,7 +353,7 @@ def test_after_outside_text_sending_data_off_the_computer_asks(tools, check) -> 
     both = {"tainted": True, "private": True}
     assert check(fetch, {"url": "https://example.org"}, mode="auto").action == "allow"
     d = check(fetch, {"url": "https://example.org/?q=secret"}, mode="auto", **both)
-    assert d.action == "ask" and d.scopes == ("once",) and "off the computer" in d.reason
+    assert d.action == "ask" and "your own data" in d.reason
     # Manual mode too, even with "always" granted for the tool.
     always = Grants(always={"web_search"})
     assert check(search, {"query": "x"}, grants=always).action == "allow"

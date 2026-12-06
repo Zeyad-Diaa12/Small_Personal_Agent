@@ -1,5 +1,5 @@
-"""Built-in memory tools (ADR-0018, ADR-0036): save, look up and forget facts about the user,
-and set the short fields of their profile.
+"""Built-in memory tools (ADR-0018, ADR-0036, ADR-0044): save, look up and forget facts about
+the user, set the short fields of their profile, and keep a default app or site for a task.
 
 They carry the ``memory`` side effect: they run without a card in a chat that read only the
 user's own words (the chat shows Undo), and ask first once it has read text written by others.
@@ -10,7 +10,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from spa_core.storage.memory import AGENT_FIELDS, FIELDS, Memory, MemoryRefused
+from spa_core.storage.memory import (
+    AGENT_FIELDS,
+    FIELDS,
+    Memory,
+    MemoryRefused,
+    describe_default,
+)
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
 
 
@@ -58,6 +64,20 @@ def _set_profile(memory: Memory) -> Callable[[dict[str, Any]], str]:
     return run
 
 
+def _set_default_app(memory: Memory) -> Callable[[dict[str, Any]], str]:
+    def run(a: dict[str, Any]) -> str:
+        try:
+            entry = memory.set_default(
+                str(a.get("task", "")), app=str(a.get("app") or ""), url=str(a.get("url") or ""),
+                browser=str(a.get("browser") or ""), by_agent=True,
+            )  # fmt: skip
+        except MemoryRefused as exc:
+            raise ToolFailed(f"Error: {exc}") from exc
+        return f"Saved default: {describe_default(entry)}. The user can undo it."
+
+    return run
+
+
 def memory_tools(memory: Memory) -> list[Tool]:
     return [
         tool(
@@ -99,6 +119,23 @@ def memory_tools(memory: Memory) -> list[Tool]:
             ),
             risk="reversible",
             run=_set_profile(memory),
+            side_effects=("memory",),
+            companion_state="thinking",
+        ),
+        tool(
+            "set_default_app",
+            "Keep the app or website the user wants for a kind of task, after they said yes "
+            "to keeping it: a task name with either app (a desktop app's name) or url (a "
+            "website), plus browser if they named one.",
+            object_schema(
+                ["task"],
+                task=text_param("The kind of task, in the user's words."),
+                app=text_param("A desktop app's name, as launch_app takes it."),
+                url=text_param("Or a website's http(s) address."),
+                browser=text_param("For a website: the browser the user named, if any."),
+            ),
+            risk="reversible",
+            run=_set_default_app(memory),
             side_effects=("memory",),
             companion_state="thinking",
         ),

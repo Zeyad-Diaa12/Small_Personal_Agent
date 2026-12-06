@@ -71,10 +71,11 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
 }
 
 /** SPA's memory tools (ADR-0036); their changes show through memory.changed. */
-export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile"]);
+export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile", "set_default_app"]);
 
 function memoryText(p: any): string {
   if (p.action === "saved") return "Saved to memory";
+  if (p.action === "default") return "Saved as a default app"; // ADR-0044
   if (p.action === "forgot") return "Forgot";
   return p.text ? `Updated ${p.label}` : `Cleared ${p.label}`;
 }

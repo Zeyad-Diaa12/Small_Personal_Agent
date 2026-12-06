@@ -51,3 +51,32 @@ checkable decisions and make failures visible.
 - Prompts for each bounded question become versioned assets evaluated like code.
 - Revisit triggers: evaluation shows freer loops perform better at T2/T3, or the controller's
   complexity outgrows a simple state machine.
+
+**Note (2026-12-05): guards against loops, and research.** Small models of every size repeated
+a failing action with small changes until the step budget ran out. The controller now counts
+each tool's failures by their error: the second identical failure tells the model to stop and
+explain, the third ends the task with that error. A built-in `research` tool does in one call
+what small models could not chain: up to three searches, the best five pages read at once,
+and only the passages that share words with the question, each with its address, as web page
+data. A message written mostly in a non-Latin script carries a note for that task naming the
+language to reply in; the prompt asks for the user's language too.
+
+**Note (2026-12-05, later):** a model in a loop repeated one action whose result never
+changed, with an approval card each time. The controller keeps the last two results of each
+exact call in a task. After two equal results the same call is refused without running or
+asking, and that refusal counts as a failure: three of them end the task. A call whose result
+changes (scrolling, re-reading a window that updates) may repeat.
+
+**Note (2026-12-06): a ceiling, not a working budget, and always an answer.** A 12-step budget
+cut real work short: a task that had already found what it needed ran out of steps and ended
+with only an error. Loops are now stopped by what they do, not by a small step count:
+- **Default ceiling:** 60 steps (the most is 200). A saved 12, the old default, moves to 60.
+- **Same failure:** the same failure three times stops the work, as before.
+- **Same result:** the same result three times stops the work, as before.
+- **No progress:** eight failed calls in a row, of any kind, also stop it.
+
+Whatever stops the work, one last model call without tools answers from what was found and
+says what is missing. The task fails only if that call gives no answer. A failed fetch now
+says whether the site refused (HTTP 429, 401 or 403) or was too slow, and tells the model to
+move on rather than try that site again. Search results point to `research` for reading
+several pages at once. None of this depends on the kind of task.

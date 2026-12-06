@@ -138,3 +138,9 @@ Option C, in `integrations/cua.py`, `integrations/cua_grounding.py`, the new
   - the suite shows Space pressing a button the model did not mean, or a real click landing on
     the wrong window;
   - users find the window coming forward disruptive (then ask first, or turn it off by default).
+
+**Note (2026-12-05): apps with no background route.** cua-driver cannot type into some apps
+(Electron ones, such as VS Code-based editors) without the window in front, and only SPA
+chooses how input goes in, so a model retried the same call until its steps ran out. When the
+driver answers that it has no background route, SPA sends that action once more with the window
+in front, if Settings allows it, and the report says so.

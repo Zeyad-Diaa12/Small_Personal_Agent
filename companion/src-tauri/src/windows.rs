@@ -10,6 +10,9 @@ pub(crate) async fn open_settings(app: AppHandle) -> Result<(), String> {
 
 pub(crate) fn show_settings(app: &AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("settings") {
+        // A minimized window stays in the taskbar on show() and set_focus() alone: Settings
+        // from the menu did nothing while it was minimized (reported 2026-12-05).
+        win.unminimize().map_err(|e| e.to_string())?;
         win.show().map_err(|e| e.to_string())?;
         return win.set_focus().map_err(|e| e.to_string());
     }

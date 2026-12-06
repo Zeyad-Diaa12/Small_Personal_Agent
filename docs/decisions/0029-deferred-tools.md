@@ -147,3 +147,7 @@ read the whole request again (about 4,500 tokens). So:
 **Note (2026-12-03, ADR-0035):** `computer__run_steps` left the core set. A 4B model looped on
 its step format in the real-app suite; it is loaded through `find_tools` like the other
 deferred tools.
+
+**Note (2026-12-05):** `computer__get_desktop_state` joined the core set. Asked what was on the
+screen, a model listed window titles, since the screenshot had to be found first. Without
+vision it says the model cannot see images and offers to read the windows.

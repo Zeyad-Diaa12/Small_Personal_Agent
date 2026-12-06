@@ -227,13 +227,15 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
         ),
         tool(
             "write_file",
-            "Create or overwrite a text file. The folder must exist.",
+            "Create or overwrite a text file. The folder must exist. For a new file, first ask "
+            "the user what to call it and where to save it, unless they said.",
             object_schema(["path", "content"], path=path, content=text_param("The full text.")),
             risk="reversible",
             run=_write_file,
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("path"),
+            creates=arg_paths("path"),
             risk_for=riskier_if_exists("destructive", "path"),
         ),
         tool(
@@ -255,6 +257,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("path"),
+            creates=arg_paths("path"),
         ),
         tool(
             "copy_file",

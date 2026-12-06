@@ -39,13 +39,17 @@ stages a frozen core, llama.cpp and WebView2 in a single NSIS setup executable. 
 - **Window:** when the chat is closed, the window is only as big as the character, so it never
   blocks clicks on the desktop. The chat opens beside the character, on the side facing the
   middle of the screen, and switches sides when you drag the character across.
-- **Mouse:** click (a poke or a giggle), double-click (open or close the chat), three quick clicks
-  (a pat), many clicks (dizzy), drag (picked up: it kicks and flails until you let go, then lands), right-click (menu: chat, sleep,
-  settings, quit). These answer only the user's input; everything else the character does comes
-  from the core's events.
+- **Mouse:** click (a random reaction, never the same twice running: poke, giggle, surprise,
+  laugh, cheer or hearts), double-click (open or close the chat), three quick clicks (a pat),
+  many clicks (dizzy), drag (picked up: it either flails or enjoys the ride until you let go,
+  then lands), right-click (menu: chat, sleep, settings, quit). These answer only the user's
+  input; everything else the character does comes from the core's events.
+- **Words and opacity:** it may say a short line when clicked, carried or left alone, as often as
+  "Says things" in Settings → Companion allows; no line claims work. The same page sets how
+  see-through it is (30–100%); it turns solid under the mouse.
 - **Sleep:** after the idle time set in Settings → Companion (default 5 minutes, or never), the
-  character walks to the chosen corner, climbs into its bed with a random goodnight word and dims
-  a little; in a bottom corner the bed stands on the taskbar. It never sleeps while a task runs or
+  character walks to the chosen corner, climbs into its bed (headboard, quilt, decorations, an effect
+  around it and colours, set in Settings → Appearance → Bed) with a random goodnight word and dims into night colours; in a bottom corner the bed stands on the taskbar. It never sleeps while a task runs or
   an approval waits; an approval wakes it (it walks back) and opens the chat. Click it to wake it.
 - Approval cards show the tool, its exact arguments, the risk and whether data leaves the
   computer. Actions that cannot be undone offer only "Allow once".

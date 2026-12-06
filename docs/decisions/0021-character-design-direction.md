@@ -98,3 +98,40 @@ Undo, and a few preview backgrounds. The user can now also choose:
   would lose that. Face options and accessories are layers like before: 17 front layers and 2
   back layers, cut where hands and props are. The look sheets take about 0.7 MB in total.
 - Hat, crown and bandana sit on the same spot, so only one of them can be worn at a time.
+
+**Note (2026-12-06): livelier, and the user's own bed.** The character now has more ways to
+answer the user, a quieter way to sit on the desktop, and a bed the user can change.
+
+- **Reactions:** a click picks at random from poke, giggle, surprise, laugh, cheer and hearts,
+  never the same one twice in a row. A pat picks between the pat and hearts. A drag picks
+  between flailing and enjoying the ride, which loops until the mouse is let go.
+- **Words of its own:** short lines from small pools for clicks, pats, dizziness, being carried,
+  landing, going to bed and waking up, plus a remark now and then in a quiet moment. The
+  setting "Says things" (never, sometimes, often) decides how often.
+  - **Honest companion:** no line claims work. A quiet remark comes only while there is no
+    task, approval, question, chat, menu or reaction. Real work is still shown only by real
+    events.
+- **Opacity:** the user can make the character see-through, from 30 to 100 percent. It turns
+  solid under the mouse, while carried and when focused, so it never hides what it is
+  showing when the user looks at it.
+- **Sleep:** the bed scene now takes 8 frames:
+  - slower breathing;
+  - Z's drifting up in turn;
+  - a snore bubble that grows and pops;
+  - night colours with a soft glow behind the bed (still in reduced-motion mode).
+- **The bed:** Settings → Appearance → Bed offers:
+  - a headboard: planks, arch, spindles, cushioned, castle, canopy or cloud;
+  - a quilt pattern: diamonds, stripes, checks, dots, stars or plain;
+  - any of four decorations: fairy lights that twinkle, bunting that flutters, a star mobile
+    that sways, a teddy bear;
+  - one effect around the bed: fireflies, twinkling stars, snow or none. Effects never cover
+    the face;
+  - colours for the frame, the quilt, its pattern and the pillow.
+
+  Headboards and hanging decorations are back layers. Patterns, the teddy and the effects are
+  front layers. All are drawn only in bed frames, and each frame knows its place in the loop,
+  so lights, flags, the mobile and the effects move. They show only during sleep, which is real
+  idleness.
+- **Accessories:** five more, cat ears, a flower clip, a bow tie, a necklace and wings. Cat ears
+  join the hat group. Scarf, bow tie and necklace form a second group, since they sit at the
+  neck.

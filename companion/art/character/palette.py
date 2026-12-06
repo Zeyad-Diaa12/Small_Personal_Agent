@@ -83,10 +83,16 @@ PALETTE: dict[str, RGB] = {
     "b": (156, 102, 60),  # bed wood
     "g": (110, 68, 40),  # bed wood shadow
     "i": (196, 138, 86),  # bed wood highlight
+    "Q": (251, 248, 240),  # pillow
     "k": (214, 206, 190),  # pillow shadow
     "u": (78, 112, 170),  # quilt
-    "v": (227, 168, 50),  # quilt stitching (gold)
+    "0": (58, 86, 136),  # quilt shadow
+    "v": (227, 168, 50),  # quilt pattern (gold)
     "x": (246, 240, 226),  # sheet fold
+    # bed decorations and night effects (fixed colours, 2026-12-06)
+    "+": (176, 120, 72),  # teddy bear
+    "=": (130, 84, 50),  # teddy bear shadow
+    "~": (214, 240, 140),  # firefly glow
 }
 
 # slot -> role -> keys. The companion paints every key of a role with that role's colour.
@@ -99,7 +105,13 @@ SLOTS: dict[str, dict[str, str]] = {
     "pants": {"base": "P", "shadow": "p", "highlight": "n", "outline": "9"},
     "shoes": {"base": "W", "shadow": "G", "outline": "7"},
     "beard": {"base": "2", "shadow": "3", "outline": "4"},
+    # the bed (ADR-0021 note, 2026-12-06): its wood or metal, the quilt, its pattern, the pillow
+    "bed_frame": {"base": "b", "shadow": "g", "highlight": "i"},
+    "quilt": {"base": "u", "shadow": "0"},
+    "quilt_pattern": {"base": "v"},
+    "pillow": {"base": "Q", "shadow": "k"},
 }
+BED_SLOTS = ["bed_frame", "quilt", "quilt_pattern", "pillow"]
 
 ROLES = {"!": "base", "@": "shadow", "#": "highlight", "$": "outline"}
 
@@ -115,6 +127,12 @@ ACCESSORY_COLOURS: dict[str, tuple[RGB, RGB, RGB, RGB]] = {
     "crown": ((245, 197, 66), (211, 154, 42), (255, 236, 150), (122, 80, 20)),
     "bandana": ((64, 140, 112), (40, 102, 80), (118, 190, 160), (22, 56, 44)),
     "earrings": ((245, 197, 66), (211, 154, 42), (255, 240, 170), (122, 80, 20)),
+    # added 2026-12-06; new accessories go last so the keys of the others never move
+    "cat_ears": ((72, 64, 80), (48, 42, 56), (240, 160, 172), (30, 26, 36)),
+    "flower": ((196, 150, 230), (150, 106, 190), (232, 206, 250), (70, 44, 96)),
+    "bowtie": ((200, 58, 70), (150, 36, 48), (236, 110, 116), (80, 20, 28)),
+    "necklace": ((236, 186, 82), (196, 140, 46), (255, 228, 150), (110, 70, 24)),
+    "wings": ((248, 246, 240), (206, 200, 214), (255, 255, 255), (110, 104, 130)),
 }
 
 # Accessory -> role key -> its own palette key (Latin Extended-A letters, from U+0100).

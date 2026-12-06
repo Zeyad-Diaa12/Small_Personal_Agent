@@ -11,6 +11,13 @@ import re
 from typing import Literal
 from urllib.parse import urlparse
 
+
+def host_of(url: str) -> str:
+    """The host a task grant names (ADR-0041 note): ``mail.google.com``, not ``google.com``,
+    so allowing one site never covers others on the same domain where anyone can publish."""
+    return (urlparse(url).hostname or "").lower().rstrip(".").removeprefix("www.")
+
+
 PAYMENT = (
     "pay", "pay now", "buy", "buy now", "place order", "place your order", "purchase",
     # Not "checkout": it opens the page whose own Pay or Place order button asks.

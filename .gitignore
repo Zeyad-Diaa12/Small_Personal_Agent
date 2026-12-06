@@ -82,6 +82,7 @@ $RECYCLE.BIN/
 
 # --- Local tooling caches ---
 graphify-out/
+.impeccable/
 .cache/
 /tmp/
 /temp/
