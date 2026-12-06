@@ -1,0 +1,60 @@
+"""Core value types for SPA's permission policy (ADR-0012)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+from spa_core.policy.grants import Grants
+from spa_core.tools.base import Tool
+
+Action = Literal["allow", "ask", "deny"]
+Scope = Literal["once", "task", "always"]
+
+NEVER_ALWAYS = ("destructive",)  # §2: "always allow" is never offered for these
+# Side effects whose grants last one task at most: driving app windows can reach anything the
+# user can, so "always allow" is never offered for it (ADR-0026).
+TASK_AT_MOST = ("computer",)
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: Action
+    risk: str
+    reason: str
+    scopes: tuple[Scope, ...] = ()  # the grants the user may give when asked
+    # What a "task" grant covers, when not the whole tool: typing into one app.
+    grant: str | None = None
+    # A question for the user in chat before any card: the controller tells the model to ask
+    # it the first time, and shows the card if the same call comes back (ADR-0027 note).
+    clarify: str | None = None
+    clarify_key: str | None = None
+    # Name of the policy rule that produced this decision (for audit logs and debugging).
+    rule: str = ""
+
+
+@dataclass(frozen=True)
+class PolicyContext:
+    """All pre-computed inputs passed to every policy rule in the decision chain."""
+
+    tool: Tool
+    args: dict[str, Any]
+    risk: str
+    key: str
+    reads: tuple[Path, ...]
+    writes: tuple[Path, ...]
+    allowed_folders: tuple[Path, ...]
+    forbidden_folders: tuple[Path, ...]
+    own_data: Path
+    grants: Grants
+    mode: str
+    tainted: bool
+    private: bool
+    trusted_sources: frozenset[str]
+    user_words: str
+    profile_values: tuple[str, ...]
+
+
+PolicyRule = Callable[[PolicyContext], Decision | None]

@@ -849,17 +849,22 @@ class Agent:
             self._audit.write(
                 "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
                 decision="clarify", risk=decision.risk, reason=decision.reason,
+                rule=decision.rule,
             )  # fmt: skip
             return decision.clarify
         if decision.action == "ask" and tool.permission_key in self._rejected:
             # A small model retries a rejected action with new arguments; the user's no
             # stands for the rest of the task (ADR-0012 note, 2026-12-05).
             decision = Decision(
-                "deny", decision.risk, "you rejected this action earlier in this task"
+                "deny",
+                decision.risk,
+                "you rejected this action earlier in this task",
+                rule="rejected_in_task",
             )
         self._audit.write(
             "tool_check", task_id=task_id, tool=tool.name, arguments=call.arguments,
             decision=decision.action, risk=decision.risk, reason=decision.reason,
+            rule=decision.rule,
         )  # fmt: skip
         if decision.action == "deny":
             self._event("tool.blocked", {"tool": tool.name, "reason": decision.reason})

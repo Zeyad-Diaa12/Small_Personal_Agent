@@ -1,0 +1,255 @@
+"""Ordered permission-policy rules (ADR-0012, ADR-0027, ADR-0036, ADR-0041, ADR-0045).
+
+Each rule inspects a ``PolicyContext`` and returns either a ``Decision`` or ``None`` to pass to
+the next rule. ``RULES`` defines the exact evaluation priority in one place.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from spa_core.policy.paths import is_autostart, is_secret
+from spa_core.policy.private_text import mentions, names_path, own_words
+from spa_core.policy.types import (
+    NEVER_ALWAYS,
+    TASK_AT_MOST,
+    Decision,
+    PolicyContext,
+    PolicyRule,
+    Scope,
+)
+from spa_core.shared.paths import is_inside, normalize
+
+
+def _texts(value: Any) -> list[str]:
+    """Every non-blank string in a call's arguments, however deep (lists of steps, objects)."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list | tuple):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
+def _may_carry_own_data(ctx: PolicyContext) -> bool:
+    """Whether a sending call could carry the user's own data (ADR-0041)."""
+    shown = {k: v for k, v in ctx.args.items() if not k.startswith("_")}
+    typed = ctx.tool.typed(ctx.args)
+    # The user's own words are exempt only when they are all the text the call carries.
+    if _texts(shown) == [typed] and own_words(typed, ctx.user_words):
+        return False
+    return ctx.private or mentions(
+        json.dumps(shown, ensure_ascii=False, default=str), ctx.profile_values
+    )
+
+
+def deny_forbidden_writes(ctx: PolicyContext) -> Decision | None:
+    """Deny writes into protected OS or other users' folders (ADR-0012 §3)."""
+    for p in ctx.writes:
+        if any(is_inside(p, f) for f in ctx.forbidden_folders):
+            return Decision("deny", ctx.risk, f"{p} is in a protected system or user folder")
+    return None
+
+
+def deny_secrets_and_own_data(ctx: PolicyContext) -> Decision | None:
+    """Deny reads or writes targeting credential paths or SPA's own data folder."""
+    for p in (*ctx.reads, *ctx.writes):
+        if is_secret(p):
+            return Decision("deny", ctx.risk, f"{p} holds keys or credentials and is off-limits")
+        # Settings (MCP keys), chats, memory and the audit log: shown in Settings, never to the
+        # model, so a page it read cannot get them sent anywhere.
+        if is_inside(p, ctx.own_data):
+            return Decision("deny", ctx.risk, "SPA's own settings, chats and memory are off-limits")
+    return None
+
+
+def ask_payments(ctx: PolicyContext) -> Decision | None:
+    """Payments always ask once, in Manual and Auto mode (ADR-0027, ADR-0041)."""
+    if "money" in ctx.tool.side_effects or ctx.tool.pays(ctx.args):
+        return Decision("ask", ctx.risk, "payments always need approval", ("once",))
+    return None
+
+
+def ask_code_execution(ctx: PolicyContext) -> Decision | None:
+    """Code and program execution always asks once, in both modes (ADR-0027)."""
+    if ctx.tool.executes(ctx.args):
+        return Decision(
+            "ask", ctx.risk, "it can run programs or code, so it always asks", ("once",)
+        )
+    return None
+
+
+def ask_autostart_writes(ctx: PolicyContext) -> Decision | None:
+    """Writing into startup, shell-rc, or hook paths always asks once (ADR-0027)."""
+    if any(is_autostart(p) for p in ctx.writes):
+        return Decision(
+            "ask", ctx.risk, "files there run on their own later, so it always asks", ("once",)
+        )
+    return None
+
+
+def ask_destructive(ctx: PolicyContext) -> Decision | None:
+    """Deleting or overwriting always asks once, noting Recycle Bin status (ADR-0045)."""
+    if ctx.risk != "destructive":
+        return None
+    undoable = ctx.tool.undoable(ctx.args)
+    where = (
+        "; the old file goes to the Recycle Bin, so it can be undone"
+        if undoable
+        else "; this drive has no Recycle Bin, so it cannot be undone"
+        if undoable is False
+        else ""
+    )
+    return Decision("ask", ctx.risk, f"deleting or overwriting asks every time{where}", ("once",))
+
+
+def clarify_unnamed_creations(ctx: PolicyContext) -> Decision | None:
+    """Ask in chat first before creating a file at a path the user did not name (ADR-0027 note)."""
+    for p in map(normalize, ctx.tool.creates(ctx.args)):
+        if not p.exists() and not names_path(p, ctx.user_words):
+            return Decision(
+                "ask",
+                ctx.risk,
+                f"you did not say to call it {p.name} or to save it in {p.parent}",
+                ("once",),
+                clarify=(
+                    f"Not created yet: ask the user what to call it and which folder to save "
+                    f"it in. You could suggest {p.name} in {p.parent}. Create it once they "
+                    "answer."
+                ),
+                clarify_key=f"create:{str(p).casefold()}",
+            )
+    return None
+
+
+def ask_tainted_uploads(ctx: PolicyContext) -> Decision | None:
+    """Uploads ask once after a chat read text from outside SPA (ADR-0041)."""
+    if ctx.tainted and ctx.tool.uploads(ctx.args):
+        return Decision(
+            "ask",
+            ctx.risk,
+            "this chat read text from outside SPA, and this uploads a file",
+            ("once",),
+        )
+    return None
+
+
+def ask_tainted_private_egress(ctx: PolicyContext) -> Decision | None:
+    """Sending data off the device asks once per site/app after outside text + own data."""
+    if not (ctx.tainted and ctx.tool.sends_off(ctx.args) and _may_carry_own_data(ctx)):
+        return None
+    target = ctx.tool.sends_to(ctx.args)
+    if target:
+        grant_key = target if target.startswith("site:") else f"typing:{target}"
+        name = target.removeprefix("site:")
+        if grant_key in ctx.grants.task:
+            return Decision("allow", ctx.risk, f"you allowed {name} for this task")
+        return Decision(
+            "ask",
+            ctx.risk,
+            f"this chat read text from outside SPA and your own data, and {name} can send"
+            " what is typed into it",
+            ("once", "task"),
+            grant=grant_key,
+        )
+    return Decision(
+        "ask",
+        ctx.risk,
+        "this chat read text from outside SPA and your own data, and this sends data off"
+        " the computer",
+        ("once",),
+    )
+
+
+def decide_memory_writes(ctx: PolicyContext) -> Decision | None:
+    """Memory writes run with Undo until the chat reads outside text, then ask once (ADR-0036)."""
+    if "memory" not in ctx.tool.side_effects or ctx.risk == "read_only":
+        return None
+    # Taint is checked first, so a risk the user raised can't open a way around it.
+    if ctx.tainted:
+        return Decision(
+            "ask",
+            ctx.risk,
+            "this chat read text from outside SPA, so changes to memory ask first",
+            ("once",),
+        )
+    if ctx.risk == "reversible":
+        return Decision("allow", ctx.risk, "a memory change the user can undo")
+    return None
+
+
+def decide_auto_mode(ctx: PolicyContext) -> Decision | None:
+    """Auto mode allows non-blocked calls except untrusted unknown tools and tainted always-ask."""
+    if ctx.mode != "auto":
+        return None
+    untrusted_unknown = (
+        ctx.risk == "unknown"
+        and (bool(ctx.tool.server_identity) or ctx.tool.source != "builtin")
+        and (ctx.tool.server_identity or ctx.tool.source) not in ctx.trusted_sources
+    )
+    if ctx.tainted and ctx.tool.always_ask:
+        return Decision(
+            "ask",
+            ctx.risk,
+            "this chat read text from outside SPA (web, apps or clipboard)",
+            ("once",),
+        )
+    if not untrusted_unknown:
+        return Decision("allow", ctx.risk, "auto mode")
+    return None
+
+
+def decide_manual_mode(ctx: PolicyContext) -> Decision:
+    """Fallback manual-mode decision by risk, allowed folders, and user grants (ADR-0012)."""
+    if ctx.tool.always_ask:
+        return Decision("ask", ctx.risk, "this tool always asks", ("once",))
+    if ctx.risk == "read_only":
+        return Decision("allow", ctx.risk, "read-only")
+    if ctx.risk == "reversible":
+        outside = [p for p in ctx.writes if not any(is_inside(p, f) for f in ctx.allowed_folders)]
+        if not outside:
+            return Decision("allow", ctx.risk, "reversible, inside allowed folders")
+        if ctx.grants.covers(ctx.key):
+            return Decision("allow", ctx.risk, "granted by the user")
+        return Decision(
+            "ask", ctx.risk, f"{outside[0]} is outside your allowed folders", ("once", "task")
+        )
+    if ctx.risk != "destructive" and ctx.grants.covers(ctx.key):
+        return Decision("allow", ctx.risk, "granted by the user")
+    if ctx.risk in NEVER_ALWAYS:
+        scopes: tuple[Scope, ...] = ("once",)
+    elif any(e in TASK_AT_MOST for e in ctx.tool.side_effects):
+        scopes = ("once", "task")
+    else:
+        scopes = ("once", "task", "always")
+    sensitive = (
+        "sends data off this computer"
+        if ctx.tool.data_egress
+        else "it starts a program on this computer"
+        if "apps" in ctx.tool.side_effects
+        else "sensitive action"
+    )
+    reasons = {
+        "sensitive": sensitive,
+        "destructive": "cannot be undone",
+        "unknown": "risk not set yet (external tool)",
+    }
+    return Decision("ask", ctx.risk, reasons.get(ctx.risk, ctx.risk), scopes)
+
+
+RULES: tuple[PolicyRule, ...] = (
+    deny_forbidden_writes,
+    deny_secrets_and_own_data,
+    ask_payments,
+    ask_code_execution,
+    ask_autostart_writes,
+    ask_destructive,
+    clarify_unnamed_creations,
+    ask_tainted_uploads,
+    ask_tainted_private_egress,
+    decide_memory_writes,
+    decide_auto_mode,
+    decide_manual_mode,
+)

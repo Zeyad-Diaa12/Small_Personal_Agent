@@ -2,5 +2,16 @@
 
 from spa_core.policy.engine import Decision, decide, effective_risk, may_always_allow
 from spa_core.policy.grants import Grants
+from spa_core.policy.rules import RULES
+from spa_core.policy.types import PolicyContext, PolicyRule
 
-__all__ = ["Decision", "Grants", "decide", "effective_risk", "may_always_allow"]
+__all__ = [
+    "RULES",
+    "Decision",
+    "Grants",
+    "PolicyContext",
+    "PolicyRule",
+    "decide",
+    "effective_risk",
+    "may_always_allow",
+]
