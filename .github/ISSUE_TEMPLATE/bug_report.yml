@@ -1,0 +1,76 @@
+name: Bug report
+description: SPA did something wrong, broke, or did not do what you asked.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **leave out personal data**: names, emails, file contents, keys or anything from your screen you would not post publicly.
+        A security problem (for example, a way around an approval) goes to [private vulnerability reporting](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/security/advisories/new) instead.
+  - type: input
+    id: version
+    attributes:
+      label: SPA version
+      description: Shown in Settings, or the installer's name, for example 0.2.0-preview. Say "main" if you built from source.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Where the model ran
+      options:
+        - On this computer (a local model)
+        - In the cloud (OpenRouter or ChatGPT)
+        - Not related to the model
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Install or first-run setup
+        - Chat and answers
+        - Files
+        - App windows (computer use)
+        - Browser
+        - MCP servers or skills
+        - Approvals or Auto mode
+        - Memory and About you
+        - The companion character
+        - Settings
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: asked
+    attributes:
+      label: What you asked or did
+      description: The request you typed, or the steps you took.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What SPA did, and any error it showed. A screenshot or the chat text helps, with personal data removed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Does it happen every time? Did it work before?

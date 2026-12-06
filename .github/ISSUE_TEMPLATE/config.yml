@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/Zeyad-Diaa12/Small_Personal_Agent/security/advisories/new
+    about: Report it privately, not in a public issue. See SECURITY.md.
+  - name: Windows quick start and troubleshooting
+    url: https://github.com/Zeyad-Diaa12/Small_Personal_Agent/blob/main/docs/windows-quick-start.md
+    about: Setup steps, uninstalling, and fixes for common problems.

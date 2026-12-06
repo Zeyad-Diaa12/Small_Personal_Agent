@@ -1,0 +1,33 @@
+name: Idea or feature request
+description: Something SPA could do, or do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! SPA keeps every technical choice in a [decision record](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/tree/main/docs/decisions), so a bigger change is agreed here before anyone builds it.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to get done
+      description: The task or problem, in your own words. What do you do today instead?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How SPA could help
+      description: What you imagine SPA doing. Rough is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Privacy and approvals
+      description: Would this send anything off your computer, or act without asking? How should SPA keep you in control?
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping out
+      options:
+        - label: I'd like to help build this.
