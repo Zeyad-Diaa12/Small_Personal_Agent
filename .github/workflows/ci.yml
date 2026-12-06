@@ -5,14 +5,6 @@ name: CI
 
 on:
   pull_request:
-    paths:
-      - "packages/**"
-      - "eval/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".pre-commit-config.yaml"
-      - "companion/**"
-      - ".github/workflows/ci.yml"
   push:
     branches: [main]
     paths:
@@ -126,3 +118,26 @@ jobs:
         working-directory: companion/src-tauri
       - run: cargo clippy --locked -- -D warnings
         working-directory: companion/src-tauri
+
+  # Single always-run summary check so branch rulesets can require "CI gate" without
+  # hanging on docs-only, Python-only, or companion-only pull requests.
+  gate:
+    name: CI gate
+    needs: [lint, test, companion]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check required jobs
+        env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          COMPANION: ${{ needs.companion.result }}
+        run: |
+          echo "lint=$LINT test=$TEST companion=$COMPANION"
+          for res in "$LINT" "$TEST" "$COMPANION"; do
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              echo "CI gate failed: one or more jobs did not pass."
+              exit 1
+            fi
+          done
