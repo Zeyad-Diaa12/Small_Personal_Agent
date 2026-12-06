@@ -2,7 +2,7 @@
 // live events and the stored events of a past chat, so a reopened chat looks exactly as it did.
 
 import { explain } from "./errors";
-import type { ChatItem } from "./types";
+import type { ChatItem, TaskReport, UndoResult } from "./types";
 
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
 export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date.now()): void {
@@ -61,6 +61,15 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
         add({ kind: "memory", text: memoryText(p), detail: p.text || "(cleared)", change_id: p.change_id });
       }
       break;
+    case "task.report":
+      // What the task changed, with Undo task (ADR-0045).
+      add({ kind: "report", text: "", report: p as TaskReport });
+      break;
+    case "task.undone": {
+      const item = chat.find((c) => c.report?.undo_key === p.undo_key);
+      if (item) item.undo = p as UndoResult;
+      break;
+    }
     case "agent.recalled":
       add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
       break;
