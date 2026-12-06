@@ -132,7 +132,7 @@ class Application:
         self.models = ModelService(
             folder,
             lambda: self.model,
-            self.cloud,
+            lambda: self.cloud,
             self.downloads,
             lambda: self.secrets,
             get_settings=get_settings,

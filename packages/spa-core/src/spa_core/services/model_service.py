@@ -59,7 +59,7 @@ class ModelService:
         self,
         folder: Path,
         get_model: Callable[[], LlamaServer],
-        cloud: CloudModels,
+        get_cloud: Callable[[], CloudModels],
         downloads: Downloads,
         get_secrets: Callable[[], SecretStore],
         *,
@@ -75,7 +75,7 @@ class ModelService:
     ) -> None:
         self._folder = folder
         self._get_model = get_model
-        self._cloud = cloud
+        self._get_cloud = get_cloud
         self._downloads = downloads
         self._get_secrets = get_secrets
         self._get_settings = get_settings
@@ -92,13 +92,13 @@ class ModelService:
     def backend(self) -> Any:
         settings = self._get_settings()
         if settings.cloud.provider:
-            return self._cloud.backend(settings.cloud)
+            return self._get_cloud().backend(settings.cloud)
         return self._get_model().backend
 
     def status(self) -> dict[str, Any]:
         settings = self._get_settings()
         if settings.cloud.provider:
-            return self._cloud.model_status(settings.cloud)
+            return self._get_cloud().model_status(settings.cloud)
         return dict(self._get_model().status)
 
     def on_llama_status(self, status: dict[str, Any]) -> None:
@@ -256,25 +256,25 @@ class ModelService:
 
     # ---- cloud models (ADR-0043) ------------------------------------------------------------
     def cloud_status(self) -> dict[str, Any]:
-        return self._cloud.status(self._get_settings().cloud)
+        return self._get_cloud().status(self._get_settings().cloud)
 
     def _cloud_changed(self) -> None:
         self._emit("cloud.changed", self.cloud_status())
         self._emit("model.status", self.status())
 
     def cloud_set_key(self, provider: str, value: str) -> None:
-        self._cloud.set_key(provider, value)
+        self._get_cloud().set_key(provider, value)
         self._audit.write("cloud_key_saved", provider=provider, by="user")
         self._cloud_changed()
 
     def cloud_delete_key(self, provider: str) -> None:
-        self._cloud.delete_key(provider)
+        self._get_cloud().delete_key(provider)
         self._audit.write("cloud_key_removed", provider=provider, by="user")
         self._cloud_changed()
 
     def cloud_models(self, provider: str) -> dict[str, Any]:
         try:
-            models = self._cloud.models(provider)
+            models = self._get_cloud().models(provider)
         except BackendError as exc:
             raise ValueError(self._get_secrets().mask(str(exc))[:300]) from exc
         return {"models": models}
@@ -287,7 +287,7 @@ class ModelService:
         def run() -> None:
             try:
                 self._emit("cloud.sign_in", {"state": "waiting"})
-                account = self._cloud.auth.sign_in(webbrowser.open)
+                account = self._get_cloud().auth.sign_in(webbrowser.open)
             except (SignInFailed, BackendError) as exc:
                 detail = self._get_secrets().mask(str(exc))[:300]
                 self._audit.write("cloud_sign_in_failed", provider="chatgpt", error=detail)
@@ -303,7 +303,7 @@ class ModelService:
         return {"started": True}
 
     def cloud_sign_out(self) -> dict[str, Any]:
-        revoked = self._cloud.auth.sign_out()
+        revoked = self._get_cloud().auth.sign_out()
         self._audit.write("cloud_signed_out", provider="chatgpt", revoked=revoked, by="user")
         self._cloud_changed()
         return {"revoked": revoked}

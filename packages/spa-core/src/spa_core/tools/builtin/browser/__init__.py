@@ -10,6 +10,7 @@ from spa_core.integrations.browser.session import BrowserSession
 from spa_core.tools.base import Tool
 from spa_core.tools.builtin.browser.interaction import interaction_tools
 from spa_core.tools.builtin.browser.navigation import navigation_tools
+from spa_core.tools.builtin.browser.runner import SETTLE_MS as SETTLE_MS
 from spa_core.tools.builtin.browser.runner import BrowserRunner
 
 

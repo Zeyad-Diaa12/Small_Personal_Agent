@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import sys
 from collections.abc import Callable
 from concurrent.futures import CancelledError
 from pathlib import Path
@@ -215,7 +216,9 @@ class BrowserRunner:
     def _settle(page: Page) -> None:
         with contextlib.suppress(Error):
             page.wait_for_load_state("domcontentloaded", timeout=5000)
-        page.wait_for_timeout(SETTLE_MS)
+        pkg = sys.modules.get("spa_core.tools.builtin.browser")
+        ms = getattr(pkg, "SETTLE_MS", SETTLE_MS) if pkg is not None else SETTLE_MS
+        page.wait_for_timeout(ms)
 
     def _hook(self, page: Page) -> None:
         if id(page) in self._hooked:
