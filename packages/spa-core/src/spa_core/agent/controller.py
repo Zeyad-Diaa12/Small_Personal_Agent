@@ -48,6 +48,7 @@ from spa_core.agent.context import (
 from spa_core.agent.events import Emit
 from spa_core.agent.pieces import Pieces
 from spa_core.agent.prompt import default_note, reply_language, system_prompt, with_notes
+from spa_core.agent.report import Untracked, task_report
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
@@ -57,6 +58,7 @@ from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import NeedsUser, Tool, ToolFailed, ToolText, images_of
 from spa_core.tools.builtin.skills import shield
+from spa_core.tools.changes import Journal, recording
 
 SUPERSEDED = "[An older read of this window; a newer one follows below.]"
 # Screenshots reach the model as a user message after the step's tool results (ADR-0030). Only
@@ -142,8 +144,13 @@ class Agent:
         on_history: Callable[[list[Message]], None] = lambda history: None,
         skills: SkillBook | None = None,
         recall_search: Callable[[str, int], list[dict[str, Any]]] = lambda query, limit: [],
+        record_change: Callable[[str, dict[str, Any]], None] = lambda key, change: None,
     ) -> None:
         self._settings = settings
+        # Stores each file change of a task with the open chat, so it can be undone (ADR-0045).
+        self._record_change = record_change
+        self._journal = Journal()
+        self._untracked = Untracked()
         self._backend = backend
         self._tools = tools
         self._audit = audit
@@ -212,7 +219,11 @@ class Agent:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with another task.")
             task_id = f"t{next(self._ids)}"
-            self._task = {"id": task_id, "instruction": text, "steps": 0}
+            # Task ids restart with the core; the undo key names this task in its chat for good.
+            key = uuid.uuid4().hex[:12]
+            self._task = {"id": task_id, "instruction": text, "steps": 0, "key": key}
+            self._journal = Journal(lambda c: self._record_change(key, c.to_dict()))
+            self._untracked = Untracked()
             self._said.append(text)
             self._cancel.clear()
             self._running.set()
@@ -295,6 +306,23 @@ class Agent:
             }
         self._report_usage(None)
 
+    def add_note(self, text: str) -> None:
+        """Add SPA's own note to the end of its last answer in the chat's history (after Undo
+        task, ADR-0045), so the next request knows. Not a new turn: some chat templates refuse
+        two answers in a row."""
+        with self._lock:
+            if self._task is not None:
+                raise RuntimeError("SPA is busy with a task.")
+            for i in range(len(self._history) - 1, -1, -1):
+                m = self._history[i]
+                if m.role == "assistant" and not m.tool_calls:
+                    self._history[i] = Message("assistant", f"{m.content}\n\n{text}".strip())
+                    break
+            else:
+                return
+            history = list(self._history)
+        self._on_history(history)
+
     @property
     def tainted(self) -> bool:
         return self._tainted
@@ -369,12 +397,24 @@ class Agent:
             self._audit.write("task_completed", task_id=task_id, answer=answer)
             self._event("task.completed", {"answer": answer})
         finally:
-            with self._lock:
-                self._task = None
-                self._approvals.clear()
-            if not self.stopped:
-                self._set_state("idle")
-                self._emit("session.idle", {})
+            try:
+                self._report()
+            finally:
+                with self._lock:
+                    self._task = None
+                    self._approvals.clear()
+                if not self.stopped:
+                    self._set_state("idle")
+                    self._emit("session.idle", {})
+
+    def _report(self) -> None:
+        """What the task changed and what can be undone, from the recorded changes, after the
+        answer (ADR-0045). A task that changed nothing gets none."""
+        task = self._task
+        report = task_report(task["key"], self._journal, self._untracked) if task else None
+        if report is not None:
+            self._audit.write("task_report", task_id=task["id"] if task else None, **report)
+            self._event("task.report", report)
 
     def _checkpoint(self) -> None:
         if not self._running.is_set():
@@ -857,9 +897,12 @@ class Agent:
         try:
             self._checkpoint()
             try:
-                result = tool.run(args)
+                with recording(self._journal):  # file changes, for Undo task (ADR-0045)
+                    result = tool.run(args)
             except NeedsUser as need:
                 result = self._wait_for_user(need)
+            finally:
+                self._untracked.note(tool, args, decision.risk)
             if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
                 self._private = True
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)

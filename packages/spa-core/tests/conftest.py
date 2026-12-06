@@ -19,7 +19,52 @@ from spa_core.policy import Grants, decide
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools import builtin_tools
+from spa_core.tools.changes import use_bin
 from spa_model import ScriptedBackend
+
+
+class FolderBin:
+    """A Recycle Bin in a temporary folder, so no test touches the user's real one (ADR-0045).
+    Paths under ``no_bin`` act like a drive without a Recycle Bin."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.no_bin: list[Path] = []
+        self._count = 0
+
+    def can_recycle(self, path: Path) -> bool:
+        return not any(path.is_relative_to(p) for p in self.no_bin)
+
+    def recycle(self, path: Path) -> str:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self._count += 1
+        record = self.folder / f"$I{self._count:04d}"
+        record.write_text(str(path), encoding="utf-8")
+        shutil.move(path, self.folder / f"$R{self._count:04d}")
+        return str(record)
+
+    def holds(self, record: str) -> bool:
+        return (
+            Path(record).is_file() and Path(record).with_name("$R" + Path(record).name[2:]).exists()
+        )
+
+    def restore(self, record: str, to: Path) -> None:
+        if to.exists():
+            raise FileExistsError(str(to))
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(Path(record).with_name("$R" + Path(record).name[2:]), to)
+        Path(record).unlink()
+
+
+@pytest.fixture(autouse=True)
+def recycle_bin(tmp_path: Path) -> Iterator[FolderBin]:
+    """Every test gets its own Recycle Bin folder instead of the real one."""
+    fake = FolderBin(tmp_path / "_recycle_bin")
+    old = use_bin(fake)
+    try:
+        yield fake
+    finally:
+        use_bin(old)
 
 
 @pytest.fixture
@@ -45,6 +90,7 @@ class Harness:
         """``script``: model replies in order, or a function of (messages, tools).
         ``extra``: more tools next to the built-in ones; ``skills``: a ``SkillBook``."""
         self.events: list[tuple[str, dict[str, Any]]] = []
+        self.changes: list[tuple[str, dict[str, Any]]] = []  # (task key, change), ADR-0045
         self.settings = Settings(allowed_folders=[str(tmp_path / "ok")])
         self.memory = Memory(tmp_path / "m.db")
         self.audit = AuditLog(tmp_path / "audit.jsonl")
@@ -57,6 +103,7 @@ class Harness:
             emit=lambda m, p: self.events.append((m, p)),
             save_always=self.settings.always_allow.append,
             skills=skills,
+            record_change=lambda key, change: self.changes.append((key, change)),
         )
 
     def wait_for(self, method: str, timeout: float = 5.0) -> dict[str, Any]:

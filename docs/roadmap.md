@@ -77,10 +77,11 @@ check and undo what it did?*
       and never forces values ([experiment](../experiments/2026-12-06-tool-call-constraints/README.md)).
 - [ ] **Reflex path:** simple, unambiguous commands handled by deterministic code before the
       model is called (*ADR*).
-- [ ] **Undoable file work:** deletes go to the Recycle Bin; moves, renames and new files are
-      recorded so "undo this task" restores them (*ADR*).
+- [x] **Undoable file work:** deletes go to the Recycle Bin; moves, renames and new files are
+      recorded so "undo this task" restores them, with a task report written by code
+      ([ADR-0045](decisions/0045-undo-and-task-report.md)).
 - [ ] **Checks before and after each step**, so the code, not the model, decides whether a step
-      worked; a short task report at the end (what changed, what can be undone).
+      worked. The task report at the end is built (ADR-0045).
 - [ ] **Escalation:** a step the small model keeps failing can go to a bigger local model, or a
       cloud model if the user turned one on, with the switch shown (*ADR*).
 - [ ] Eval suites that measure all of the above, as blocking gates where they guard safety.

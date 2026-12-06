@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
+from spa_core.agent.undo import TaskUndo
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings, mcp_url_problem
 from spa_core.config.settings import APPROVAL_MODES
@@ -30,6 +31,7 @@ class Services(Protocol):
     settings_revision: str
     agent: Agent
     chats: ChatSession
+    task_undo: TaskUndo
     tools: ToolRegistry
     memory: Memory
     audit: AuditLog
@@ -132,6 +134,8 @@ class RpcHandlers:
         h("chats.rename", lambda p: chats.rename(str(p["id"]), str(p["title"])))
         h("chats.delete", lambda p: self._chat(lambda: chats.delete(str(p["id"]))))
         h("chats.delete_all", lambda p: {"deleted": self._chat(chats.delete_all)})
+        # Undo task, from the task report (ADR-0045): no task starts or chat switches meanwhile.
+        h("tasks.undo", lambda p: self._chat(lambda: app.task_undo.undo(str(p["undo_key"]))))
         h("settings.get", lambda p: app.settings.to_dict())
         h("settings.snapshot", lambda p: self.settings_snapshot())
         h("settings.set", self.settings_set)

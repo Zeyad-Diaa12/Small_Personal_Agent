@@ -14,4 +14,5 @@ the policy can check.
 | `local_apps.py` | Apps that keep what is typed into them on this computer, and which app keyboard input goes to: typing anywhere else counts as sending data off (ADR-0027 note) |
 | `browser/` | SPA's own browser (ADR-0040): `session.py` runs the browser the user chose (ADR-0042) with SPA's profile on one Playwright thread and records the sites the user visits themselves; `reader.py` and `reader.js` read a page as numbered elements and text (adapted from browser-use, MIT) |
 | `private_windows.py` | Windows SPA never reads or controls: password managers, sign-in prompts, private browsing (ADR-0017 §3) |
+| `recycle_bin.py` | The Windows Recycle Bin (ADR-0045): whether a drive has one, moving a file there, and restoring it from its `$I` record; on other systems every delete is for good |
 | `win32_ui.py` | What the window manager itself says about a window's classic controls (text, focus, default button, classic tabs), read without UI Automation, never input (ADR-0038) |
