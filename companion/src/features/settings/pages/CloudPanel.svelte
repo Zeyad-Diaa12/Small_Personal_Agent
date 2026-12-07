@@ -299,14 +299,14 @@
   .now small { font-size: 12px; color: var(--muted); }
   .saved { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--ok); }
   .inline input[type="password"] { width: 220px; }
-  .search { flex-direction: row !important; align-items: center; gap: 8px !important; max-width: 320px; padding-left: 10px; border: 2px solid var(--line); background: #fff; color: var(--muted); }
+  .search { flex-direction: row !important; align-items: center; gap: 8px !important; max-width: 320px; padding-left: 10px; border: 2px solid var(--line); background: var(--surface-raised); color: var(--muted); }
   .search:focus-within { border-color: var(--navy); }
   .search input { flex: 1; border: 0; padding-left: 0; background: transparent; }
   .search input:focus-visible { outline: none; }
   .mlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 280px; overflow-y: auto; }
   .mlist button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name tags" "id tags"; gap: 2px 12px; text-align: left; padding: 8px 11px; background: var(--paper); border: 2px solid var(--cream); font-weight: 400; }
   .mlist button:hover { border-color: var(--line); }
-  .mlist button.on { border-color: var(--navy); background: #fff; }
+  .mlist button.on { border-color: var(--navy); background: var(--surface-raised); }
   .mlist b { grid-area: name; font-size: 13px; color: var(--navy); }
   .mlist .mono { grid-area: id; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tags { grid-area: tags; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }

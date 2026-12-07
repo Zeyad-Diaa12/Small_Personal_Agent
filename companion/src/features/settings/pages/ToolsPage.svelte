@@ -289,7 +289,9 @@
     </ul>
   </section>
 {:else}
-  <section class="panel empty">No tool matches “{query}”.</section>
+  <section class="panel empty">
+    {store.tools.length === 0 ? "Tools appear here once SPA's core has started." : query.trim() ? `No tool matches “${query.trim()}”.` : "No tools in this filter."}
+  </section>
 {/each}
 
 <style>

@@ -29,6 +29,11 @@
   const chosen = $derived(results.find((r) => r.label === perf?.measured?.chosen));
   const slow = $derived(chosen && perf && chosen.generate_tps < perf.min_generate);
   const rate = (n: number) => (n >= 100 ? Math.round(n).toString() : n.toFixed(1));
+  // "Dec 6, 10:00" in the user's locale; the core sends an ISO time.
+  const day = (t: string | undefined) => {
+    const d = new Date(t ?? "");
+    return isNaN(+d) ? (t ?? "") : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  };
 
   async function refresh() {
     try {
@@ -102,9 +107,9 @@
         </li>
       {/each}
     </ul>
-    <p class="note">Measured {perf?.measured?.measured} with {perf?.measured?.model} at {(perf?.measured?.context ?? 0) / 1024}k context. Writing speed decides; reading speed breaks a close tie.</p>
+    <p class="note">Measured {day(perf?.measured?.measured)} with {perf?.measured?.model} at {(perf?.measured?.context ?? 0) / 1024}k context. Writing speed decides; reading speed breaks a close tie.</p>
     {#if perf?.stale}<p class="note attn">This computer, the model or its context changed since then. Measure again to pick the fastest setup.</p>{/if}
-    {#if slow}<p class="note attn">Even the fastest setup writes under {perf?.min_generate} tokens a second. The Light profile will feel quicker.</p>{/if}
+    {#if slow}<p class="note attn">Even the fastest setup writes under {perf?.min_generate} tokens a second. A smaller model will feel quicker.</p>{/if}
   {:else}
     <p class="note">SPA can run the model on the CPU and on the GPU, measure each, and use the fastest. It takes about a minute, and nothing leaves this computer.</p>
   {/if}
@@ -122,8 +127,8 @@
   .run-head { display: flex; justify-content: space-between; gap: 10px; width: 100%; font-variant-numeric: tabular-nums; }
   .run-head span { color: var(--gold-soft); font-weight: 650; }
   .run progress { width: 100%; height: 12px; accent-color: var(--gold); }
-  .run small { color: #e6dbbf; line-height: 1.45; }
-  .run button.ghost { color: var(--cream); border-color: #a79b82; }
+  .run small { color: var(--gold-soft); line-height: 1.45; }
+  .run button.ghost { color: var(--cream); border-color: var(--line-strong); background: transparent; }
   .run button.ghost:hover:not(:disabled) { color: var(--navy); }
   .results { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
   .results li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 38%); align-items: center; gap: 6px 14px; padding: 9px 12px; background: var(--paper); border: 2px solid var(--cream); }
@@ -134,10 +139,10 @@
   .who small { color: var(--muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .failed .who small { color: var(--dest); }
   .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 5px; background: var(--navy); color: var(--cream); }
-  .meter { position: relative; height: 20px; background: #fff; border: 2px solid var(--navy); }
+  .meter { position: relative; height: 20px; background: var(--surface-raised); border: 2px solid var(--navy); }
   .meter i { display: block; height: 100%; background: var(--gold); }
   .meter small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
-  .note.attn { color: #6e4a00; font-weight: 600; }
+  .note.attn { color: var(--warn-ink); font-weight: 600; }
   .note.err { color: var(--dest); }
   @container page (max-width: 600px) {
     .results li { grid-template-columns: minmax(0, 1fr); }

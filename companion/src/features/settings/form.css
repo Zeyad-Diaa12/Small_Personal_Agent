@@ -74,6 +74,34 @@
   width: max-content; color: var(--navy);
 }
 
+/* Status chips: one vocabulary for every page (state words like CONNECTED, OFF, SIGN IN NEEDED). */
+.settings .chip {
+  display: inline-flex; align-items: center; gap: 4px; width: max-content; max-width: 100%;
+  padding: 1px 7px; border: 1px solid var(--line); background: var(--cream); color: var(--muted);
+  font-size: 10.5px; font-weight: 800; line-height: 1.6; text-transform: uppercase; letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.settings .chip.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.settings .chip.warn { background: var(--warn-soft); border-color: var(--gold); color: var(--warn-ink); }
+.settings .chip.bad { background: var(--dest-soft); border-color: var(--dest); color: var(--dest-ink); }
+.settings .chip.dark { background: var(--navy); border-color: var(--navy); color: var(--cream); }
+
+/* Tag lists: names the user can read at a glance, and remove when they added them. */
+.settings ul.tags { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.settings ul.tags li {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 26px;
+  padding: 2px 8px; border: 1px solid var(--line); background: var(--cream); color: var(--ink);
+  font-size: 12px; overflow-wrap: anywhere;
+}
+.settings ul.tags li.mine { padding-right: 2px; background: var(--surface-raised); border-color: var(--line-strong); }
+.settings ul.tags li.none { border-color: transparent; background: none; color: var(--muted); padding-left: 0; }
+.settings ul.tags .x {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; min-height: 0; padding: 0;
+  border: 0; background: none; box-shadow: none; color: var(--muted); cursor: pointer;
+}
+.settings ul.tags .x:hover, .settings ul.tags .x:focus-visible { background: var(--dest-soft); color: var(--dest); }
+.settings ul.tags .x:focus-visible { outline: 2px solid var(--gold); outline-offset: 0; }
+
 .settings .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 12px; }
 .settings .span2 { grid-column: span 2; }
 .settings label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 650; color: var(--ink); }

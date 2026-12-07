@@ -33,7 +33,7 @@
     position: absolute; z-index: 6; top: calc(var(--say-top) - 52px); translate: -50% 0;
     display: flex; align-items: center; gap: 6px; white-space: nowrap; pointer-events: none;
     padding: 5px 8px 5px 10px; font-size: 12px; font-weight: 800;
-    color: var(--navy); background: #fff; border: 2px solid var(--navy); box-shadow: 2px 2px 0 rgba(18, 26, 44, 0.3);
+    color: var(--navy); background: var(--surface-raised); border: 2px solid var(--navy); box-shadow: var(--shadow-float);
     animation: tag-in 260ms steps(4) both, bob 700ms 260ms steps(2) infinite alternate;
   }
   .tag::after {

@@ -296,10 +296,10 @@
             {#if m.current}<span class="tag">{m.on_disk && core.model.state === "ready" ? "In use" : "Chosen"}</span>{:else if bestFit(m)}<span class="tag gold">Best fit</span>{/if}
           </div>
           <p>{m.blurb}</p>
-          <div class="chips">
-            <span class="chip runs {m.runs}">{runsText(m)}</span>
-            <span class="chip">≈ {m.memory_gb} GB memory</span>
-            <span class="chip">{m.on_disk ? "On this computer" : `${size(m.bytes)} download`}</span>
+          <div class="facts">
+            <span class="fact runs {m.runs}">{runsText(m)}</span>
+            <span class="fact">≈ {m.memory_gb} GB memory</span>
+            <span class="fact">{m.on_disk ? "On this computer" : `${size(m.bytes)} download`}</span>
           </div>
           <div class="act">
             {#if mine && downloading}
@@ -387,22 +387,22 @@
   .tip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; background: var(--gold-soft); border: 2px solid var(--navy); font-size: 12.5px; line-height: 1.45; }
   .models { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
   .models li { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name act" "blurb act" "chips act" "sub sub"; gap: 4px 16px; align-items: center; padding: 11px 13px; background: var(--paper); border: 2px solid var(--cream); }
-  .models li.current { border-color: var(--navy); background: #fff; }
+  .models li.current { border-color: var(--navy); background: var(--surface-raised); box-shadow: var(--shadow-card); }
   .models li.best { border-color: var(--gold); }
   .mname { grid-area: name; display: flex; align-items: center; gap: 8px; }
   .mname b { font-size: 14.5px; color: var(--navy); }
   .models p { grid-area: blurb; margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
-  .chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
-  .chip { font-size: 11px; font-weight: 600; padding: 2px 6px; background: #fff; border: 1px solid var(--line); color: var(--ink); }
-  .chip.runs.gpu { background: #dcefd9; border-color: #5f8f5a; }
-  .chip.runs.partial { background: var(--gold-soft); border-color: var(--gold); }
-  .chip.runs.too_big { background: #f3dcd6; border-color: var(--dest); color: #6e2a1f; }
+  .facts { grid-area: chips; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .fact { font-size: 11px; font-weight: 600; padding: 2px 6px; background: var(--surface-raised); border: 1px solid var(--line); color: var(--ink); }
+  .fact.runs.gpu { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+  .fact.runs.partial { background: var(--gold-soft); border-color: var(--gold); color: var(--warn-ink); }
+  .fact.runs.too_big { background: var(--dest-soft); border-color: var(--dest); color: var(--dest-ink); }
   .act { grid-area: act; display: flex; align-items: center; gap: 8px; justify-self: end; }
   .sub { grid-area: sub; color: var(--muted); font-size: 12px; }
   .sub.err { color: var(--dest); }
   .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 5px; background: var(--navy); color: var(--cream); }
   .tag.gold { background: var(--gold); color: var(--navy); }
-  .bar { position: relative; width: 150px; height: 20px; background: #fff; border: 2px solid var(--navy); }
+  .bar { position: relative; width: 150px; height: 20px; background: var(--surface-raised); border: 2px solid var(--navy); }
   .bar i { display: block; height: 100%; background: var(--gold); }
   .bar small { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: var(--navy); font-variant-numeric: tabular-nums; }
   .note.err { color: var(--dest); }

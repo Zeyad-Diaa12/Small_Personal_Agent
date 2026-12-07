@@ -187,7 +187,7 @@
     Sites that keep a sign-in or cookies in SPA's own profile{sites?.browser ? ` in ${sites.browser}` : ""}, separate from
     your everyday browser. SPA never reads what they hold. Sign out of one here.
   </p>
-  <ul class="signed">
+  <ul class="rows signed">
     {#each sites?.sites ?? [] as item (item.site)}
       <li>
         <span class="site">{item.site}</span>
@@ -198,7 +198,7 @@
         </button>
       </li>
     {:else}
-      <li class="none">{sites ? "No sites yet." : sitesError ? "" : "Looking…"}</li>
+      <li class="empty">{sites ? "No sites yet." : sitesError ? "" : "Looking…"}</li>
     {/each}
   </ul>
   {#if sitesError}<p class="note err">{sitesError}</p>{/if}
@@ -241,20 +241,10 @@
 <style>
   .side { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .side button { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
-  .chip { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; background: var(--cream); color: var(--muted); white-space: nowrap; }
-  .chip.ok { background: #e3f1e5; color: var(--ok); }
   .note.err { color: var(--dest); }
-  .tags { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-  .tags li { font-size: 12px; padding: 3px 8px; background: var(--cream); color: var(--ink); white-space: nowrap; }
-  .tags li.mine { display: inline-flex; align-items: center; gap: 4px; padding-right: 3px; }
-  .tags li.none { background: none; color: var(--muted); padding-left: 0; }
-  .x { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
-  .x:hover, .x:focus-visible { color: var(--dest); }
-  .signed { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
-  .signed li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; background: var(--cream); font-size: 12.5px; }
-  .signed li.none { background: none; color: var(--muted); padding-left: 0; }
-  .signed .site { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
-  .signed small { color: var(--muted); white-space: nowrap; }
+  .signed { margin-top: 8px; max-height: 264px; overflow-y: auto; border-top: 2px solid var(--cream); }
+  .signed .site { color: var(--ink); font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
+  .signed small { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .signed .grow { flex: 1; }
-  .signed button { padding: 3px 8px; font-size: 11.5px; white-space: nowrap; }
+  .signed button { min-height: 28px; padding: 3px 10px; font-size: 11.5px; white-space: nowrap; }
 </style>

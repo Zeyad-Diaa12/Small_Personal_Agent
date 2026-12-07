@@ -22,8 +22,8 @@
 <style>
   .peek {
     position: absolute; z-index: 3; left: var(--body-x); top: calc(var(--head-top) - 40px); translate: -50% 0;
-    min-width: 34px; height: 26px; padding: 0 8px; border: 2px solid var(--navy); background: #fff; color: var(--navy);
-    display: grid; place-items: center; box-shadow: 2px 2px 0 rgba(18, 26, 44, 0.3);
+    min-width: 34px; height: 26px; padding: 0 8px; border: 2px solid var(--navy); background: var(--surface-raised); color: var(--navy);
+    display: grid; place-items: center; box-shadow: var(--shadow-float);
     opacity: 0; transition: opacity 160ms ease-out, translate 160ms ease-out;
   }
   .peek::after {
@@ -31,7 +31,7 @@
     clip-path: polygon(0 0, 100% 0, 50% 100%);
   }
   .peek::before {
-    content: ""; position: absolute; left: calc(50% - 3px); bottom: -4px; width: 6px; height: 3px; background: #fff; z-index: 1;
+    content: ""; position: absolute; left: calc(50% - 3px); bottom: -4px; width: 6px; height: 3px; background: var(--surface-raised); z-index: 1;
     clip-path: polygon(0 0, 100% 0, 50% 100%);
   }
   /* the stage is the window's character area */
@@ -45,7 +45,7 @@
   .pdots i { width: 4px; height: 4px; background: currentColor; }
   .count {
     position: absolute; top: -9px; right: -9px; min-width: 16px; height: 16px; padding: 0 3px; font-size: 10px; font-weight: 800;
-    line-height: 12px; text-align: center; background: var(--dest); color: #fff; border: 2px solid #fff;
+    line-height: 12px; text-align: center; background: var(--dest); color: #fff; border: 2px solid var(--surface-raised);
   }
   @keyframes nudge { 50% { translate: -50% -3px; } }
 

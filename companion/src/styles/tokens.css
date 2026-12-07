@@ -39,4 +39,6 @@
   --shadow-sm: 2px 2px 0 rgba(18, 26, 44, 0.16);
   --shadow-card: 3px 3px 0 var(--line);
   --shadow-pop: 4px 4px 0 rgba(18, 26, 44, 0.24);
+  /* Pop-ups over the desktop (speech bubble, badges): darker, to read on any wallpaper. */
+  --shadow-float: 2px 2px 0 rgba(18, 26, 44, 0.3);
 }

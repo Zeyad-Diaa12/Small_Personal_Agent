@@ -14,7 +14,7 @@
   .say {
     position: absolute; z-index: 5; left: var(--body-x); top: calc(var(--say-top) - 52px); translate: -50% 0;
     max-width: calc(var(--stage-w) - 12px); white-space: nowrap; padding: 5px 10px; font-size: 12px; font-weight: 800;
-    color: var(--navy); background: #fff; border: 2px solid var(--navy); box-shadow: 2px 2px 0 rgba(18, 26, 44, 0.3);
+    color: var(--navy); background: var(--surface-raised); border: 2px solid var(--navy); box-shadow: var(--shadow-float);
     animation: say-in 260ms steps(4) both;
   }
   .say::after {
