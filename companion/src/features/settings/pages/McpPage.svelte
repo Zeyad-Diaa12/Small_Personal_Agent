@@ -159,6 +159,7 @@
   });
 
   const STATE: Record<string, string> = { connected: "connected", error: "error", sign_in: "sign in needed" };
+  const TONE: Record<string, string> = { connected: "ok", error: "bad", sign_in: "warn" };
 </script>
 
 {#snippet keys(m: any, kind: Kind)}
@@ -202,8 +203,8 @@
     <div class="panel-top">
       <h2><Icon name="plug" size={14} /> <span class="name">{m.name || "New server"}</span></h2>
       <div class="top-right">
-        <span class="chip kind" class:remote={!!rh}>{mode(m) === "program" ? "Program on this computer" : rh ? `Remote · ${rh}` : "URL on this computer"}</span>
-        <span class="chip {m.enabled ? (st?.state ?? 'idle') : 'off'}">{m.enabled ? (STATE[st?.state] ?? "not started") : "off"}</span>
+        <span class="chip kind" class:dark={!!rh}>{mode(m) === "program" ? "Program on this computer" : rh ? `Remote · ${rh}` : "URL on this computer"}</span>
+        <span class="chip {m.enabled ? (TONE[st?.state] ?? '') : ''}">{m.enabled ? (STATE[st?.state] ?? "not started") : "off"}</span>
         <Switch on={m.enabled} set={(v) => setEnabled(m, v)} label={`Use ${m.name}`} />
       </div>
     </div>
@@ -231,7 +232,7 @@
       {#if mode(m) === "program"}
         <label class="span2">Command<input bind:value={m.command} placeholder="npx" /></label>
         <label class="span2">Arguments <small>one per line</small>
-          <textarea rows="2" value={m.args.join("\n")} oninput={(e) => (m.args = e.currentTarget.value.split("\n").filter(Boolean))}></textarea></label>
+          <textarea rows="3" value={m.args.join("\n")} oninput={(e) => (m.args = e.currentTarget.value.split("\n").filter(Boolean))}></textarea></label>
         {@render keys(m, "env")}
       {:else}
         <label class="span2">URL <small>https:// for remote services; http:// only on this computer</small>
@@ -255,7 +256,7 @@
               {#if !saved.has(m.id) || saved.get(m.id)?.auth !== "oauth" || saved.get(m.id)?.url !== m.url}
                 <span class="muted small">Save first, then sign in.</span>
               {:else if secrets[m.id]?.signed_in}
-                <span class="chip connected">signed in</span>
+                <span class="chip ok">signed in</span>
                 <button class="ghost" onclick={() => signOut(m)}>Sign out</button>
               {:else if si?.state === "waiting"}
                 <span class="chip warn">finish in your browser…</span>
@@ -287,12 +288,8 @@
 {#if s.mcp_servers.length}<button onclick={addServer}><Icon name="plus" size={12} /> Add server</button>{/if}
 
 <style>
-  .chip { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; background: var(--cream); color: var(--muted); white-space: nowrap; }
-  .chip.connected { background: #e3f1e5; color: var(--ok); }
-  .chip.error { background: #fbe9e5; color: var(--dest); }
-  .chip.sign_in, .chip.warn { background: #fbf1d9; color: #8a5a00; }
-  .chip.kind { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--ink); max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
-  .chip.kind.remote { background: var(--navy); color: var(--cream); }
+  .chip.kind { display: inline-block; text-transform: none; letter-spacing: 0; font-weight: 650; font-size: 11px; max-width: 22em; overflow: hidden; text-overflow: ellipsis; }
+  .chip.kind:not(.dark) { color: var(--ink); }
   .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   .name { overflow-wrap: anywhere; }
   .howto { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
@@ -302,7 +299,7 @@
   .remote-note { color: var(--ink); }
   .remote-note :global(svg) { display: inline-block; vertical-align: -1px; margin-right: 4px; }
   input.bad { border-color: var(--dest); }
-  .confirm { margin: 10px 0 2px; padding: 12px 14px; border: 2px solid var(--gold); background: #fbf1d9; font-size: 13px; line-height: 1.5; }
+  .confirm { margin: 10px 0 2px; padding: 12px 14px; border: 2px solid var(--gold); background: var(--warn-soft); box-shadow: var(--shadow-sm); font-size: 13px; line-height: 1.5; }
   .confirm p { margin: 0; }
   .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
   .keys { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 2px solid var(--cream); }

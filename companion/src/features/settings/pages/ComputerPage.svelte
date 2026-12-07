@@ -185,18 +185,8 @@
 <p class="note">Every action is in the activity log.</p>
 
 <style>
-  .chip { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 3px 8px; background: var(--cream); color: var(--muted); white-space: nowrap; }
-  .chip.ok { background: #e3f1e5; color: var(--ok); }
-  .chip.warn { background: #fbf1d9; color: #8a5a00; }
-  .chip.bad { background: #fbe9e5; color: var(--dest); }
   .note.err { color: var(--dest); }
-  .tags { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-  .tags li { font-size: 12px; padding: 3px 8px; background: var(--cream); color: var(--ink); white-space: nowrap; }
-  h3 { margin: 12px 0 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-  .tags li.mine { display: inline-flex; align-items: center; gap: 4px; padding-right: 3px; }
-  .tags li.none { background: none; color: var(--muted); padding-left: 0; }
-  .x { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
-  .x:hover, .x:focus-visible { color: var(--dest); }
+  h3 { margin: 14px 0 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
   .held { margin: 8px 0 0; display: grid; gap: 6px; }
   .held div { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 12px; align-items: baseline; }
   .held dt { font-size: 12px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }

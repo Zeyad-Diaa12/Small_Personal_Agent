@@ -274,7 +274,7 @@ Steps for SPA to follow, in your own words.
         <div class="title">
           <b>{d.name}</b>
           <span class="chip">{d.kind === "patch" ? "patch" : "new draft"}</span>
-          {#if d.tainted}<span class="chip script">read outside content</span>{/if}
+          {#if d.tainted}<span class="chip warn">read outside content</span>{/if}
         </div>
         <p class="desc">{d.description || d.reason}</p>
         {#if d.warnings?.length}<p class="note warn">{d.warnings.join(" ")}</p>{/if}
@@ -301,9 +301,9 @@ Steps for SPA to follow, in your own words.
       <div class="main">
         <div class="title">
           <b>{k.name}</b>
-          <span class="chip" class:imported={k.source === "imported"}>{k.source === "imported" ? "imported" : "yours"}</span>
-          {#if k.scripts.length}<span class="chip script">runs scripts</span>{/if}
-          {#if st?.needs_review}<span class="chip script">failed {st.recent_failures} runs — review</span>{/if}
+          <span class="chip" class:dark={k.source === "imported"}>{k.source === "imported" ? "imported" : "yours"}</span>
+          {#if k.scripts.length}<span class="chip warn">runs scripts</span>{/if}
+          {#if st?.needs_review}<span class="chip warn">failed {st.recent_failures} runs — review</span>{/if}
           <span class="mono">{kb(k.size)}</span>
         </div>
         <p class="desc">{k.description}</p>
@@ -337,18 +337,13 @@ Steps for SPA to follow, in your own words.
   .md { width: 100%; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.5; resize: vertical; min-height: 220px; }
   .files b { font-size: 12.5px; }
   .files small { color: var(--muted); }
-  .tags { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-  .tags li { font-size: 12px; padding: 3px 8px; background: var(--cream); overflow-wrap: anywhere; }
-  .tags li.script { background: var(--warn-soft); color: var(--warn-ink); }
+  .tags li.script { background: var(--warn-soft); border-color: var(--gold); color: var(--warn-ink); }
   .gap { gap: 8px; }
   .skill .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: start; }
   .skill.off .main { opacity: 0.68; }
   .title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .title b { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; color: var(--navy); overflow-wrap: anywhere; }
   .desc { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 7px; background: var(--cream); color: var(--muted); }
-  .chip.imported { background: var(--navy); color: var(--cream); }
-  .chip.script { background: var(--warn-soft); color: var(--warn-ink); }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .icon { padding: 6px 8px; }
   .danger { background: var(--dest); color: #fff; border-color: var(--dest); }
