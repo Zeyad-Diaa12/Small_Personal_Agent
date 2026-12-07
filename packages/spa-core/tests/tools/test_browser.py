@@ -471,7 +471,9 @@ def test_a_page_built_after_it_loads_is_read_once_it_has_elements(kit, local_sit
     _, tools, _ = kit
     out = tools["browser_open"].run({"url": f"{local_site}/late.html"})
     assert '"Start watching"' in out
-    assert "401" not in out and "hidden helper" not in out
+    # The frame's own words, not a bare "401": the test server's random port can contain it.
+    assert "Error 401" not in out and "That is an error" not in out
+    assert "hidden helper" not in out
 
 
 @pytest.mark.browser
