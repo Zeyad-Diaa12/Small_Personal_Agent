@@ -8,6 +8,7 @@
   import Icon from "../../ui/Icon.svelte";
   import { openSettings } from "../../platform/window";
   import { hasUnseenWhatsNew, LATEST_RELEASE, markWhatsNewSeen, requestOpenWhatsNew } from "../whatsnew/releases";
+  import { requestSettingsTab, updates } from "../updates/updates.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
   import TaskBar from "./TaskBar.svelte";
@@ -26,6 +27,11 @@
   function openWhatsNew() {
     showWhatsNewBanner = false;
     requestOpenWhatsNew();
+    void openSettings();
+  }
+  // ADR-0052: a newer version waits on Settings > About; nothing installs from here.
+  function openUpdate() {
+    requestSettingsTab("about");
     void openSettings();
   }
   function dismissWhatsNew() {
@@ -60,7 +66,17 @@
 <div class="bubble" class:left>
   <section class="panel" aria-label="SPA chat">
     <ChatHeader bind:confirmQuit onnew={newChat} onhistory={() => (showHistory = !showHistory)} historyOpen={showHistory} {onclose} />
-    {#if showWhatsNewBanner && !showHistory}
+    {#if updates.offer && !showHistory}
+      <div class="whatsnew-bar update-bar" role="status">
+        <button type="button" class="wn-open" onclick={openUpdate}>
+          <Icon name="download" size={11} />
+          <span><b>SPA {updates.offer} is available</b> · See update</span>
+        </button>
+        <button type="button" class="wn-x" aria-label="Dismiss update notice" onclick={() => updates.dismiss()}>
+          <Icon name="close" size={9} />
+        </button>
+      </div>
+    {:else if showWhatsNewBanner && !showHistory}
       <div class="whatsnew-bar" role="status">
         <button type="button" class="wn-open" onclick={openWhatsNew}>
           <Icon name="sparkle" size={11} />
@@ -132,6 +148,8 @@
     box-shadow: none; text-align: left;
   }
   .wn-open :global(svg) { color: var(--brown); }
+  .update-bar { background: var(--ok-soft); border-bottom-color: var(--ok); }
+  .update-bar .wn-open :global(svg) { color: var(--ok); }
   .wn-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .wn-open:hover:not(:disabled) { background: rgba(232, 180, 76, 0.25); box-shadow: none; }
   .wn-x {

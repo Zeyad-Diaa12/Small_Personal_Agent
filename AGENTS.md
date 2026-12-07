@@ -86,7 +86,9 @@ task, sign-in secrets hidden in every address SPA shows, and the sites signed in
 profile listed with Sign out (ADR-0050), and per-tool user approval overrides (`Default`,
 `Ask first`, `Never ask`) in Settings for every tool including CUA and high-risk tools with an
 explicit warning while keeping protected paths and prompt-injection taint checks enforced
-(ADR-0051).
+(ADR-0051), and in-app updates read from a fixed `update-feed` release on the public repository,
+signed with an updater key the maintainer holds as a repository secret, checked at most once a day
+(a switch turns it off) and installed only when the user presses Install and restart (ADR-0052).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

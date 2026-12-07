@@ -99,3 +99,9 @@ Releases page, so every version and its download are in one place:
   version, the tag carries no preview number: `v0.2.0-preview` follows `v0.1.0-preview`, and
   the release is titled "SPA Preview 0.2.0". Updating is still running the new installer over
   the old one, which keeps the person's data.
+
+**Note (2026-12-07, ADR-0052):** the updater in item 4 is built. SPA reads `latest.json` from a
+fixed `update-feed` release on the public repository. The maintainer holds the updater signing key
+as a repository secret. SPA checks at most once a day (a switch in Settings → About turns it off)
+and installs only when the person presses **Install and restart**. 0.3.0 is the first version
+with it.

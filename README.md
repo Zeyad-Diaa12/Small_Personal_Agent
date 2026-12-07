@@ -108,9 +108,10 @@ Nothing, until you ask for something that needs the internet. Then only this:
 | You add a remote MCP server | What SPA sends to that server's tools goes to its address (HTTPS only). |
 | You turn on a cloud model | Your chat goes to the provider you chose: OpenRouter, or OpenAI through your ChatGPT plan. Images go only if you allow it. |
 | You install SPA | If Windows lacks the WebView2 runtime, the installer fetches it from Microsoft. Windows 11 already has it. |
+| SPA checks for a new version | Once a day, SPA reads one small file from this repository's Releases page on github.com. Nothing about you is sent, and you can turn it off in Settings → About. An update downloads only when you press **Install and restart**. |
 
-There is no telemetry, no crash reporting and no automatic update check. Approval cards say
-where data would go before it is sent.
+There is no telemetry and no crash reporting. Approval cards say where data would go before it is
+sent.
 
 ### The companion
 

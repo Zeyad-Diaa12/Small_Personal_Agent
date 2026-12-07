@@ -172,3 +172,11 @@ def test_the_agent_sees_the_cloud_model_and_its_budget() -> None:
     assert s.model.alias == "qwen3.5-4b"  # the saved local settings are untouched
     plan = Settings(cloud=CloudSettings(provider="chatgpt", chatgpt_model="gpt-x"))
     assert plan.for_agent().model.context == CHATGPT_CONTEXT
+
+
+def test_update_check_is_on_unless_turned_off() -> None:
+    """ADR-0052: SPA checks for updates by default; only a real `false` turns it off."""
+    assert Settings().update_check is True
+    assert Settings.from_dict({"update_check": False}).update_check is False
+    assert Settings.from_dict({"update_check": "no"}).update_check is True
+    assert Settings.from_dict(Settings(update_check=False).to_dict()).update_check is False

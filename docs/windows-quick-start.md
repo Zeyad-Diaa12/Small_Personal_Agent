@@ -87,7 +87,13 @@ Good to know:
 - **Clear browser data** on the same page deletes the sign-ins, cookies and history in SPA's
   browser.
 
-## 7. Uninstall or keep data for later
+## 7. Update SPA
+
+From version 0.3.0, SPA checks once a day whether a newer version is out and says so in the chat. Open **Settings → About** to read what it brings and select **Install and restart**. SPA downloads the new installer, checks its signature, closes, installs it and opens again. Your settings, chats and models stay. Nothing installs until you choose it. To stop the daily check, turn off **Check for new versions** on the same page; **Check now** still works.
+
+On 0.2.1 or older, install 0.3.0 by hand once: download the newest **SPA Preview** from the Releases page and run it over your copy (section 2). It keeps your data.
+
+## 8. Uninstall or keep data for later
 
 1. Quit SPA Preview from the companion menu. Open **Windows Settings → Apps → Installed apps → SPA Preview → Uninstall**. You can also open `uninstall.exe` in the install folder.
 2. Choose any data to remove. By default, all three groups are kept. The models choice shows how much space it frees.

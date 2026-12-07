@@ -176,12 +176,15 @@ class Settings:
     max_steps: int = DEFAULT_STEPS
     memory_paused: bool = False
     user_name: str = ""
+    # ADR-0052: the companion checks for a new version at most once a day; the user can turn it off.
+    update_check: bool = True
 
     def __post_init__(self) -> None:
         self.max_steps = max(1, min(int(self.max_steps), MAX_STEPS))
         self.memory_paused = self.memory_paused is True
         self.computer_use = self.computer_use is True
         self.computer_foreground = self.computer_foreground is not False
+        self.update_check = self.update_check is not False
         self.local_apps = clean_app_names(self.local_apps)
         self.browser_use = self.browser_use is True
         if self.browser not in BROWSERS:
