@@ -65,6 +65,27 @@ def deny_secrets_and_own_data(ctx: PolicyContext) -> Decision | None:
     return None
 
 
+def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
+    """Explicit per-tool approval override set by the user in Settings (ADR-0051).
+
+    Hard denies (protected system folders and secrets) always run before this rule, and
+    prompt-injection taint guards remain enforced when a tool is set to ``never``.
+    """
+    if ctx.tool_approval == "default":
+        return None
+    if ctx.tool_approval == "ask":
+        return Decision("ask", ctx.risk, "you set this tool to ask first in Settings", ("once",))
+    if ctx.tool_approval == "never":
+        for guard in (ask_tainted_uploads, ask_tainted_private_egress):
+            blocked = guard(ctx)
+            if blocked is not None:
+                return blocked
+        if "memory" in ctx.tool.side_effects and ctx.risk != "read_only" and ctx.tainted:
+            return decide_memory_writes(ctx)
+        return Decision("allow", ctx.risk, "you set this tool to never ask in Settings")
+    return None
+
+
 def ask_payments(ctx: PolicyContext) -> Decision | None:
     """Payments always ask once, in Manual and Auto mode (ADR-0027, ADR-0041)."""
     if "money" in ctx.tool.side_effects or ctx.tool.pays(ctx.args):
@@ -242,6 +263,7 @@ def decide_manual_mode(ctx: PolicyContext) -> Decision:
 RULES: tuple[PolicyRule, ...] = (
     deny_forbidden_writes,
     deny_secrets_and_own_data,
+    decide_user_tool_approval,
     ask_payments,
     ask_code_execution,
     ask_autostart_writes,

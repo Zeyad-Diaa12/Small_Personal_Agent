@@ -12,6 +12,7 @@ from spa_core.tools.base import Tool
 
 Action = Literal["allow", "ask", "deny"]
 Scope = Literal["once", "task", "always"]
+ToolApproval = Literal["default", "ask", "never"]
 
 NEVER_ALWAYS = ("destructive",)  # §2: "always allow" is never offered for these
 # Side effects whose grants last one task at most: driving app windows can reach anything the
@@ -55,6 +56,7 @@ class PolicyContext:
     trusted_sources: frozenset[str]
     user_words: str
     profile_values: tuple[str, ...]
+    tool_approval: ToolApproval = "default"
 
 
 PolicyRule = Callable[[PolicyContext], Decision | None]
