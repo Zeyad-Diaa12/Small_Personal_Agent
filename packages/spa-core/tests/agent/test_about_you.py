@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from spa_core.agent.prompt import system_prompt
 from spa_core.config import Settings
 from spa_core.tools import builtin_tools
@@ -125,3 +126,36 @@ def test_no_memory_text_can_close_any_prompt_block() -> None:
     assert text.count("</notes>") == 1
     for tag in tags[:3] + tags[4:]:
         assert tag not in text
+
+
+def test_remember_without_being_asked_becomes_a_suggestion(harness) -> None:
+    """A small model saved "the site is open now" while browsing (v0.2.0 report). A fact the
+    user did not ask to keep waits as a suggestion they can approve."""
+    h = harness([
+        ModelResponse.of_call("remember", {"text": "The site is open in the browser"}),
+        ModelResponse.of_text("Opened it."),
+    ])  # fmt: skip
+    h.agent.submit("open the news site")
+    h.wait_for("task.completed")
+    assert h.memory.all() == []
+    staged = h.memory.suggestions.list()
+    assert [s["payload"]["text"] for s in staged] == ["The site is open in the browser"]
+    result = next(e for e in h.audit.tail() if e["kind"] == "tool_result")
+    assert result["ok"] and "did not ask" in result["result"]
+    shown = h.wait_for("learning.suggestion")  # Keep / Discard in the chat
+    assert shown["summary"] == "The site is open in the browser"
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Remember that I'm vegetarian.", "please note I work nights", "don't forget my cat is Tom",
+     "تذكر أنني نباتي", "احفظ إن اسم قطتي توم"],
+)  # fmt: skip
+def test_remember_when_asked_saves_at_once(harness, said: str) -> None:
+    h = harness(
+        [ModelResponse.of_call("remember", {"text": "A fact"}), ModelResponse.of_text("ok")]
+    )
+    h.agent.submit(said)
+    h.wait_for("task.completed")
+    assert [f["text"] for f in h.memory.all()] == ["A fact"]
+    assert h.memory.suggestions.list() == []

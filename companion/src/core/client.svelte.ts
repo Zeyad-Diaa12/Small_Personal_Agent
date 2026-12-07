@@ -33,6 +33,8 @@ class CoreClient {
   approvals = $state<Approval[]>([]);
   /** A step only the user can do (a password, a CAPTCHA); the task waits for Continue. */
   waiting = $state<string | null>(null);
+  /** "sign_in_window" when the waiting step is a sign-in the user can do in a normal window. */
+  waitingAction = $state("");
   status = $state("");
   /** How full the model's memory is (ADR-0037): last prompt size, window, summary point. */
   context = $state<{ tokens: number; window: number; point: number; estimated: boolean } | null>(null);
@@ -79,6 +81,7 @@ class CoreClient {
     this.context = s.agent.context ?? null;
     this.approvals = s.agent.pending_approvals;
     this.waiting = s.agent.waiting ?? null;
+    this.waitingAction = s.agent.waiting_action ?? "";
     this.chatId = chat.id;
     this.chatTitle = chat.title;
     this.chat = replay(chat.events, this.busy);
@@ -155,12 +158,14 @@ class CoreClient {
         break;
       case "task.waiting":
         this.waiting = String(p.reason ?? "");
+        this.waitingAction = String(p.action ?? "");
         this.anim = "requesting_approval";
         this.prop = null;
         this.status = "Waiting for you";
         break;
       case "task.continued":
         this.waiting = null;
+        this.waitingAction = "";
         this.anim = "thinking";
         this.status = "Thinking";
         break;
@@ -176,6 +181,7 @@ class CoreClient {
       case "task.completed":
         this.busy = false;
         this.waiting = null;
+        this.waitingAction = "";
         this.anim = "success";
         this.prop = null;
         this.status = "";
@@ -184,6 +190,7 @@ class CoreClient {
       case "task.failed":
         this.busy = false;
         this.waiting = null;
+        this.waitingAction = "";
         this.anim = "error_recovery";
         this.prop = null;
         this.status = "";
@@ -194,11 +201,13 @@ class CoreClient {
         this.status = "";
         this.approvals = [];
         this.waiting = null;
+        this.waitingAction = "";
         this.#idleAnim();
         break;
       case "agent.stopped":
         this.stopped = true;
         this.waiting = null;
+        this.waitingAction = "";
         this.anim = "sleeping";
         this.prop = null;
         break;

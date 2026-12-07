@@ -109,6 +109,16 @@ def test_error_classifier_taxonomy_and_normalized_signatures() -> None:
     assert c5.category == "VERIFICATION_FAILED"
 
 
+def test_a_covered_element_gets_its_own_hint() -> None:
+    """It was "UNKNOWN" with "read the error carefully" (real run, 2026-12-07); the page's own
+    words in the error ("Page not found") do not change the category."""
+    from spa_core.tools.builtin.browser.interaction import COVERED
+
+    said = f'{COVERED}\n<web_page url="x">\nOn top of it: a dialog "Page not found"\n</web_page>'
+    c = classify_error("browser_click", said)
+    assert c.category == "COVERED" and "close" in c.hint.lower()
+
+
 def test_recovery_advisor_injects_shielded_past_fix_and_prunes_bad_fixes(tmp_path: Path) -> None:
     mem = Memory(tmp_path / "memory.db")
     try:

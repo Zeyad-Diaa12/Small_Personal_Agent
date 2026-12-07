@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
-from urllib.parse import urlparse, urlsplit
+import re
+from urllib.parse import unquote, urlparse, urlsplit
 
 # Second-level labels under a country code: "bbc.co.uk" is one site, not "co.uk".
 SECOND_LEVEL = frozenset({"co", "com", "org", "net", "gov", "edu", "ac"})
@@ -32,6 +33,45 @@ def is_loopback_url(url: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+# Parameters that carry a sign-in secret (ADR-0050). Their values are hidden wherever an address
+# is shown: to the model, in events, the chat and the audit log. The browser keeps the real one.
+SECRET_PARAMS = frozenset({
+    "code", "state", "token", "access_token", "id_token", "refresh_token", "session",
+    "sessionid", "sid", "sig", "signature", "key", "api_key", "apikey", "auth", "password",
+    "pass", "pwd", "otp", "ticket", "secret", "client_secret",
+})  # fmt: skip
+HIDDEN = "•••"
+# Signed links name their secrets with these endings (X-Amz-Signature, X-Goog-Credential, …).
+_SECRET_ENDINGS = ("token", "signature", "secret", "credential", "password", "apikey", "api_key")
+
+
+def secret_param(name: str) -> bool:
+    """Whether a query or fragment parameter of this name carries a secret."""
+    key = name.strip().lower()
+    return key in SECRET_PARAMS or key.endswith(_SECRET_ENDINGS)
+
+
+_PARAM = re.compile(r"(?P<sep>^|[?&#;])(?P<key>[^=&#;?]+)=(?P<value>[^&#;]*)")
+
+
+def redact(url: str) -> str:
+    """``url`` with sign-in secrets in its query, fragment or user info replaced by •••."""
+    if "://" not in url:
+        return url
+    scheme, rest = url.split("://", 1)
+    authority, sep, tail = rest.partition("/") if "/" in rest else (rest, "", "")
+    if "@" in authority:
+        authority = f"{HIDDEN}@{authority.rsplit('@', 1)[1]}"
+
+    def hide(m: re.Match[str]) -> str:
+        key = m.group("key")
+        if not secret_param(unquote(key)) or not m.group("value"):
+            return m.group(0)
+        return f"{m.group('sep')}{key}={HIDDEN}"
+
+    return f"{scheme}://{authority}{sep}{_PARAM.sub(hide, tail)}"
 
 
 def registrable_domain(url: str) -> str:

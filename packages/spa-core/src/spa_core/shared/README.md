@@ -5,7 +5,7 @@ Foundation-layer utilities shared across `spa_core` packages (ADR-0025 note, 202
 What belongs here:
 - Pure functions, constants and small value helpers with **no upward imports** into any other
   `spa_core` package (not even `config/`).
-- Path normalization (`paths.py`), URL host/domain parsing (`urls.py`), prompt-block tag
+- Path normalization (`paths.py`), URL host/domain parsing and hiding sign-in secrets in addresses (`urls.py`), what the user's message asks for and when a model says it cannot (`intents.py`), prompt-block tag
   shielding and string clipping (`text.py`), UTC timestamps (`clock.py`), and web-page action
   signal classifiers (`page_signals.py`).
 

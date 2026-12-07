@@ -16,6 +16,17 @@ from spa_core.agent.state import OutOfSteps
 REPEATS_TO_STOP = 3
 # This many failed calls in a row, of any kind, means no progress (2026-12-06).
 FAILS_IN_A_ROW = 8
+# The same words from the model on this many steps in a row: a nudge, then a stop (2026-12-07).
+SAME_TEXT_TO_NUDGE = 3
+SAME_TEXT_TO_STOP = 8
+# Browser actions in a row that changed nothing on the page: a nudge, then a stop (2026-12-07).
+UNCHANGED_TO_NUDGE = 4
+UNCHANGED_TO_STOP = 6
+UNCHANGED = "Nothing on the page changed."
+NO_PROGRESS = (
+    "You are repeating yourself and the task is not moving. Try a different way, or tell the "
+    "user what is in the way."
+)
 
 _REPEAT_CALL_ERROR = (
     "Error: you made this exact call twice and got the same result both times; "
@@ -33,6 +44,10 @@ class LoopGuard:
         self._failures: dict[tuple[str, str], int] = {}
         # The last two results of each exact call in this task.
         self._results: dict[str, list[str]] = {}
+        # What the model said last and how many steps in a row; actions that changed nothing.
+        self._last_said = ""
+        self.same_text_in_a_row = 0
+        self.unchanged_in_a_row = 0
 
     def consume_call(self) -> None:
         """Consume one tool-call slot, or stop the task when the budget is exhausted."""
@@ -81,3 +96,29 @@ class LoopGuard:
         """Update consecutive-failure streak; return True when the streak hits the stop limit."""
         self.failed_in_a_row = self.failed_in_a_row + 1 if str(result).startswith("Error") else 0
         return self.failed_in_a_row >= FAILS_IN_A_ROW
+
+    def note_text(self, text: str) -> str | None:
+        """Count the same words step after step; a nudge on a repeat, a stop past the limit.
+
+        Clicks at random can succeed and so never count as failures (v0.2.0 report); the
+        model saying the same thing step after step is the sign that nothing is moving."""
+        key = " ".join(str(text).casefold().split())
+        if not key:
+            return None
+        same = key == self._last_said
+        self._last_said = key
+        self.same_text_in_a_row = self.same_text_in_a_row + 1 if same else 1
+        times = self.same_text_in_a_row
+        if times >= SAME_TEXT_TO_STOP:
+            raise OutOfSteps(f"the model said the same thing {times} steps in a row")
+        return NO_PROGRESS if times >= SAME_TEXT_TO_NUDGE else None
+
+    def note_result(self, result: str) -> str | None:
+        """Count actions in a row that changed nothing; a nudge, then a stop past the limit."""
+        if UNCHANGED not in str(result):
+            self.unchanged_in_a_row = 0
+            return None
+        self.unchanged_in_a_row += 1
+        if self.unchanged_in_a_row >= UNCHANGED_TO_STOP:
+            raise OutOfSteps(f"{self.unchanged_in_a_row} actions in a row changed nothing")
+        return NO_PROGRESS if self.unchanged_in_a_row >= UNCHANGED_TO_NUDGE else None

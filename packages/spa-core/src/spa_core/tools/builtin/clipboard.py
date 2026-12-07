@@ -6,6 +6,7 @@ import subprocess
 import sys
 from typing import Any
 
+from spa_core.shared.intents import mentions_clipboard
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
 
 MAX_CLIPBOARD_CHARS = 8_000
@@ -67,6 +68,8 @@ def clipboard_tools() -> list[Tool]:
             companion_state="tool_use",
             untrusted=True,
             private=lambda a: True,
+            # Offered when the user asks: a small model used the clipboard mid-search (v0.2.0).
+            offered=mentions_clipboard,
         ),
         tool(
             "clipboard_write",
@@ -76,5 +79,6 @@ def clipboard_tools() -> list[Tool]:
             run=_write,
             side_effects=("clipboard",),
             companion_state="tool_use",
+            offered=mentions_clipboard,
         ),
     ]

@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Videos</title></head>
+<body>
+<form action="results.html" method="get" role="search">
+  <input name="search_query" id="q" placeholder="Search" autocomplete="off">
+  <button type="submit" aria-label="Search">Go</button>
+</form>
+<button id="again" onclick="draw()">Show other picks</button>
+<ul id="picks"></ul>
+<script>
+  let round = 0;
+  function draw() {
+    round += 1;
+    const list = document.getElementById("picks");
+    list.replaceChildren();
+    for (const name of ["Morning walk", "River song", "Old town"]) {
+      const a = document.createElement("a");
+      a.href = "#" + round;
+      a.textContent = name + " " + round;
+      const li = document.createElement("li");
+      li.append(a);
+      list.append(li);
+    }
+  }
+  draw();
+</script>
+</body></html>

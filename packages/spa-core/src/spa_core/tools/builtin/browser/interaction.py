@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from playwright.sync_api import Error, Page
+from playwright.sync_api import Error, Locator, Page
 from playwright.sync_api import TimeoutError as PageTimeout
 
 from spa_core.integrations.browser import reader
@@ -18,6 +19,23 @@ from spa_core.tools.builtin.browser.runner import (
     number_param,
 )
 
+# A click or a fill that cannot happen in this time is blocked by something on the page; a
+# 20-second wait per try was what a small model got before (v0.2.0 run, 2026-12-07).
+ACT_TIMEOUT_MS = 5_000
+COVERED = (
+    "Error: the element did not take the action: something on the page covers it, such as an open "
+    "menu, a banner or a dialog, or it is hidden. Close what covers it, or pick another element."
+)
+
+
+@contextlib.contextmanager
+def covered(b: BrowserRunner, target: Locator) -> Iterator[None]:
+    """A click or fill that waited out ``ACT_TIMEOUT_MS`` says what blocks it."""
+    try:
+        yield
+    except PageTimeout as exc:
+        raise b.blocked(target, COVERED) from exc
+
 
 def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
     def click(a: dict[str, Any]) -> str:
@@ -27,10 +45,12 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         def press(page: Page) -> None:
             target = b.locate_target(page, a)
             if not target.evaluate(IS_DOWNLOAD_LINK):
-                target.click()
+                with covered(b, target):
+                    target.click(timeout=ACT_TIMEOUT_MS)
                 return
-            with contextlib.suppress(PageTimeout), page.expect_download(timeout=DOWNLOAD_WAIT_MS):
-                target.click()
+            download = page.expect_download(timeout=DOWNLOAD_WAIT_MS)
+            with contextlib.suppress(PageTimeout), download, covered(b, target):
+                target.click(timeout=ACT_TIMEOUT_MS)
 
         return b.run(press)
 
@@ -41,9 +61,10 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         def act(page: Page) -> None:
             target = b.locate_target(page, a)
             now = str(target.evaluate(reader.FIELD_KIND) or "")
-            if now in ("password", "card"):
+            if now in ("password", "card", "signin"):
                 raise b.left_to_user(int(a["n"]), now)
-            target.fill(text)
+            with covered(b, target):
+                target.fill(text, timeout=ACT_TIMEOUT_MS)
             if a.get("submit"):
                 target.press("Enter")
 

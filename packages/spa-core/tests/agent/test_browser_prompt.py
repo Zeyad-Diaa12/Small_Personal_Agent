@@ -37,6 +37,10 @@ def test_the_prompt_says_which_way_to_act() -> None:
     rule = full[full.index("Which way to act") :]
     assert "SPA's browser (Brave" in rule and "browser the user names other than Brave" in rule
     assert "open_url with the site's address and browser set to it, never launch_app" in rule
+    # "In the browser" is SPA's browser, and a site is searched with its own search box
+    # (v0.2.0 run, 2026-12-07).
+    assert '"in the browser"' in rule and "not launch_app or web_search" in rule
+    assert "site's own search box" in rule
     assert "research" in rule
     assert "get_window_state" in rule and "get_desktop_state" in rule and "run_command" in rule
     assert "cannot see images" in rule  # this model has no vision

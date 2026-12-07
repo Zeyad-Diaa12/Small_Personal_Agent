@@ -204,3 +204,13 @@ def test_zip_overwrite_uses_real_destination(tools, check, tmp_path: Path):
     assert plan["destination"] == str(actual)
     decision = check(tool, plan, allowed=[str(tmp_path)])
     assert decision.action == "ask" and decision.risk == "destructive"
+
+
+def test_clipboard_tools_are_found_on_request(tools) -> None:
+    """A small model copied and read the clipboard in the middle of a web search (v0.2.0
+    report): they are offered only once the user's words are about the clipboard."""
+    for name in ("clipboard_read", "clipboard_write"):
+        offered = tools[name].offered
+        assert not offered("open the news site and search for rain")
+        assert offered("copy this address") and offered("Paste it into the note")
+        assert offered("انسخ الرابط") and offered("what is on my clipboard?")

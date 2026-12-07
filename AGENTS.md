@@ -80,7 +80,10 @@ and a taint firewall that auto-saves untainted fixes/facts with Undo while stagi
 proposals (ADR-0047), and Markdown-only quarantined skill drafting in `skills/_drafts/`, targeted
 skill patching with `skills/_history/` rollback, and per-skill quality stats that only the user
 can approve (ADR-0048), and images and files attached to a chat message, where images are shrunk,
-reach only a model that can see and are never stored, and files go as their paths (ADR-0049).
+reach only a model that can see and are never stored, and files go as their paths (ADR-0049),
+and sign-ins left to the user from their first field with a normal window offered from the
+task, sign-in secrets hidden in every address SPA shows, and the sites signed in on SPA's
+profile listed with Sign out (ADR-0050).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

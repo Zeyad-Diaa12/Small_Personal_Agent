@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Suggest</title>
+<style>
+  body { font: 16px sans-serif; margin: 0; }
+  #form { position: relative; width: 400px; margin: 40px; }
+  #q { width: 380px; }
+  #list { position: absolute; top: 26px; left: 0; width: 380px; background: #fff;
+          border: 1px solid #999; margin: 0; padding: 0; list-style: none; z-index: 2; }
+  #list li { padding: 6px; cursor: pointer; }
+  #go { display: block; margin-top: 8px; }
+  #promo { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; background: #eef;
+           z-index: 3; }
+  #lucky { position: fixed; left: 40px; bottom: 40px; }
+  #promo button { float: right; margin-right: 20px; }
+</style></head>
+<body>
+<div id="form">
+  <input id="q" role="combobox" aria-label="Search" aria-expanded="true" aria-controls="list"
+         value="octo">
+  <ul id="list" role="listbox">
+    <li role="option" onclick="pick(this)">octopus</li>
+    <li role="option" onclick="pick(this)">octopus facts</li>
+    <li role="option" onclick="pick(this)">octave</li>
+  </ul>
+  <button id="go" onclick="document.title = 'searched'">Go</button>
+</div>
+<button id="lucky" onclick="document.title = 'lucky'">Feeling lucky</button>
+<div id="promo" role="dialog" aria-label="Try our app">
+  <p>Try our app for a faster experience.</p>
+  <button onclick="document.getElementById('promo').remove()">No thanks</button>
+  <button>Get the app</button>
+</div>
+<script>
+  function pick(li) {
+    document.getElementById('q').value = li.textContent;
+    document.getElementById('list').remove();
+    document.title = 'picked ' + li.textContent;
+  }
+</script>
+</body></html>

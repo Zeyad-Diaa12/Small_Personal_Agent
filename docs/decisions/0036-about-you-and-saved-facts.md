@@ -119,3 +119,12 @@ Option A.
     embeddings, as ADR-0018 planned);
   - the evaluation shows the model setting profile fields the user didn't ask for;
   - procedural memory (ADR-0018 §1) is built.
+
+**Note (2026-12-07): saving only when asked.** In a 0.2.0 report a small model saved "the site
+is open in the browser" while browsing, though the user never asked it to keep anything.
+`remember` now saves at once only when the user's message asks for it, read from a short list
+of ways of asking ("remember", "note that", "don't forget" and their Arabic equivalents,
+in `shared/intents.py`), or when the user approved its card. Otherwise the fact waits as a
+suggestion (ADR-0047) that the chat shows with Keep and Discard, and the model is told it was
+not saved. `set_profile` and `set_default_app` are not gated this way: the user's words for
+them ("call me Z", "yes" to SPA's question) don't ask to remember.

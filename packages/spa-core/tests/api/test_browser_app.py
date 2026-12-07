@@ -137,3 +137,51 @@ def test_opening_the_window_needs_browser_use_on(tmp_path: Path) -> None:
     app = Application(tmp_path)
     with pytest.raises(RpcError, match="Turn on"):
         _call(app, "browser.open_window")
+
+
+def test_the_tasks_sign_in_window_is_refused_when_no_task_waits(tmp_path: Path) -> None:
+    app = Application(tmp_path)
+    data = app.settings.to_dict()
+    data["browser_use"] = True
+    app.apply_settings(Settings.from_dict(data))
+    with pytest.raises(ValueError, match="not waiting"):
+        app.task_sign_in_window()
+
+
+def test_closing_the_tasks_sign_in_window_continues_the_task(tmp_path: Path) -> None:
+    import threading
+
+    from spa_core.services.browser_service import BrowserService
+    from spa_core.storage.audit import AuditLog
+
+    closed = threading.Event()
+    went_on = threading.Event()
+
+    class Window:
+        name = "Microsoft Edge"
+        opened: list[str]
+
+        def sign_in(self, url: str) -> str:
+            self.opened.append(url)
+            return self.name
+
+        def wait_sign_in_closed(self) -> None:
+            closed.wait(5)
+
+        running = signing_in = False
+        channel = None
+
+    window = Window()
+    window.opened = []
+    settings = Settings.from_dict({"browser_use": True})
+    service = BrowserService(
+        tmp_path, window,  # type: ignore[arg-type]
+        get_settings=lambda: settings, apply_settings=lambda s: None,
+        settings_lock=threading.RLock(), agent_busy=lambda: True,
+        audit=AuditLog(tmp_path / "audit.jsonl"),
+    )  # fmt: skip
+    service.sign_in_for_task("https://site.example/in", on_closed=went_on.set)
+    assert window.opened == ["https://site.example/in"]  # even while the task is busy
+    assert not went_on.wait(0.2)
+    closed.set()  # the user closed the window
+    assert went_on.wait(5)

@@ -18,11 +18,13 @@ import subprocess
 import sys
 import urllib.parse
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from spa_core.integrations import code_hosts
 from spa_core.integrations.browser import installed
+from spa_core.shared.intents import mentions_browser
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -150,16 +152,47 @@ def _named(app: str, words: set[str]) -> bool:
     return bool(parts & words)
 
 
-def _launch_steer(a: dict[str, Any], user_words: str) -> tuple[str, str] | None:
+TO_SPAS_BROWSER = (
+    "Not started: the user asked for a website, and websites open in SPA's own browser. Call "
+    "browser_open with the site's address; to search on the site, type into its own search box. "
+    "If they really meant the {app} program, call launch_app again."
+)
+
+
+def _asks_for_a_site(said: str) -> bool:
+    """A web address, "website", or "browser" in the user's words."""
+    words = set(re.findall(r"\w+", said.lower()))
+    return bool(WEB_ADDRESS.search(said.lower()) or words & WEBSITE_WORDS) or mentions_browser(said)
+
+
+def _named_browser_id(said: str) -> str | None:
+    words = set(re.findall(r"\w+", said.lower()))
+    return next((bid for bid, _, _ in NAMED_BROWSERS if bid in words), None)
+
+
+def _launch_steer(
+    a: dict[str, Any], user_words: str, latest: str = "", spa_browser: str | None = None
+) -> tuple[str, str] | None:
     """The user asked for a website (named a browser, gave an address, or said "website") and
     the model starts some other app: Qwen 3.5 2B started a desktop app of the same name as the
-    site (routing check, 2026-12-05). Any site, not one example."""
+    site (routing check, 2026-12-05). Any site, not one example.
+
+    With browser use on (``spa_browser`` is its id), a site, or "in the browser", goes to SPA's
+    own browser unless the user named another one: the 2B model started Edge as a program for
+    it (v0.2.0 run, 2026-12-07). Only the ``latest`` message counts for this, so a site asked
+    for earlier in the chat, or a default app's name, does not steer a later request."""
     said = user_words.lower()
     words = set(re.findall(r"\w+", said))
     app = " ".join(str(a.get("name", "")).lower().split())
+    named = _named_browser_id(said)
+    if (
+        spa_browser
+        and _asks_for_a_site(latest)
+        and _named_browser_id(latest) in (None, spa_browser)
+    ):
+        return TO_SPAS_BROWSER.format(app=a.get("name")), f"launch:{app}"
     if any(bid in app for bid, _, _ in NAMED_BROWSERS) or "browser" in app:
         return None  # starting a browser is fine: its result names open_url
-    named = next((bid for bid, _, _ in NAMED_BROWSERS if bid in words), None)
     if named:
         short = named.capitalize()
         where = f" and browser '{short}'"
@@ -266,7 +299,21 @@ def _launch_app(a: dict[str, Any]) -> str:
     )
 
 
-def app_tools() -> list[Tool]:
+def _open_url_steer(latest: str, spa_browser: str | None) -> tuple[str, str] | None:
+    """With browser use on, a site the user's latest message did not ask for in another
+    browser goes to SPA's browser, where the model can read and use the page (2026-12-07)."""
+    if not spa_browser or _named_browser_id(latest) not in (None, spa_browser):
+        return None
+    return (
+        "Not opened: websites open in SPA's own browser, where you can read and use the page. "
+        "Call browser_open with this address; to search on the site, type into its own search "
+        "box. If the user wants it in their own browser, call open_url again.",
+        "open_url:spa",
+    )
+
+
+def app_tools(spa_browser: Callable[[], str | None] = lambda: None) -> list[Tool]:
+    """``spa_browser`` gives the id of SPA's browser while browser use is on, else None."""
     return [
         tool(
             "open_path",
@@ -296,6 +343,7 @@ def app_tools() -> list[Tool]:
             ),
             risk="sensitive",
             run=_open_url,
+            steer=lambda a, words, latest: _open_url_steer(latest, spa_browser()),
             side_effects=("apps", "network"),
             companion_state="tool_use",
             data_egress="the browser sends the address to its website",
@@ -307,7 +355,7 @@ def app_tools() -> list[Tool]:
             object_schema(["name"], name=text_param("The app's name.")),
             risk="sensitive",
             run=_launch_app,
-            steer=_launch_steer,
+            steer=lambda a, words, latest: _launch_steer(a, words, latest, spa_browser()),
             side_effects=("apps",),
             companion_state="tool_use",
         ),

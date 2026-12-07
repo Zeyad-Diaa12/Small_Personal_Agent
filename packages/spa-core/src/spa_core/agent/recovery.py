@@ -14,6 +14,15 @@ from spa_core.storage.memory import Memory
 
 _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
+        # First: the page's own words come with this error and must not set the category.
+        "COVERED",
+        re.compile(r"(?i)^error: the element did not take the action"),
+        (
+            "Something on the page is on top of that element: close it with one of its own "
+            "buttons, pick one of its items, or use another element."
+        ),
+    ),
+    (
         "VERIFICATION_FAILED",
         re.compile(r"(?i)verification failed"),
         (
@@ -33,9 +42,9 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "STALE_STATE",
         re.compile(
             r"(?i)(stale|changed since|old page|label changed|element.*detached|"
-            r"read the window again|read the page again|no longer on the page)"
+            r"read the window again|read the page again|no longer on the page|not on the page now)"
         ),
-        "Read the window or page again first to get fresh element numbers and labels.",
+        "Use a number listed with this error, or read the window or page again for fresh numbers.",
     ),
     (
         "PERMISSION_OR_LOCKED",

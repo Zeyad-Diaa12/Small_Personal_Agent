@@ -1,11 +1,25 @@
 <script lang="ts">
   // A step SPA never does itself (a password, card details, a CAPTCHA): the task waits until
-  // the user does it in SPA's browser and presses Continue (ADR-0040 §2).
+  // the user does it in SPA's browser and presses Continue (ADR-0040 §2). A sign-in can also
+  // be done in a normal window, which some sites need; closing it carries on (ADR-0050).
   import { core } from "../../core/client.svelte";
   import Icon from "../../ui/Icon.svelte";
 
-  let { reason }: { reason: string } = $props();
+  let { reason, action = "" }: { reason: string; action?: string } = $props();
   let sending = $state(false);
+  let opened = $state(false);
+
+  async function openWindow() {
+    sending = true;
+    try {
+      await core.request("task.sign_in_window");
+      opened = true;
+    } catch (err) {
+      core.add({ kind: "error", text: "Could not open the sign-in window", detail: String(err) });
+    } finally {
+      sending = false;
+    }
+  }
 
   async function send(method: "task.continue" | "task.cancel") {
     sending = true;
@@ -26,7 +40,16 @@
   </div>
   <div class="wbody">
     <p class="why">{reason}</p>
-    <p class="note">SPA waits and doesn't look at what you type.</p>
+    {#if opened}
+      <p class="note">Sign in in the window that opened, then close it. SPA carries on by itself.</p>
+    {:else}
+      <p class="note">SPA waits and doesn't look at what you type.</p>
+    {/if}
+    {#if action === "sign_in_window"}
+      <button class="ghost wide" disabled={sending || opened} onclick={openWindow}>
+        <Icon name="globe" size={11} /> {opened ? "Window open" : "Sign in in a normal window"}
+      </button>
+    {/if}
     <div class="actions">
       <button class="ghost" disabled={sending} onclick={() => send("task.cancel")}>Cancel task</button>
       <span class="grow"></span>
@@ -46,4 +69,5 @@
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
   .actions button { display: inline-flex; gap: 6px; align-items: center; }
   .grow { flex: 1; }
+  .wide { display: inline-flex; gap: 6px; align-items: center; justify-content: center; width: 100%; margin-top: 2px; }
 </style>

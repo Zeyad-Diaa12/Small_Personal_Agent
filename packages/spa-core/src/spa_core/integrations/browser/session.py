@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import BrowserContext, Error, Frame, Page, Playwright, sync_playwright
 
+from spa_core.integrations.browser import cookies
 from spa_core.integrations.browser.installed import Launch
 from spa_core.shared.urls import SECOND_LEVEL, registrable_domain
 
@@ -256,6 +257,45 @@ class BrowserSession:
         self._signing_in = subprocess.Popen(args)  # noqa: S603 - the installed browser, no shell
         self.name, self.profile = launch.name, launch.profile
         return launch.name
+
+    def _profile_now(self) -> tuple[str, Path]:
+        """The browser and profile SPA uses now: the open one, else the first it would start."""
+        if self.running:
+            return self.name or "", self.profile
+        first = next(iter(self._launches()), None)
+        return (first.name, first.profile) if first else (self.name or "", self.profile)
+
+    def signed_in_sites(self) -> tuple[str, dict[str, int]]:
+        """Which sites have cookies in SPA's profile, and how many (ADR-0050); never a value."""
+        if self.signing_in:
+            raise BrowserUnavailable("Close the sign-in window first.")
+        name, profile = self._profile_now()
+        if self.running:
+            hosts = self.call(lambda ctx: [str(c.get("domain", "")) for c in ctx.cookies()])
+            return name, cookies.count_sites(hosts)
+        return name, cookies.sites_in_profile(profile)
+
+    def sign_out_of(self, domain: str) -> int:
+        """Delete one site's cookies from SPA's profile; returns how many there were."""
+        site = cookies.check_site(domain)
+        if self.signing_in:
+            raise BrowserUnavailable("Close the sign-in window first.")
+        if not self.running:
+            return cookies.forget_site(self._profile_now()[1], site)
+
+        def clear(ctx: BrowserContext) -> int:
+            mine = [c for c in ctx.cookies() if cookies.site_of(str(c.get("domain", ""))) == site]
+            for host in {str(c.get("domain", "")) for c in mine}:
+                ctx.clear_cookies(domain=host)
+            return len(mine)
+
+        return self.call(clear)
+
+    def wait_sign_in_closed(self) -> None:
+        """Block until the user closes the normal window opened by ``sign_in``."""
+        window = self._signing_in
+        if window is not None:
+            window.wait()
 
     def _opened(self, ctx: BrowserContext, channel: str) -> None:
         self._ctx, self._closed, self.channel, self._active = ctx, False, channel, None
