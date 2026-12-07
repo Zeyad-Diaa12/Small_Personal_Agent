@@ -78,3 +78,12 @@ the Edge (or Chrome) already installed.
 Apache-2.0) opens the Windows Open dialog for attachments ([ADR-0049](0049-chat-attachments.md)).
 It brings `rfd` (MIT) and `tauri-plugin-fs` (MIT or Apache-2.0). It is used from Rust only; the
 web view is granted no dialog or file permission.
+
+**Note (2026-12-07): `tauri-plugin-updater` in the companion.** `tauri-plugin-updater` 2.14 (MIT or
+Apache-2.0) checks the update feed, downloads a new installer and verifies its signature with
+`minisign-verify` (MIT) for [ADR-0052](0052-in-app-updates.md). It is used from Rust only; the web
+view gets no updater permission. It brings `reqwest` with `rustls` (Apache-2.0 or ISC or MIT),
+`ring` (Apache-2.0 and ISC), `untrusted` (ISC), `subtle` (BSD-3-Clause), `webpki-root-certs`,
+Mozilla's root certificates (CDLA-Permissive-2.0), and `zip`, `tar` and `tempfile` (MIT or
+Apache-2.0). All are permissive and compatible with Apache-2.0; the build lists them in
+`THIRD_PARTY_NOTICES.txt`.

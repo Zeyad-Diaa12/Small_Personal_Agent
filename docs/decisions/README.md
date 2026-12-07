@@ -67,5 +67,7 @@ Every significant technical or design decision is recorded here as an
 | [0048](0048-skill-drafting-and-patching.md) | Quarantined skill drafting, targeted patching, and rollback | Accepted |
 | [0049](0049-chat-attachments.md) | Attaching images and files to a chat message | Accepted |
 | [0050](0050-sign-ins-during-a-task.md) | Sign-ins during a task, secrets in addresses, and signed-in sites | Accepted |
+| [0051](0051-per-tool-approval-overrides.md) | Per-tool user approval overrides | Accepted |
+| [0052](0052-in-app-updates.md) | In-app updates from the public Releases page | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

@@ -22,6 +22,7 @@
   import DropFlight from "../features/character/DropFlight.svelte";
   import DropHint from "../features/character/DropHint.svelte";
   import { isImageFile } from "../features/chat/attachments";
+  import { updates } from "../features/updates/updates.svelte";
 
   const CHAT_W = 360;
   const CHAT_H = 540;
@@ -46,6 +47,8 @@
   let reaction = $state<Reaction | null>(null);
   let bump = $state(0);
   let dragging = $state(false);
+  // ADR-0052: the daily update check runs here, in the window that is always open.
+  let updateCheckOn = false;
 
   const speech = new SpeechController();
   const placement = new WindowPlacement();
@@ -149,6 +152,8 @@
         prefs = s.companion;
         look.set(s.companion.appearance);
       }
+      updateCheckOn = s.update_check !== false;
+      void updates.checkIfDue(updateCheckOn);
       if (!sleepCtrl.sleeping) await place(open);
     } catch {
       /* not connected yet; loaded on connect */
@@ -214,6 +219,9 @@
     } catch {
       /* outside Tauri */
     }
+    void updates.start().catch(() => {});
+    // At most once a day (the store keeps the time), so an hourly look is enough for a PC that stays on.
+    const updateTick = setInterval(() => void updates.checkIfDue(updateCheckOn), 3_600_000);
     const idle = setInterval(() => {
       const after = prefs.sleep_after_minutes * 60_000;
       if (after > 0 && !sleepCtrl.sleeping && Date.now() - sleepCtrl.lastActive > after) sleepCtrl.sleep();
@@ -242,6 +250,7 @@
       un.forEach((p) => p.then((f) => f()));
       offs.forEach((f) => f());
       clearInterval(idle);
+      clearInterval(updateTick);
       if (remarkTimer) clearTimeout(remarkTimer);
       speech.dispose();
       removeEventListener("keydown", key);

@@ -20,6 +20,25 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.3.0",
+    date: "2026-12-07",
+    headline: "Updates arrive inside SPA, and a tidier Settings",
+    items: [
+      {
+        icon: "download",
+        title: "New versions, right in SPA",
+        summary: "SPA checks once a day whether a newer version exists and tells you in the chat. You choose when to install; your settings, chats and models stay. Turn the check off in About.",
+        tab: "about",
+        action: "Open About",
+      },
+      {
+        icon: "tools",
+        title: "Clearer Settings pages",
+        summary: "Consistent status labels on every page, a readable speed test date, a clear Paused state in the chat, and no duplicate allowed folders.",
+      },
+    ],
+  },
+  {
     version: "0.2.1",
     date: "2026-12-07",
     headline: "Full per-tool control, smoother browser sign-ins, self-improvement & UI polish",

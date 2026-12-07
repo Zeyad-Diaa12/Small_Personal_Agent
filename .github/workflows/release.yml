@@ -56,6 +56,33 @@ jobs:
       - name: Install, start and uninstall it
         shell: pwsh
         run: ./experiments/2026-12-03-windows-installer/smoke-test.ps1
+      # ADR-0052: a tag's installer is signed with the updater key, so installed copies of SPA
+      # accept it as an update. Without the secret (a fork, or before the key exists) the release
+      # is published as before and the update feed stays as it was.
+      - name: Sign the installer for in-app updates
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        working-directory: companion
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          # A build without the public key could never verify a later update: never publish one.
+          if (-not $conf.plugins.updater.pubkey) {
+            throw 'tauri.conf.json has no updater public key (plugins.updater.pubkey).'
+          }
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Warning "No updater key: this release will not be offered as an in-app update."
+            exit 0
+          }
+          $dir = 'src-tauri/target/preview/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $exe = Get-ChildItem -LiteralPath $dir -Filter '*_x64-setup.exe' | Select-Object -First 1
+          if (-not $exe) { throw "No installer found in $dir." }
+          # The version goes into the signed comment; the app's requireSignedVersion checks it.
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $conf.version $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Signing the installer failed.' }
+          if (-not (Test-Path -LiteralPath "$($exe.FullName).sig")) { throw 'The signature file is missing.' }
       - uses: actions/upload-artifact@v7
         with:
           name: spa-preview-windows-x64
@@ -110,3 +137,33 @@ jobs:
             --verify-tag \
             --notes-file notes.md \
             --generate-notes
+      # ADR-0052: point installed copies of SPA at this release. The feed is one latest.json in
+      # a fixed `update-feed` release, since GitHub's "latest" address skips pre-releases.
+      - name: Update the in-app update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          exe=$(cd release && ls SPA-Preview_*_x64-setup.exe)
+          if [ ! -f "release/$exe.sig" ]; then
+            echo "::warning::The installer is not signed for updates; the update feed is unchanged."
+            exit 0
+          fi
+          VERSION="${TAG#v}"
+          VERSION="${VERSION%-preview}"
+          page="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg notes "SPA Preview ${VERSION}. What changed: ${page}" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg signature "$(cat "release/$exe.sig")" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${exe}" \
+            '{version: $version, notes: $notes, pub_date: $pub_date,
+              platforms: {"windows-x86_64": {signature: $signature, url: $url}}}' > latest.json
+          if ! gh release view update-feed > /dev/null 2>&1; then
+            gh release create update-feed --prerelease --target "$GITHUB_SHA" \
+              --title "SPA update feed" \
+              --notes "Not a download. Installed copies of SPA read latest.json here to learn about a new version (ADR-0052). Get SPA from the newest **SPA Preview** release."
+          fi
+          gh release upload update-feed latest.json --clobber

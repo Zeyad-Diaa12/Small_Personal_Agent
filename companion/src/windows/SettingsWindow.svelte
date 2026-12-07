@@ -27,6 +27,7 @@
     hasUnseenWhatsNew,
     markWhatsNewSeen,
   } from "../features/whatsnew/releases";
+  import { consumeSettingsTab } from "../features/updates/updates.svelte";
   import ModelPage from "../features/settings/pages/ModelPage.svelte";
   import ToolsPage from "../features/settings/pages/ToolsPage.svelte";
   import { SettingsStore } from "../features/settings/store.svelte";
@@ -60,10 +61,18 @@
     body?.scrollTo({ top: 0 });
   }
 
+  // Another window asked to show a page (the chat's update notice opens About).
+  function openRequestedTab(): void {
+    const asked = consumeSettingsTab();
+    if (asked && !welcome && asked in TITLES) void select(asked as Tab);
+  }
+
   onMount(() => {
     core.start();
+    openRequestedTab();
     const onFocus = () => {
       if (!welcome && consumeOpenWhatsNewRequest()) whatsNewOpen = true;
+      openRequestedTab();
     };
     addEventListener("focus", onFocus);
     const off = core.onEvent((m) => {
