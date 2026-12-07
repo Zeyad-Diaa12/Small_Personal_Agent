@@ -17,11 +17,12 @@ OUTFIT_STYLES = ("hoodie", "tshirt", "cardigan", "jacket")
 EYE_SHAPES = ("round", "sleepy", "sparkle")
 BROWS = ("none", "soft", "bold")
 ACCESSORIES = (
-    "hat", "crown", "bandana", "cat_ears", "bow", "flower", "headphones", "glasses", "earrings",
-    "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
+    "hat", "cap", "crown", "halo", "bandana", "cat_ears", "bow", "flower", "headphones",
+    "glasses", "sunglasses", "earrings", "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
 )  # fmt: skip
 EXCLUSIVE_ACCESSORIES = (
-    ("hat", "crown", "bandana", "cat_ears"),
+    ("hat", "cap", "crown", "bandana", "cat_ears"),
+    ("glasses", "sunglasses"),
     ("scarf", "bowtie", "necklace"),
 )
 BED_STYLES = ("planks", "arch", "spindles", "cozy", "castle", "canopy", "cloud")

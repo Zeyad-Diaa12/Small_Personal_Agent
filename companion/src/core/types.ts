@@ -9,7 +9,9 @@ export type Anim =
 export type Reaction =
   | "poked" | "giggle" | "petted" | "dizzy" | "wave" | "held" | "land" | "yawn"
   // added 2026-12-06, picked at random for a click or a drag
-  | "surprised" | "laugh" | "love" | "cheer" | "carried";
+  | "surprised" | "laugh" | "love" | "cheer" | "carried"
+  // added 2026-12-07, richer click, drag, and landing variety
+  | "dance" | "shy" | "proud" | "zoom" | "flop";
 export type Prop = "searching" | "computer_use" | "file_management" | "mcp_connection" | null;
 
 export interface Approval {

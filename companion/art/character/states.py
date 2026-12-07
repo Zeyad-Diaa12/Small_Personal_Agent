@@ -452,6 +452,169 @@ def carried() -> Frames:
     ]
 
 
+# Added 2026-12-07: richer click, drag, and landing variety (ADR-0021: user-triggered only).
+def dance() -> Frames:
+    # Bouncy groove: alternating raised hands, foot taps, and floating music notes.
+    def f(side: int, dy: int, note: tuple[int, int] | None, eyes: str = "happy") -> Pose:
+        extras = [] if note is None else [(NOTE, *note)]
+        return Pose(
+            eyes=eyes,
+            mouth="grin" if dy == 0 else "smile",
+            left="raise" if side == 0 else "side",
+            right="side" if side == 0 else "raise",
+            left_dy=-1 if side == 0 else 0,
+            right_dy=-1 if side == 1 else 0,
+            body_dy=dy,
+            tap=side == 0,
+            tap_left=side == 1,
+            extras=extras,
+        )
+
+    return [
+        (f(0, 0, (39, 9)), 140),
+        (f(0, 1, (40, 6)), 140),
+        (f(1, 0, (4, 9), "squint"), 140),
+        (f(1, 1, (3, 6)), 140),
+        (f(0, 0, (38, 7), "star"), 140),
+        (f(0, 1, (40, 4)), 140),
+        (f(1, 0, (5, 7)), 140),
+        (f(1, 1, None, "happy"), 220),
+    ]
+
+
+def shy() -> Frames:
+    # Bashful reaction: hand near cheek, glancing away, tiny hearts & sparkles.
+    return [
+        (
+            Pose(
+                eyes="blink", mouth="small", head_dy=1, left="chin", extras=[(HEART_SMALL, 37, 11)]
+            ),
+            170,
+        ),
+        (
+            Pose(eyes="up", mouth="smile", head_dy=1, left="chin", extras=[(HEART_SMALL, 38, 8)]),
+            220,
+        ),
+        (
+            Pose(
+                eyes="happy",
+                mouth="small",
+                left="chin",
+                extras=[(SPARKLE_SMALL, 5, 10), (HEART_SMALL, 39, 5)],
+            ),
+            220,
+        ),
+        (
+            Pose(
+                eyes="blink", mouth="smile", head_dy=1, left="chin", extras=[(SPARKLE_SMALL, 4, 7)]
+            ),
+            160,
+        ),
+        (Pose(eyes="happy", mouth="smile", left="front", extras=[]), 260),
+    ]
+
+
+def proud() -> Frames:
+    # Beaming star-eyed pose with golden sparkles bursting on both sides.
+    return [
+        (
+            Pose(
+                eyes="star",
+                mouth="grin",
+                left="front",
+                right="side",
+                extras=[(SPARKLE_SMALL, 5, 8)],
+            ),
+            160,
+        ),
+        (
+            Pose(
+                eyes="star",
+                mouth="grin",
+                left="raise",
+                right="raise",
+                left_dy=-1,
+                right_dy=-1,
+                extras=[(SPARKLE_BIG, 39, 4), (SPARKLE_SMALL, 4, 10)],
+            ),
+            220,
+        ),
+        (
+            Pose(
+                eyes="happy",
+                mouth="open",
+                left="raise",
+                right="raise",
+                body_dy=1,
+                extras=[(SPARKLE_BIG, 2, 4), (SPARKLE_SMALL, 40, 9)],
+            ),
+            200,
+        ),
+        (
+            Pose(
+                eyes="star",
+                mouth="grin",
+                left="front",
+                right="front",
+                extras=[(SPARKLE_BIG, 39, 3)],
+            ),
+            240,
+        ),
+        (Pose(eyes="happy", mouth="smile"), 260),
+    ]
+
+
+def zoom() -> Frames:
+    # Heroic flying drag animation: star/wide eyes, raised arms, rushing wind swooshes.
+    wind_l = [".TT", "TT.", ".TT"]
+    wind_r = ["TT.", ".TT", "TT."]
+
+    def f(i: int, eyes: str, mouth: str, dy: int) -> Pose:
+        extras: list[tuple[Grid, int, int]] = [
+            (wind_l, 1, 20 + (i % 3) * 3),
+            (wind_r, 44, 22 + ((i + 1) % 3) * 3),
+        ]
+        if i % 2 == 0:
+            extras.append((SPARKLE_SMALL, 39 if i % 4 == 0 else 4, 5))
+        return Pose(
+            eyes=eyes,
+            mouth=mouth,
+            left="raise",
+            right="raise",
+            left_dy=-1,
+            right_dy=-1,
+            body_dy=dy,
+            tap=i % 2 == 0,
+            tap_left=i % 2 == 1,
+            extras=extras,
+        )
+
+    return [
+        (f(0, "star", "grin", 0), 110),
+        (f(1, "wide", "open", 1), 110),
+        (f(2, "star", "grin", 0), 110),
+        (f(3, "happy", "open", 1), 110),
+        (f(4, "star", "grin", 0), 110),
+        (f(5, "wide", "open", 1), 110),
+        (f(6, "star", "grin", 0), 110),
+        (f(7, "happy", "smile", 1), 110),
+    ]
+
+
+def flop() -> Frames:
+    # Comedic bouncy landing with quick wobble and proud recovery.
+    return [
+        (Pose(eyes="squint", mouth="o", body_dy=2, head_dy=2, left="side", right="side"), 100),
+        (
+            Pose(eyes="dizzy", mouth="flat", body_dy=2, head_dy=1, extras=[(SPARKLE_SMALL, 39, 8)]),
+            130,
+        ),
+        (Pose(eyes="wide", mouth="o", body_dy=0, left="raise", right="raise"), 110),
+        (Pose(eyes="happy", mouth="grin", extras=[(SPARKLE_BIG, 39, 5)]), 220),
+        (Pose(eyes="happy", mouth="smile"), 240),
+    ]
+
+
 # The sleep scene: Z's drift up from the pillow in turn, the quilt rises and falls slowly, and
 # now and then a little snore bubble grows and pops (2026-12-06).
 _Z_PATH = [(33, 12), (34, 10), (35, 8), (36, 6), (38, 5), (39, 3), (40, 2), (42, 0)]
@@ -520,6 +683,11 @@ STATES = {
     "love": love,
     "cheer": cheer,
     "carried": carried,
+    "dance": dance,
+    "shy": shy,
+    "proud": proud,
+    "zoom": zoom,
+    "flop": flop,
     "walk": walk,
     "bed": bed,
 }

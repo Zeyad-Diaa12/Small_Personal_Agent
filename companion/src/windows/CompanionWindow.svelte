@@ -10,7 +10,7 @@
   import Character from "../features/character/Character.svelte";
   import CharacterMenu from "../features/character/CharacterMenu.svelte";
   import ChatBadge from "../features/character/ChatBadge.svelte";
-  import { CLICK, DRAG, DROP, PET, nextRemark, pickNew, type LineKind } from "../features/character/chatter";
+  import { CLICK, DRAG, DROP, LAND, PET, nextRemark, pickNew, type LineKind } from "../features/character/chatter";
   import { look } from "../features/character/look.svelte";
   import { SleepController } from "../features/character/sleep.svelte";
   import { SpeechController } from "../features/character/speech.svelte";
@@ -286,7 +286,7 @@
     dragging = true;
     const how = pickNew("drag", DRAG);
     react(how);
-    speak(how === "held" ? "scared" : "carried");
+    speak(how === "held" ? "scared" : how === "zoom" ? "zoom" : "carried");
     // SPA moves the window with the cursor until the button is released. Where it can't read
     // the cursor, the system's own move loop takes the drag, and SPA watches the button.
     const followed = await followDrag().then(() => true, () => false);
@@ -296,7 +296,7 @@
       while (await primaryButtonDown().catch(() => false)) await wait(80);
     }
     dragging = false;
-    react("land");
+    react(pickNew("land", LAND));
     speak("land");
     sleepCtrl.touch();
     placement.suppressMoves(300);
@@ -324,7 +324,9 @@
     } else {
       const r = pickNew("click", CLICK);
       react(r);
-      speak(r === "love" ? "pet" : "click");
+      const kind: LineKind =
+        r === "love" ? "pet" : r === "dance" ? "dance" : r === "shy" ? "shy" : r === "proud" ? "proud" : "click";
+      speak(kind);
     }
   }
   function onEnter() {

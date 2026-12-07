@@ -133,6 +133,10 @@ ACCESSORY_COLOURS: dict[str, tuple[RGB, RGB, RGB, RGB]] = {
     "bowtie": ((200, 58, 70), (150, 36, 48), (236, 110, 116), (80, 20, 28)),
     "necklace": ((236, 186, 82), (196, 140, 46), (255, 228, 150), (110, 70, 24)),
     "wings": ((248, 246, 240), (206, 200, 214), (255, 255, 255), (110, 104, 130)),
+    # added 2026-12-07; new accessories go last so existing palette keys stay stable
+    "sunglasses": ((46, 52, 72), (24, 28, 42), (146, 194, 232), (18, 20, 32)),
+    "halo": ((248, 212, 84), (214, 162, 42), (255, 246, 184), (138, 92, 22)),
+    "cap": ((56, 114, 186), (38, 82, 142), (108, 164, 226), (24, 46, 84)),
 }
 
 # Accessory -> role key -> its own palette key (Latin Extended-A letters, from U+0100).
