@@ -124,3 +124,35 @@ SPA never takes it for no results and does not try to get past it.
 - **Download links.** Clicking a link marked as a download now waits up to 30 s for the file
   to be saved before the click returns, so the result says what was downloaded. Before, the
   note arrived one step late, with the next call.
+
+## Note (2026-12-07): signing in during a task
+
+[ADR-0050](0050-sign-ins-during-a-task.md) offers the normal window from the task itself when a
+page asks for a sign-in, and treats the first sign-in field (an account name, a passkey or a
+one-time code) like a password field. The same ADR hides sign-in codes and tokens in addresses
+and lists the sites signed in on SPA's profile in Settings > Browser.
+
+## Note (2026-12-07): "in the browser" means SPA's browser
+
+In real runs of a 0.2.0 report ("open a site in the browser and search it", in Arabic), Qwen 3.5
+2B started Edge as a program, ran a web search, or opened the site and then searched the web
+instead of the site. With browser use on:
+
+- **The rule's line** says a website, or anything "in the browser", goes to SPA's browser with
+  `browser_open`, not `launch_app` or `web_search`, and that a site is searched with its own
+  search box.
+- **One-time steers** (`steer`, from the user's own words) send these calls to `browser_open`
+  instead, once each:
+  - `launch_app` of any app, browsers included, when the user asked for a site or said
+    "browser" and named no browser other than SPA's;
+  - `open_url` when the user named no other browser;
+  - `web_search` and `research` when the user said "browser".
+
+  These read only the user's latest message, so a site asked for earlier in the chat, or a
+  default app's name, does not steer a later request. A browser the user names other than
+  SPA's still goes to `open_url`. With browser use off, nothing changes.
+- The word lists for "browser" are in `shared/intents.py` (English and Arabic).
+- **Checked** with the routing check on all five local models: every "in the browser" request,
+  in English and Arabic, reached `browser_open`, two of them after one steer. In three real
+  runs of the reported request on Qwen 3.5 2B, all three used SPA's browser, but none finished
+  the search on the site: the model went to a search engine instead, or stopped to ask.

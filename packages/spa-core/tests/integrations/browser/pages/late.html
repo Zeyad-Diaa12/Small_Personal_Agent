@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Late</title></head>
+<body>
+<div id="app"></div>
+<iframe src="oops.html" width="0" height="0" style="border:0" title="hidden helper"></iframe>
+<script>
+  // Like a page built by script after it loads: nothing to act on for a moment.
+  setTimeout(() => {
+    const b = document.createElement("button");
+    b.textContent = "Start watching";
+    document.getElementById("app").append(b);
+  }, 1500);
+</script>
+</body></html>

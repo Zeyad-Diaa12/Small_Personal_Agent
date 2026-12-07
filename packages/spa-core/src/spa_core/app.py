@@ -91,7 +91,16 @@ class Application:
             on_download=lambda entry: self.audit.write("browser_download", **entry),
         )
         self.tools = ToolRegistry(
-            builtin_tools(self.memory, lambda: list(self.settings.allowed_folders)),
+            builtin_tools(
+                self.memory,
+                lambda: list(self.settings.allowed_folders),
+                lambda method, params: self.agent.announce(method, params),
+                spa_browser=lambda: (
+                    installed.KINDS.get(self.settings.browser, installed.KINDS["edge"]).id
+                    if self.settings.browser_use
+                    else None
+                ),
+            ),
             external=lambda: [
                 *self.mcp.tools,
                 *(self._skill_tools if on() else []),
@@ -406,6 +415,18 @@ class Application:
 
     def browser_sign_in(self, url: str = "") -> dict[str, Any]:
         return self.browser_service.sign_in(url)
+
+    def task_sign_in_window(self) -> dict[str, Any]:
+        """Open the page a waiting task stopped at in a normal window; the task goes on when
+        the user closes it (ADR-0050)."""
+        url = self.agent.sign_in_window_url()
+        return self.browser_service.sign_in_for_task(url, on_closed=self.agent.continue_task)
+
+    def browser_sites(self) -> dict[str, Any]:
+        return self.browser_service.sites()
+
+    def browser_sign_out(self, site: str) -> dict[str, Any]:
+        return self.browser_service.sign_out(site)
 
     def browser_open_window(self) -> dict[str, Any]:
         return self.browser_service.open_window()

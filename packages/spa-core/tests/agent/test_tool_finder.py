@@ -123,3 +123,20 @@ def test_a_newer_read_of_a_window_replaces_the_older_one(harness) -> None:
     assert last[0] == SUPERSEDED  # window 1, read again in step 3
     assert last[1].startswith("computer__get_window_state result 2")
     assert last[2].startswith("computer__get_window_state result 1")
+
+
+def test_clipboard_tools_are_sent_only_once_the_user_asks(harness) -> None:
+    seen: list[list[str]] = []
+
+    def script(messages, specs) -> ModelResponse:
+        seen.append([s.name for s in specs])
+        return ModelResponse.of_text("ok")
+
+    h = harness(script)
+    h.agent.submit("search the news for rain")
+    h.wait_for("task.completed")
+    assert "clipboard_read" not in seen[-1] and "find_tools" not in seen[-1]
+    h.events.clear()
+    h.agent.submit("now copy the first headline")
+    h.wait_for("task.completed")
+    assert {"clipboard_read", "clipboard_write"} <= set(seen[-1])

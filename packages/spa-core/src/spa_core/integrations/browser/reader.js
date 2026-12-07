@@ -118,6 +118,8 @@
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
     if (el.tagName.toLowerCase() === "input" && el.type === "password") return "password";
     if (/cc-(number|csc|exp)/.test(ac)) return "card";
+    // The first steps of a sign-in: the account name, a passkey or a one-time code (ADR-0050).
+    if (/\b(username|webauthn|one-time-code)\b/.test(ac)) return "signin";
     const marks = (el.id + " " + el.className + " " + (el.getAttribute("name") || "")).toLowerCase();
     if (/captcha/.test(marks)) return "captcha";
     return "";
@@ -133,7 +135,7 @@
 
   function valueOf(el, kind) {
     const tag = el.tagName.toLowerCase();
-    if (kind === "password" || kind === "card") return el.value ? "(filled)" : "";
+    if (kind === "password" || kind === "card" || kind === "signin") return el.value ? "(filled)" : "";
     if (tag === "input" && (el.type === "checkbox" || el.type === "radio")) return el.checked ? "checked" : "not checked";
     if (tag === "select") return el.selectedOptions && el.selectedOptions[0] ? text(el.selectedOptions[0]) : "";
     if (tag === "input" || tag === "textarea") return (el.value || "").slice(0, 200);
@@ -159,7 +161,9 @@
           el.setAttribute(ATTR, epoch + ":" + n);
         }
         const kind = kindOf(el);
-        out.push({ n, role: roleOf(el), name: nameOf(el), value: valueOf(el, kind), kind, submit: submitOf(el), token: epoch + ":" + n });
+        // Words a read can be searched by that are not the element's label (never shown).
+        const match = [el.getAttribute("name"), el.id, el.getAttribute("placeholder")].filter(Boolean).join(" ").slice(0, 120);
+        out.push({ n, role: roleOf(el), name: nameOf(el), value: valueOf(el, kind), kind, submit: submitOf(el), token: epoch + ":" + n, match });
         if (whole.has(tag)) continue;
       }
       if (el.shadowRoot) walk(el.shadowRoot);

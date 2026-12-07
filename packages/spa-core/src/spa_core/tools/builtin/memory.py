@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from spa_core.shared.intents import asks_to_remember
 from spa_core.storage.memory import (
     AGENT_FIELDS,
     FIELDS,
@@ -29,6 +30,32 @@ def _remember(memory: Memory) -> Callable[[dict[str, Any]], str]:
         return f"Saved to memory as fact {note_id}. The user can undo it."
 
     return run
+
+
+def _unasked_remember(
+    memory: Memory, announce: Callable[[str, dict[str, Any]], None]
+) -> Callable[[dict[str, Any], str], str | None]:
+    """A fact the user did not ask to keep waits as a suggestion they can approve
+    (ADR-0036 note): a small model saved "the site is open now" while browsing (v0.2.0)."""
+
+    def instead(a: dict[str, Any], words: str) -> str | None:
+        if asks_to_remember(words):
+            return None
+        text = str(a.get("text", "")).strip()
+        try:
+            staged = memory.suggestions.add(
+                kind="memory_patch", summary=text,
+                payload={"op": "add", "text": text, "category": "fact"}, tainted=False,
+            )  # fmt: skip
+        except MemoryRefused as exc:
+            raise ToolFailed(f"Error: {exc}") from exc
+        announce("learning.suggestion", staged)  # Keep / Discard in the chat (ADR-0047)
+        return (
+            "Not saved: the user did not ask to keep this. It waits as a suggestion they can "
+            "keep or discard in the chat. Save facts only when the user asks."
+        )
+
+    return instead
 
 
 def _recall(memory: Memory) -> Callable[[dict[str, Any]], str]:
@@ -78,7 +105,10 @@ def _set_default_app(memory: Memory) -> Callable[[dict[str, Any]], str]:
     return run
 
 
-def memory_tools(memory: Memory) -> list[Tool]:
+def memory_tools(
+    memory: Memory,
+    announce: Callable[[str, dict[str, Any]], None] = lambda method, params: None,
+) -> list[Tool]:
     return [
         tool(
             "remember",
@@ -86,6 +116,7 @@ def memory_tools(memory: Memory) -> list[Tool]:
             object_schema(["text"], text=text_param("One short sentence.")),
             risk="reversible",
             run=_remember(memory),
+            unasked=_unasked_remember(memory, announce),
             side_effects=("memory",),
             companion_state="thinking",
         ),

@@ -559,3 +559,163 @@ def test_auto_mode_asks_before_a_page_gets_the_users_file(
         assert "browser_type" not in started
     finally:
         session.close()
+
+
+def test_saying_the_same_thing_every_step_stops_the_task(harness, tmp_path: Path) -> None:
+    """A small model clicked at random for 20 steps, each click working and each step saying
+    the same sentence (v0.2.0 report). A nudge comes first, then the task stops."""
+    from spa_core.agent.guards import NO_PROGRESS, SAME_TEXT_TO_STOP
+    from spa_model import ToolCall
+
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    seen: list[list[Message]] = []
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        if not tools:
+            return ModelResponse.of_text("I could not finish this.")
+        step = len(seen)
+        path = folder / f"n{step}.txt"
+        path.write_text(str(step))
+        call = ToolCall(name="read_file", arguments={"path": str(path)})
+        return ModelResponse(
+            text="I opened it. Now you can look.", tool_calls=(call,), finish_reason="tool_calls"
+        )
+
+    h = harness(script)
+    h.agent.submit("look at my notes")
+    h.wait_for("task.completed")
+    ran = [e for e in h.audit.tail() if e["kind"] == "tool_result"]
+    assert len(ran) == SAME_TEXT_TO_STOP - 1  # the last repeat stops before its call runs
+    assert any(NO_PROGRESS in str(m.content) for m in seen[-1] if m.role == "tool")
+
+
+def test_a_chatty_model_that_makes_progress_is_nudged_not_stopped(harness, tmp_path: Path) -> None:
+    """Saying the same filler line a few times while each step does new work only earns a
+    nudge (review, 2026-12-07)."""
+    from spa_core.agent.guards import NO_PROGRESS, SAME_TEXT_TO_STOP
+    from spa_model import ToolCall
+
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    seen: list[list[Message]] = []
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        step = len(seen)
+        if step == SAME_TEXT_TO_STOP - 2:
+            return ModelResponse.of_text("All read.")
+        path = folder / f"n{step}.txt"
+        path.write_text(str(step))
+        call = ToolCall(name="read_file", arguments={"path": str(path)})
+        return ModelResponse(text="Working on it.", tool_calls=(call,), finish_reason="tool_calls")
+
+    h = harness(script)
+    h.agent.submit("read my notes")
+    assert h.wait_for("task.completed")["answer"] == "All read."
+    assert any(NO_PROGRESS in str(m.content) for m in seen[-1] if m.role == "tool")
+
+
+def test_a_model_that_says_it_cannot_is_told_once_to_check_its_tools(harness) -> None:
+    """Asked to open a site, Qwen 3.5 2B answered that it could not open websites, without
+    trying a tool (v0.2.0 run, 2026-12-07). One note asks it to check its tools; the note
+    stays out of the saved chat, and a second refusal is the answer."""
+    from spa_core.agent.controller import CANNOT_NUDGE
+
+    seen: list[list[Message]] = []
+    replies = iter(["أنا لا أستطيع فتح أي موقع.", "Opened it another way."])
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        return ModelResponse.of_text(next(replies))
+
+    h = harness(script)
+    h.agent.submit("open the wiki")
+    assert h.wait_for("task.completed")["answer"] == "Opened it another way."
+    assert len(seen) == 2 and seen[1][-1].role == "user" and CANNOT_NUDGE in seen[1][-1].content
+    saved = [str(m.content) for m in h.agent._session.history]
+    assert not any(CANNOT_NUDGE in c or "لا أستطيع" in c for c in saved)
+
+    seen.clear()
+    h.events.clear()
+    replies = iter(["I can't do that.", "I still can't do that."])
+    h.agent.submit("open the wiki again")
+    assert h.wait_for("task.completed")["answer"] == "I still can't do that."
+    assert len(seen) == 2
+
+
+def test_a_steer_gets_the_users_latest_message_alone(harness) -> None:
+    """A tool's one-time hint reads the latest message on its own, so what the user asked
+    earlier in the chat does not steer a later request (review, 2026-12-07)."""
+    from spa_core.tools.base import tool
+
+    got: list[tuple[str, str]] = []
+
+    def steer(a, words, latest):
+        got.append((words, latest))
+
+    probe = tool("probe", "Probe.", {"type": "object", "properties": {}}, risk="read_only",
+                 run=lambda a: "ok", steer=steer)  # fmt: skip
+    call = ModelResponse.of_call("probe", {})
+    replies = iter([call, ModelResponse.of_text("one"), call, ModelResponse.of_text("two")])
+    h = harness(lambda messages, tools: next(replies), extra=[probe])
+    h.agent.submit("first request")
+    h.wait_for("task.completed")
+    h.events.clear()
+    h.agent.submit("second request")
+    h.wait_for("task.completed")
+    assert got[-1][1] == "second request"
+    assert "first request" in got[-1][0] and "second request" in got[-1][0]
+
+
+def test_a_question_back_is_not_nudged(harness) -> None:
+    """ "I can't tell which file you mean, which one?" asks the user; a nudge would push a small
+    model to pick one itself (review, 2026-12-07)."""
+    seen: list[list[Message]] = []
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        return ModelResponse.of_text("I can't tell which file you mean. Which one?")
+
+    h = harness(script)
+    h.agent.submit("open the file")
+    h.wait_for("task.completed")
+    assert len(seen) == 1
+
+
+def test_a_plain_answer_is_not_nudged(harness) -> None:
+    seen: list[list[Message]] = []
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        return ModelResponse.of_text("Hello there.")
+
+    h = harness(script)
+    h.agent.submit("hi")
+    assert h.wait_for("task.completed")["answer"] == "Hello there."
+    assert len(seen) == 1
+
+
+def test_a_sign_in_step_offers_a_normal_window_only_while_it_waits(harness) -> None:
+    """The waiting card says which step it is, and only then may the companion open the
+    plain sign-in window (ADR-0050)."""
+    from spa_core.tools.base import NeedsUser, tool
+
+    def needs_sign_in(a):
+        raise NeedsUser("Sign in yourself.", action="sign_in_window", url="https://site.example/in")
+
+    signin = tool("open_account", "Open the account.", {"type": "object", "properties": {}},
+                  risk="read_only", run=needs_sign_in)  # fmt: skip
+    h = harness([ModelResponse.of_call("open_account", {}), ModelResponse.of_text("ok")],
+                extra=[signin])  # fmt: skip
+    with pytest.raises(ValueError, match="not waiting"):
+        h.agent.sign_in_window_url()
+    h.agent.submit("open my account")
+    waiting = h.wait_for("task.waiting")
+    assert waiting["action"] == "sign_in_window"
+    assert h.agent.sign_in_window_url() == "https://site.example/in"
+    h.agent.continue_task()
+    h.wait_for("task.completed")
+    with pytest.raises(ValueError, match="not waiting"):
+        h.agent.sign_in_window_url()

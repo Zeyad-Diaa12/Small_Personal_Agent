@@ -140,6 +140,7 @@ class StepExecutor:
             ),
             private=session.private,
             user_words=self._user_words(),
+            latest_words=session.said[-1] if session.said else "",
             # Apps the user chose as defaults count as named (ADR-0044).
             chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
             profile_values=self._profile_values() if session.tainted else (),
@@ -223,8 +224,17 @@ class StepExecutor:
         verified = True
         try:
             self._checkpoint()
+            # Something the user's message did not ask for, with no card approved: the tool
+            # may do something smaller instead (ADR-0036 note).
+            instead = (
+                tool.unasked(args, str(task.info.get("instruction", "")))
+                if task is not None and approved_by != "user"
+                else None
+            )
             try:
-                if task is not None:
+                if instead is not None:
+                    result = instead
+                elif task is not None:
                     with recording(task.journal):  # file changes, for Undo task (ADR-0045)
                         result = tool.run(args)
                 else:

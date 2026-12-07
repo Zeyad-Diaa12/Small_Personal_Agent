@@ -43,6 +43,38 @@
   let message = $state<{ text: string; bad: boolean } | null>(null);
   let confirmClear = $state(false);
 
+  // Sites signed in on SPA's profile (ADR-0050): only the site and how many cookies, never a value.
+  type Sites = { browser: string; sites: { site: string; cookies: number }[] };
+  let sites = $state<Sites | null>(null);
+  let sitesError = $state("");
+  let signingOut = $state("");
+  async function loadSites(): Promise<void> {
+    try {
+      sites = await core.request("browser.sites");
+      sitesError = "";
+    } catch (err) {
+      sitesError = String((err as Error).message ?? err);
+    }
+  }
+  async function signOut(site: string): Promise<void> {
+    signingOut = site;
+    try {
+      sites = await core.request("browser.sign_out", { site });
+      sitesError = "";
+    } catch (err) {
+      sitesError = String((err as Error).message ?? err);
+    } finally {
+      signingOut = "";
+    }
+  }
+  // When the sign-in window closes, the list shows the new sign-in.
+  let wasSigningIn = false;
+  $effect(() => {
+    const now = status?.signing_in === true;
+    if (wasSigningIn && !now) loadSites();
+    wasSigningIn = now;
+  });
+
   async function refresh(): Promise<void> {
     try {
       status = await core.request("browser.status");
@@ -53,6 +85,7 @@
 
   onMount(() => {
     refresh();
+    loadSites();
     return core.onEvent((m) => {
       if (m === "settings.changed") refresh();
     });
@@ -70,6 +103,7 @@
     } finally {
       busy = "";
       refresh();
+      if (kind === "clear") loadSites();
     }
   }
 
@@ -148,6 +182,29 @@
 </section>
 
 <section class="panel">
+  <h2><Icon name="globe" size={14} /> Signed in on SPA's browser</h2>
+  <p class="note top">
+    Sites that keep a sign-in or cookies in SPA's own profile{sites?.browser ? ` in ${sites.browser}` : ""}, separate from
+    your everyday browser. SPA never reads what they hold. Sign out of one here.
+  </p>
+  <ul class="signed">
+    {#each sites?.sites ?? [] as item (item.site)}
+      <li>
+        <span class="site">{item.site}</span>
+        <small>{item.cookies} {item.cookies === 1 ? "cookie" : "cookies"}</small>
+        <span class="grow"></span>
+        <button class="ghost" disabled={signingOut !== "" || status?.signing_in} onclick={() => signOut(item.site)}>
+          {signingOut === item.site ? "Signing out…" : "Sign out"}
+        </button>
+      </li>
+    {:else}
+      <li class="none">{sites ? "No sites yet." : sitesError ? "" : "Looking…"}</li>
+    {/each}
+  </ul>
+  {#if sitesError}<p class="note err">{sitesError}</p>{/if}
+</section>
+
+<section class="panel">
   <h2><Icon name="person" size={14} /> Your sites</h2>
   <p class="note top">
     Sites you use yourself in SPA's browser are added here on their own. SPA treats their pages as your own data: after
@@ -193,4 +250,11 @@
   .tags li.none { background: none; color: var(--muted); padding-left: 0; }
   .x { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
   .x:hover, .x:focus-visible { color: var(--dest); }
+  .signed { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+  .signed li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; background: var(--cream); font-size: 12.5px; }
+  .signed li.none { background: none; color: var(--muted); padding-left: 0; }
+  .signed .site { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+  .signed small { color: var(--muted); white-space: nowrap; }
+  .signed .grow { flex: 1; }
+  .signed button { padding: 3px 8px; font-size: 11.5px; white-space: nowrap; }
 </style>

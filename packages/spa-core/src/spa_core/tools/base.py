@@ -24,11 +24,22 @@ class ToolFailed(Exception):
 class NeedsUser(Exception):
     """The user must do this step themselves (sign in, a card number, a CAPTCHA); the task waits
     for them (ADR-0040 §2). The message says what to do. ``on_continue`` runs once the user
-    presses Continue (the browser records the site they signed in to)."""
+    presses Continue (the browser records the site they signed in to). ``action`` names an
+    extra button on the waiting card: "sign_in_window" opens ``url`` in a normal window for the
+    user to sign in (ADR-0050)."""
 
-    def __init__(self, reason: str, on_continue: Callable[[], None] = lambda: None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        on_continue: Callable[[], None] = lambda: None,
+        *,
+        action: str = "",
+        url: str = "",
+    ) -> None:
         super().__init__(reason)
         self.on_continue = on_continue
+        self.action = action
+        self.url = url
 
 
 class ToolText(str):
@@ -74,10 +85,17 @@ class Tool:
     # New files or folders the call would make: one the user did not name asks (ADR-0027 note).
     creates: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # A one-time hint from the user's own words, as (message, key), when the call likely is
-    # not what they meant; the same call again goes ahead (ADR-0042 note).
-    steer: Callable[[dict[str, Any], str], tuple[str, str] | None] = field(
-        default=lambda a, words: None
+    # not what they meant; the same call again goes ahead (ADR-0042 note). It gets everything
+    # the user typed in the chat (with their default apps), and their latest message alone.
+    steer: Callable[[dict[str, Any], str, str], tuple[str, str] | None] = field(
+        default=lambda a, words, latest: None
     )
+    # Whether the tool is offered at all, from what the user wrote in this chat: a tool for one
+    # kind of request is left out until they ask for it (2026-12-07).
+    offered: Callable[[str], bool] = field(default=lambda words: True)
+    # What to do instead when the user's current message did not ask for this and no card
+    # was approved: a result for the model, or None to run the call (ADR-0036 note).
+    unasked: Callable[[dict[str, Any], str], str | None] = field(default=lambda a, words: None)
     # Paths the call would read (checked against off-limits folders).
     reads: Callable[[dict[str, Any]], list[str]] = field(default=lambda a: [])
     # A higher risk for particular arguments, e.g. overwriting an existing file.

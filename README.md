@@ -77,12 +77,9 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 | 🧠 **Remember what matters** | An "About you" profile, default apps for kinds of tasks, and notes you ask it to keep. You can see, edit and clear all of it. |
 | 🧾 **Handle long tasks** | Works through bigger jobs step by step, keeps track of what is done, and stops the moment you say so. |
 | ↩️ **Undo a task** | Every file change is recorded. One click in the task report puts them all back, and deleted files go to the Recycle Bin. |
-| 📎 **Show it files and screenshots** ⁺ | Paste a screenshot, pick files, or drop them on the character to start a chat. Images stay on your computer and are never saved. |
-| 📈 **Learn from its mistakes** ⁺ | Checks each step, remembers what fixed a failure, and suggests lessons and skills that you approve. |
+| 📎 **Show it files and screenshots** | Paste a screenshot, pick files, or drop them on the character to start a chat. Images stay on your computer and are never saved. |
+| 📈 **Learn from its mistakes** | Checks each step, remembers what fixed a failure, and suggests lessons and skills that you approve. |
 | ☁️ **Cloud models, if you want** | Optional and off by default. Cloud replies are always labelled. |
-
-⁺ On `main` now; arrives in the next preview. Everything else is in the
-[latest release](../../releases).
 
 ### Safety by design
 
@@ -120,7 +117,7 @@ where data would go before it is sent.
 - Shows the agent's real state: listening, thinking, planning, using a tool, waiting for you,
   recovering from an error, done.
 - Reacts to you: click, pat, drag it around, double-click to chat, or drop files on it to start
-  a chat about them ⁺.
+  a chat about them.
 - Goes to sleep in its own bed after a while, and wakes when you need it.
 - **Yours to style:** 8 hairstyles, 4 outfits, 15 accessories, eyes, skin tone and any colour you
   like, plus its size and opacity.

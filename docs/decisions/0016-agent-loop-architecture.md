@@ -80,3 +80,40 @@ says what is missing. The task fails only if that call gives no answer. A failed
 says whether the site refused (HTTP 429, 401 or 403) or was too slow, and tells the model to
 move on rather than try that site again. Search results point to `research` for reading
 several pages at once. None of this depends on the kind of task.
+
+**Note (2026-12-07): no progress, even without failures.** In a 0.2.0 report, a small model
+clicked page elements at random for about 20 steps. Each click worked, so the failure count
+never grew, and it said the same sentence on every step. Two more checks now apply:
+- **Same words:** the same text from the model on 3 steps in a row adds a nudge to the next tool
+  result (try another way, or tell the user what is in the way). On the 8th in a row, the work
+  stops.
+- **Nothing changed:** 4 browser actions in a row that changed nothing on the page get the same
+  nudge. The 6th stops the work.
+
+A browser element number that misses now comes back with the page read again and the numbers
+to use. The error's first line no longer names the number, so the same mistake counts as the
+same failure.
+
+A real run of the reported request on the same model showed three more causes, now fixed:
+- **No elements on first read.** A page built by script after it loads showed nothing to act
+  on. After opening a page, SPA now waits up to 4 seconds for something to act on.
+- **A hidden frame's error text.** An invisible helper frame's "Error 401" text made the model
+  think the address was wrong. Frames that aren't drawn on the page are no longer read.
+- **Clicks on covered elements.** A click on an element behind an open menu waited 20 seconds
+  and blamed a window outside the page. Clicks and typing now give up after 5 seconds and say
+  that something on the page covers the element.
+- **What covers it.** In later runs the model clicked a site's search buttons while a
+  suggestion list and a promo dialog lay on top of them, and kept trying other numbers. The
+  error now names what is on top (its number, or the dialog or list it belongs to) and lists
+  that box's own controls, so the model can close it or pick from it. It also gets its own
+  recovery hint instead of "unknown".
+
+The same model wrote to and read the clipboard in the middle of a web search. The clipboard
+tools are now offered only once the user's words in the chat are about copying, pasting or the
+clipboard (`shared/intents.py`, English and Arabic).
+
+In other runs the same model answered that it could not open websites, without trying a tool.
+A first answer that says it cannot do something, before any tool was tried, now gets one note
+once per task: look at your tools, call one that can do it, or give the answer again. An
+answer that ends in a question to the user ("which file do you mean?") gets no note. The
+answer and the note are left out of the saved chat.

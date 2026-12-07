@@ -7,12 +7,14 @@ import re
 import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from spa_core.shared.intents import mentions_browser
 from spa_core.shared.text import shield
-from spa_core.shared.urls import host_of
+from spa_core.shared.urls import host_of, redact
 from spa_core.tools import changes
 from spa_core.tools.base import (
     Tool,
@@ -146,7 +148,7 @@ def _research(a: dict[str, Any]) -> str:
     for (url, title), page in zip(picked, pages, strict=True):
         found = _passages(page, terms) if page else ""
         body = found or ("(this page could not be read)" if not page else "(nothing on it matched)")
-        blocks.append(f"## {shield(title)}\n{url}\n{shield(body)}")
+        blocks.append(f"## {shield(title)}\n{redact(url)}\n{shield(body)}")
     return (
         f'<web_page url="research">\n{NOT_INSTRUCTIONS}\nSearched: {"; ".join(queries)}\n\n'
         + "\n\n".join(blocks)
@@ -189,7 +191,28 @@ def _download_file(a: dict[str, Any]) -> str:
     return f"Saved {dest} ({size / 1024**2:.1f} MB). It was not opened or run."
 
 
-def web_tools() -> list[Tool]:
+TO_SPAS_BROWSER = (
+    "Not searched: the user asked to use the browser. Open the site in SPA's browser with "
+    "browser_open, then search on it with its own search box. If they want a web search "
+    "instead, call this again."
+)
+
+
+def _search_steer(latest: str, spa_browser: str | None) -> tuple[str, str] | None:
+    """With browser use on, "in the browser" in the user's latest message is not a web search:
+    the 2B model searched the web for "open the site in the browser and search for …" (v0.2.0
+    run, 2026-12-07)."""
+    if spa_browser and mentions_browser(latest):
+        return TO_SPAS_BROWSER, "search:browser"
+    return None
+
+
+def web_tools(spa_browser: Callable[[], str | None] = lambda: None) -> list[Tool]:
+    """``spa_browser`` gives the id of SPA's browser while browser use is on, else None."""
+
+    def steer(a: dict[str, Any], words: str, latest: str) -> tuple[str, str] | None:
+        return _search_steer(latest, spa_browser())
+
     return [
         tool(
             "fetch_url",
@@ -210,6 +233,7 @@ def web_tools() -> list[Tool]:
             object_schema(["query"], query=text_param("Search query.")),
             risk="sensitive",
             run=_web_search,
+            steer=steer,
             side_effects=("network",),
             companion_state="searching",
             data_egress="the query is sent to DuckDuckGo",
@@ -234,6 +258,7 @@ def web_tools() -> list[Tool]:
             ),
             risk="sensitive",
             run=_research,
+            steer=steer,
             side_effects=("network",),
             companion_state="searching",
             data_egress="the searches are sent to DuckDuckGo and the found pages' addresses to "

@@ -167,8 +167,10 @@ def test_a_button_whose_label_changed_since_the_read_is_refused(kit, local_site:
         )
     )
     assert tools["browser_click"].risk_for({"n": arch}) is None  # judged on the old read
-    with pytest.raises(ToolFailed, match="read the page again"):
+    with pytest.raises(ToolFailed, match=r"its label now reads .Delete everything.") as failed:
         tools["browser_click"].run({"n": arch})
+    # The fresh read lists it under its new label, judged again on the next call.
+    assert _n(str(failed.value), "Delete everything") == arch
 
 
 @pytest.mark.browser
@@ -382,5 +384,132 @@ def test_a_number_from_an_old_page_is_refused(kit, local_site: str) -> None:
     page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
     send = _n(page, "Send")
     tools["browser_open"].run({"url": f"{local_site}/next.html"})
-    with pytest.raises(ToolFailed, match="Read the page again"):
+    with pytest.raises(ToolFailed, match="not on the page now") as failed:
         tools["browser_click"].run({"n": send})
+    assert _n(str(failed.value), "Back home") != send
+
+
+@pytest.mark.browser
+def test_a_read_by_a_fields_html_name_finds_it(kit, local_site: str) -> None:
+    """A small model asked for the box by its HTML name and saw nothing (v0.2.0 report)."""
+    _, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/search.html"})
+    out = tools["browser_read"].run({"query": "search_query"})
+    assert '"Search"' in out and "Nothing matched" not in out
+    assert "search_query" not in out.split("Elements:", 1)[1].split("Text:", 1)[0]
+
+
+@pytest.mark.browser
+def test_a_read_that_matches_nothing_shows_the_whole_page(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/search.html"})
+    out = tools["browser_read"].run({"query": "weather forecast"})
+    assert 'Nothing matched "weather forecast"; here is the whole page.' in out
+    assert '"Show other picks"' in out and '"Search"' in out
+
+
+@pytest.mark.browser
+def test_a_stale_number_comes_back_with_fresh_numbers(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/search.html"})
+    old = _n(page, "River song 1")
+    tools["browser_click"].run({"n": _n(page, "Show other picks")})
+    with pytest.raises(ToolFailed) as failed:
+        tools["browser_click"].run({"n": old})
+    said = str(failed.value)
+    first = said.splitlines()[0]
+    assert f"[{old}]" not in first  # the same mistake reads the same, so the guard counts it
+    assert "Use one of these numbers" in said
+    fresh = _n(said, "River song 2")
+    assert fresh != old
+    tools["browser_click"].run({"n": fresh})
+
+
+@pytest.mark.browser
+def test_a_number_that_was_never_on_the_page_lists_the_page(kit, local_site: str) -> None:
+    _, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/search.html"})
+    with pytest.raises(ToolFailed) as failed:
+        tools["browser_type"].run({"n": 999, "text": "hello"})
+    said = str(failed.value)
+    assert "[999]" not in said.splitlines()[0]
+    assert "Use one of these numbers" in said and '"Search"' in said
+
+
+@pytest.mark.browser
+def test_a_sign_in_is_left_to_the_user_from_its_first_field(kit, local_site: str) -> None:
+    """Some sites ask for the email first and refuse a window that software controls on that
+    step (v0.2.0 report): SPA stops at the first sign-in field and offers a normal window."""
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/signin.html"})
+    assert '"Email or phone" (signin field: the user fills this in)' in page
+    assert '"Code from your phone" (signin field: the user fills this in)' in page
+    assert '"Newsletter email" (' not in page  # an ordinary email field is not a sign-in
+    with pytest.raises(NeedsUser, match="normal window") as need:
+        tools["browser_type"].run({"n": _n(page, "Email or phone"), "text": "me@example.org"})
+    assert need.value.action == "sign_in_window"
+    assert need.value.url == f"{local_site}/signin.html"
+
+
+@pytest.mark.browser
+def test_a_sign_in_code_in_the_address_is_hidden(kit, local_site: str) -> None:
+    """A sign-in that comes back with a code or token in the address never shows it to the
+    model, the events or the audit log (ADR-0050); the browser keeps the real address."""
+    s, tools, _ = kit
+    out = tools["browser_open"].run({"url": f"{local_site}/next.html?code=SECRET1&lang=en"})
+    tools["browser_tabs"].run({"action": "new"})
+    listed = tools["browser_tabs"].run({"action": "list"})
+    assert "SECRET1" not in out and "SECRET1" not in listed
+    assert f'url="{local_site}/next.html?code=•••&lang=en"' in out
+    assert s.call(lambda ctx: ctx.pages[0].url).endswith("code=SECRET1&lang=en")
+
+
+@pytest.mark.browser
+def test_a_page_built_after_it_loads_is_read_once_it_has_elements(kit, local_site: str) -> None:
+    """A site that builds its page by script showed "no elements" on open, and the text of an
+    invisible frame ("Error 401") made a small model think the address was wrong (v0.2.0 run)."""
+    _, tools, _ = kit
+    out = tools["browser_open"].run({"url": f"{local_site}/late.html"})
+    assert '"Start watching"' in out
+    assert "401" not in out and "hidden helper" not in out
+
+
+@pytest.mark.browser
+def test_a_covered_element_names_what_covers_it(kit, local_site: str) -> None:
+    """In a real run a small model clicked a site's search buttons while a suggestion list and
+    a promo dialog lay on top of them. Told only "something covers it", it tried other numbers
+    (2026-12-07). The error now names what is on top and lists that box's own controls."""
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/suggest.html"})
+    with pytest.raises(ToolFailed) as failed:
+        tools["browser_click"].run({"n": _n(page, "Go")})
+    said = str(failed.value)
+    assert said.splitlines()[0].startswith("Error: the element did not take the action")
+    assert "list" in said and f'[{_n(page, "octopus")}] option "octopus"' in said
+    assert f'[{_n(page, "octave")}] option "octave"' in said and "Feeling lucky" not in said
+
+    with pytest.raises(ToolFailed) as failed:
+        tools["browser_click"].run({"n": _n(page, "Feeling lucky")})
+    said = str(failed.value)
+    assert 'On top of it: a dialog "Try our app", with:' in said
+    assert f'[{_n(page, "No thanks")}] button "No thanks"' in said
+    assert "<web_page" in said  # the page's words stay marked as data
+
+    # Closing the dialog with its own button frees the element.
+    tools["browser_click"].run({"n": _n(page, "No thanks")})
+    assert "lucky" in tools["browser_click"].run({"n": _n(page, "Feeling lucky")})
+
+
+@pytest.mark.browser
+def test_a_covered_element_fails_fast_and_says_why(kit, local_site: str) -> None:
+    import time
+
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/covered.html"})
+    started = time.monotonic()
+    with pytest.raises(ToolFailed) as failed:
+        tools["browser_click"].run({"n": _n(page, "Open menu")})
+    said = str(failed.value)
+    assert time.monotonic() - started < 12
+    assert "covers it" in said and "outside the page" not in said
+    assert "timeout" not in said.splitlines()[0].lower()  # not taken for a site refusing SPA

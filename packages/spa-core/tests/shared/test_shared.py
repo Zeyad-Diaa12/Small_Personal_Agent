@@ -68,3 +68,55 @@ def test_page_signals_classifiers() -> None:
     assert not page_signals.payment_host("https://example.com")
     assert page_signals.grants("Grant access")
     assert not page_signals.grants("Cancel")
+
+
+def test_secrets_in_an_address_are_hidden() -> None:
+    """Sign-in codes and tokens in an address never reach the model, the chat or the audit
+    log (ADR-0050); the address keeps its site, path and other parameters."""
+    from spa_core.shared.urls import redact
+
+    url = "https://login.example.org/cb?code=4/0Ab12&state=xyz&lang=en#access_token=t0k&x=1"
+    assert redact(url) == (
+        "https://login.example.org/cb?code=•••&state=•••&lang=en#access_token=•••&x=1"
+    )
+    assert (
+        redact("https://a.example/?ID_Token=abc&sig=1") == "https://a.example/?ID_Token=•••&sig=•••"
+    )
+    assert redact("https://a.example/watch?v=abc") == "https://a.example/watch?v=abc"
+    signed = "https://b.example/f.pdf?X-Amz-Credential=AK&X-Amz-Signature=ff&X-Amz-Expires=60"
+    assert redact(signed) == (
+        "https://b.example/f.pdf?X-Amz-Credential=•••&X-Amz-Signature=•••&X-Amz-Expires=60"
+    )
+    assert redact("https://user:pw@a.example/") == "https://•••@a.example/"
+    assert redact("not a url") == "not a url"
+
+
+def test_what_counts_as_asking_to_remember() -> None:
+    from spa_core.shared.intents import asks_to_remember
+
+    for said in ("Remember my size is M", "keep in mind I am left-handed", "تذكر أنني نباتي",
+                 "وتذكّر موعدي", "خلي في بالك اني بشتغل بالليل"):  # fmt: skip
+        assert asks_to_remember(said), said
+    for said in ("open the news", "احجز تذكرة قطار", "اين تذكرتي", "save the file as notes.txt"):
+        assert not asks_to_remember(said), said
+
+
+def test_what_counts_as_asking_for_the_browser() -> None:
+    from spa_core.shared.intents import mentions_browser
+
+    for said in ("open the wiki in the browser", "Use a web browser", "افتح ويكيبيديا على المتصفح",
+                 "شغلها بالمتصفح"):  # fmt: skip
+        assert mentions_browser(said), said
+    for said in ("open the browsers folder", "search the web for tables", "افتح الملف"):
+        assert not mentions_browser(said), said
+
+
+def test_what_counts_as_saying_it_cannot() -> None:
+    from spa_core.shared.intents import says_cannot
+
+    for said in ("I can't open websites.", "Sorry, I cannot do that", "I'm unable to browse",
+                 "I don't have the ability to open apps", "أنا لا أستطيع فتح أي موقع",
+                 "لا يمكنني فتح المتصفح", "مش قادر افتح البرنامج"):  # fmt: skip
+        assert says_cannot(said), said
+    for said in ("Here is the page title.", "I opened it and searched.", "تم فتح الموقع"):
+        assert not says_cannot(said), said

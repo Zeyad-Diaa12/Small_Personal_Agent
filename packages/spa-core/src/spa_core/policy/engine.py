@@ -61,10 +61,12 @@ def decide(tool: Tool, args: dict[str, Any], **kw: Any) -> Decision:
     """Evaluate ``RULES`` in priority order, plus the tool's one-time steer from the user's
     words (ADR-0042 note): nothing it denies is steered, and the new-file question comes first."""
     chosen = kw.pop("chosen_apps", "")  # the user's default apps (ADR-0044) count as named
+    latest = kw.pop("latest_words", None)  # the user's latest message alone
     decision = _evaluate(tool, args, **kw)
     if decision.action == "deny" or decision.clarify:
         return decision
-    hint = tool.steer(args, f"{kw.get('user_words', '')}\n{chosen}")
+    words = kw.get("user_words", "")
+    hint = tool.steer(args, f"{words}\n{chosen}", words if latest is None else latest)
     if hint is None:
         return decision
     return replace(decision, clarify=hint[0], clarify_key=hint[1])

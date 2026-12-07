@@ -78,6 +78,7 @@ from spa_core.agent.step_executor import StepExecutor
 from spa_core.agent.tool_finder import tool_finder
 from spa_core.config import Settings
 from spa_core.policy import Decision
+from spa_core.shared.intents import says_cannot
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import NeedsUser, Tool, images_of
@@ -89,6 +90,13 @@ MAX_LOADED = 16
 LAST_ANSWER = (
     "(SPA: {why}. Do not call tools now. Answer the user from what you found so far, and say "
     "plainly what you could not finish.)"
+)
+# A first answer that says "I can't" without trying a tool gets this once a task: the 2B
+# model said it could not open websites while it had a browser (v0.2.0 run, 2026-12-07). It
+# is dropped from the saved chat.
+CANNOT_NUDGE = (
+    "(SPA: you said you cannot do this, without trying a tool. Look at your tools: if one of "
+    "them can do what the user asked, call it now. If none can, give your answer again.)"
 )
 
 
@@ -137,6 +145,7 @@ class Agent:
         self._approvals = ApprovalBroker()
         # A step only the user can do (ADR-0040 §2): what it is, and set once they continue.
         self._waiting: str | None = None
+        self._sign_in_url = ""  # while waiting on a sign-in the user may do in a normal window
         self._user_done = threading.Event()
         self._ids = itertools.count(1)
         self.state = "idle"
@@ -263,6 +272,14 @@ class Agent:
             if self._waiting is not None:
                 self._user_done.set()
 
+    def sign_in_window_url(self) -> str:
+        """The page to open in a normal window while the task waits on a sign-in (ADR-0050);
+        ValueError at any other time, so the window opens only for that step."""
+        with self._lock:
+            if self._waiting is None or not self._sign_in_url:
+                raise ValueError("SPA is not waiting on a sign-in.")
+            return self._sign_in_url
+
     def cancel(self) -> None:
         with self._lock:
             if self._task is not None:
@@ -312,6 +329,7 @@ class Agent:
             "task": dict(self._task) if self._task else None,
             "pending_approvals": self._approvals.describe(),
             "waiting": self._waiting,
+            "waiting_action": "sign_in_window" if self._sign_in_url else "",
             "context": self.usage,
         }
 
@@ -440,6 +458,7 @@ class Agent:
             turn += self._start_skill(started, run, guard)
         latest: dict[str, str] = {}
         recalled = False
+        nudged = False
         try:
             for step in range(1, s.max_steps + 1):
                 self._checkpoint()
@@ -467,6 +486,13 @@ class Agent:
                     answer = response.text.strip()
                     if not answer:
                         raise RuntimeError("The model returned no answer. Try again.")
+                    # Not when it asks the user something back ("which file do you mean?").
+                    asks = answer.endswith(("?", "؟"))
+                    if tools and not nudged and len(turn) == 1 and not asks and says_cannot(answer):
+                        nudged = True
+                        self._audit.write("cannot_nudge", task_id=run.id)
+                        turn += [Message("assistant", answer), Message("user", CANNOT_NUDGE)]
+                        continue
                     return self._finish(answer, summary, history, turn, shown)
                 calls = tuple(
                     c
@@ -476,6 +502,8 @@ class Agent:
                     )
                     for c in response.tool_calls
                 )
+                # The same words step after step: a nudge, or a stop before these calls run.
+                nudge = guard.note_text(response.text)
                 turn.append(Message("assistant", response.text, tool_calls=calls))
                 if response.text.strip():
                     self._event("agent.message", {"text": response.text.strip()})
@@ -489,6 +517,11 @@ class Agent:
                     if guard.note_step_outcome(result):
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
                         raise OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
+                    try:
+                        nudge = guard.note_result(result) or nudge
+                    except OutOfSteps:
+                        turn.append(Message("tool", str(result), tool_call_id=call.id))
+                        raise
                     if call.name == "use_skill" and not result.startswith("Error"):
                         self._session.skills_used[str((call.arguments or {}).get("name"))] = None
                     images = images_of(result)
@@ -499,6 +532,8 @@ class Agent:
                     )
                     if not images and call.name not in ("use_skill", pieces.NAME):
                         body = self._session.pieces.shorten(body, piece)
+                    if nudge:
+                        body, nudge = f"{body}\n\n[{nudge}]", None
                     turn.append(Message("tool", body, tool_call_id=call.id))
                     self._context.supersede(turn, latest, tools.get(call.name), call, body)
                     if s.model.sees_images():
@@ -515,7 +550,8 @@ class Agent:
     def _available_tools(
         self, summary: str, history: list[Message], piece: int
     ) -> tuple[dict[str, Tool], list[ToolSpec]]:
-        tools = {t.name: t for t in self._tools()}
+        words = self._user_words()
+        tools = {t.name: t for t in self._tools() if t.offered(words)}
         if any(t.deferred for t in tools.values()):
             finder = tool_finder(tools, self._session.loaded, MAX_LOADED)
             tools[finder.name] = finder
@@ -536,6 +572,10 @@ class Agent:
         turn: list[Message],
         shown: str,
     ) -> str:
+        # The "I can't" answer and its nudge were for this task only.
+        nudge = next((i for i, m in enumerate(turn) if m.content == CANNOT_NUDGE), None)
+        if nudge is not None:
+            del turn[nudge - 1 : nudge + 1]
         self._session.history = self._context.commit_turn(answer, summary, history, turn, shown)
         self._on_history(list(self._session.history))
         return answer
@@ -596,14 +636,16 @@ class Agent:
                 raise Cancelled
             self._user_done.clear()
             self._waiting = reason
+            self._sign_in_url = need.url if need.action == "sign_in_window" else ""
             self._set_state("waiting_for_user")
-        self._audit.write("waiting_for_user", reason=reason)
-        self._event("task.waiting", {"reason": reason})
+        self._audit.write("waiting_for_user", reason=reason, action=need.action)
+        self._event("task.waiting", {"reason": reason, "action": need.action})
         waiting_at = time.monotonic()
         try:
             self._user_done.wait()
         finally:
-            self._waiting = None
+            with self._lock:
+                self._waiting, self._sign_in_url = None, ""
         if self._active_run is not None:
             self._active_run.deadline += time.monotonic() - waiting_at
         if self._cancel.is_set():

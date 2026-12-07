@@ -202,6 +202,62 @@ def test_starting_an_app_when_the_user_asked_for_a_website_is_steered_to_open_ur
         )
 
 
+def test_with_browser_use_on_a_website_goes_to_spas_browser(memory, check) -> None:
+    """Asked in Arabic to open a site "in the browser" and search it, Qwen 3.5 2B started Edge
+    as a program or ran a web search (v0.2.0 run, 2026-12-07). With browser use on, the model is
+    told once to use SPA's own browser and the site's own search box. Any site, any app."""
+    from spa_core.tools.builtin import builtin_tools
+
+    on = {t.name: t for t in builtin_tools(memory, lambda: [], spa_browser=lambda: "edge")}
+    launch = on["launch_app"]
+    for words in (
+        "open the wiki in the browser and search for octopus",
+        "افتح ويكيبيديا على المتصفح و ابحث عن الأخطبوط",
+        "open example.org and find the contact page",
+        "open example.org in edge",
+    ):
+        for app in ("Microsoft Edge", "Google Chrome", "browser", "Wikipedia"):
+            d = check(launch, {"name": app}, user_words=words)
+            assert d.clarify and "browser_open" in d.clarify, (words, app)
+            assert "search box" in d.clarify
+            assert d.clarify_key == f"launch:{app.lower()}"
+    words = "open the wiki in the browser and search for octopus"
+    for name, args in (("web_search", {"query": "octopus"}), ("research", {"question": "octopus"})):
+        d = check(on[name], args, user_words=words)
+        assert d.clarify and "browser_open" in d.clarify and "search box" in d.clarify, name
+        assert d.clarify_key == "search:browser"
+    d = check(on["open_url"], {"url": "https://example.org"}, user_words="open example.org")
+    assert d.clarify and "browser_open" in d.clarify
+    other = {"url": "https://example.org", "browser": "Brave"}
+    assert check(on["open_url"], other, user_words="open example.org in brave").clarify is None
+    # Not steered: a web search the user asked for, starting the browser they named with no
+    # site, or a site in another browser they named (that one is open_url's).
+    assert (
+        check(on["web_search"], {"query": "x"}, user_words="search the web for x").clarify is None
+    )
+    assert check(launch, {"name": "Microsoft Edge"}, user_words="open edge").clarify is None
+    assert check(launch, {"name": "Brave"}, user_words="open example.org in brave").clarify is None
+    d = check(launch, {"name": "Example"}, user_words="open example.org in brave")
+    assert d.clarify and "open_url" in d.clarify and "browser_open" not in d.clarify
+    # Only the latest message counts: an earlier "in the browser", or a default app named
+    # "... Browser", does not steer a later request (review, 2026-12-07).
+    chat = "open the wiki in the browser\nopen calculator"
+    latest = {"latest_words": "open calculator"}
+    assert check(launch, {"name": "Calculator"}, user_words=chat, **latest).clarify is None
+    tor = {"chosen_apps": "Tor Browser", **latest}
+    assert (
+        check(launch, {"name": "Calculator"}, user_words="open calculator", **tor).clarify is None
+    )
+    chat = "open the wiki in the browser\nsearch the web for x"
+    later = {"user_words": chat, "latest_words": "search the web for x"}
+    assert check(on["web_search"], {"query": "x"}, **later).clarify is None
+    # Browser use off: as before.
+    off = {t.name: t for t in builtin_tools(memory, lambda: [])}
+    said = "open example.org in the browser"
+    assert check(off["launch_app"], {"name": "Microsoft Edge"}, user_words=said).clarify is None
+    assert check(off["web_search"], {"query": "x"}, user_words=said).clarify is None
+
+
 def test_an_app_the_user_did_not_name_becomes_a_question(tools, check) -> None:
     """ "play some music" started Spotify, picked by the model (reported 2026-12-06): an app the
     user did not name asks them which one first. Once: the same call again goes ahead."""

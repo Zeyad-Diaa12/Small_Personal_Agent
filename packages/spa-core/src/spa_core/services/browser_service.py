@@ -80,6 +80,48 @@ class BrowserService:
         self._audit.write("browser_sign_in", by="user", browser=name)
         return self.status()
 
+    def sign_in_for_task(self, url: str, on_closed: Callable[[], None]) -> dict[str, Any]:
+        """The normal window for a sign-in a waiting task stopped at (ADR-0050). The task is
+        waiting, so its browser is idle; ``on_closed`` runs when the user closes the window."""
+        if not self._get_settings().browser_use:
+            raise ValueError("Turn on browser use first.")
+        try:
+            name = self._browser.sign_in(url.strip())
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        self._audit.write("browser_sign_in", by="user", browser=name, for_task=True)
+
+        def watch() -> None:
+            self._browser.wait_sign_in_closed()
+            on_closed()
+
+        threading.Thread(target=watch, name="spa-sign-in-window", daemon=True).start()
+        return self.status()
+
+    def sites(self) -> dict[str, Any]:
+        """The sites signed in on SPA's browser profile, for Settings > Browser (ADR-0050)."""
+        try:
+            name, counts = self._browser.signed_in_sites()
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        except OSError as exc:  # the store is held open by a window SPA does not control
+            raise ValueError("Close SPA's browser windows, then try again.") from exc
+        listed = [{"site": s, "cookies": n} for s, n in sorted(counts.items())]
+        return {"browser": name, "sites": listed}
+
+    def sign_out(self, site: str) -> dict[str, Any]:
+        """Sign SPA's browser out of one site by deleting its cookies (ADR-0050)."""
+        if self._agent_busy():
+            raise ValueError("SPA is using its browser for a task. Try again when it is done.")
+        try:
+            removed = self._browser.sign_out_of(site)
+        except BrowserUnavailable as exc:
+            raise ValueError(str(exc)) from exc
+        except OSError as exc:
+            raise ValueError("Close SPA's browser windows, then try again.") from exc
+        self._audit.write("browser_signed_out", by="user", site=site, cookies=removed)
+        return self.sites()
+
     def open_window(self) -> dict[str, Any]:
         """Open SPA's browser window so the user can sign in to their sites."""
         if not self._get_settings().browser_use:

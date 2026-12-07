@@ -53,3 +53,39 @@ def test_session_state_load_history_resets_ephemeral_chat_state() -> None:
     assert not session.private
     assert session.add_note("(undone)") is not None
     assert "(undone)" in session.history[-1].content
+
+
+def test_the_same_words_on_every_step_get_a_nudge_then_stop_the_task() -> None:
+    """A small model said the same sentence on 20 steps while clicking at random (v0.2.0)."""
+    from spa_core.agent.guards import NO_PROGRESS, SAME_TEXT_TO_NUDGE, SAME_TEXT_TO_STOP
+
+    guard = LoopGuard(max_calls=50)
+    said = "I opened the site.  Now you can search on the page."
+    for _ in range(SAME_TEXT_TO_NUDGE - 1):
+        assert guard.note_text(said) is None
+    assert guard.note_text("I opened the site. now you can search on the page.") == NO_PROGRESS
+    assert guard.note_text("") is None  # a step with no words is not a repeat
+    assert guard.note_text("Now reading the second page.") is None  # new words start over
+    for _ in range(SAME_TEXT_TO_NUDGE - 1):
+        guard.note_text(said)
+    for _ in range(SAME_TEXT_TO_STOP - SAME_TEXT_TO_NUDGE):
+        assert guard.note_text(said) == NO_PROGRESS
+    with pytest.raises(OutOfSteps, match="same thing"):
+        guard.note_text(said)
+
+
+def test_actions_that_change_nothing_get_a_nudge_then_stop_the_task() -> None:
+    from spa_core.agent.guards import NO_PROGRESS, UNCHANGED_TO_NUDGE, UNCHANGED_TO_STOP
+
+    guard = LoopGuard(max_calls=50)
+    same = "<web_page>\nPage: A - http://x/\nNothing on the page changed.\n</web_page>"
+    for _ in range(UNCHANGED_TO_NUDGE - 1):
+        assert guard.note_result(same) is None
+    assert guard.note_result('Page: A\nadded: [3] link "B"') is None  # progress resets
+    for _ in range(UNCHANGED_TO_NUDGE - 1):
+        assert guard.note_result(same) is None
+    assert guard.note_result(same) == NO_PROGRESS
+    for _ in range(UNCHANGED_TO_STOP - UNCHANGED_TO_NUDGE - 1):
+        guard.note_result(same)
+    with pytest.raises(OutOfSteps, match="changed nothing"):
+        guard.note_result(same)

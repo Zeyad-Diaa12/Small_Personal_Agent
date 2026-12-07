@@ -97,7 +97,10 @@ class Harness:
         self.agent = Agent(
             settings=lambda: self.settings,
             backend=lambda: ScriptedBackend(script),
-            tools=lambda: [*builtin_tools(self.memory, lambda: []), *extra],
+            tools=lambda: [
+                *builtin_tools(self.memory, lambda: [], lambda m, p: self.agent.announce(m, p)),
+                *extra,
+            ],
             audit=self.audit,
             memory=self.memory,
             emit=lambda m, p: self.events.append((m, p)),

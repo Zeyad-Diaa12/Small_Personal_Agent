@@ -11,7 +11,7 @@ from playwright.sync_api import BrowserContext, Error, Page
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.session import BrowserUnavailable
 from spa_core.shared.text import shield
-from spa_core.shared.urls import host_of
+from spa_core.shared.urls import host_of, redact
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
 from spa_core.tools.builtin.browser.runner import (
     MAX_WAIT_S,
@@ -61,8 +61,16 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         query = a.get("query") or None
         out = b.run(lambda page: None, diff=False)
         if query and b.current:
-            shown = shield(reader.format_view(reader.only(b.current, str(query))))
-            return f'<web_page url="{b.current.url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
+            found = reader.only(b.current, str(query))
+            if found.elements:
+                shown = shield(reader.format_view(found))
+            else:  # a small model guesses numbers when it sees none (v0.2.0 report)
+                shown = shield(
+                    f'Nothing matched "{query}"; here is the whole page.\n'
+                    + reader.format_view(b.current)
+                )
+            url = redact(b.current.url)
+            return f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
         return out
 
     def scroll(a: dict[str, Any]) -> str:
@@ -84,7 +92,8 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         action = str(a.get("action", "list"))
         if action == "list":
             listed = b.session.tabs()
-            return "\n".join(f"[tab {i}] {title} - {url}" for i, title, url in listed) or "No tabs."
+            tabs = (f"[tab {i}] {title} - {redact(url)}" for i, title, url in listed)
+            return shield("\n".join(tabs)) or "No tabs."
 
         def act(page: Page) -> str | None:
             pages = page.context.pages

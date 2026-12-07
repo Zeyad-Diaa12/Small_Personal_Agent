@@ -211,7 +211,7 @@
   {/each}
 
   {#if core.waiting !== null}
-    <WaitingCard reason={core.waiting} />
+    <WaitingCard reason={core.waiting} action={core.waitingAction} />
   {:else if core.busy && core.approvals.length === 0}
     <div class="msg agent thinking" aria-label={core.status}>
       <Dots /><span>{core.status || "Working"}</span>

@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from spa_core.shared.urls import redact
 from spa_core.tools.base import ToolFailed
 
 MAX_FETCH_BYTES = 1_000_000
@@ -124,7 +125,7 @@ def fetch_problem(url: str, exc: OSError) -> str:
         return f"Error: {host} refused to show this page to SPA (HTTP {exc.code}).{move_on}"
     if isinstance(exc, TimeoutError | socket.timeout) or "timed out" in str(exc):
         return f"Error: {host} did not answer in time.{move_on}"
-    return f"Error: could not fetch {url}: {exc}"
+    return f"Error: could not fetch {redact(url)}: {exc}"
 
 
 def public_get(url: str) -> str:
