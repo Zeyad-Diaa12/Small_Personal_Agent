@@ -84,7 +84,7 @@
 <p class="note top">When a request fits one of these, SPA uses it instead of asking which app. When you pick an app or site in a chat, SPA can offer to keep it here; that shows in the chat with Undo.</p>
 
 <section class="panel" aria-labelledby="defaults-title">
-  <h2 id="defaults-title"><Icon name="play" size={14} /> Default apps</h2>
+  <h2 id="defaults-title"><Icon name="apps" size={14} /> Default apps</h2>
   <ul class="dlist">
     {#each rows as r (r.task)}
       <li class="drow" class:set={!!r.saved}>

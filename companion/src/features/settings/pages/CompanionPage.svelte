@@ -106,29 +106,31 @@
 <style>
   /* the corner picker: a tiny pixel monitor */
   .screen { display: flex; flex-direction: column; align-items: center; }
-  .display { position: relative; width: 236px; height: 140px; background: #2a3858; border: 4px solid var(--navy); box-shadow: inset 0 0 0 2px #3b4c74; }
+  .display { position: relative; width: 238px; height: 142px; background: var(--navy-2); border: 4px solid var(--navy); box-shadow: inset 0 0 0 2px var(--navy-border); }
   .taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 12px; background: var(--night); }
   .stand { width: 46px; height: 10px; background: var(--navy); box-shadow: 0 6px 0 -2px var(--navy); }
-  .corner { position: absolute; width: 42px; height: 34px; padding: 0; border: 2px dashed rgba(244, 236, 216, 0.35); background: transparent; }
-  .corner i { position: absolute; inset: 9px 13px; background: rgba(244, 236, 216, 0.3); }
-  .corner:hover:not(.on) { border-color: var(--gold-soft); }
-  .corner.on { border: 2px solid var(--gold); background: rgba(227, 168, 50, 0.18); }
+  .corner { position: absolute; width: 42px; height: 34px; min-height: 34px !important; padding: 0; border: 2px dashed rgba(244, 236, 216, 0.38); background: transparent; box-shadow: none; }
+  .corner i { position: absolute; inset: 9px 13px; background: rgba(244, 236, 216, 0.34); }
+  .corner:hover:not(.on) { border-color: var(--gold-soft); background: rgba(244, 236, 216, 0.1); box-shadow: none; }
+  .corner:active:not(:disabled), .stay:active:not(:disabled) { transform: none; }
+  .corner.on { border: 2px solid var(--gold); background: rgba(227, 168, 50, 0.22); }
   .corner.on i { background: var(--gold); }
   .top-left { top: 6px; left: 6px; } .top-right { top: 6px; right: 6px; }
   .bottom-left { bottom: 14px; left: 6px; } .bottom-right { bottom: 14px; right: 6px; }
   .bottom-left i, .bottom-right i { inset: 14px 13px 4px; }
-  .stay { position: absolute; left: 50%; top: 50%; translate: -50% -60%; font-size: 11px; padding: 4px 8px; background: transparent; color: var(--cream); border: 2px dashed rgba(244, 236, 216, 0.35); }
-  .stay.on { border: 2px solid var(--gold); color: var(--gold); background: rgba(227, 168, 50, 0.18); }
-  .stay:hover:not(.on) { background: rgba(244, 236, 216, 0.08); }
+  .stay { position: absolute; left: 50%; top: 50%; translate: -50% -60%; font-size: 11px; min-height: 28px !important; padding: 4px 9px; background: transparent; color: var(--cream); border: 2px dashed rgba(244, 236, 216, 0.4); box-shadow: none; }
+  .stay.on { border: 2px solid var(--gold); color: var(--gold-soft); background: rgba(227, 168, 50, 0.22); }
+  .stay:hover:not(.on) { border-color: var(--gold-soft); background: rgba(244, 236, 216, 0.12); box-shadow: none; }
   /* opacity: the slider beside the character over a busy little desktop, so the effect shows */
   .fade { display: flex; align-items: center; gap: 14px; }
-  .fade input { flex: 1; accent-color: var(--navy); }
+  .fade input { flex: 1; }
   .peek {
     flex: none; width: 64px; height: 56px; display: grid; place-items: end center; overflow: hidden;
     border: 2px solid var(--navy);
     background: repeating-linear-gradient(135deg, #2f6f7d 0 8px, #2a3858 8px 16px);
   }
   .peek > span { display: block; transition: opacity 120ms linear; }
-  .gestures { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
-  .gestures li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: baseline; font-size: 13px; }
+  .gestures { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 0; }
+  .gestures li { display: grid; grid-template-columns: 152px 1fr; gap: 12px; align-items: baseline; font-size: 13px; padding: 8px 0; border-top: 2px solid var(--cream); }
+  .gestures li:first-child { border-top: 0; padding-top: 2px; }
 </style>

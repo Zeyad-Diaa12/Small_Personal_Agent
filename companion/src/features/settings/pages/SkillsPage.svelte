@@ -331,7 +331,7 @@ Steps for SPA to follow, in your own words.
   .actions .add { margin-top: 0; min-width: min(100%, 320px); }
   .grow { flex: 1; }
   .note.err { color: var(--dest); }
-  .note.warn { color: #8a5a00; }
+  .note.warn { color: var(--warn-ink); }
   code { font-size: 12px; }
   .editor { display: flex; flex-direction: column; gap: 10px; }
   .md { width: 100%; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; line-height: 1.5; resize: vertical; min-height: 220px; }
@@ -339,23 +339,23 @@ Steps for SPA to follow, in your own words.
   .files small { color: var(--muted); }
   .tags { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .tags li { font-size: 12px; padding: 3px 8px; background: var(--cream); overflow-wrap: anywhere; }
-  .tags li.script { background: #fbf1d9; }
+  .tags li.script { background: var(--warn-soft); color: var(--warn-ink); }
   .gap { gap: 8px; }
   .skill .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: start; }
-  .skill.off .main { opacity: 0.7; }
+  .skill.off .main { opacity: 0.68; }
   .title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .title b { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; color: var(--navy); overflow-wrap: anywhere; }
   .desc { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 7px; background: var(--cream); color: var(--muted); }
   .chip.imported { background: var(--navy); color: var(--cream); }
-  .chip.script { background: #fbf1d9; color: #8a5a00; }
+  .chip.script { background: var(--warn-soft); color: var(--warn-ink); }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .icon { padding: 6px 8px; }
   .danger { background: var(--dest); color: #fff; border-color: var(--dest); }
-  .drafts { display: flex; flex-direction: column; gap: 10px; }
-  .draft-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--cream); box-shadow: inset 3px 0 0 var(--gold); }
+  .drafts { display: flex; flex-direction: column; gap: 10px; border-color: var(--gold); }
+  .draft-card { display: flex; flex-direction: column; gap: 7px; padding: 12px; background: var(--paper); border: 2px solid var(--line); }
   .draft-preview summary { cursor: pointer; font-weight: 700; font-size: 12px; color: var(--navy); }
-  .draft-preview pre { margin: 6px 0 0; padding: 8px; background: #fff; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
+  .draft-preview pre { margin: 6px 0 0; padding: 8px 10px; background: var(--surface-raised); border: 2px solid var(--line); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
   @container page (max-width: 600px) {
     .skill .row { grid-template-columns: auto minmax(0, 1fr); }
     .btns { grid-column: 2; justify-content: flex-start; }

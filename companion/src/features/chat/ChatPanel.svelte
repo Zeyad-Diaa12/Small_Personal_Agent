@@ -6,6 +6,8 @@
   import ChatHeader from "./ChatHeader.svelte";
   import ChatHistory from "./ChatHistory.svelte";
   import Icon from "../../ui/Icon.svelte";
+  import { openSettings } from "../../platform/window";
+  import { hasUnseenWhatsNew, LATEST_RELEASE, markWhatsNewSeen, requestOpenWhatsNew } from "../whatsnew/releases";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
   import TaskBar from "./TaskBar.svelte";
@@ -19,6 +21,17 @@
 
   let composer: Composer | undefined = $state();
   let showHistory = $state(false);
+  let showWhatsNewBanner = $state(hasUnseenWhatsNew());
+
+  function openWhatsNew() {
+    showWhatsNewBanner = false;
+    requestOpenWhatsNew();
+    void openSettings();
+  }
+  function dismissWhatsNew() {
+    showWhatsNewBanner = false;
+    markWhatsNewSeen();
+  }
 
   export function focus() {
     composer?.focus();
@@ -47,6 +60,17 @@
 <div class="bubble" class:left>
   <section class="panel" aria-label="SPA chat">
     <ChatHeader bind:confirmQuit onnew={newChat} onhistory={() => (showHistory = !showHistory)} historyOpen={showHistory} {onclose} />
+    {#if showWhatsNewBanner && !showHistory}
+      <div class="whatsnew-bar" role="status">
+        <button type="button" class="wn-open" onclick={openWhatsNew}>
+          <Icon name="sparkle" size={11} />
+          <span><b>What's new in v{LATEST_RELEASE.version}</b> · See updates</span>
+        </button>
+        <button type="button" class="wn-x" aria-label="Dismiss What's new" onclick={dismissWhatsNew}>
+          <Icon name="close" size={9} />
+        </button>
+      </div>
+    {/if}
     {#if showHistory}
       <ChatHistory onback={() => { showHistory = false; composer?.focus(); }} />
     {:else}
@@ -96,6 +120,26 @@
   }
   .drop-over span :global(svg) { color: var(--gold); }
   @keyframes drop-glow { to { border-color: var(--brown); background: rgba(246, 220, 154, 0.55); } }
+
+  .whatsnew-bar {
+    display: flex; align-items: center; gap: 4px; padding: 4px 8px;
+    background: var(--warn-soft); border-bottom: 2px solid var(--gold);
+  }
+  .wn-open {
+    flex: 1; min-width: 0; min-height: 24px; padding: 2px 4px;
+    display: flex; align-items: center; gap: 6px; justify-content: flex-start;
+    border: 0; background: transparent; color: var(--navy); font-size: 11.5px; font-weight: 500;
+    box-shadow: none; text-align: left;
+  }
+  .wn-open :global(svg) { color: var(--brown); }
+  .wn-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wn-open:hover:not(:disabled) { background: rgba(232, 180, 76, 0.25); box-shadow: none; }
+  .wn-x {
+    width: 22px; height: 22px; min-height: 22px; padding: 0; flex: none;
+    display: grid; place-items: center; border: 0; background: transparent;
+    color: var(--muted); box-shadow: none;
+  }
+  .wn-x:hover:not(:disabled) { color: var(--navy); background: rgba(31, 42, 68, 0.08); box-shadow: none; }
 
   /* the tail points at the character's head, from the side of the bubble facing it */
   .tail {

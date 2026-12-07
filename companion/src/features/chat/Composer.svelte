@@ -179,6 +179,20 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === "Escape" && modeOpen) {
+      e.stopPropagation();
+      modeOpen = false;
+    }
+  }}
+  onclick={(e) => {
+    if (modeOpen && !(e.target as HTMLElement | null)?.closest(".mode, .modes")) {
+      modeOpen = false;
+    }
+  }}
+/>
+
 <div class="foot">
   {#if matches.length}
     <div class="skills" role="listbox" aria-label="Skills">
@@ -239,26 +253,28 @@
   {#if modeOpen}
     <div class="modes" role="menu" aria-label="Approvals">
       <button role="menuitemradio" aria-checked={core.approvalMode === "manual"} class:on={core.approvalMode === "manual"} onclick={() => pickMode("manual")}>
-        <b>Manual</b><span>{MODE_TEXT.manual}</span>
+        <span class="mhead"><b>Manual</b>{#if core.approvalMode === "manual"}<Icon name="check" size={11} />{/if}</span>
+        <span>{MODE_TEXT.manual}</span>
       </button>
       <button role="menuitemradio" aria-checked={core.approvalMode === "auto"} class:on={core.approvalMode === "auto"} onclick={() => pickMode("auto")}>
-        <b>Auto</b><span>{MODE_TEXT.auto}</span>
+        <span class="mhead"><b>Auto</b>{#if core.approvalMode === "auto"}<Icon name="check" size={11} />{/if}</span>
+        <span>{MODE_TEXT.auto}</span>
       </button>
     </div>
   {/if}
 </div>
 
 <style>
-  .foot { flex: none; padding: 10px 12px 8px; border-top: 2px solid var(--cream); background: var(--paper); }
-  .composer { display: flex; flex-direction: column; border: 2px solid var(--navy); background: #fff; }
-  .composer.disabled { border-color: var(--line); }
+  .foot { position: relative; flex: none; padding: 10px 12px 9px; border-top: 2px solid var(--line); background: var(--paper); }
+  .composer { display: flex; flex-direction: column; border: 2px solid var(--navy); background: var(--surface-raised); transition: box-shadow 120ms ease-out, border-color 120ms ease-out; }
+  .composer.disabled { border-color: var(--line); background: var(--surface); }
   .composer.dropping { border-style: dashed; border-color: var(--gold); background: var(--gold-soft); }
   .row { display: flex; align-items: flex-end; }
   .attach {
-    width: 32px; height: 36px; padding: 0; margin: 2px 0 2px 2px; display: grid; place-items: center; flex: none;
-    border: 0; background: none; color: var(--muted);
+    width: 34px; height: 36px; padding: 0; margin: 2px 0 2px 2px; display: grid; place-items: center; flex: none;
+    border: 0; background: transparent; color: var(--muted); box-shadow: none;
   }
-  .attach:hover:not(:disabled) { color: var(--navy); background: var(--gold-soft); }
+  .attach:hover:not(:disabled) { color: var(--navy); background: var(--gold-soft); box-shadow: none; }
   .attach:disabled { color: var(--line); }
   .drafts { list-style: none; margin: 0; padding: 6px 6px 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .drafts li {
@@ -267,50 +283,53 @@
   }
   .drafts li.image { padding-left: 2px; }
   .drafts img { width: 24px; height: 22px; object-fit: cover; image-rendering: auto; flex: none; }
-  .drafts li :global(svg) { color: var(--gold); flex: none; }
+  .drafts li :global(svg) { color: var(--brown); flex: none; }
   .drafts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
   .drafts .busy { color: var(--muted); padding-right: 6px; }
-  .x { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--muted); flex: none; }
-  .x:hover { color: var(--dest, #b3412e); background: #fff; }
-  .notice { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: #6e2a1f; }
-  .composer:focus-within { box-shadow: 3px 3px 0 var(--gold-soft); }
+  .x { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border: 0; background: none; color: var(--muted); flex: none; box-shadow: none; }
+  .x:hover { color: var(--dest); background: var(--surface-raised); box-shadow: none; }
+  .notice { margin: 6px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--dest-ink); }
+  .composer:focus-within { box-shadow: 2px 2px 0 var(--gold); }
   textarea {
-    flex: 1; resize: none; border: 0; background: transparent; padding: 10px; font-size: 13px;
-    line-height: 1.4; max-height: 120px; outline: none;
+    flex: 1; resize: none; border: 0; background: transparent; padding: 9px 10px; font-size: 13px;
+    line-height: 1.45; max-height: 120px; outline: none; box-shadow: none;
   }
-  textarea:focus { outline: none; }
-  .send { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; border: 0; background: var(--navy); color: var(--cream); margin: 2px; flex: none; }
-  .send:hover:not(:disabled) { background: #2c3b5e; }
+  textarea:focus { outline: none; box-shadow: none; }
+  .send { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; border: 0; background: var(--navy); color: var(--cream); margin: 2px; flex: none; box-shadow: none; }
+  .send:hover:not(:disabled) { background: var(--navy-2); box-shadow: none; }
   .send:disabled { background: var(--line); color: #fff; opacity: 1; }
-  .foot { position: relative; }
-  .under { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-width: 0; }
+  .under { display: flex; align-items: center; gap: 8px; margin-top: 7px; min-width: 0; }
   .mode {
-    display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; font-size: 10.5px; font-weight: 700;
-    border: 2px solid var(--line); background: #fff; color: var(--navy); flex: none; text-transform: uppercase; letter-spacing: 0.05em;
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; font-size: 10.5px; font-weight: 800;
+    border: 2px solid var(--line); background: var(--surface-raised); color: var(--navy); flex: none;
+    text-transform: uppercase; letter-spacing: 0.05em; box-shadow: none;
   }
   .mode.auto { background: var(--gold-soft); border-color: var(--gold); }
-  .mode:hover:not(:disabled) { border-color: var(--navy); }
+  .mode:hover:not(:disabled) { border-color: var(--navy); box-shadow: none; }
   .modes {
     position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); z-index: 5; display: flex; flex-direction: column;
-    background: #fff; border: 2px solid var(--navy); box-shadow: 4px 4px 0 var(--line);
+    background: var(--surface-raised); border: 2px solid var(--navy); box-shadow: var(--shadow-pop);
   }
-  .modes button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 10px; border: 0; background: none; }
+  .modes button { display: flex; flex-direction: column; align-items: stretch; gap: 2px; text-align: left; padding: 9px 11px; border: 0; background: none; box-shadow: none; }
   .modes button + button { border-top: 2px solid var(--cream); }
-  .modes button.on { background: var(--gold-soft); box-shadow: inset 4px 0 0 var(--gold); }
-  .modes button:hover:not(.on) { background: var(--paper); }
+  .modes button.on { background: var(--gold-soft); }
+  .modes button:hover:not(.on) { background: var(--paper); box-shadow: none; }
+  .modes button:active:not(:disabled) { transform: none; }
+  .mhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--navy); }
   .modes b { font-size: 12.5px; color: var(--navy); }
   .skills {
     position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); z-index: 4; display: flex; flex-direction: column;
-    background: #fff; border: 2px solid var(--navy); box-shadow: 4px 4px 0 var(--line); max-height: 220px; overflow-y: auto;
+    background: var(--surface-raised); border: 2px solid var(--navy); box-shadow: var(--shadow-pop); max-height: 220px; overflow-y: auto;
   }
-  .skills button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 6px 10px; border: 0; background: none; min-width: 0; }
+  .skills button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 7px 10px; border: 0; background: none; min-width: 0; box-shadow: none; }
   .skills button + button { border-top: 2px solid var(--cream); }
-  .skills button:hover, .skills button:focus-visible { background: var(--gold-soft); }
+  .skills button:hover, .skills button:focus-visible { background: var(--gold-soft); box-shadow: none; }
+  .skills button:active:not(:disabled) { transform: none; }
   .skills b { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--navy); }
   .skills span { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-  .skills .hint { margin: 0; padding: 4px 10px; font-size: 10.5px; color: var(--muted); border-top: 2px solid var(--cream); }
-  .modes span { font-size: 11.5px; color: var(--muted); line-height: 1.4; font-weight: 400; }
+  .skills .hint { margin: 0; padding: 5px 10px; font-size: 10.5px; color: var(--muted); border-top: 2px solid var(--cream); background: var(--paper); }
+  .modes span:not(.mhead) { font-size: 11.5px; color: var(--muted); line-height: 1.4; font-weight: 400; }
   /* One line: as flex items the words and keys wrapped into a stack beside the mode button. */
   .keys { margin: 0 0 0 auto; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .keys kbd { font: inherit; font-weight: 700; color: var(--navy); padding: 0 4px; background: var(--cream); }
+  .keys kbd { font: inherit; font-weight: 700; color: var(--navy); padding: 1px 4px; background: var(--cream); border: 1px solid var(--line); }
 </style>

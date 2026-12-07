@@ -21,23 +21,31 @@
   import StartPage from "../features/settings/pages/StartPage.svelte";
   import { restartWelcome, walkthroughState, setWalkthroughState, welcomeDone } from "../features/settings/walkthrough";
   import Welcome from "../features/welcome/Welcome.svelte";
+  import WhatsNewModal from "../features/whatsnew/WhatsNewModal.svelte";
+  import {
+    consumeOpenWhatsNewRequest,
+    hasUnseenWhatsNew,
+    markWhatsNewSeen,
+  } from "../features/whatsnew/releases";
   import ModelPage from "../features/settings/pages/ModelPage.svelte";
   import ToolsPage from "../features/settings/pages/ToolsPage.svelte";
   import { SettingsStore } from "../features/settings/store.svelte";
   import Icon from "../ui/Icon.svelte";
 
-  const PAGES: Record<Exclude<Tab, "start">, Component<{ store: SettingsStore }>> = {
+  const PAGES: Record<Exclude<Tab, "start" | "about">, Component<{ store: SettingsStore }>> = {
     companion: CompanionPage, appearance: AppearancePage, model: ModelPage, folders: FoldersPage, tools: ToolsPage,
-    computer: ComputerPage, browser: BrowserPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, defaults: DefaultAppsPage, memory: MemoryPage, activity: ActivityPage, about: AboutPage,
+    computer: ComputerPage, browser: BrowserPage, mcp: McpPage, skills: SkillsPage, you: AboutYouPage, defaults: DefaultAppsPage, memory: MemoryPage, activity: ActivityPage,
   };
 
   const store = new SettingsStore();
   let tab = $state<Tab>("companion");
-  const Page = $derived(tab === "start" ? null : PAGES[tab]);
+  const Page = $derived(tab === "start" || tab === "about" ? null : PAGES[tab]);
   let body = $state<HTMLElement>();
   let selected = $state(false);
   // A new install opens with the welcome screens (features/welcome), full window.
   let welcome = $state(!welcomeDone());
+  let whatsNewOpen = $state(false);
+  let checkedWhatsNew = false;
   let wasConnected = false;
   const status = $derived(!core.connected ? "Core disconnected" :
     core.model.state === "ready" ? (core.model.cloud ? `Cloud model ready · ${core.model.cloud}` : "Model ready") :
@@ -54,10 +62,36 @@
 
   onMount(() => {
     core.start();
-    return core.onEvent((m) => {
+    const onFocus = () => {
+      if (!welcome && consumeOpenWhatsNewRequest()) whatsNewOpen = true;
+    };
+    addEventListener("focus", onFocus);
+    const off = core.onEvent((m) => {
       if (m === "settings.changed") void store.refresh();
       if (m === "mcp.connected" || m === "settings.changed") void store.loadTools().catch(() => {});
     });
+    return () => {
+      removeEventListener("focus", onFocus);
+      off();
+    };
+  });
+
+  function closeWhatsNew() {
+    whatsNewOpen = false;
+    markWhatsNewSeen(store.coreState?.version);
+  }
+
+  $effect(() => {
+    if (welcome || !store.coreState) return;
+    if (consumeOpenWhatsNewRequest()) {
+      whatsNewOpen = true;
+      checkedWhatsNew = true;
+      return;
+    }
+    if (!checkedWhatsNew) {
+      checkedWhatsNew = true;
+      if (hasUnseenWhatsNew(store.coreState.version)) whatsNewOpen = true;
+    }
   });
 
   $effect(() => {
@@ -83,7 +117,7 @@
 
 {#if welcome && store.s}
 <div class="settings welcome-host">
-  <Welcome {store} ondone={() => { welcome = false; void select("start"); }} />
+  <Welcome {store} ondone={() => { markWhatsNewSeen(store.coreState?.version); welcome = false; void select("start"); }} />
 </div>
 {:else}
 <div class="settings">
@@ -145,7 +179,9 @@
         {#key tab}
           <svelte:boundary onerror={(e) => console.error(e)}>
             {#if tab === "start"}
-              <StartPage {store} onopen={(t) => select(t)} onwelcome={() => { restartWelcome(); welcome = true; }} />
+              <StartPage {store} onopen={(t) => select(t)} onwelcome={() => { restartWelcome(); welcome = true; }} onwhatsnew={() => (whatsNewOpen = true)} />
+            {:else if tab === "about"}
+              <AboutPage {store} onwhatsnew={() => (whatsNewOpen = true)} />
             {:else if Page}
               <Page {store} />
             {/if}
@@ -162,15 +198,15 @@
     </div>
 
     {#if store.dirty || store.toast}
-      <footer class="savebar" aria-label="Settings changes">
+      <footer class="savebar" class:dirty={store.dirty} aria-label="Settings changes">
         <div class="feedback">
           {#if store.dirty}
-            <b>Unsaved changes</b>
+            <b><span class="dirty-dot" aria-hidden="true"></span>Unsaved changes</b>
             {#if store.error || store.conflict}
               <span role="alert">{store.error || "Settings changed in another window. Discard to reload."}</span>
             {/if}
           {:else}
-            <span class="saved" role="status">{store.toast}</span>
+            <span class="saved" role="status"><Icon name="check" size={12} /> {store.toast}</span>
           {/if}
         </div>
         {#if store.dirty}
@@ -181,6 +217,9 @@
     {/if}
   </main>
 </div>
+{#if whatsNewOpen}
+  <WhatsNewModal onclose={closeWhatsNew} onnavigate={(t) => void select(t)} />
+{/if}
 {/if}
 
 <style>
@@ -198,56 +237,78 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding: 0 12px;
+    padding: 0 10px;
+    border-right: 2px solid var(--night);
   }
   .brand {
     display: flex;
     min-height: 76px;
     align-items: center;
-    gap: 10px;
-    border-bottom: 1px solid #45516a;
+    gap: 11px;
+    border-bottom: 2px solid var(--navy-border);
     padding: 0 4px;
   }
-  .mascot { width: 44px; height: 44px; overflow: hidden; flex: none; background: #303c56; }
-  .mascot :global(canvas) { margin: -25px 0 0 -2px; }
-  .brand b { display: block; color: var(--gold-soft); font-size: 17px; letter-spacing: .09em; }
+  .mascot {
+    width: 44px; height: 44px; overflow: hidden; flex: none;
+    background: var(--navy-2); border: 2px solid var(--navy-border);
+  }
+  .mascot :global(canvas) { margin: -26px 0 0 -4px; }
+  .brand b { display: block; color: var(--gold-soft); font-size: 17px; letter-spacing: .1em; line-height: 1.15; }
   .brand small { display: block; color: #d7ccaf; font-size: 12px; }
-  nav { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 3px 10px; scrollbar-color: #66708a transparent; }
-  .group { color: #c2b6a0; font-size: 10px; font-weight: 650; letter-spacing: .08em; padding: 15px 8px 5px; text-transform: uppercase; }
+  nav { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 2px 12px; scrollbar-color: #66708a transparent; }
+  .group { color: #c7bca4; font-size: 10px; font-weight: 700; letter-spacing: .09em; padding: 16px 8px 6px; text-transform: uppercase; }
+  .group:first-child { padding-top: 6px; }
   .nav {
     display: flex;
     width: 100%;
-    min-height: 34px;
+    min-height: 35px;
     gap: 9px;
     border: 0;
     border-left: 3px solid transparent;
     background: transparent;
     color: var(--cream);
-    padding: 6px 8px;
+    box-shadow: none;
+    padding: 6px 9px;
     text-align: left;
     justify-content: flex-start;
     font-size: 13px;
     font-weight: 550;
   }
-  .nav:hover:not(.active) { background: #303c56; }
-  .nav.active { background: var(--cream); color: var(--navy); border-left-color: var(--gold); font-weight: 700; }
-  .conn { display: flex; align-items: center; gap: 8px; padding: 13px 8px; border-top: 1px solid #45516a; color: #e5d8b8; font-size: 12px; }
-  .conn.ok .led { background: #8fd18f; }
+  .nav:hover:not(.active) { background: var(--navy-2); box-shadow: none; }
+  .nav:active:not(:disabled) { transform: none; }
+  .nav:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .nav.active { background: var(--cream); color: var(--navy); border-left-color: var(--gold); font-weight: 700; box-shadow: none; }
+  .nav.active :global(svg) { color: var(--navy); }
+  .conn {
+    display: flex; align-items: center; gap: 8px;
+    margin: 6px 2px 10px; padding: 8px 10px;
+    background: var(--navy-2); border: 2px solid var(--navy-border);
+    color: #e8dec2; font-size: 11.5px; font-weight: 600;
+  }
+  .conn.ok .led { background: var(--ok-bright); }
   main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-  .head { padding: 20px var(--inset) 16px; border-bottom: 1px solid var(--line); }
-  h1 { margin: 0; color: var(--navy); font-size: clamp(24px, 3vw, 31px); line-height: 1.12; letter-spacing: -.035em; }
+  .head { padding: 20px var(--inset) 16px; border-bottom: 2px solid var(--line); background: var(--surface); }
+  h1 { margin: 0; color: var(--navy); font-size: clamp(23px, 2.8vw, 29px); line-height: 1.14; letter-spacing: -.03em; }
   .heading-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
   .compact-status { display: none; }
-  .head p { margin: 7px 0 0; max-width: 68ch; font-size: 13px; line-height: 1.5; color: var(--muted); }
-  .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px var(--inset) 24px; display: flex; flex-direction: column; gap: 14px; container: page / inline-size; }
+  .head p { margin: 6px 0 0; max-width: 68ch; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px var(--inset) 26px; display: flex; flex-direction: column; gap: 14px; container: page / inline-size; }
   .body > :global(*) { flex: none; }
-  .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--line); background: var(--cream); overflow-wrap: anywhere; }
+  .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border: 2px solid var(--line-strong); background: var(--cream); overflow-wrap: anywhere; font-size: 13px; }
   .crash { border-color: var(--dest); }
   .crash p { margin: 6px 0 10px; font-size: 13px; }
-  .savebar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 57px; padding: 8px var(--inset); background: #fffdf7; border-top: 1px solid var(--line); }
+  .savebar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 58px;
+    padding: 9px var(--inset); background: var(--surface);
+    border-top: 2px solid var(--line);
+    box-shadow: 0 -2px 0 rgba(18, 26, 44, 0.06);
+  }
+  .savebar.dirty { border-top-color: var(--gold); background: var(--surface-raised); }
   .feedback { display: grid; gap: 2px; flex: 1 1 160px; font-size: 13px; }
-  .feedback span[role="alert"] { color: var(--dest); }
-  .saved { color: var(--ok); }
+  .feedback b { display: inline-flex; align-items: center; gap: 7px; color: var(--navy); }
+  .dirty-dot { width: 8px; height: 8px; background: var(--gold); flex: none; }
+  .feedback span[role="alert"] { color: var(--dest); font-size: 12.5px; }
+  .saved { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 650; }
   .compact-nav { display: none; }
   @media (max-width: 560px) {
     .settings { grid-template-columns: minmax(0, 1fr); }

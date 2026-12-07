@@ -3,10 +3,11 @@
   // preview of the unsaved look. Only looks; the agent's states keep their own cues.
   import { onDestroy, untrack } from "svelte";
   import Icon from "../../../ui/Icon.svelte";
-  import type { Anim } from "../../../core/types";
+  import type { Anim, Reaction } from "../../../core/types";
+  import { CLICK, pickNew } from "../../character/chatter";
   import {
     ACCESSORIES, BED_DECOR, BED_EFFECTS, BED_STYLES, BROWS, BROWS_HIDDEN, colorOf, COLORS, DEFAULT_LOOK, defaultColor, EYE_SHAPES,
-    EXCLUSIVE, HAIRSTYLES, normalize, OUTFIT_STYLES, QUILT_PATTERNS, withAccessory, type Appearance, type Color,
+    HAIRSTYLES, normalize, OUTFIT_STYLES, QUILT_PATTERNS, withAccessory, type Appearance, type Color,
   } from "../../character/appearance";
   import Sprite from "../../character/Sprite.svelte";
   import Switch from "../controls/Switch.svelte";
@@ -20,8 +21,8 @@
     tousled: "Tousled", neat: "Neat", bob: "Bob", spiky: "Spiky", ponytail: "Ponytail", long: "Long", buzz: "Buzz", curly: "Curly",
     hoodie: "Hoodie", tshirt: "T-shirt", cardigan: "Cardigan", jacket: "Jacket",
     round: "Round", sleepy: "Sleepy", sparkle: "Sparkle", none: "None", soft: "Soft", bold: "Bold",
-    hat: "Beanie", crown: "Crown", bandana: "Bandana", bow: "Bow", headphones: "Headphones", glasses: "Glasses",
-    earrings: "Earrings", scarf: "Scarf", cape: "Cape", backpack: "Backpack",
+    hat: "Beanie", cap: "Baseball cap", crown: "Crown", halo: "Halo", bandana: "Bandana", bow: "Bow", headphones: "Headphones", glasses: "Glasses",
+    sunglasses: "Sunglasses", earrings: "Earrings", scarf: "Scarf", cape: "Cape", backpack: "Backpack",
     cat_ears: "Cat ears", flower: "Flower clip", bowtie: "Bow tie", necklace: "Necklace", wings: "Wings",
     planks: "Planks", arch: "Arch", spindles: "Spindles", cozy: "Cushioned", castle: "Castle", canopy: "Canopy", cloud: "Cloud",
     lights: "Fairy lights", bunting: "Bunting", mobile: "Star mobile", teddy: "Teddy bear",
@@ -62,6 +63,8 @@
     ["Royal", { hairstyle: "long", outfit_style: "cardigan", hair: "#e8c070", outfit: "#6a5c80", trim: "#e3a832", pants: "#1f2a44", eye_shape: "sparkle", accessories: ["crown", "earrings", "cape"], accessory_colors: { cape: "#6a5c80" } }],
     ["DJ", { hairstyle: "ponytail", outfit_style: "tshirt", hair: "#d8607a", outfit: "#1f2a44", trim: "#d8607a", pants: "#34313f", shoes: "#2b2b30", accessories: ["headphones"], accessory_colors: { headphones: "#d8607a" } }],
     ["Gardener", { hairstyle: "curly", outfit_style: "hoodie", skin: "#9c6440", hair: "#2b2321", outfit: "#3f7a4a", pants: "#6b5a46", beard: true, brows: "bold", accessories: ["bandana"], accessory_colors: { bandana: "#e3a832" } }],
+    ["Cool", { hairstyle: "spiky", outfit_style: "jacket", hair: "#2b2321", outfit: "#1f2a44", trim: "#e3a832", pants: "#1c1c22", shoes: "#f5f3ee", accessories: ["cap", "sunglasses"], accessory_colors: { cap: "#3872ba" } }],
+    ["Angel", { hairstyle: "long", outfit_style: "cardigan", hair: "#e8c070", eyes: "#3d6fb4", outfit: "#f1e8d6", trim: "#e3a832", pants: "#f1e8d6", eye_shape: "sparkle", accessories: ["halo", "wings"] }],
   ];
   const full = (p: Partial<Appearance>) => normalize({ ...DEFAULT_LOOK, ...p });
   const PRESET_LOOKS = PRESETS.map(([n, p]) => [n, full(p)] as const);
@@ -78,10 +81,34 @@
   });
 
   const SHOW: [Anim, string][] = [["idle", "Idle"], ["walk", "Walk"], ["thinking", "Think"], ["success", "Done"], ["bed", "Sleep"]];
+  const TRY_REACTIONS: [Reaction, string][] = [
+    ["wave", "Wave"],
+    ["dance", "Dance"],
+    ["proud", "Proud"],
+    ["shy", "Shy"],
+    ["cheer", "Cheer"],
+    ["zoom", "Zoom"],
+  ];
   let shown = $state(0);
   let cycling = $state(true);
-  const cycle = setInterval(() => { if (cycling) shown = (shown + 1) % SHOW.length; }, 2600);
+  let previewReaction = $state<Reaction | null>(null);
+  let reactionBump = $state(0);
+  const cycle = setInterval(() => { if (cycling && !previewReaction) shown = (shown + 1) % SHOW.length; }, 2600);
   onDestroy(() => { clearInterval(cycle); clearTimeout(timer); });
+
+  function playReaction(r: Reaction) {
+    cycling = false;
+    previewReaction = r;
+    reactionBump += 1;
+  }
+
+  const ACCESSORY_GROUPS: { title: string; hint?: string; items: string[] }[] = [
+    { title: "Headwear", hint: "Pick one", items: ["hat", "cap", "crown", "bandana", "cat_ears"] },
+    { title: "Hair & Aura", items: ["halo", "bow", "flower", "headphones"] },
+    { title: "Face & Ears", hint: "Glasses or sunglasses", items: ["glasses", "sunglasses", "earrings"] },
+    { title: "Neck", hint: "Pick one", items: ["scarf", "bowtie", "necklace"] },
+    { title: "Back & Wings", items: ["cape", "backpack", "wings"] },
+  ];
 
   const BACKDROPS: [string, string][] = [["room", "Room"], ["night", "Night"], ["park", "Park"], ["desktop", "Desktop"]];
   let backdrop = $state("room");
@@ -149,13 +176,6 @@
     change(next);
   }
 
-  /** "Beanie, crown and bandana sit on the same spot, so one at a time." for any group. */
-  function sameSpot(group: string[]): string {
-    const names = group.map((g, i) => (i ? name(g).toLowerCase() : name(g)));
-    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-    return `${list} sit on the same spot, so one at a time.`;
-  }
-
   const hiddenBrows = $derived(look.brows !== "none" && (BROWS_HIDDEN[look.brows] ?? []).includes(look.hairstyle));
   const worn = $derived(ACCESSORIES.filter((a) => look.accessories.includes(a)));
   let colourFor = $state<string | null>(null);
@@ -180,7 +200,9 @@
       {/if}
       {#each swatches as c}
         {@const on = !extra?.on && value === c}
-        <button class="sw" role="radio" aria-checked={on} aria-label="{label} {c}" title={c} class:on style="--c:{c}" onclick={() => set(c)}></button>
+        <button class="sw" role="radio" aria-checked={on} aria-label="{label} {c}" title={c} class:on style="--c:{c}" onclick={() => set(c)}>
+          {#if on}<span class="sw-dot" aria-hidden="true"></span>{/if}
+        </button>
       {/each}
       <label class="pick" title="Any colour" class:on={!extra?.on && !swatches.includes(value)}>
         <input type="color" {value} oninput={(e) => set(e.currentTarget.value)} aria-label="Custom {label.toLowerCase()} colour" />
@@ -203,15 +225,25 @@
 
 <div class="layout">
   <section class="panel stage" aria-label="Preview">
-    <div class="floor {backdrop}">
-      <Sprite anim={SHOW[shown][0]} scale={4} look={preview} />
-    </div>
+    <button type="button" class="floor {backdrop}" title="Click to poke SPA and test a reaction!" aria-label="Preview stage — click to test a reaction" onclick={() => playReaction(pickNew("studio-poke", CLICK))}>
+      <span class="state-pill" aria-hidden="true">{previewReaction ? previewReaction : SHOW[shown][1]}</span>
+      {#key reactionBump}
+        <Sprite anim={SHOW[shown][0]} reaction={previewReaction} scale={4} look={preview} onreactionend={() => (previewReaction = null)} />
+      {/key}
+      <span class="poke-tip" aria-hidden="true">Click to poke</span>
+    </button>
     <div class="stage-bar">
       <div class="seg small" role="radiogroup" aria-label="Preview animation">
         {#each SHOW as [, label], i}
-          <button role="radio" aria-checked={shown === i} class:on={shown === i} onclick={() => { shown = i; cycling = false; }}>{label}</button>
+          <button type="button" role="radio" aria-checked={!previewReaction && shown === i} class:on={!previewReaction && shown === i} onclick={() => { previewReaction = null; shown = i; cycling = false; }}>{label}</button>
         {/each}
       </div>
+    </div>
+    <div class="try-reacts" role="group" aria-label="Try reactions">
+      <span class="try-lbl">Try:</span>
+      {#each TRY_REACTIONS as [r, label]}
+        <button type="button" class="rchip" class:on={previewReaction === r} onclick={() => playReaction(r)}>{label}</button>
+      {/each}
     </div>
     <div class="stage-row">
       <div class="backdrops" role="radiogroup" aria-label="Preview background (this preview only)">
@@ -252,8 +284,11 @@
     <section class="panel editor">
       <div class="tabs" role="tablist" aria-label="Parts of the look">
         {#each TABS as [id, label], i}
+          {@const badge = id === "accessories" && worn.length ? worn.length : id === "bed" && look.bed_decor.length ? look.bed_decor.length : 0}
           <button id="tab-{id}" role="tab" aria-selected={tab === id} aria-controls="pane-{id}" tabindex={tab === id ? 0 : -1} class:on={tab === id}
-            onclick={() => { tab = id; if (id === "bed") showBed(); }} onkeydown={(e) => onTabKey(e, i)}>{label}</button>
+            onclick={() => { tab = id; if (id === "bed") showBed(); }} onkeydown={(e) => onTabKey(e, i)}>
+            {label}{#if badge}<span class="tbadge">{badge}</span>{/if}
+          </button>
         {/each}
       </div>
 
@@ -337,18 +372,26 @@
           {/each}
           <p class="note">The bed only shows while SPA sleeps, after the time you set on the Companion page.</p>
         {:else}
-          <div class="items" role="group" aria-label="Accessories">
-            {#each ACCESSORIES as acc}
-              {@const on = look.accessories.includes(acc)}
-              <button class="item" class:on aria-pressed={on} onclick={() => wear(acc, !on)}>
-                <i class="dot" style="--c:{colorOf(look, acc)}" aria-hidden="true"></i>
-                <span>{name(acc)}</span>
-                {#if on}<Icon name="check" size={11} />{/if}
-              </button>
-            {/each}
+          <div class="acc-head">
+            <span class="acc-count">{worn.length ? `${worn.length} equipped` : "None equipped"}</span>
+            {#if worn.length}
+              <button type="button" class="ghost clear-acc" onclick={() => edit({ accessories: [] })}>Clear all</button>
+            {/if}
           </div>
-          {#each EXCLUSIVE as group}
-            <p class="note">{sameSpot(group)}</p>
+          {#each ACCESSORY_GROUPS as grp}
+            <div class="acc-group">
+              <div class="acc-ghead"><b>{grp.title}</b>{#if grp.hint}<small>{grp.hint}</small>{/if}</div>
+              <div class="items" role="group" aria-label={grp.title}>
+                {#each grp.items as acc}
+                  {@const on = look.accessories.includes(acc)}
+                  <button type="button" class="item" class:on aria-pressed={on} onclick={() => wear(acc, !on)}>
+                    <i class="dot" style="--c:{colorOf(look, acc)}" aria-hidden="true"></i>
+                    <span>{name(acc)}</span>
+                    {#if on}<Icon name="check" size={11} />{/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
           {/each}
           {#if colourItem}
             <div class="item-colour">
@@ -376,12 +419,42 @@
 
   /* The stage: a pixel floor under the character, with a few backgrounds to try the look on. */
   .floor {
+    position: relative;
     --wall: var(--paper); --ground: var(--cream); --edge: var(--line);
-    width: 100%; display: grid; place-items: center; padding: 8px 0 0; overflow: hidden;
+    width: 100%; display: grid; place-items: center; padding: 10px 0 0; overflow: hidden;
     background:
       repeating-linear-gradient(90deg, transparent 0 22px, rgba(0, 0, 0, 0.045) 22px 24px) bottom / 100% 22% no-repeat,
       linear-gradient(to bottom, var(--wall) 0 78%, var(--edge) 78% 79.5%, var(--ground) 79.5% 100%);
-    box-shadow: inset 0 0 0 2px var(--line);
+    border: 2px solid var(--navy); box-shadow: none; cursor: pointer;
+  }
+  .floor:hover:not(:disabled) { border-color: var(--navy); box-shadow: none; }
+  .floor:active:not(:disabled) { transform: none; }
+  .poke-tip {
+    position: absolute; left: 7px; top: 7px; z-index: 2; padding: 2px 6px;
+    font-size: 10px; font-weight: 700; color: var(--navy); background: rgba(255, 255, 255, 0.88);
+    border: 1px solid var(--line); opacity: 0; transition: opacity 140ms ease-out; pointer-events: none;
+  }
+  .floor:hover .poke-tip, .floor:focus-visible .poke-tip { opacity: 1; }
+  .try-reacts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  .try-lbl { font-size: 11px; font-weight: 700; color: var(--muted); margin-right: 2px; }
+  .rchip {
+    min-height: 24px; padding: 2px 7px; font-size: 11px; font-weight: 700;
+    background: var(--surface); border: 2px solid var(--line); color: var(--navy); box-shadow: none;
+  }
+  .rchip:hover:not(:disabled) { border-color: var(--navy); background: var(--gold-soft); box-shadow: none; }
+  .rchip.on, .rchip.on:hover:not(:disabled) { background: var(--navy); border-color: var(--navy); color: var(--gold-soft); }
+  .acc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .acc-count { font-size: 12px; font-weight: 700; color: var(--muted); }
+  .clear-acc { min-height: 26px; padding: 3px 9px; font-size: 11.5px; }
+  .acc-group { display: flex; flex-direction: column; gap: 6px; }
+  .acc-ghead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .acc-ghead b { font-size: 12.5px; color: var(--navy); }
+  .acc-ghead small { font-size: 11px; color: var(--muted); }
+  .state-pill {
+    position: absolute; top: 7px; right: 7px; z-index: 2;
+    padding: 2px 7px; font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    background: rgba(31, 42, 68, 0.86); color: var(--gold-soft); border: 1px solid rgba(244, 236, 216, 0.25);
+    pointer-events: none;
   }
   .floor.night {
     --wall: #1f2a44; --ground: #2c3654; --edge: #e3a832;
@@ -401,56 +474,73 @@
   .floor :global(canvas) { margin-top: -40px; }
   .stage-bar { display: flex; }
   .stage-bar .seg { flex: 1; min-width: 0; flex-wrap: nowrap; }
-  .stage-bar .seg button { flex: 1; min-width: 0; padding: 5px 2px; font-size: 11.5px; }
+  .stage-bar .seg button { flex: 1; min-width: 0; padding: 5px 2px; font-size: 11px; }
   .stage-bar .seg button:last-child { border-right: 0; }
   .stage-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .icon-btn { display: grid; place-items: center; width: 30px; height: 24px; padding: 0; border: 2px solid var(--navy); background: var(--paper); }
+  .icon-btn { display: grid; place-items: center; width: 32px; height: 28px; min-height: 28px !important; padding: 0; border: 2px solid var(--navy); background: var(--surface-raised); box-shadow: none; }
   .icon-btn.on { background: var(--gold-soft); }
-  .backdrops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .bd { width: 26px; height: 20px; padding: 0; border: 2px solid var(--navy); }
+  .icon-btn:hover:not(:disabled) { background: var(--gold-soft); box-shadow: none; }
+  .backdrops { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .bd { width: 28px; height: 22px; min-height: 22px !important; padding: 0; border: 2px solid var(--navy); box-shadow: none; }
   .bd.room { background: linear-gradient(to bottom, var(--paper) 0 60%, var(--cream) 60%); }
   .bd.night { background: linear-gradient(to bottom, #1f2a44 0 60%, #2c3654 60%); }
   .bd.park { background: linear-gradient(to bottom, #a9d4ec 0 60%, #6cad5f 60%); }
   .bd.desktop { background: repeating-conic-gradient(#e9e6df 0 25%, #fff 0 50%) 0 0 / 8px 8px; }
-  .bd.on { outline: 3px solid var(--gold); outline-offset: 1px; }
+  .bd:hover:not(.on) { translate: 0 -1px; }
+  .bd.on { outline: 2px solid var(--gold); outline-offset: 2px; }
   .actions { display: flex; gap: 6px; }
   .actions button { min-width: 0; padding-left: 8px; padding-right: 8px; }
   .actions .primary { flex: 1; justify-content: center; }
-  .locks { display: flex; gap: 12px; flex-wrap: wrap; }
-  .lock { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: 12px !important; font-weight: 600; }
-  .lock input { width: 14px; height: 14px; margin: 0; accent-color: var(--navy); }
+  .locks { display: flex; gap: 14px; flex-wrap: wrap; padding-top: 2px; }
+  .lock { flex-direction: row !important; align-items: center; gap: 7px !important; font-size: 12px !important; font-weight: 600; cursor: pointer; }
   .stage .note { text-align: center; font-size: 11.5px; }
-  .controls { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .controls { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
   /* Presets as cards with the look itself on them. */
-  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; margin-top: 6px; }
-  .preset { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 2px 6px; border: 2px solid var(--line); background: var(--paper); min-width: 0; overflow: hidden; }
-  .preset:hover { border-color: var(--navy); }
-  .preset.on { border-color: var(--navy); background: var(--gold-soft); box-shadow: 3px 3px 0 var(--navy); }
+  .presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
+  @container page (max-width: 720px) { .presets { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); } }
+  .preset {
+    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 3px 3px 7px;
+    border: 2px solid var(--line); background: var(--surface-raised); box-shadow: none;
+    min-width: 0; overflow: hidden;
+  }
+  .preset:hover:not(.on) { border-color: var(--navy); background: var(--paper); box-shadow: 2px 2px 0 var(--cream); }
+  .preset.on { border-color: var(--navy); background: var(--gold-soft); box-shadow: 2px 2px 0 var(--navy); }
+  .preset:active:not(:disabled) { transform: none; }
   .mini { display: flex; justify-content: center; width: 100%; height: 52px; overflow: hidden; }
   .mini :global(canvas) { flex: none; margin-top: -2px; }
-  .pname { font-size: 12px; font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .pname { font-size: 11.5px; font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
   /* The editor: tabs over the parts of the look. */
   .editor { padding-top: 0; }
-  .tabs { display: flex; gap: 0; margin: 0 -18px; padding: 0 12px; border-bottom: 2px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-  .tabs button { position: relative; padding: 12px 10px 10px; border: 0; background: transparent; font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
-  .tabs button:hover { color: var(--navy); }
-  .tabs button.on { color: var(--navy); }
-  .tabs button.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -2px; height: 4px; background: var(--gold); }
-  .tabs button:focus-visible { outline: 3px solid var(--navy); outline-offset: -3px; }
-  .pane { padding-top: 6px; }
+  .tabs { display: flex; gap: 2px; margin: 0 -18px; padding: 6px 12px 0; background: var(--paper); border-bottom: 2px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  .tabs button {
+    position: relative; padding: 8px 11px 10px; border: 0; background: transparent; box-shadow: none;
+    font-size: 12.5px; font-weight: 700; color: var(--muted); white-space: nowrap;
+  }
+  .tabs button:hover:not(.on) { color: var(--navy); background: rgba(244, 236, 216, 0.65); box-shadow: none; }
+  .tabs button:active:not(:disabled) { transform: none; }
+  .tabs button.on { color: var(--navy); background: var(--surface); }
+  .tabs button.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 4px; background: var(--gold); }
+  .tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .tbadge {
+    display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px;
+    font-size: 10px; font-weight: 800; background: var(--navy); color: var(--gold-soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .pane { padding-top: 8px; }
 
-  .choice { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
+  .choice { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 0; border-top: 2px solid var(--cream); }
   .pane > :first-child { border-top: 0; }
-  .choice b, .colour b, .toggle b { font-size: 13px; }
+  .choice b, .colour b, .toggle b { font-size: 13px; color: var(--navy); }
   .choice .seg { justify-self: start; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
-  .tile { padding: 7px 6px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); }
-  .tile:hover:not(.on) { border-color: var(--navy); }
-  .tile.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 6px; }
+  .tile { padding: 7px 8px; min-height: 36px; font-size: 12.5px; font-weight: 650; border: 2px solid var(--line); background: var(--surface-raised); box-shadow: none; }
+  .tile:hover:not(.on) { border-color: var(--navy); background: var(--gold-soft); box-shadow: none; }
+  .tile.on { border-color: var(--navy); background: var(--navy); color: var(--cream); box-shadow: none; }
+  .tile:active:not(:disabled) { transform: none; }
   /* a little square of each quilt pattern, in the quilt's own colours */
-  .tile.quilt { display: flex; align-items: center; gap: 6px; text-align: left; }
+  .tile.quilt { display: flex; align-items: center; justify-content: flex-start; gap: 7px; text-align: left; }
   .qp { flex: none; width: 14px; height: 14px; border: 2px solid var(--navy); background-color: var(--q); image-rendering: pixelated; }
   .tile.on .qp { border-color: var(--cream); }
   .qp.diamonds { background-image: linear-gradient(45deg, transparent 42%, var(--p) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--p) 42% 58%, transparent 58%); background-size: 7px 7px; }
@@ -458,29 +548,42 @@
   .qp.checks { background-image: linear-gradient(90deg, var(--p) 2px, transparent 2px), linear-gradient(var(--p) 2px, transparent 2px); background-size: 6px 6px; }
   .qp.dots { background-image: radial-gradient(var(--p) 1.2px, transparent 1.6px); background-size: 5px 5px; }
   .qp.stars { background-image: radial-gradient(var(--p) 1.8px, transparent 2.2px); background-size: 8px 8px; background-position: 1px 1px; }
-  .hint { margin: -4px 0 4px 74px; font-size: 12px; }
+  .hint { margin: -4px 0 4px 82px; font-size: 12px; }
 
-  .toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; padding: 10px 0; border-top: 2px solid var(--cream); }
-  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; background: var(--paper); border: 2px solid var(--cream); }
+  .toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; padding: 10px 0; border-top: 2px solid var(--cream); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; background: var(--surface-raised); border: 2px solid var(--line); }
 
-  .colour { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 0; border-top: 2px solid var(--cream); }
+  .colour { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 0; border-top: 2px solid var(--cream); }
   .colour b { overflow-wrap: anywhere; }
-  .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .sw, .pick span { width: 24px; height: 24px; padding: 0; border: 2px solid var(--navy); background: var(--c); box-shadow: inset 0 0 0 2px #fff; }
-  .sw:hover { translate: 0 -1px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .sw, .pick span {
+    position: relative; width: 26px; height: 26px; min-height: 26px !important; padding: 0;
+    border: 2px solid var(--navy); background: var(--c); box-shadow: inset 0 0 0 2px #fff;
+  }
+  .sw:hover { translate: 0 -1px; box-shadow: inset 0 0 0 2px #fff; }
+  .sw:active:not(:disabled) { transform: none; }
   .sw.on, .pick.on span { outline: 3px solid var(--gold); outline-offset: 1px; }
-  .sw.same { display: grid; place-items: center; background: var(--paper); font-weight: 800; font-size: 13px; color: var(--navy); }
+  .sw-dot {
+    width: 6px; height: 6px; background: #fff; border: 1px solid var(--navy);
+    box-shadow: 0 0 0 1px rgba(18, 26, 44, 0.35);
+  }
+  .sw.same { display: grid; place-items: center; background: var(--surface-raised); font-weight: 800; font-size: 13px; color: var(--navy); }
   .pick { position: relative; display: inline-grid; cursor: pointer; }
   .pick span { display: block; background: conic-gradient(from 0deg, #e0605a, #e3a832, #6cc070, #6aa8e8, #b9b4e8, #e0605a); }
   .pick.on span { background: var(--c); }
   .pick input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-width: 0; padding: 0; border: 0; cursor: pointer; }
   .pick:focus-within span { outline: 3px solid var(--navy); outline-offset: 1px; }
 
-  .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin-top: 4px; }
-  .item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12.5px; font-weight: 600; border: 2px solid var(--line); background: var(--paper); text-align: left; min-width: 0; }
+  .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(122px, 1fr)); gap: 6px; margin-top: 4px; }
+  .item {
+    display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+    padding: 8px 10px; min-height: 36px; font-size: 12.5px; font-weight: 650;
+    border: 2px solid var(--line); background: var(--surface-raised); box-shadow: none; text-align: left; min-width: 0;
+  }
   .item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .item:hover:not(.on) { border-color: var(--navy); }
-  .item.on { border-color: var(--navy); background: var(--navy); color: var(--cream); }
+  .item:hover:not(.on) { border-color: var(--navy); background: var(--gold-soft); box-shadow: none; }
+  .item:active:not(:disabled) { transform: none; }
+  .item.on { border-color: var(--navy); background: var(--navy); color: var(--cream); box-shadow: none; }
   .dot { flex: none; width: 12px; height: 12px; background: var(--c); box-shadow: 0 0 0 2px currentColor; }
   .item-colour { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 2px solid var(--cream); }
   .item-colour .colour { border-top: 0; padding-top: 2px; }

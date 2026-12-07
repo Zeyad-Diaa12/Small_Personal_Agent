@@ -254,14 +254,14 @@
 <style>
   .mtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
   .mtext small { color: var(--muted); font-size: 11px; }
-  .count { font-size: 11px; font-weight: 700; color: var(--muted); padding: 0 6px; box-shadow: inset 0 0 0 2px var(--line); }
-  .filter { width: 160px; }
+  .count { font-size: 11px; font-weight: 700; color: var(--navy); padding: 1px 7px; background: var(--cream); font-variant-numeric: tabular-nums; }
+  .filter { width: 170px; }
   .edit { flex: 1; min-width: 0; }
   .icon { padding: 4px 8px; }
-  .add { margin-top: 0; padding-top: 10px; padding-bottom: 12px; }
-  .pad { padding-left: 14px; padding-right: 14px; }
+  .add { margin-top: 0; padding-top: 10px; padding-bottom: 12px; border-top: 2px solid var(--cream); }
+  .pad { padding-left: 18px; padding-right: 18px; }
   .how { margin: 10px 0 0; }
   .confirm { display: flex; gap: 6px; }
-  .note.warn { color: #6e2a1f; }
+  .note.warn { color: var(--dest-ink); }
   .note.err { color: var(--dest); }
 </style>

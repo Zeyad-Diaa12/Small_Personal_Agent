@@ -68,11 +68,11 @@
   .led.ask { background: #ff9b6a; }
   @keyframes blink { 50% { opacity: 0.35; } }
   .menu button {
-    display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 3px 8px 3px 4px;
-    border: 0; background: transparent; color: var(--navy); font-size: 13px; font-weight: 600; text-align: left;
+    display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; min-height: 32px; padding: 3px 8px 3px 4px;
+    border: 0; background: transparent; color: var(--navy); font-size: 13px; font-weight: 600; text-align: left; box-shadow: none;
   }
   .ic { display: grid; place-items: center; width: 22px; height: 22px; color: var(--navy); }
-  .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--navy); color: var(--cream); outline: none; }
+  .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--navy); color: var(--cream); outline: none; box-shadow: none; }
   .menu button:hover:not(:disabled) .ic, .menu button:focus-visible .ic { color: var(--gold); }
   .menu button:active:not(:disabled) { transform: none; }
   .menu button:disabled { opacity: 0.4; }
