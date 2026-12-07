@@ -7,23 +7,52 @@ import type { CompanionPrefs, Reaction } from "../../core/types";
 export const LINES = {
   click: [
     "Hi there!", "Hehe, that tickles!", "Boop!", "Oh, hello!", "You found me!", "Yes?",
-    "Need something?", "Hey!", "Click me twice to chat!", "Heh!",
+    "Need something?", "Hey!", "Click me twice to chat!", "Heh!", "Ready for action!",
+    "Right here!", "Beep boop!", "At your service!",
   ],
-  pet: ["Aww, thanks!", "That's nice!", "You're the best!", "Happy happy!", "More please!"],
-  dizzy: ["Whoa…", "The room is spinning…", "Easy there!", "Too many clicks!", "Wobbly…"],
-  scared: ["Whoa, careful!", "Put me down!", "Eek!", "Not so high!", "Hold on tight!"],
-  carried: ["Wheee!", "Up we go!", "Where are we going?", "I can fly!", "Weeee!", "What a view!"],
-  land: ["Nice landing!", "Ta-da!", "Safe and sound!", "New spot!", "Stuck the landing!", "Phew!"],
+  pet: [
+    "Aww, thanks!", "That's nice!", "You're the best!", "Happy happy!", "More please!",
+    "Hehe, stop it~", "Best human ever!", "Warm fuzzies!",
+  ],
+  dance: [
+    "Boogie time!", "Check out these moves!", "*tiny dance*", "Feeling the rhythm!", "Ooh yeah!",
+  ],
+  shy: [
+    "Oh! Um, hi!", "Aw shucks…", "You're making me blush!", "Hehe, thanks…",
+  ],
+  proud: [
+    "Ta-da!", "Looking sharp!", "Nailed it!", "Sparkle mode!", "Ready for anything!",
+  ],
+  dizzy: [
+    "Whoa…", "The room is spinning…", "Easy there!", "Too many clicks!", "Wobbly…",
+    "Seeing pixel stars…",
+  ],
+  scared: [
+    "Whoa, careful!", "Put me down!", "Eek!", "Not so high!", "Hold on tight!",
+    "My feet can't reach!",
+  ],
+  carried: [
+    "Wheee!", "Up we go!", "Where are we going?", "I can fly!", "Weeee!", "What a view!",
+    "Scenic tour!",
+  ],
+  zoom: [
+    "Zoom zoom!!", "Super SPA away!", "Warp speed!", "To the other monitor!", "Whooosh!",
+  ],
+  land: [
+    "Nice landing!", "Ta-da!", "Safe and sound!", "New spot!", "Stuck the landing!", "Phew!",
+    "10 out of 10!", "Cozy corner!", "Whoa—meant to do that!",
+  ],
   idle: [
     "La la la…", "*hums a tune*", "I like it here.", "Just hanging out.", "Ask me anything!",
     "Time for a stretch?", "Don't forget to drink water!", "I'm here if you need me.",
     "*looks around*", "Psst! Double-click me to chat.", "What a nice day.", "*whistles*",
+    "Drop a file on me anytime!", "All quiet on the desktop.",
   ],
   night: [
     "Nap time!", "Sweet dreams!", "Zzz… o'clock", "Five more minutes…", "Recharging…",
     "Nighty night!", "Snooze mode!", "Bedtime!", "Dreaming of bytes…", "Off to dreamland!",
   ],
-  morning: ["I'm up!", "Yawn… hi!", "Ready!", "Good morning!", "Ready when you are!"],
+  morning: ["I'm up!", "Yawn… hi!", "Ready!", "Good morning!", "Ready when you are!", "Refreshed!"],
   // A file or image dropped on the character (ADR-0049): it opens a new chat with it.
   catch: [
     "Ooh, for me?", "Got it!", "Special delivery!", "Nice catch!", "What's this?", "Ooh, shiny!",
@@ -45,12 +74,15 @@ export function pickNew<T extends string>(key: string, list: readonly T[]): T {
 /** A line of this kind; the same line never comes twice in a row. */
 export const line = (kind: LineKind) => pickNew(`line:${kind}`, LINES[kind]);
 
-/** Reactions to one click, a stroke of quick clicks, and a drag. */
-export const CLICK: Reaction[] = ["poked", "giggle", "surprised", "laugh", "cheer", "love"];
-export const PET: Reaction[] = ["petted", "love"];
-export const DRAG: Reaction[] = ["held", "carried"];
+/** Reactions to one click, a stroke of quick clicks, a drag, landing, and file drop. */
+export const CLICK: Reaction[] = [
+  "poked", "giggle", "surprised", "laugh", "cheer", "love", "dance", "shy", "proud",
+];
+export const PET: Reaction[] = ["petted", "love", "shy", "giggle"];
+export const DRAG: Reaction[] = ["held", "carried", "zoom"];
+export const LAND: Reaction[] = ["land", "flop"];
 /** Reactions to a file or image dropped on the character, one picked at random each time. */
-export const DROP: Reaction[] = ["surprised", "cheer", "laugh", "love", "giggle", "wave"];
+export const DROP: Reaction[] = ["surprised", "cheer", "laugh", "love", "giggle", "wave", "proud"];
 
 /** How likely a reaction comes with words, for each "Says things" choice. Sleep and waking
  * always say their line unless it is off. */

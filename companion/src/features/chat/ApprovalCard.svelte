@@ -7,38 +7,57 @@
   import { argRows, label, RISK, SCOPE } from "./format";
 
   let { approval: a }: { approval: Approval } = $props();
+  let sending = $state(false);
   const r = $derived(RISK[a.risk] ?? RISK.unknown);
+  const rows = $derived(argRows(a.arguments));
   // The policy writes reasons in lower case to fit inside its own sentences.
   const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "");
 
-  function respond(answer: "approve" | "reject", scope = "once") {
-    core.respond(a, answer, scope).catch((err) => core.add({ kind: "error", text: "Could not answer", detail: String(err) }));
+  async function respond(answer: "approve" | "reject", scope = "once") {
+    if (sending) return;
+    sending = true;
+    try {
+      await core.respond(a, answer, scope);
+    } catch (err) {
+      sending = false;
+      core.add({ kind: "error", text: "Could not answer", detail: String(err) });
+    }
   }
 </script>
 
 <div class="approval tone-{r.tone}" role="group" aria-label="Approval needed">
   <div class="ahead">
     <Icon name="shield" size={14} />
-    <span>Allow <b>{label(a.tool)}</b>?</span>
+    <span class="title">Allow <b>{label(a.tool)}</b>?</span>
     <span class="risk">{r.label}</span>
   </div>
   <div class="abody">
     <!-- Why it asks, then on its own line what would leave this PC (ADR-0012 §4, principle 4). -->
     <p class="why">{sentence(a.reason)}</p>
     {#if a.data_egress}
-      <p class="egress"><Icon name="globe" size={11} /><span><b>Leaves this PC:</b> {a.data_egress}</span></p>
+      <p class="egress"><Icon name="globe" size={12} /><span><b>Leaves this PC:</b> {a.data_egress}</span></p>
     {/if}
-    <dl>
-      {#each argRows(a.arguments) as [k, v]}
-        <dt>{k}</dt><dd>{v}</dd>
-      {/each}
-    </dl>
+    {#if rows.length}
+      <dl>
+        {#each rows as [k, v]}
+          <dt>{k}</dt><dd>{v}</dd>
+        {/each}
+      </dl>
+    {/if}
     <div class="actions">
-      <button class="ghost" onclick={() => respond("reject")}>Reject</button>
+      <button class="ghost" disabled={sending} onclick={() => respond("reject")}>Reject</button>
       <!-- The allow answers stay together: wrapped, "Allow once" sat alone under Reject. -->
       <div class="allow">
         {#each [...a.scopes].reverse() as s, i}
-          <button class:primary={i === a.scopes.length - 1} onclick={() => respond("approve", s)}>{s === "task" && (a.for_app || a.for_site) ? `Allow ${a.for_app || a.for_site} for this task` : (SCOPE[s] ?? s)}</button>
+          {@const isPrimary = i === a.scopes.length - 1}
+          <button
+            class:primary={isPrimary && r.tone !== "dest"}
+            class:danger={isPrimary && r.tone === "dest"}
+            disabled={sending}
+            onclick={() => respond("approve", s)}
+          >
+            {s === "task" && (a.for_app || a.for_site) ? `Allow ${a.for_app || a.for_site} for this task` : (SCOPE[s] ?? s)}
+          </button>
         {/each}
       </div>
     </div>
@@ -46,24 +65,47 @@
 </div>
 
 <style>
-  .approval { background: #fff; border: 2px solid var(--navy); box-shadow: 3px 3px 0 var(--line); }
-  .ahead { display: flex; align-items: center; gap: 8px; padding: 8px 10px; color: #fff; background: var(--unk); font-size: 13px; }
+  .approval {
+    background: var(--surface-raised);
+    border: 2px solid var(--navy);
+    box-shadow: var(--shadow-card);
+  }
+  .approval.tone-dest {
+    border-color: var(--dest);
+    box-shadow: 3px 3px 0 rgba(166, 61, 45, 0.26);
+  }
+  .ahead {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 11px; color: #fff; background: var(--unk); font-size: 13px;
+  }
+  .title { min-width: 0; overflow-wrap: anywhere; }
   .tone-ok .ahead { background: var(--ok); }
   .tone-rev .ahead { background: var(--rev); }
   .tone-sens .ahead { background: var(--sens); }
   .tone-dest .ahead { background: var(--dest); }
-  .risk { margin-left: auto; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; background: rgba(0, 0, 0, 0.18); padding: 2px 6px; white-space: nowrap; }
-  .abody { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
-  .why { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
-  .egress {
-    display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 6px 8px; font-size: 12px; line-height: 1.4;
-    color: var(--navy); background: var(--gold-soft); overflow-wrap: anywhere;
+  .risk {
+    margin-left: auto; font-size: 10px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.06em; background: rgba(0, 0, 0, 0.22); padding: 2px 7px; white-space: nowrap;
   }
-  .egress :global(svg) { flex: none; margin-top: 2px; }
-  dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; font-size: 12px; padding: 8px 10px; background: var(--paper); }
-  dt { color: var(--muted); text-transform: capitalize; }
-  dd { margin: 0; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; overflow-wrap: anywhere; color: var(--ink); }
+  .abody { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .why { margin: 0; font-size: 12.5px; color: var(--ink); line-height: 1.48; overflow-wrap: anywhere; }
+  .egress {
+    display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 7px 9px;
+    font-size: 12px; line-height: 1.42; color: var(--navy);
+    background: var(--warn-soft); border: 2px solid var(--gold); overflow-wrap: anywhere;
+  }
+  .egress :global(svg) { flex: none; margin-top: 2px; color: var(--warn-ink); }
+  dl {
+    margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px;
+    font-size: 12px; padding: 8px 10px; background: var(--paper); border: 2px solid var(--cream);
+    max-height: 170px; overflow-y: auto;
+  }
+  dt { color: var(--muted); font-weight: 650; text-transform: capitalize; }
+  dd {
+    margin: 0; font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; color: var(--ink);
+  }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
-  .actions button { padding: 5px 9px; }
+  .actions button { padding: 5px 10px; min-height: 30px; }
   .allow { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 </style>

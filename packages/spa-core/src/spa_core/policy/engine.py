@@ -87,9 +87,12 @@ def _evaluate(
     private: bool = False,
     user_words: str = "",
     profile_values: tuple[str, ...] = (),
+    tool_approvals: dict[str, str] | None = None,
 ) -> Decision:
     risk = effective_risk(tool, args, overrides)
     key = tool.permission_key
+    raw_override = (tool_approvals or {}).get(key, "default")
+    tool_approval = raw_override if raw_override in ("ask", "never") else "default"
     # "Always" counts only where it may be offered: a hand-edited config.json cannot grant it
     # for computer use or always-ask tools (destructive tools are checked by ask_destructive).
     if key in grants.always and not may_always_allow(tool, overrides):
@@ -112,6 +115,7 @@ def _evaluate(
         trusted_sources=trusted_sources,
         user_words=user_words,
         profile_values=profile_values,
+        tool_approval=tool_approval,
     )
     for rule in RULES:
         decision = rule(ctx)

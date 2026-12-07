@@ -115,6 +115,7 @@ _APP_NAME = re.compile(r"[\w .+-]{1,64}")
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 
 APPROVAL_MODES = ("manual", "auto")
+TOOL_APPROVAL_CHOICES = ("ask", "never")  # ADR-0051 (omitted = default)
 LEARNING_MODES = ("auto", "suggest", "off")  # ADR-0047
 OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 60, 200
 BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
@@ -161,6 +162,7 @@ class Settings:
     disabled_tools: list[str] = field(default_factory=list)
     risk_overrides: dict[str, str] = field(default_factory=dict)
     always_allow: list[str] = field(default_factory=list)
+    tool_approvals: dict[str, str] = field(default_factory=dict)
     mcp_servers: list[McpServerSettings] = field(default_factory=list)
     computer_use: bool = False
     computer_foreground: bool = True
@@ -190,6 +192,12 @@ class Settings:
             self.approval_mode = "manual"
         if self.learning_mode not in LEARNING_MODES:
             self.learning_mode = "auto"
+        raw_approvals = self.tool_approvals if isinstance(self.tool_approvals, dict) else {}
+        self.tool_approvals = {
+            str(k): str(v)
+            for k, v in raw_approvals.items()
+            if isinstance(k, str) and k.strip() and v in TOOL_APPROVAL_CHOICES
+        }
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

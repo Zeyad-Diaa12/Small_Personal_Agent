@@ -143,7 +143,10 @@
     <ol class="steps">
       {#each STEPS as label, i}
         <li class:done={i < step} class:current={i === step} aria-current={i === step ? "step" : undefined}>
-          <span class="dot" aria-hidden="true">{#if i < step}<Icon name="check" size={9} />{:else}{i + 1}{/if}</span>{label}
+          <button type="button" class="step-btn" onclick={() => go(i)}>
+            <span class="dot" aria-hidden="true">{#if i < step}<Icon name="check" size={9} />{:else}{i + 1}{/if}</span>
+            <span>{label}</span>
+          </button>
         </li>
       {/each}
     </ol>
@@ -160,9 +163,10 @@
         <h1 bind:this={heading} tabindex="-1">Hi, I'm SPA.<br />Glad you're here.</h1>
         <p class="lead">I'm a small AI agent that lives on your desktop. I can answer questions, draft text, sort out files and work in your apps, and the AI runs right here on your PC.</p>
         <ul class="points stack">
-          <li><span class="ic"><Icon name="shield" size={16} /></span><div><b>Private by default</b><span>Your chats, files and notes stay on this computer. Nothing goes online unless you ask for something on the web.</span></div></li>
-          <li><span class="ic"><Icon name="check" size={16} /></span><div><b>You decide</b><span>I ask before I change files outside the folders you allow, send anything or click in your apps. You can stop me at any moment.</span></div></li>
-          <li><span class="ic"><Icon name="person" size={16} /></span><div><b>I learn only what you share</b><span>Tell me a little about yourself and I'll keep it in mind. You can see and erase it any time.</span></div></li>
+          <li><span class="ic"><Icon name="shield" size={16} /></span><div><b>Private by default</b><span>Your chats, files and notes stay on this computer. Drop files or screenshots right onto me or the chat.</span></div></li>
+          <li><span class="ic"><Icon name="tools" size={16} /></span><div><b>You hold the wheel</b><span>Choose Manual or Auto mode, or set Ask first / Never ask on any individual tool. Stop me anytime.</span></div></li>
+          <li><span class="ic"><Icon name="globe" size={16} /></span><div><b>Apps, browser &amp; skills</b><span>Optionally let me help in your apps or my own browser window, learn reusable fixes, and undo file tasks in one click.</span></div></li>
+          <li><span class="ic"><Icon name="shirt" size={16} /></span><div><b>Make me yours</b><span>Tell me how you like replies and customize my hair, outfit, accessories and bed in Settings → Appearance.</span></div></li>
         </ul>
         <p class="hint">Setup takes about two minutes, plus the model download.</p>
       {:else if step === 1}
@@ -307,12 +311,21 @@
   .side { display: flex; flex-direction: column; gap: 14px; background: var(--navy); color: var(--cream); padding: 22px 18px 18px; min-height: 0; }
   .brand b { display: block; color: var(--gold-soft); font-size: 18px; letter-spacing: .12em; }
   .brand span { color: #d7ccaf; font-size: 12px; }
-  .buddy { align-self: center; padding: 0; border: 0; background: radial-gradient(closest-side, #34405c 70%, transparent 72%); width: 168px; height: 168px; display: grid; place-items: center; overflow: hidden; cursor: pointer; }
+  .buddy { align-self: center; padding: 0; border: 0; box-shadow: none; background: radial-gradient(closest-side, #34405c 70%, transparent 72%); width: 168px; height: 168px; display: grid; place-items: center; overflow: hidden; cursor: pointer; }
+  .buddy:hover:not(:disabled) { background: radial-gradient(closest-side, #3e4c6e 70%, transparent 72%); box-shadow: none; }
+  .buddy:active:not(:disabled) { transform: none; }
   .buddy :global(canvas) { margin: -40px 0 0 22px; }
   .buddy:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-  .steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
-  .steps li { display: flex; align-items: center; gap: 10px; padding: 7px 6px; color: #b9b09c; font-size: 13px; }
-  .steps li.current { color: var(--navy); background: var(--cream); font-weight: 700; box-shadow: inset 3px 0 0 var(--gold); }
+  .steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
+  .steps li { padding: 0; color: #b9b09c; font-size: 13px; }
+  .step-btn {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px;
+    border: 0; background: transparent; color: inherit; font-weight: inherit;
+    text-align: left; justify-content: flex-start; box-shadow: none; min-height: 34px;
+  }
+  .step-btn:hover:not(:disabled) { background: var(--navy-2); color: var(--cream); box-shadow: none; }
+  .step-btn:active:not(:disabled) { transform: none; }
+  .steps li.current .step-btn { color: var(--navy); background: var(--cream); font-weight: 750; box-shadow: inset 3px 0 0 var(--gold); }
   .steps li.done { color: #e8dcbc; }
   .dot { display: grid; place-items: center; width: 20px; height: 20px; flex: none; border: 2px solid currentColor; font-size: 11px; font-weight: 700; }
   .steps li.current .dot { border-color: var(--gold); background: var(--gold-soft); }
@@ -337,7 +350,7 @@
   .modes button:disabled { cursor: default; opacity: .6; }
   .modes b { display: block; font-size: 14px; color: inherit; }
   .modes span { display: block; margin-top: 4px; font-size: 12.5px; line-height: 1.5; color: inherit; opacity: .85; }
-  .points li { display: flex; gap: 12px; padding: 14px; background: #fffdf7; border: 1px solid var(--line); }
+  .points li { display: flex; gap: 12px; padding: 14px; background: var(--surface); border: 2px solid var(--line); }
   .points .ic { display: grid; place-items: center; width: 34px; height: 34px; flex: none; background: var(--cream); color: var(--navy); border: 2px solid var(--gold-soft); }
   .points b { display: block; color: var(--navy); font-size: 14px; }
   .points span { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
@@ -365,7 +378,7 @@
   .try { display: grid; gap: 3px; margin-top: 20px; padding: 14px 16px; background: var(--cream); max-width: 560px; }
   .try span { font-size: 12px; color: var(--muted); }
   .try q { color: var(--navy); font-weight: 650; }
-  .foot { display: flex; align-items: center; gap: 8px; padding: 12px clamp(20px, 5vw, 56px); border-top: 1px solid var(--line); background: #fffdf7; }
+  .foot { display: flex; align-items: center; gap: 8px; padding: 12px clamp(20px, 5vw, 56px); border-top: 2px solid var(--line); background: var(--surface); }
   .grow { flex: 1; }
   .foot .primary { min-width: 150px; }
   @media (max-width: 640px) {

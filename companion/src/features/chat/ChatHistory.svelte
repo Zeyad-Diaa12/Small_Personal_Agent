@@ -99,7 +99,10 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => { if (e.key === "Escape" && (menuFor || renaming || confirming)) { e.stopPropagation(); menuFor = renaming = confirming = null; } }} />
+<svelte:window
+  onkeydown={(e) => { if (e.key === "Escape" && (menuFor || renaming || confirming)) { e.stopPropagation(); menuFor = renaming = confirming = null; } }}
+  onclick={(e) => { if (menuFor && !(e.target as HTMLElement | null)?.closest(".ic, .menu")) menuFor = null; }}
+/>
 
 <div class="history">
   <div class="bar">
@@ -175,24 +178,27 @@
   ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   li { position: relative; display: flex; align-items: stretch; background: #fff; box-shadow: inset 0 0 0 2px var(--line); }
   li.active { box-shadow: inset 0 0 0 2px var(--navy), inset 4px 0 0 var(--gold); }
-  .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 4px 8px 12px; border: 0; background: transparent; text-align: left; color: var(--ink); }
-  .row-main:hover:not(:disabled) { background: var(--gold-soft); }
+  .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 6px 8px 12px; border: 0; background: transparent; text-align: left; color: var(--ink); box-shadow: none; }
+  .row-main:hover:not(:disabled) { background: var(--gold-soft); box-shadow: none; }
+  .row-main:active:not(:disabled) { transform: none; }
   .row-main:disabled { opacity: 0.55; }
   .title { width: 100%; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .row-main small { font-size: 11px; color: var(--muted); }
-  .ic { width: 30px; flex: none; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); }
-  .ic:hover, .ic[aria-expanded="true"] { background: var(--cream); color: var(--navy); }
+  .row-main small { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ic { width: 30px; flex: none; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); box-shadow: none; }
+  .ic:hover, .ic[aria-expanded="true"] { background: var(--cream); color: var(--navy); box-shadow: none; }
+  .ic:active:not(:disabled) { transform: none; }
   .menu {
-    position: absolute; right: 4px; top: calc(100% - 4px); z-index: 2; min-width: 130px; display: flex; flex-direction: column;
-    background: #fff; box-shadow: inset 0 0 0 2px var(--navy), 3px 3px 0 rgba(18, 26, 44, 0.25); padding: 2px;
+    position: absolute; right: 4px; top: calc(100% - 4px); z-index: 4; min-width: 134px; display: flex; flex-direction: column;
+    background: var(--surface-raised); border: 2px solid var(--navy); box-shadow: var(--shadow-pop); padding: 2px;
   }
-  .menu button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; background: transparent; font-size: 12.5px; text-align: left; color: var(--ink); }
-  .menu button:hover:not(:disabled) { background: var(--gold-soft); }
+  .menu button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 7px 10px; border: 0; background: transparent; font-size: 12.5px; text-align: left; color: var(--ink); box-shadow: none; }
+  .menu button:hover:not(:disabled) { background: var(--gold-soft); box-shadow: none; }
+  .menu button:active:not(:disabled) { transform: none; }
   .menu button:disabled { opacity: 0.45; }
   .menu .del { color: var(--dest); }
   .rename { flex: 1; display: flex; padding: 4px; }
   .rename input { flex: 1; padding: 6px 8px; font: inherit; font-size: 13px; border: 0; outline: 0; box-shadow: inset 0 0 0 2px var(--navy); }
-  .confirm { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: #fbe9e5; font-size: 12px; color: #6e2a1f; }
+  .confirm { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: var(--dest-soft); font-size: 12px; color: var(--dest-ink); }
   .confirm .row { display: flex; gap: 6px; justify-content: flex-end; }
   .confirm button { padding: 4px 10px; font-size: 12px; }
 </style>

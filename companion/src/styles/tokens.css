@@ -1,7 +1,42 @@
 /* SPA design tokens: a pixel world in navy, cream and gold (palette from
    experiments/2026-12-01-settings-ui-mockup). */
 :root {
-  --navy: #1f2a44; --ink: #1f2a44; --night: #121a2c; --cream: #f4ecd8; --paper: #fbf6ea;
-  --line: #d9ccab; --muted: #6c6556; --gold: #e3a832; --gold-soft: #f6dc9a; --brown: #7a4a2b;
-  --ok: #3f7a4a; --rev: #2f6f7d; --sens: #9a6414; --dest: #a63d2d; --unk: #6a5c80;
+  /* Core palette */
+  --navy: #1f2a44;
+  --navy-2: #2c3b5e;
+  --navy-3: #39486d;
+  --navy-border: #45516a;
+  --ink: #1f2a44;
+  --night: #121a2c;
+  --cream: #f4ecd8;
+  --paper: #fbf6ea;
+  --surface: #fffdf7;
+  --surface-raised: #ffffff;
+  --line: #d9ccab;
+  --line-strong: #bfa97c;
+  --muted: #655e50;
+  --placeholder: #726a59;
+  --gold: #e3a832;
+  --gold-soft: #f6dc9a;
+  --brown: #7a4a2b;
+
+  /* Semantic roles */
+  --ok: #3f7a4a;
+  --ok-hover: #356a3f;
+  --ok-soft: #e6f3e8;
+  --ok-bright: #8fd18f;
+  --rev: #2f6f7d;
+  --sens: #9a6414;
+  --warn-soft: #fbf1d9;
+  --warn-ink: #7a4f06;
+  --dest: #a63d2d;
+  --dest-hover: #8c3123;
+  --dest-soft: #fbe9e5;
+  --dest-ink: #6e2a1f;
+  --unk: #6a5c80;
+
+  /* Pixel depth tokens */
+  --shadow-sm: 2px 2px 0 rgba(18, 26, 44, 0.16);
+  --shadow-card: 3px 3px 0 var(--line);
+  --shadow-pop: 4px 4px 0 rgba(18, 26, 44, 0.24);
 }

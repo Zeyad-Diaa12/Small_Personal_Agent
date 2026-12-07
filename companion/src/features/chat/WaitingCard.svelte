@@ -37,6 +37,7 @@
   <div class="whead">
     <Icon name="person" size={14} />
     <span>Your turn</span>
+    <span class="pulse" aria-hidden="true"></span>
   </div>
   <div class="wbody">
     <p class="why">{reason}</p>
@@ -47,7 +48,7 @@
     {/if}
     {#if action === "sign_in_window"}
       <button class="ghost wide" disabled={sending || opened} onclick={openWindow}>
-        <Icon name="globe" size={11} /> {opened ? "Window open" : "Sign in in a normal window"}
+        <Icon name="globe" size={12} /> {opened ? "Window open" : "Sign in in a normal window"}
       </button>
     {/if}
     <div class="actions">
@@ -61,13 +62,29 @@
 </div>
 
 <style>
-  .waiting { background: #fff; border: 2px solid var(--navy); box-shadow: 3px 3px 0 var(--line); }
-  .whead { display: flex; align-items: center; gap: 8px; padding: 8px 10px; color: var(--navy); background: var(--gold); font-size: 13px; font-weight: 700; }
-  .wbody { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
-  .why { margin: 0; font-size: 12.5px; color: var(--ink); line-height: 1.45; overflow-wrap: anywhere; }
-  .note { margin: 0; font-size: 11.5px; color: var(--muted); }
+  .waiting {
+    background: var(--surface-raised);
+    border: 2px solid var(--navy);
+    box-shadow: var(--shadow-card);
+  }
+  .whead {
+    display: flex; align-items: center; gap: 8px;
+    padding: 8px 11px; color: var(--navy); background: var(--gold);
+    font-size: 13px; font-weight: 700;
+  }
+  .pulse {
+    margin-left: auto; width: 8px; height: 8px; background: var(--navy);
+    animation: wait-blink 1.1s steps(2) infinite;
+  }
+  @keyframes wait-blink { 50% { opacity: 0.3; } }
+  .wbody { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .why { margin: 0; font-size: 12.5px; color: var(--ink); line-height: 1.48; overflow-wrap: anywhere; }
+  .note { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-  .actions button { display: inline-flex; gap: 6px; align-items: center; }
+  .actions button { min-height: 30px; padding: 5px 10px; }
   .grow { flex: 1; }
-  .wide { display: inline-flex; gap: 6px; align-items: center; justify-content: center; width: 100%; margin-top: 2px; }
+  .wide { width: 100%; min-height: 32px; margin-top: 2px; }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse { animation: none; }
+  }
 </style>

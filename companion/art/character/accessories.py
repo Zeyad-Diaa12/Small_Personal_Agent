@@ -19,14 +19,15 @@ from character.parts import GLASSES, TORSO_X, TORSO_Y, _row
 from character.pose import Pose, cut_in_front
 
 ACCESSORIES = [
-    "hat", "crown", "bandana", "cat_ears", "bow", "flower", "headphones", "glasses", "earrings",
-    "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
+    "hat", "cap", "crown", "halo", "bandana", "cat_ears", "bow", "flower", "headphones",
+    "glasses", "sunglasses", "earrings", "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
 ]  # fmt: skip
 # Layer names in drawing order: BACK behind the body, FRONT in front of it (and of the face).
 BACK = ["wings", "cape_back", "backpack_back"]
 FRONT = [
     "backpack_front", "necklace", "scarf", "bowtie", "cape_front", "earrings", "glasses",
-    "bandana", "cat_ears", "hat", "flower", "bow", "crown", "headphones",
+    "sunglasses", "bandana", "cat_ears", "hat", "cap", "flower", "bow", "crown", "halo",
+    "headphones",
 ]  # fmt: skip
 LAYERS = {
     "cape": ["cape_back", "cape_front"],
@@ -34,9 +35,24 @@ LAYERS = {
     **{name: [name] for name in ACCESSORIES if name not in ("cape", "backpack")},
 }
 # Worn on the same spot: choosing one takes the others off.
-EXCLUSIVE = [["hat", "crown", "bandana", "cat_ears"], ["scarf", "bowtie", "necklace"]]
+EXCLUSIVE = [
+    ["hat", "cap", "crown", "bandana", "cat_ears"],
+    ["glasses", "sunglasses"],
+    ["scarf", "bowtie", "necklace"],
+]
 # On the head, so they still show in bed.
-HEAD_ITEMS = {"hat", "crown", "bandana", "cat_ears", "bow", "flower", "headphones", "earrings"}
+HEAD_ITEMS = {
+    "hat",
+    "cap",
+    "crown",
+    "halo",
+    "bandana",
+    "cat_ears",
+    "bow",
+    "flower",
+    "headphones",
+    "earrings",
+}
 
 
 # A knitted beanie with a pom-pom, head-local (28 wide). It covers the hair down to the brim on
@@ -274,9 +290,40 @@ WINGS: Grid = _merge(
     _mirror([_row(WING_X, r, SIZE) for r in _WING]),
 )
 
+# Sleek dark sunglasses with diagonal lens highlights, head-local at (8, 11) like GLASSES.
+SUNGLASSES: Grid = [
+    "$$$$$$$$$$$$",
+    "$#!!@$$#!!@$",
+    "$!#!!$$!#!!$",
+    "$!!@!$$!!@!$",
+    ".$@@@..@@@.$",
+    "..$$$..$$$..",
+]
+
+# A golden halo resting lightly above the crown (head-local).
+HALO: Grid = [
+    _row(8, "..$$$$$$$$.."),
+    _row(7, ".$$##!!!!##$$."),
+    _row(7, ".$!@$$$$$$@!$."),
+    _row(8, "..$$$$$$$$.."),
+]
+
+# A baseball cap with a side visor (head-local).
+CAP: Grid = [
+    _row(12, "$$$$"),
+    _row(8, "$$$$####$$$$"),
+    _row(6, "$$##!!!!!!!!$$"),
+    _row(5, "$#!!!!!!!!!!!!$"),
+    _row(4, "$#!!!!!!!!!!!!!@$"),
+    _row(3, "$#!!!!!!!!!!!!!!@$"),
+    _row(2, "$@@@@@@@@@@@@@@@@@@@@@@$"),
+    _row(2, "$!!!!!!!!!!!!!!!!!!!!@@@@$", 30),
+    _row(2, "$$$$$$$$$$$$$$$$$$$$$$$$$$", 30),
+]
+
 _HEAD_ART: dict[str, Grid] = {
-    "hat": HAT, "crown": CROWN, "bandana": BANDANA, "bow": BOW, "headphones": HEADPHONES,
-    "earrings": EARRINGS, "cat_ears": CAT_EARS, "flower": FLOWER,
+    "hat": HAT, "cap": CAP, "crown": CROWN, "halo": HALO, "bandana": BANDANA, "bow": BOW,
+    "headphones": HEADPHONES, "earrings": EARRINGS, "cat_ears": CAT_EARS, "flower": FLOWER,
 }  # fmt: skip
 
 
@@ -299,6 +346,7 @@ def layers(p: Pose) -> dict[str, Canvas]:
         out["necklace"].stamp(for_accessory("necklace", NECKLACE), TORSO_X, ty)
         out["wings"].stamp(for_accessory("wings", WINGS), 0, WING_Y + p.body_dy)
         out["glasses"].stamp(for_accessory("glasses", GLASSES), hx + 8, hy + 11)
+        out["sunglasses"].stamp(for_accessory("sunglasses", SUNGLASSES), hx + 8, hy + 11)
     for name in FRONT:
         cut_in_front(out[name], p)
     return out

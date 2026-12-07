@@ -39,8 +39,8 @@
     onreactionend: () => void;
   } = $props();
 
-  // Carried along while the mouse button is held: either reaction loops until it is let go.
-  const looping = $derived(dragging && (reaction === "held" || reaction === "carried"));
+  // Carried along while the mouse button is held: loops until it is let go.
+  const looping = $derived(dragging && (reaction === "held" || reaction === "carried" || reaction === "zoom"));
 </script>
 
 <div
@@ -116,6 +116,44 @@
   .m-love { animation: float 1200ms steps(8) both; }
   .m-cheer { animation: hop2 800ms steps(8) both; }
   .m-carried.carried { animation: ride 1040ms steps(8) infinite; }
+  .m-dance { animation: groove 1120ms steps(8) both; }
+  .m-shy { animation: shy-sway 920ms steps(6) both; }
+  .m-proud { animation: proud-pop 960ms steps(6) both; }
+  .m-zoom.carried { animation: swoop 880ms steps(8) infinite; }
+  .m-flop { animation: flop-bounce 760ms steps(6) both; }
+  @keyframes groove {
+    0%, 100% { translate: 0 0; }
+    15% { translate: -3px -6px; }
+    30% { translate: 0 0; }
+    50% { translate: 3px -6px; }
+    65% { translate: 0 0; }
+    82% { translate: -3px -3px; }
+  }
+  @keyframes shy-sway {
+    0%, 100% { translate: 0 0; }
+    25% { translate: -3px 0; scale: 0.98 1.01; }
+    55% { translate: 3px 0; scale: 0.98 1.01; }
+    80% { translate: -3px 0; }
+  }
+  @keyframes proud-pop {
+    0%, 100% { translate: 0 0; scale: 1 1; }
+    20% { translate: 0 -9px; scale: 1.05 1.05; }
+    55% { translate: 0 -6px; scale: 1.03 1.03; }
+    80% { translate: 0 0; scale: 1.04 0.96; }
+  }
+  @keyframes swoop {
+    0%, 100% { translate: -6px -18px; rotate: -5deg; }
+    25% { translate: 3px -21px; rotate: 3deg; }
+    50% { translate: 9px -15px; rotate: 6deg; }
+    75% { translate: 0px -18px; rotate: -2deg; }
+  }
+  @keyframes flop-bounce {
+    0% { scale: 1.12 0.86; translate: 0 3px; }
+    30% { scale: 0.94 1.06; translate: 0 -9px; }
+    55% { scale: 1.06 0.94; translate: 0 0; }
+    78% { scale: 0.98 1.03; translate: 0 -3px; }
+    100% { scale: 1 1; translate: 0 0; }
+  }
   @keyframes startle { 0%, 100% { translate: 0 0; } 20% { translate: 0 -15px; scale: 0.95 1.07; } 50% { translate: 0 -6px; } 75% { translate: 0 0; scale: 1.06 0.94; } }
   @keyframes rattle { 0%, 100% { translate: 0 0; } 12%, 62% { translate: -3px -3px; } 37%, 87% { translate: 3px 0; } 25%, 75% { translate: 0 -3px; } }
   @keyframes float { 0%, 100% { translate: 0 0; } 30% { translate: 0 -6px; scale: 1.03 1.03; } 60% { translate: 0 -9px; } 85% { translate: 0 -3px; } }

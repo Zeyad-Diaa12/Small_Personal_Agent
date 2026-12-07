@@ -21,7 +21,7 @@
     /fail|blocked|kill|invalid/.test(k) ? "bad" : /approval|check/.test(k) ? "ask" : /completed|result/.test(k) ? "ok" : "";
 </script>
 
-<div class="filter"><input bind:value={filter} placeholder="Filter, e.g. delete_file or approval" aria-label="Filter the log" /><small>{shownAudit.length} entries · {coreState?.data_dir}\audit.jsonl</small></div>
+<div class="filter"><input bind:value={filter} placeholder="Filter, e.g. delete_file or approval" aria-label="Filter the log" /><small>{shownAudit.length} {shownAudit.length === 1 ? "entry" : "entries"} · {coreState?.data_dir}\audit.jsonl</small></div>
 <section class="panel flush">
   <ol class="audit">
     {#each shownAudit as e}
@@ -44,16 +44,19 @@
 </section>
 
 <style>
-  .filter { display: flex; align-items: center; gap: 12px; }
-  .filter input { flex: 1; max-width: 360px; }
-  .filter small { color: var(--muted); font-size: 11.5px; }
+  .filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; }
+  .filter input { flex: 1; min-width: 220px; max-width: 380px; }
+  .filter small { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
   .audit { list-style: none; margin: 0; padding: 0; }
-  .audit li { display: grid; grid-template-columns: 150px 130px 1fr; gap: 12px; padding: 9px 18px; border-top: 2px solid var(--cream); font-size: 12.5px; align-items: baseline; }
+  .audit li { display: grid; grid-template-columns: 150px 136px 1fr; gap: 12px; padding: 10px 18px; border-top: 2px solid var(--cream); font-size: 12.5px; align-items: baseline; transition: background-color 110ms ease-out; }
+  .audit li:not(.empty):hover { background: rgba(244, 236, 216, 0.38); }
   .audit li:first-child { border-top: 0; }
-  .audit li.empty { display: block; color: var(--muted); }
+  .audit li.empty { display: block; color: var(--muted); padding: 18px; text-align: center; }
   .time { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-  .kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--navy); }
-  .kind.bad { color: var(--dest); } .kind.ask { color: var(--sens); } .kind.ok { color: var(--ok); }
+  .kind { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--navy); padding: 1px 6px; background: var(--cream); width: max-content; }
+  .kind.bad { color: var(--dest-ink); background: var(--dest-soft); }
+  .kind.ask { color: var(--warn-ink); background: var(--warn-soft); }
+  .kind.ok { color: var(--ok); background: var(--ok-soft); }
   .answer { color: var(--ink); white-space: pre-line; }
   .what { min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
 </style>

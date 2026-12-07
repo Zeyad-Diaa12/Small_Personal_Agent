@@ -18,6 +18,7 @@
   let { onsuggest }: { onsuggest: (text: string) => void } = $props();
 
   let log: HTMLDivElement | undefined = $state();
+  let awayFromBottom = $state(false);
   // The reply copied last, shown as "Copied" for a moment.
   let copied = $state("");
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -75,16 +76,29 @@
     }
   }
 
+  function onScroll() {
+    if (!log) return;
+    awayFromBottom = log.scrollHeight - log.scrollTop - log.clientHeight > 64;
+  }
+
+  function jumpToBottom() {
+    log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    awayFromBottom = false;
+  }
+
   $effect(() => {
     core.chat.length;
     core.approvals.length;
     core.waiting;
     core.busy;
-    tick().then(() => log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" }));
+    tick().then(() => {
+      if (!awayFromBottom) log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    });
   });
 </script>
 
-<div class="log" bind:this={log} role="log" aria-live="polite">
+<div class="log-wrap">
+<div class="log" bind:this={log} onscroll={onScroll} role="log" aria-live="polite">
   {#if connecting}
     <p class="hint">{core.error ? "Starting the agent core. The first start can take a few seconds." : "Connecting…"}</p>
   {:else if core.model.state === "missing" || core.model.state === "error"}
@@ -110,6 +124,7 @@
           <button class="chip" onclick={() => onsuggest(s)}><Icon name="send" size={10} />{s}</button>
         {/each}
       </div>
+      <p class="drop-tip"><Icon name="clip" size={11} /> Tip: drop files or screenshots right here</p>
     </div>
   {/if}
 
@@ -218,24 +233,44 @@
     </div>
   {/if}
 </div>
+{#if awayFromBottom}
+  <button type="button" class="jump" onclick={jumpToBottom} aria-label="Jump to latest message">
+    <Icon name="chevron" size={11} /> Latest
+  </button>
+{/if}
+</div>
 
 <style>
+  .log-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .log {
-    flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px 14px 12px; display: flex; flex-direction: column; gap: 12px;
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 14px 14px; display: flex; flex-direction: column; gap: 12px;
     background-image: radial-gradient(rgba(31, 42, 68, 0.06) 1px, transparent 1px); background-size: 12px 12px;
     /* The window turns selection off so the character can be dragged; the chat is text to copy. */
     user-select: text; cursor: auto;
   }
+  .jump {
+    position: absolute; right: 14px; bottom: 10px; z-index: 6;
+    display: inline-flex; align-items: center; gap: 5px;
+    min-height: 28px; padding: 4px 10px; font-size: 11.5px; font-weight: 800;
+    background: var(--navy); color: var(--cream); border: 2px solid var(--gold);
+    box-shadow: var(--shadow-sm);
+  }
+  .jump:hover:not(:disabled) { background: var(--navy-2); color: #fff; }
+  .drop-tip {
+    display: inline-flex; align-items: center; gap: 6px; margin: 10px 0 0;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .drop-tip :global(svg) { color: var(--brown); }
   .log :global(button) { user-select: none; }
   .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 88%; }
   .reply .msg { max-width: 100%; }
   .reply-actions { display: flex; align-items: center; gap: 6px; }
   .copy {
-    display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; font-size: 11px; font-weight: 600;
-    color: var(--muted); background: transparent; border: 0; opacity: 0; transition: opacity 120ms;
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; font-size: 11px; font-weight: 650;
+    color: var(--muted); background: transparent; border: 0; box-shadow: none; opacity: 0; transition: opacity 120ms ease-out, color 120ms ease-out, background-color 120ms ease-out;
   }
   .reply:hover .copy, .copy:focus-visible, .copy.done { opacity: 1; }
-  .copy:hover { color: var(--navy); }
+  .copy:hover:not(:disabled) { color: var(--navy); background: var(--cream); box-shadow: none; }
   .copy.done { color: var(--ok); }
   @media (hover: none) { .copy { opacity: 1; } }
   /* children include other components' elements (tool steps, approval cards) */
@@ -250,11 +285,12 @@
   .sub { margin: 0 0 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
   .chips { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
   .chip {
-    display: flex; justify-content: flex-start; align-items: center; gap: 8px; font-weight: 500; font-size: 12.5px; padding: 8px 10px;
-    border: 2px solid var(--line); background: #fff; text-align: left; color: var(--ink);
+    display: flex; justify-content: flex-start; align-items: center; gap: 8px; font-weight: 550; font-size: 12.5px; padding: 9px 11px;
+    border: 2px solid var(--line); background: var(--surface-raised); text-align: left; color: var(--ink);
+    box-shadow: 2px 2px 0 var(--cream);
   }
-  .chip :global(svg) { color: var(--gold); }
-  .chip:hover { border-color: var(--navy); background: var(--gold-soft); }
+  .chip :global(svg) { color: var(--brown); flex: none; }
+  .chip:hover:not(:disabled) { border-color: var(--navy); background: var(--gold-soft); box-shadow: 2px 2px 0 var(--navy); }
 
   /* messages: pixel-cornered cards */
   .msg {
@@ -275,7 +311,7 @@
   }
   .attached li :global(svg) { color: var(--gold); flex: none; }
   .msg.agent { align-self: flex-start; background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
-  .msg.error { align-self: stretch; max-width: none; background: #fbe9e5; box-shadow: inset 4px 0 0 var(--dest); padding-left: 14px; color: #6e2a1f; }
+  .msg.error { align-self: stretch; max-width: none; background: var(--dest-soft); border: 2px solid var(--dest); padding: 9px 12px; color: var(--dest-ink); clip-path: none; }
   .msg.error b { display: block; font-size: 13px; }
   .msg.error p { margin: 3px 0 0; font-size: 12.5px; }
   .thinking { display: inline-flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
@@ -293,17 +329,17 @@
   .summary summary:hover { color: var(--ink); }
   .summary summary::-webkit-details-marker { display: none; }
   .memory {
-    align-self: stretch; display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink);
-    padding: 5px 6px 5px 8px; background: var(--gold-soft); box-shadow: inset 3px 0 0 var(--gold);
+    align-self: stretch; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink);
+    padding: 6px 8px 6px 10px; background: var(--warn-soft); border: 2px solid var(--gold);
   }
   .memory > :global(svg) { color: var(--navy); flex: none; }
   .mlabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mlabel b { font-weight: 700; color: var(--navy); }
   .mtext { color: var(--ink); }
-  .memory.undone { background: transparent; box-shadow: inset 3px 0 0 var(--line); color: var(--muted); }
+  .memory.undone { background: var(--surface); border-color: var(--line); color: var(--muted); }
   .memory.undone .mtext { text-decoration: line-through; color: var(--muted); }
-  .undo { flex: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border: 2px solid var(--navy); background: #fff; color: var(--navy); }
-  .undo:hover { background: var(--navy); color: var(--cream); }
+  .undo { flex: none; font-size: 11px; font-weight: 700; padding: 3px 9px; border: 2px solid var(--navy); background: var(--surface-raised); color: var(--navy); }
+  .undo:hover:not(:disabled) { background: var(--navy); color: var(--cream); }
   .mnote { margin: -8px 0 0; font-size: 11px; color: var(--muted); }
   .summary p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; color: var(--ink); }
 

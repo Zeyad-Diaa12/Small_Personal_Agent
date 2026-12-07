@@ -1,7 +1,7 @@
 {
   "version": 2,
   "frames": "spa-companion.json",
-  "keys": "KHhLOSsomBM1wJjAaqZdz8Cc56RPpn9WG7234DYyTtEeNVXFfUIrlbgiQku0vx+=~\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012a\u012b\u012c\u012d\u012e\u012f\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013a\u013b",
+  "keys": "KHhLOSsomBM1wJjAaqZdz8Cc56RPpn9WG7234DYyTtEeNVXFfUIrlbgiQku0vx+=~\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012a\u012b\u012c\u012d\u012e\u012f\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013a\u013b\u013c\u013d\u013e\u013f\u0140\u0141\u0142\u0143\u0144\u0145\u0146\u0147",
   "palette": {
     "K": "#2b1d1c",
     "H": "#8b4a2b",
@@ -127,7 +127,19 @@
     "\u0138": "#f8f6f0",
     "\u0139": "#cec8d6",
     "\u013a": "#ffffff",
-    "\u013b": "#6e6882"
+    "\u013b": "#6e6882",
+    "\u013c": "#2e3448",
+    "\u013d": "#181c2a",
+    "\u013e": "#92c2e8",
+    "\u013f": "#121420",
+    "\u0140": "#f8d454",
+    "\u0141": "#d6a22a",
+    "\u0142": "#fff6b8",
+    "\u0143": "#8a5c16",
+    "\u0144": "#3872ba",
+    "\u0145": "#26528e",
+    "\u0146": "#6ca4e2",
+    "\u0147": "#182e54"
   },
   "slots": {
     "hair": {
@@ -277,6 +289,24 @@
       "shadow": "\u0139",
       "highlight": "\u013a",
       "outline": "\u013b"
+    },
+    "sunglasses": {
+      "base": "\u013c",
+      "shadow": "\u013d",
+      "highlight": "\u013e",
+      "outline": "\u013f"
+    },
+    "halo": {
+      "base": "\u0140",
+      "shadow": "\u0141",
+      "highlight": "\u0142",
+      "outline": "\u0143"
+    },
+    "cap": {
+      "base": "\u0144",
+      "shadow": "\u0145",
+      "highlight": "\u0146",
+      "outline": "\u0147"
     }
   },
   "defaults": {
@@ -306,7 +336,10 @@
     "flower": "#c496e6",
     "bowtie": "#c83a46",
     "necklace": "#ecba52",
-    "wings": "#f8f6f0"
+    "wings": "#f8f6f0",
+    "sunglasses": "#2e3448",
+    "halo": "#f8d454",
+    "cap": "#3872ba"
   },
   "colors": [
     "skin",
@@ -353,13 +386,16 @@
   },
   "accessories": [
     "hat",
+    "cap",
     "crown",
+    "halo",
     "bandana",
     "cat_ears",
     "bow",
     "flower",
     "headphones",
     "glasses",
+    "sunglasses",
     "earrings",
     "scarf",
     "bowtie",
@@ -371,9 +407,14 @@
   "exclusive": [
     [
       "hat",
+      "cap",
       "crown",
       "bandana",
       "cat_ears"
+    ],
+    [
+      "glasses",
+      "sunglasses"
     ],
     [
       "scarf",
@@ -448,12 +489,15 @@
       "cape_front",
       "earrings",
       "glasses",
+      "sunglasses",
       "bandana",
       "cat_ears",
       "hat",
+      "cap",
       "flower",
       "bow",
       "crown",
+      "halo",
       "headphones",
       "quilt_diamonds",
       "quilt_stripes",
@@ -477,8 +521,14 @@
       "hat": [
         "hat"
       ],
+      "cap": [
+        "cap"
+      ],
       "crown": [
         "crown"
+      ],
+      "halo": [
+        "halo"
       ],
       "bandana": [
         "bandana"
@@ -497,6 +547,9 @@
       ],
       "glasses": [
         "glasses"
+      ],
+      "sunglasses": [
+        "sunglasses"
       ],
       "earrings": [
         "earrings"

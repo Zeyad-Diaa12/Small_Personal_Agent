@@ -144,6 +144,7 @@ class StepExecutor:
             # Apps the user chose as defaults count as named (ADR-0044).
             chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
             profile_values=self._profile_values() if session.tainted else (),
+            tool_approvals=s.tool_approvals,
         )
         key = decision.clarify_key
         if decision.action != "deny" and decision.clarify and key and key not in session.clarified:

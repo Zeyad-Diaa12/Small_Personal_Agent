@@ -3,10 +3,10 @@
 export type Tab = "start" | "companion" | "appearance" | "model" | "folders" | "tools" | "computer" | "browser" | "mcp" | "skills" | "you" | "defaults" | "memory" | "activity" | "about";
 
 export const NAV: { group: string; items: [Tab, string, string][] }[] = [
-  { group: "", items: [["start", "Getting started", "face"], ["companion", "Companion", "face"], ["appearance", "Appearance", "shirt"], ["model", "Model", "cpu"]] },
+  { group: "", items: [["start", "Getting started", "sparkle"], ["companion", "Companion", "face"], ["appearance", "Appearance", "shirt"], ["model", "Model", "cpu"]] },
   { group: "Permissions", items: [["folders", "Allowed folders", "folder"], ["tools", "Tools", "tools"]] },
-  { group: "Connections", items: [["computer", "Computer use", "monitor"], ["browser", "Browser", "search"], ["mcp", "MCP servers", "plug"], ["skills", "Skills", "bolt"]] },
-  { group: "Your data", items: [["you", "About you", "person"], ["defaults", "Default apps", "play"], ["memory", "Memory & chats", "brain"], ["activity", "Activity log", "list"]] },
+  { group: "Connections", items: [["computer", "Computer use", "monitor"], ["browser", "Browser", "globe"], ["mcp", "MCP servers", "plug"], ["skills", "Skills", "bolt"]] },
+  { group: "Your data", items: [["you", "About you", "person"], ["defaults", "Default apps", "apps"], ["memory", "Memory & chats", "brain"], ["activity", "Activity log", "list"]] },
   { group: "", items: [["about", "About", "info"]] },
 ];
 

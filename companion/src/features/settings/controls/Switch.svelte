@@ -9,7 +9,16 @@
   }: { on: boolean; set: (v: boolean) => void; label: string; disabled?: boolean } = $props();
 </script>
 
-<button class="switch" class:on role="switch" aria-checked={on} aria-label={label} {disabled} onclick={() => set(!on)}>
+<button
+  type="button"
+  class="switch"
+  class:on
+  role="switch"
+  aria-checked={on}
+  aria-label={label}
+  {disabled}
+  onclick={() => set(!on)}
+>
   <span class="word" aria-hidden="true">{on ? "On" : "Off"}</span>
   <span class="knob" aria-hidden="true"></span>
 </button>
@@ -17,30 +26,47 @@
 <style>
   .switch {
     /* 32px tall: the settings form gives every button that minimum. */
-    position: relative; flex: none; width: 66px; height: 32px; padding: 0;
+    position: relative; flex: none; width: 68px; height: 32px; padding: 0;
     border: 2px solid var(--navy); background: #e4d8b8; color: var(--navy);
-    box-shadow: inset 0 2px 0 rgba(18, 26, 44, 0.12);
+    box-shadow: inset 0 2px 0 rgba(18, 26, 44, 0.14);
+    transition: background-color 140ms ease-out, border-color 140ms ease-out;
   }
   .knob {
     position: absolute; top: 2px; left: 2px; width: 24px; height: 24px;
-    background: var(--paper); border: 2px solid var(--navy);
-    box-shadow: inset 0 -3px 0 #d9ccab;
-    transition: translate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    background: var(--surface-raised); border: 2px solid var(--navy);
+    box-shadow: inset 0 -3px 0 var(--line), inset 0 2px 0 #fff;
+    transition: translate 160ms cubic-bezier(0.22, 1, 0.36, 1), width 90ms ease-out, box-shadow 140ms ease-out;
+  }
+  /* Subtle 2-pixel tactile grip notch inside the knob */
+  .knob::after {
+    content: ""; position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+    width: 6px; height: 8px;
+    background: linear-gradient(90deg, var(--line-strong) 0 2px, transparent 2px 4px, var(--line-strong) 4px 6px);
   }
   .word {
-    position: absolute; top: 0; bottom: 0; right: 7px; display: grid; place-items: center;
+    position: absolute; top: 0; bottom: 0; right: 8px; display: grid; place-items: center;
     font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    user-select: none;
   }
-  .switch.on { background: var(--ok); color: #fff; }
-  .switch.on .knob { translate: 34px 0; box-shadow: inset 0 -3px 0 var(--gold-soft); }
-  .switch.on .word { right: auto; left: 8px; }
-  .switch:hover:not(:disabled) { background: #d6c79f; }
-  .switch.on:hover:not(:disabled) { background: #356a3f; }
+  .switch.on {
+    background: var(--ok); color: #fff;
+    box-shadow: inset 0 2px 0 rgba(18, 26, 44, 0.2);
+  }
+  .switch.on .knob {
+    translate: 36px 0;
+    box-shadow: inset 0 -3px 0 var(--gold-soft), inset 0 2px 0 #fff;
+  }
+  .switch.on .knob::after {
+    background: linear-gradient(90deg, var(--gold) 0 2px, transparent 2px 4px, var(--gold) 4px 6px);
+  }
+  .switch.on .word { right: auto; left: 9px; }
+  .switch:hover:not(:disabled) { background: #d6c79f; box-shadow: inset 0 2px 0 rgba(18, 26, 44, 0.14); }
+  .switch.on:hover:not(:disabled) { background: var(--ok-hover); box-shadow: inset 0 2px 0 rgba(18, 26, 44, 0.2); }
   .switch:active:not(:disabled) { transform: none; }
   .switch:active:not(:disabled) .knob { width: 27px; }
-  .switch.on:active:not(:disabled) .knob { translate: 31px 0; }
+  .switch.on:active:not(:disabled) .knob { translate: 33px 0; }
   .switch:disabled { opacity: 0.45; }
   @media (prefers-reduced-motion: reduce) {
-    .knob { transition: none; }
+    .switch, .knob { transition: none; }
   }
 </style>

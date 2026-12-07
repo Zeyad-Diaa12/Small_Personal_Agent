@@ -104,12 +104,16 @@
 
 <style>
   .report {
-    align-self: stretch; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--ink);
-    padding: 7px 8px 8px 10px; background: #fff; border: 2px solid var(--line); box-shadow: inset 3px 0 0 var(--navy);
+    align-self: stretch; display: flex; flex-direction: column; gap: 7px; font-size: 11.5px; color: var(--ink);
+    padding: 0 0 9px; background: var(--surface-raised); border: 2px solid var(--line);
+    box-shadow: 0 2px 0 rgba(217, 204, 171, 0.45);
   }
-  header { display: flex; align-items: center; gap: 6px; color: var(--navy); }
-  header b { font-weight: 700; }
-  ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+  header {
+    display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+    background: var(--cream); border-bottom: 2px solid var(--line); color: var(--navy);
+  }
+  header b { font-weight: 700; font-size: 12px; }
+  ul { margin: 0; padding: 0 10px; list-style: none; display: flex; flex-direction: column; gap: 4px; }
   /* On a narrow panel the note moves under the name rather than squeezing it. */
   li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; min-width: 0; }
   .verb { flex: none; font-weight: 700; color: var(--navy); }
@@ -118,18 +122,19 @@
   li.gone .verb { color: var(--dest); }
   .more { color: var(--muted); }
   .untracked, .result {
-    display: flex; align-items: flex-start; gap: 6px; margin: 0; line-height: 1.4; overflow-wrap: anywhere;
+    display: flex; align-items: flex-start; gap: 6px; margin: 0 10px; line-height: 1.42; overflow-wrap: anywhere;
   }
-  .untracked { padding: 5px 7px; background: var(--gold-soft); color: var(--ink); }
+  .untracked { padding: 6px 8px; background: var(--warn-soft); border: 1px solid var(--gold); color: var(--ink); }
   .untracked :global(svg), .result :global(svg) { flex: none; margin-top: 2px; color: var(--navy); }
-  .result { font-weight: 700; color: var(--navy); }
+  .result { font-weight: 700; color: var(--ok); }
   .skipped .what { color: var(--muted); }
-  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 2px 10px 0; }
   .hint { font-size: 10.5px; color: var(--muted); }
-  .undo { flex: none; font-size: 11px; font-weight: 700; padding: 3px 10px; border: 2px solid var(--navy); background: #fff; color: var(--navy); }
+  .undo { flex: none; font-size: 11px; font-weight: 700; padding: 4px 10px; border: 2px solid var(--navy); background: var(--surface-raised); color: var(--navy); }
   .undo:hover:not(:disabled) { background: var(--navy); color: var(--cream); }
   .undo:disabled { opacity: 0.55; cursor: default; }
-  .report.undone { box-shadow: inset 3px 0 0 var(--line); }
+  .report.undone { border-color: var(--line); opacity: 0.85; }
+  .report.undone header { background: var(--paper); color: var(--muted); }
   .report.undone ul:not(.skipped) li:not(.kept) .what { text-decoration: line-through; color: var(--muted); }
-  .error { margin: 0; font-size: 11px; color: var(--dest); }
+  .error { margin: 0 10px; font-size: 11px; color: var(--dest); }
 </style>

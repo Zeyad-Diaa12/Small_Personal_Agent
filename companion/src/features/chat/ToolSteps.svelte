@@ -23,18 +23,22 @@
 </ol>
 
 <style>
-  .steps { list-style: none; margin: 0; padding: 2px 0 2px 2px; display: flex; flex-direction: column; gap: 6px; position: relative; align-self: stretch; min-width: 0; }
-  .steps::before { content: ""; position: absolute; left: 9px; top: 10px; bottom: 10px; width: 2px; background: var(--line); }
+  .steps {
+    list-style: none; margin: 0; padding: 7px 10px; display: flex; flex-direction: column; gap: 6px;
+    position: relative; align-self: stretch; min-width: 0;
+    background: var(--surface); border: 2px solid var(--cream);
+  }
+  .steps::before { content: ""; position: absolute; left: 17px; top: 15px; bottom: 15px; width: 2px; background: var(--line); }
   .step { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; max-width: 100%; position: relative; }
   .mark {
-    display: grid; place-items: center; width: 16px; height: 16px; flex: none; background: var(--paper);
+    display: grid; place-items: center; width: 16px; height: 16px; flex: none; background: var(--surface-raised);
     box-shadow: inset 0 0 0 2px var(--line); color: var(--muted);
   }
   .step.ok .mark { color: #fff; background: var(--ok); box-shadow: none; }
   .step.failed .mark { color: #fff; background: var(--dest); box-shadow: none; }
   .step.running .mark { color: var(--navy); box-shadow: inset 0 0 0 2px var(--navy); }
-  .step.failed { color: #6e2a1f; }
+  .step.failed { color: var(--dest-ink); }
   .name { font-weight: 700; color: var(--ink); flex: none; min-width: 0; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name::first-letter { text-transform: uppercase; }
-  .arg { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 2ch; padding: 1px 6px; background: rgba(31, 42, 68, 0.06); }
+  .arg { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 2ch; padding: 1px 6px; background: var(--surface-raised); border: 1px solid var(--line); color: var(--navy); }
 </style>

@@ -115,16 +115,17 @@
   li + li { margin-top: 2px; }
   code {
     font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.86em;
-    background: var(--cream); padding: 1px 4px; border-radius: 2px; word-break: break-all;
+    background: var(--cream); color: var(--navy); border: 1px solid var(--line); padding: 0 4px; word-break: break-all;
   }
   .code { margin: 6px 0 0; border: 2px solid var(--navy); background: var(--navy); }
-  figcaption { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); padding: 3px 8px 2px; }
+  figcaption { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); padding: 4px 10px 3px; border-bottom: 1px solid var(--navy-border); }
   pre {
-    margin: 0; padding: 8px 10px; overflow-x: auto; max-height: 260px; background: #18213a; color: #f4ecd8;
+    margin: 0; padding: 9px 10px; overflow-x: auto; max-height: 260px; background: #18213a; color: var(--cream);
     font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow-wrap: normal;
   }
-  .table { overflow-x: auto; max-width: 100%; border: 2px solid var(--line); }
+  .table { overflow-x: auto; max-width: 100%; border: 2px solid var(--line); background: var(--surface-raised); }
   table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
-  th, td { padding: 4px 8px; text-align: left; border-top: 1px solid var(--line); vertical-align: top; max-width: 220px; overflow-wrap: break-word; word-break: normal; }
-  th { background: var(--cream); border-top: 0; font-weight: 700; }
+  th, td { padding: 5px 8px; text-align: left; border-top: 1px solid var(--line); vertical-align: top; max-width: 220px; overflow-wrap: break-word; word-break: normal; }
+  th { background: var(--cream); border-top: 0; font-weight: 700; color: var(--navy); }
+  tbody tr:nth-child(even) td { background: var(--paper); }
 </style>

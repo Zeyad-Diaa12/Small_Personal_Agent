@@ -76,29 +76,30 @@
     display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 6px 0 10px; flex: none;
     background: var(--navy); color: var(--cream);
   }
-  .avatar { width: 34px; height: 34px; flex: none; overflow: hidden; background: #2c3b5e; box-shadow: inset 0 0 0 2px #3b4c74; position: relative; }
-  .avatar :global(canvas) { position: absolute; left: -7px; top: -24px; }
+  .avatar { width: 34px; height: 34px; flex: none; overflow: hidden; background: var(--navy-2); border: 2px solid var(--navy-border); position: relative; }
+  .avatar :global(canvas) { position: absolute; left: -9px; top: -26px; }
   .who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; gap: 1px; }
   .who b { font-size: 14px; letter-spacing: 0.06em; display: flex; align-items: center; gap: 7px; }
-  .who small { font-size: 11.5px; color: #b9b1a0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who small { font-size: 11.5px; color: #cbc2af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { width: 7px; height: 7px; background: var(--gold); flex: none; }
-  .dot.ready { background: #8fd18f; }
+  .dot.ready { background: var(--ok-bright); }
   .dot.busy { background: var(--gold); animation: blink 1s steps(2) infinite; }
-  .dot.off { background: #8a826f; }
+  .dot.off { background: var(--placeholder); }
   @keyframes blink { 50% { opacity: 0.35; } }
   .tools { display: flex; gap: 2px; }
-  .ic { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--cream); }
-  .ic:hover:not(:disabled) { background: rgba(244, 236, 216, 0.14); }
+  .ic { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--cream); box-shadow: none; }
+  .ic:hover:not(:disabled) { background: rgba(244, 236, 216, 0.16); box-shadow: none; }
+  .ic:active:not(:disabled) { transform: none; }
   .ic:disabled { opacity: 0.35; }
-  .ic.on { background: rgba(244, 236, 216, 0.2); color: var(--gold); }
+  .ic.on { background: rgba(244, 236, 216, 0.22); color: var(--gold); }
 
-  .meter { position: relative; height: 4px; flex: none; background: #2c3b5e; }
-  .meter .fill { position: absolute; inset: 0 auto 0 0; background: #8fd18f; transition: width 300ms ease-out; }
+  .meter { position: relative; height: 5px; flex: none; background: var(--navy-2); }
+  .meter .fill { position: absolute; inset: 0 auto 0 0; background: var(--ok-bright); transition: width 300ms ease-out; }
   .meter.past .fill { background: var(--gold); }
-  .meter .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cream); opacity: 0.7; }
+  .meter .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cream); opacity: 0.8; }
   .quit {
     display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; font-size: 12.5px;
-    background: #fbe9e5; border-bottom: 2px solid var(--dest); color: #6e2a1f;
+    background: var(--dest-soft); border-bottom: 2px solid var(--dest); color: var(--dest-ink);
   }
   .row { display: flex; gap: 8px; justify-content: flex-end; }
 
