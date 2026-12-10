@@ -90,9 +90,12 @@ class Tool:
     steer: Callable[[dict[str, Any], str, str], tuple[str, str] | None] = field(
         default=lambda a, words, latest: None
     )
-    # Whether the tool is offered at all, from what the user wrote in this chat: a tool for one
-    # kind of request is left out until they ask for it (2026-12-07).
+    # Whether the tool is sent with every request, from what the user wrote in this chat. When
+    # not, it waits behind find_tools like a deferred one (2026-12-07, ADR-0053).
     offered: Callable[[str], bool] = field(default=lambda words: True)
+    # Whether the tool only looks at something that changes by itself (waiting, reading a page
+    # or a window): calling it again with the same result is not a loop yet (ADR-0053).
+    watches: bool = False
     # What to do instead when the user's current message did not ask for this and no card
     # was approved: a result for the model, or None to run the call (ADR-0036 note).
     unasked: Callable[[dict[str, Any], str], str | None] = field(default=lambda a, words: None)

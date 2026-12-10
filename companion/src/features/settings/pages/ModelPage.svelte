@@ -371,6 +371,7 @@
         <label>Answer length <small>max tokens</small><input type="number" min="128" bind:value={s.model.max_tokens} /></label>
         <label>Most steps per task <small>a ceiling; loops stop on their own</small><input type="number" min="1" max="200" bind:value={s.max_steps} /></label>
         <div class="inline"><Switch on={s.model.reasoning} set={(v) => (s.model.reasoning = v)} label="Reasoning" /><span>Reasoning <small>slower, sometimes better</small></span></div>
+        <div class="inline"><Switch on={s.outcome_check !== false} set={(v) => (s.outcome_check = v)} label="Check finished tasks" /><span>Check finished tasks <small>says when it is not sure a task worked</small></span></div>
       {/if}
     </div>
   </details>

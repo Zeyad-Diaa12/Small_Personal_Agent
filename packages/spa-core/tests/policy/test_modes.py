@@ -22,7 +22,7 @@ def test_auto_runs_what_manual_asks_for(tools, check, tmp_path: Path) -> None:
         ("fetch_url", {"url": "https://example.com"}),
         ("clipboard_read", {}),
     ]:
-        said = {"user_words": "write old.txt in elsewhere"}
+        said = {"user_words": "write old.txt in elsewhere and read my clipboard"}
         assert check(tools[name], args, allowed=[tmp_path / "ok"], **said).action == "ask", name
         d = check(tools[name], args, allowed=[tmp_path / "ok"], mode="auto", **said)
         assert (d.action, d.reason) == ("allow", "auto mode"), name
@@ -296,34 +296,55 @@ def test_a_search_or_fetch_can_be_allowed_for_its_site_for_the_task(tools, check
     assert (d.action, d.grant) == ("ask", "site:shop.example.org")
 
 
-def test_a_new_file_the_user_did_not_name_asks_first(tools, check, tmp_path: Path) -> None:
+def test_a_new_file_in_an_allowed_folder_is_made_without_asking(
+    tools, check, tmp_path: Path
+) -> None:
+    """The report writes the full path and Undo removes it, so there is nothing to ask
+    (ADR-0053)."""
+    desk = tmp_path / "Desktop"
+    desk.mkdir()
+    args = {"path": str(desk / "shopping_list.txt"), "content": "milk"}
+    vague = "make a txt file with my shopping list"
+    for mode in ("auto", "manual"):
+        for name, call in [("write_file", args), ("create_folder", {"path": str(desk / "Trips")})]:
+            d = check(tools[name], call, allowed=[str(tmp_path)], mode=mode, user_words=vague)
+            assert (d.action, d.clarify) == ("allow", None), (mode, name)
+    # Replacing a file that is there already still asks, in both modes.
+    (desk / "shopping_list.txt").write_text("eggs")
+    for mode in ("auto", "manual"):
+        d = check(tools["write_file"], args, allowed=[str(tmp_path)], mode=mode, user_words=vague)
+        assert (d.action, d.risk) == ("ask", "destructive"), mode
+
+
+def test_a_new_file_outside_the_allowed_folders_asks_unless_the_user_named_it(
+    tools, check, tmp_path: Path
+) -> None:
     """SPA made a .txt file with a name and a folder it chose itself (reported 2026-12-05).
-    A new file or folder asks unless the user gave its name and its folder."""
+    Outside the folders the user opened to it, that still asks in both modes."""
     desk = tmp_path / "Desktop"
     desk.mkdir()
     write = tools["write_file"]
     args = {"path": str(desk / "shopping_list.txt"), "content": "milk"}
+    allowed = [str(tmp_path / "ok")]
     vague = "make a txt file with my shopping list"
     for mode in ("auto", "manual"):
-        d = check(write, args, allowed=[str(tmp_path)], mode=mode, user_words=vague)
+        d = check(write, args, allowed=allowed, mode=mode, user_words=vague)
         assert (d.action, d.scopes) == ("ask", ("once",))
-        assert "shopping_list.txt" in d.reason and "Desktop" in d.reason
+        assert d.clarify and "shopping_list.txt" in d.reason and "Desktop" in d.reason
     named = "save my list as shopping_list.txt on the desktop"
-    assert check(write, args, mode="auto", user_words=named).action == "allow"
+    assert check(write, args, allowed=allowed, mode="auto", user_words=named).action == "allow"
     spaced = "call it Shopping List.txt and put it on my Desktop"
-    assert check(write, args, mode="auto", user_words=spaced).action == "allow"
+    assert check(write, args, allowed=allowed, mode="auto", user_words=spaced).action == "allow"
     # The name alone leaves the folder to SPA, and the reverse.
-    assert check(write, args, mode="auto", user_words="call it shopping_list.txt").action == "ask"
-    assert check(write, args, mode="auto", user_words="put a list on my desktop").action == "ask"
+    for words in ("call it shopping_list.txt", "put a list on my desktop"):
+        assert check(write, args, allowed=allowed, mode="auto", user_words=words).action == "ask"
     folder = {"path": str(desk / "Trips")}
-    assert check(
-        tools["create_folder"], folder, mode="auto", user_words="make a folder"
-    ).action == ("ask")
+    d = check(tools["create_folder"], folder, mode="auto", user_words="make a folder")
+    assert d.action == "ask"
     # Changing a file that is there already is not naming a new one.
     (desk / "shopping_list.txt").write_text("eggs")
-    assert check(
-        tools["append_to_file"], {"path": args["path"], "text": "x"}, mode="auto"
-    ).action == ("allow")
+    d = check(tools["append_to_file"], {"path": args["path"], "text": "x"}, mode="auto")
+    assert d.action == "allow"
 
 
 def test_writing_where_files_run_by_themselves_always_asks(tools, check, tmp_path: Path) -> None:

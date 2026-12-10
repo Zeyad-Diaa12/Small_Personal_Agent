@@ -10,6 +10,8 @@ The agent controller loop (ADR-0016) and its collaborators:
   post-step verification, recovery hints, tag shielding, and audit timing).
 - `verifier.py` — deterministic post-step checks for built-in file and shell tools (ADR-0046).
 - `recovery.py` — `ErrorClassifier`, normalized `error_signature`, and past-fix advisor (ADR-0046).
+- `judge.py` — the two one-letter questions to the loaded model: which way a request probably
+  goes, and whether a task worked, with the rules for retrying it once (ADR-0054).
 - `learning/` — selective post-task reflection, memory patching, and quarantined skill drafting/patching (ADR-0047, ADR-0048).
 - `context_pipeline.py` — `ContextPipeline` (budgeting, compaction, step folding, recall,
   screenshots, superseded reads, and history commits).

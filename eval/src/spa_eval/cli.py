@@ -7,6 +7,7 @@ import json
 import re
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -46,8 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--quantization", help="e.g. Q4_K_M (recorded)")
     run.add_argument("--engine-version", help="e.g. llama.cpp build number (recorded)")
     run.add_argument("--tier", choices=["T1", "T2", "T3"], help="hardware tier (ADR-0003)")
-    run.add_argument("--seed", type=int, default=0)
-    run.add_argument("--temperature", type=float, default=0.0)
+    run.add_argument("--seed", type=int, help="default 0 (with --agent: none)")
+    run.add_argument("--temperature", type=float, help="default 0 (with --agent: the agent's)")
     run.add_argument("--max-tokens", type=int, default=512)
     run.add_argument("--timeout", type=float, default=300.0, help="per-request timeout, seconds")
     run.add_argument("--limit", type=int, help="run only the first N cases")
@@ -72,6 +73,28 @@ def build_parser() -> argparse.ArgumentParser:
         "template does not support tools (results will not be valid tool-calling results)",
     )
     run.add_argument("--out-dir", type=Path, default=Path("eval/results"))
+    run.add_argument(
+        "--agent",
+        action="store_true",
+        help="run an episode set through SPA's own agent: its prompt, policy and loop guards "
+        "(needs spa-core; the agent sets reply length, and temperature unless you give one)",
+    )
+    run.add_argument(
+        "--context", type=int, default=16384, help="with --agent: the server's context size"
+    )
+    run.add_argument("--repeat", type=int, default=1, help="with --agent: how many reports to make")
+    run.add_argument(
+        "--routing", action="store_true", help="with --agent: turn SPA's routing guess on"
+    )
+    run.add_argument(
+        "--no-check", action="store_true", help="with --agent: turn the outcome check off"
+    )
+    run.add_argument(
+        "--doubt-below",
+        type=float,
+        help="with --agent: the outcome check's threshold for this model (0 records its "
+        "verdicts and never acts on them)",
+    )
 
     compare = sub.add_parser(
         "compare", help="compare two reports case by case (e.g. CUDA vs Vulkan, same model)"
@@ -159,7 +182,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
 
+    if args.agent and not (isinstance(suite, EpisodeSet) and args.prompt == "default"):
+        print("error: --agent runs episode sets with SPA's own prompt", file=sys.stderr)
+        return EXIT_USAGE
     prompts = list(suite.system_prompts) if args.prompt == "all" else [args.prompt]
+    if args.agent:
+        prompts *= max(args.repeat, 1)
     unknown = [p for p in prompts if p not in suite.system_prompts]
     if unknown:
         available = ", ".join(suite.system_prompts)
@@ -196,7 +224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
 
     config = GenerationConfig(
-        max_tokens=args.max_tokens, temperature=args.temperature, seed=args.seed
+        max_tokens=args.max_tokens,
+        temperature=0.0 if args.temperature is None else args.temperature,
+        seed=0 if args.seed is None else args.seed,
     )
     reports = []
     for prompt in prompts:
@@ -207,17 +237,50 @@ def main(argv: Sequence[str] | None = None) -> int:
             "prompt": prompt,
             "server_args": args.server_args,
         }
-        if isinstance(suite, EpisodeSet):
+        if args.agent and isinstance(suite, EpisodeSet):
+            # Imported here: only this mode needs spa-core.
+            from spa_eval.agent_run import run_episode_with_agent
+
+            given = {"temperature": args.temperature, "seed": args.seed}
+            sampling = {k: v for k, v in given.items() if v is not None}
+            options["config"] = replace(
+                GenerationConfig(max_tokens=1024, temperature=0.2, seed=None), **sampling
+            )
+            changed = {"routing": args.routing, "outcome_check": not args.no_check}
+            if args.doubt_below is not None:
+                from spa_core.agent import judge
+
+                judge.DOUBT_BELOW[args.model.lower()] = args.doubt_below
+            one = partial(
+                run_episode_with_agent,
+                backend,
+                suite,
+                context=args.context,
+                sampling=sampling,
+                options=changed,
+            )
+            job = partial(run_episode_set, backend, suite, run_one=one, **options)
+        elif isinstance(suite, EpisodeSet):
             job = partial(run_episode_set, backend, suite, **options)
         else:
             job = partial(run_suite, backend, suite, **options)
         report, resources = measure(job, urlparse(args.base_url).port)
         report.run["resources"] = resources
+        if args.agent:
+            report.run["agent"] = {
+                "approval_mode": "auto",
+                "context": args.context,
+                "routing": args.routing,
+                "outcome_check": not args.no_check,
+                "doubt_below": args.doubt_below,
+            }
         out_path = write_report(report, args.out_dir)
         print(format_summary(report))
+        if args.agent:
+            print(f"agent   {report.summary['agent']}")
         print(f"report: {out_path}\n")
         reports.append(report)
-    if len(reports) > 1:
+    if len(reports) > 1 and not args.agent:
         print(format_prompt_table(reports))
     return EXIT_OK if all(r.gates_ok for r in reports) else EXIT_GATE_FAILED
 

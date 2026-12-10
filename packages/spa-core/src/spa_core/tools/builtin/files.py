@@ -236,8 +236,8 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
         ),
         tool(
             "write_file",
-            "Create or overwrite a text file. The folder must exist. For a new file, first ask "
-            "the user what to call it and where to save it, unless they said.",
+            "Create or overwrite a text file. The folder must exist. If the user gave no name "
+            "for a new file, choose a clear one and tell them its full path.",
             object_schema(["path", "content"], path=path, content=text_param("The full text.")),
             risk="reversible",
             run=_write_file,

@@ -6,7 +6,7 @@ import platform
 import statistics
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +15,13 @@ from typing import Any
 from spa_model import BackendError, GenerationConfig, Message, ModelBackend
 
 from spa_eval import __version__
-from spa_eval.episodes import EpisodeResult, EpisodeSet, run_episode, summarize_episodes
+from spa_eval.episodes import (
+    Episode,
+    EpisodeResult,
+    EpisodeSet,
+    run_episode,
+    summarize_episodes,
+)
 from spa_eval.resources import speed_summary
 from spa_eval.scoring import score_case
 from spa_eval.suite import DEFAULT_PROMPT, Case, Suite, SuiteError
@@ -94,8 +100,10 @@ def run_episode_set(
     limit: int | None = None,
     prompt: str = DEFAULT_PROMPT,
     server_args: str | None = None,
+    run_one: Callable[[Episode], EpisodeResult] | None = None,
 ) -> RunReport:
-    """Run multi-turn episodes; the report has the same shape as a suite report."""
+    """Run multi-turn episodes; the report has the same shape as a suite report. ``run_one``
+    replaces the bare model loop, e.g. with SPA's own agent."""
     config = config or GenerationConfig()
     if prompt not in episodes.system_prompts:
         raise SuiteError(
@@ -106,7 +114,8 @@ def run_episode_set(
     started = datetime.now(UTC)
     t0 = time.perf_counter()
     system_prompt = episodes.system_prompts[prompt]
-    results = [run_episode(backend, episodes, e, config, system_prompt) for e in chosen]
+    run_one = run_one or (lambda e: run_episode(backend, episodes, e, config, system_prompt))
+    results = [run_one(e) for e in chosen]
     duration = time.perf_counter() - t0
     return _report(
         backend, episodes, config, tier, prompt, server_args, started, duration, results,

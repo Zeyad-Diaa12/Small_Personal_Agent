@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from spa_model import (
@@ -20,12 +21,13 @@ from spa_model import (
     Image,
     Message,
     ModelBackend,
+    ModelResponse,
     ToolCall,
     ToolSpec,
 )
 
 from spa_core.agent import attachments as attachments_
-from spa_core.agent import compaction, pieces, recall
+from spa_core.agent import compaction, judge, pieces, recall
 from spa_core.agent.approvals import ApprovalBroker
 from spa_core.agent.attachments import Attached
 from spa_core.agent.context_pipeline import (
@@ -85,6 +87,7 @@ from spa_core.tools.base import NeedsUser, Tool, images_of
 
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
 MAX_LOADED = 16
+CUT_OFF = "\n\n(The answer was too long, so it is cut off here.)"
 # When the work stops early, one last call without tools answers from what was found, so a
 # long search never ends with nothing (reported 2026-12-06).
 LAST_ANSWER = (
@@ -438,7 +441,7 @@ class Agent:
         summary, history = compaction.split_summary(list(self._session.history))
         instruction = text
         # Text bigger than one piece is kept aside and read on with read_more (ADR-0037).
-        fixed = len(base) + len(json.dumps([t.spec.to_mcp() for t in self._tools()]))
+        fixed = len(base) + self._tool_room(summary, history)
         piece = pieces.piece_size(
             self._context.budget.chars(s.model.context, s.model.max_tokens) - fixed
         )
@@ -446,10 +449,15 @@ class Agent:
         # What was attached is named in the message, and so in the saved chat (ADR-0049).
         note = attached.note()
         shown = shown + note if shown else note.lstrip("\n")
+        # Which way the request probably goes, when the user turned that on (ADR-0054).
+        way = judge.route(backend, text) if s.routing else None
+        if way:
+            self._audit.write("route", task_id=run.id, route=way)
         first = (
             with_lessons(with_notes(shown, self._notes(text)), self._lessons(text))
             + reply_language(text)
             + default_note(text, self._memory.defaults())
+            + (judge.hint(way) if way else "")
         )
         turn: list[Message] = [Message("user", first, images=attached.images)]
         guard = LoopGuard(s.max_steps)
@@ -459,6 +467,8 @@ class Agent:
         latest: dict[str, str] = {}
         recalled = False
         nudged = False
+        done: list[judge.Step] = []  # the task's tool calls, for the check at the end
+        retried = False
         try:
             for step in range(1, s.max_steps + 1):
                 self._checkpoint()
@@ -478,10 +488,8 @@ class Agent:
                         turn[0] = Message("user", recall.with_recall(turn[0].content, found))
                 system = self._context.system_message(base, summary)
                 self._context.fold_turn(system, history, turn, specs)
-                response = self._context.generate(backend, system, history, turn, specs, config)
+                response = self._reply(run, backend, system, history, turn, specs, config)
                 self._checkpoint()
-                if response.finish_reason == "length":
-                    raise RuntimeError("The model reached its output limit. Try a shorter request.")
                 if not response.tool_calls:
                     answer = response.text.strip()
                     if not answer:
@@ -493,6 +501,19 @@ class Agent:
                         self._audit.write("cannot_nudge", task_id=run.id)
                         turn += [Message("assistant", answer), Message("user", CANNOT_NUDGE)]
                         continue
+                    threshold = judge.doubt_below(backend) if s.outcome_check else None
+                    # A message with no text has no request to judge the work against.
+                    if threshold is not None and done and text and not judge.asks_user(answer):
+                        room = not retried and step < s.max_steps and guard.calls_left > 0
+                        verdict = self._check(run, backend, done, answer, threshold, room)
+                        if verdict == "retry":
+                            retried = True
+                            self._event("agent.message", {"text": judge.checking(text)})
+                            note = judge.retry_note(text)
+                            turn += [Message("assistant", answer), Message("user", note)]
+                            continue
+                        if verdict == "unsure":
+                            answer += judge.unsure(text)
                     return self._finish(answer, summary, history, turn, shown)
                 calls = tuple(
                     c
@@ -503,7 +524,9 @@ class Agent:
                     for c in response.tool_calls
                 )
                 # The same words step after step: a nudge, or a stop before these calls run.
-                nudge = guard.note_text(response.text)
+                # Not while only watching, where saying "still waiting" is the truth.
+                watched = all(c.name in tools and tools[c.name].watches for c in calls)
+                nudge = None if watched else guard.note_text(response.text)
                 turn.append(Message("assistant", response.text, tool_calls=calls))
                 if response.text.strip():
                     self._event("agent.message", {"text": response.text.strip()})
@@ -514,11 +537,14 @@ class Agent:
                     result = self._executor.execute(
                         call, tools, session=self._session, task=run, guard=guard
                     )
+                    done.append(judge.Step(call.name, call.arguments, str(result)))
                     if guard.note_step_outcome(result):
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
                         raise OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
                     try:
-                        nudge = guard.note_result(result) or nudge
+                        called = tools.get(call.name)
+                        watching = called is not None and called.watches
+                        nudge = guard.note_result(result, watching) or nudge
                     except OutOfSteps:
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
                         raise
@@ -547,11 +573,84 @@ class Agent:
         except OutOfSteps as stop:
             return self._last_answer(backend, config, base, summary, history, turn, shown, stop)
 
+    def _reply(
+        self,
+        run: TaskRun,
+        backend: ModelBackend,
+        system: Message,
+        history: list[Message],
+        turn: list[Message],
+        specs: list[ToolSpec],
+        config: GenerationConfig,
+    ) -> ModelResponse:
+        """One model reply. One cut off at the length limit is asked for again with twice the
+        room. An answer still cut off is kept and says so; a cut-off tool call is never run."""
+        response = self._context.generate(backend, system, history, turn, specs, config)
+        if response.finish_reason != "length":
+            return response
+        self._checkpoint()
+        self._audit.write("reply_cut_off", task_id=run.id)
+        roomier = replace(config, max_tokens=config.max_tokens * 2)
+        response = self._context.generate(backend, system, history, turn, specs, roomier)
+        if response.finish_reason != "length":
+            return response
+        if response.tool_calls or not response.text.strip():
+            raise RuntimeError("The model reached its output limit. Try a shorter request.")
+        return replace(response, text=response.text.rstrip() + CUT_OFF)
+
+    def _check(
+        self,
+        run: TaskRun,
+        backend: ModelBackend,
+        done: list[judge.Step],
+        answer: str,
+        threshold: float,
+        room: bool,
+    ) -> str | None:
+        """Ask the model whether the task worked (ADR-0054): "retry" when it did not and doing
+        it again is safe, "unsure" when it did not, None to answer as it is."""
+        changes = [c.summary() for c in run.journal.changes]
+        chance = judge.chance_done(backend, self._session.said, done, changes, answer)
+        self._checkpoint()
+        if chance is None:
+            return None
+        run.doubted = chance < threshold
+        retry = run.doubted and room and judge.may_retry(run, self._session.tainted)
+        self._audit.write(
+            "outcome_check",
+            task_id=run.id,
+            p_done=round(chance, 3),
+            threshold=threshold,
+            doubted=run.doubted,
+            retried=retry,
+        )
+        if retry:
+            return "retry"
+        return "unsure" if run.doubted else None
+
+    def _tool_room(self, summary: str, history: list[Message]) -> int:
+        """Characters the tool definitions may take in this task: those sent now, and the
+        largest deferred ones ``find_tools`` could still load. The rest are never sent."""
+        tools, sent = self._available_tools(summary, history, pieces.MIN_PIECE)
+        loaded = self._session.loaded
+        waiting = sorted(
+            (
+                len(json.dumps(t.spec.to_mcp()))
+                for name, t in tools.items()
+                if t.deferred and name not in loaded
+            ),
+            reverse=True,
+        )
+        now = len(json.dumps([spec.to_mcp() for spec in sent]))
+        return now + sum(waiting[: max(MAX_LOADED - len(loaded), 0)])
+
     def _available_tools(
         self, summary: str, history: list[Message], piece: int
     ) -> tuple[dict[str, Tool], list[ToolSpec]]:
         words = self._user_words()
-        tools = {t.name: t for t in self._tools() if t.offered(words)}
+        tools = {
+            t.name: t if t.offered(words) else replace(t, deferred=True) for t in self._tools()
+        }
         if any(t.deferred for t in tools.values()):
             finder = tool_finder(tools, self._session.loaded, MAX_LOADED)
             tools[finder.name] = finder
@@ -572,10 +671,16 @@ class Agent:
         turn: list[Message],
         shown: str,
     ) -> str:
-        # The "I can't" answer and its nudge were for this task only.
-        nudge = next((i for i, m in enumerate(turn) if m.content == CANNOT_NUDGE), None)
-        if nudge is not None:
-            del turn[nudge - 1 : nudge + 1]
+        # SPA's own notes, and the answers they replied to, were for this task only.
+        notes = [
+            i
+            for i, m in enumerate(turn)
+            if i
+            and m.role == "user"
+            and (m.content == CANNOT_NUDGE or m.content.startswith(judge.RETRY_START))
+        ]
+        for i in reversed(notes):
+            del turn[i - 1 : i + 1]
         self._session.history = self._context.commit_turn(answer, summary, history, turn, shown)
         self._on_history(list(self._session.history))
         return answer

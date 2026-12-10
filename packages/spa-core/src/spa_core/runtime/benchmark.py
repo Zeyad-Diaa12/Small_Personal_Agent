@@ -29,7 +29,12 @@ from spa_core.runtime.gguf import GgufError, read_gguf
 from spa_core.runtime.hardware import Hardware
 from spa_core.runtime.llama import free_port, server_args
 from spa_core.runtime.profiles import vision_gb
-from spa_core.runtime.setup import available_vulkan, is_vulkan, runtime_folder
+from spa_core.runtime.setup import (
+    available_vulkan,
+    is_spa_vulkan,
+    is_vulkan,
+    runtime_folder,
+)
 from spa_core.runtime.sizing import place, shape_of
 
 MIN_GENERATE = 10.0  # tokens per second below which a setup feels too slow to chat
@@ -111,7 +116,7 @@ def candidates(m: ModelSettings, folder: Path, hw: Hardware) -> list[Candidate]:
     if vulkan:
         on_gpu(vulkan, "GPU", f16_only=True)
     own = Path(m.llama_server).absolute() if m.llama_server else None
-    if own and own.is_file() and own not in {cpu, vulkan}:
+    if own and own.is_file() and own != cpu and not is_spa_vulkan(own, folder):
         on_gpu(own, "Your llama-server", f16_only=is_vulkan(own))
     return out[:3]
 

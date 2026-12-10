@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from spa_core.agent.guards import FAILS_IN_A_ROW, LoopGuard
+from spa_core.agent.guards import (
+    FAILS_IN_A_ROW,
+    UNCHANGED,
+    UNCHANGED_TO_NUDGE,
+    UNCHANGED_TO_STOP,
+    LoopGuard,
+)
 from spa_core.agent.state import OutOfSteps, SessionState
 from spa_model import Message, ToolCall
 
@@ -89,3 +95,33 @@ def test_actions_that_change_nothing_get_a_nudge_then_stop_the_task() -> None:
         guard.note_result(same)
     with pytest.raises(OutOfSteps, match="changed nothing"):
         guard.note_result(same)
+
+
+def test_a_watching_tool_may_give_the_same_result_five_times() -> None:
+    """Waiting and looking again is how an app or a page is watched (ADR-0053)."""
+    guard = LoopGuard(max_calls=50)
+    call = ToolCall("browser_wait", {"seconds": 1}, '{"seconds": 1}', "c1")
+    for _ in range(5):
+        assert guard.check_duplicate_call(call, watching=True) is None
+        guard.record_call_result(call, "same")
+    refusal = guard.check_duplicate_call(call, watching=True)
+    assert refusal is not None and "5 times" in refusal
+
+
+def test_a_change_starts_the_watching_count_again() -> None:
+    guard = LoopGuard(max_calls=50)
+    call = ToolCall("browser_read", {}, "{}", "c1")
+    for result in ["loading"] * 4 + ["ready"] * 4:
+        assert guard.check_duplicate_call(call, watching=True) is None
+        guard.record_call_result(call, result)
+
+
+def test_waiting_does_not_count_toward_the_nothing_changed_stop() -> None:
+    guard = LoopGuard(max_calls=50)
+    for _ in range(UNCHANGED_TO_STOP + 2):
+        assert guard.note_result(f"Page: x\n{UNCHANGED}", watching=True) is None
+    # An action that changes nothing still counts, with a wait in between.
+    for _ in range(UNCHANGED_TO_NUDGE - 1):
+        assert guard.note_result(UNCHANGED) is None
+        assert guard.note_result(UNCHANGED, watching=True) is None
+    assert guard.note_result(UNCHANGED) is not None

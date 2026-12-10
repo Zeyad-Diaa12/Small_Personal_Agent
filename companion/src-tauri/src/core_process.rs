@@ -75,6 +75,11 @@ fn core_command(app: &AppHandle) -> Result<Command, String> {
             "SPA_BUNDLED_LLAMA",
             resources.join("runtime/llama/llama-server.exe"),
         );
+        // The same release built for graphics cards, so using one needs no download (ADR-0033).
+        command.env(
+            "SPA_BUNDLED_LLAMA_VULKAN",
+            resources.join("runtime/llama-vulkan/llama-server.exe"),
+        );
         // Computer use runs the installer's own cua-driver (ADR-0039).
         command.env(
             "SPA_BUNDLED_CUA_DRIVER",

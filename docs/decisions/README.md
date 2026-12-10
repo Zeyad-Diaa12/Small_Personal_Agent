@@ -69,5 +69,8 @@ Every significant technical or design decision is recorded here as an
 | [0050](0050-sign-ins-during-a-task.md) | Sign-ins during a task, secrets in addresses, and signed-in sites | Accepted |
 | [0051](0051-per-tool-approval-overrides.md) | Per-tool user approval overrides | Accepted |
 | [0052](0052-in-app-updates.md) | In-app updates from the public Releases page | Accepted |
+| [0053](0053-fewer-limits-on-the-model.md) | Fewer limits on the model | Accepted |
+| [0054](0054-routing-and-outcome-check.md) | Routing and an outcome check by the loaded model | Accepted |
+| [0055](0055-unseen-addresses.md) | Ask before sending to an address SPA has not seen | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

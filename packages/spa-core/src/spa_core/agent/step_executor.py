@@ -10,6 +10,7 @@ Every tool call goes through one unbypassable sequence:
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,7 +24,7 @@ from spa_core.agent.recovery import RecoveryAdvisor
 from spa_core.agent.state import Cancelled, SessionState, StepTrace, TaskRun
 from spa_core.agent.verifier import verify_step
 from spa_core.config import Settings
-from spa_core.policy import Decision, Grants, decide
+from spa_core.policy import Decision, Grants, addresses, decide
 from spa_core.shared.paths import is_inside, normalize
 from spa_core.shared.text import shield
 from spa_core.storage.audit import AuditLog
@@ -83,18 +84,18 @@ class StepExecutor:
         """Run ``call`` through validation, policy, approval, execution, and loop guards."""
         tool = tools.get(call.name)
         if tool is None:
-            return self._invalid(call, f"Error: there is no tool named {call.name!r}.")
+            return self._refuse(call, guard, f"Error: there is no tool named {call.name!r}.")
         if call.arguments is None:
-            return self._invalid(call, "Error: invalid arguments: not a JSON object.")
+            return self._refuse(call, guard, "Error: invalid arguments: not a JSON object.")
         try:
             jsonschema.validate(call.arguments, tool.spec.input_schema)
         except jsonschema.ValidationError as exc:
-            return self._invalid(call, f"Error: invalid arguments: {exc.message}")
+            return self._refuse(call, guard, f"Error: invalid arguments: {exc.message}")
 
         try:
             args = tool.prepare(call.arguments)
         except (ToolFailed, OSError, ValueError) as exc:
-            return self._invalid(call, f"Error: {exc}")
+            return self._refuse(call, guard, f"Error: {exc}")
 
         s = self._settings()
         if tool.server_identity and not any(
@@ -102,7 +103,7 @@ class StepExecutor:
         ):
             return self._invalid(call, "Error: the MCP server configuration changed.")
 
-        duplicate = guard.check_duplicate_call(call)
+        duplicate = guard.check_duplicate_call(call, watching=tool.watches)
         if duplicate is not None:
             return duplicate
 
@@ -140,11 +141,13 @@ class StepExecutor:
             ),
             private=session.private,
             user_words=self._user_words(),
-            latest_words=session.said[-1] if session.said else "",
+            # This task's message; one with only an attachment says nothing.
+            latest_words=str(task.info.get("instruction", "")) if task else None,
             # Apps the user chose as defaults count as named (ADR-0044).
             chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
             profile_values=self._profile_values() if session.tainted else (),
             tool_approvals=s.tool_approvals,
+            seen_addresses=self._seen_addresses(session),
         )
         key = decision.clarify_key
         if decision.action != "deny" and decision.clarify and key and key not in session.clarified:
@@ -199,6 +202,10 @@ class StepExecutor:
                     "user what you could not do."
                 )
             approved_by = "user"
+            # The user saw the call, so its addresses are no longer from nowhere.
+            agreed = addresses.in_call(list(map(str, shown.values()))).keys()
+            session.addresses |= agreed
+            session.guessed -= agreed
 
         self._checkpoint()
         if tool.server_identity and not any(
@@ -245,8 +252,19 @@ class StepExecutor:
             finally:
                 if task is not None:
                     task.untracked.note(tool, args, decision.risk)
+                    # Only looking and undoable file changes can safely happen twice. A tool
+                    # the user marked as read only still counts as what it says it is.
+                    looked = tool.risk == decision.risk == "read_only"
+                    if not looked and not tool.records_changes:
+                        task.repeatable = False
             if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
                 session.private = True
+            # What came back counts as seen, but never what the model made up and put into
+            # a call: a search or a saved file can repeat it back (ADR-0055).
+            put_in = addresses.in_text(json.dumps(call.arguments, ensure_ascii=False))
+            known = self._seen_addresses(session) | addresses.in_text(self._user_words())
+            session.guessed |= put_in - known
+            session.addresses |= addresses.in_text(str(result)) - session.guessed
             if tool.name != "use_skill":  # only use_skill's own block is a skill (ADR-0032)
                 result = shielded(result)
             check = verify_step(tool, args, str(result))
@@ -318,14 +336,28 @@ class StepExecutor:
         )
         if ok:
             return result
-        # Guard counts identical raw failures (ignoring dynamic hint suffix).
-        guarded = guard.record_failure(tool.name, raw_error)
-        return result if guarded == raw_error else guarded
+        # Identical failures are counted by the error alone; the model also gets the hint.
+        return guard.record_failure(tool.name, raw_error, shown=result)
+
+    def _seen_addresses(self, session: SessionState) -> frozenset[str]:
+        """Addresses from tool results, About you, saved facts and default apps."""
+        known = (*self._profile_values(), *(d["app"] for d in self._memory.defaults() if d["app"]))
+        return frozenset(session.addresses | addresses.in_text("\n".join(known)))
 
     def _profile_values(self) -> tuple[str, ...]:
         """The About you values and saved facts, to spot them in what a call sends."""
         values = [v for v in self._memory.profile().values() if v]
         return (*values, *(str(f["text"]) for f in self._memory.all()))
+
+    def _refuse(self, call: ToolCall, guard: LoopGuard, message: str) -> str:
+        """A call that cannot run. The exact same bad call over and over is a loop like any
+        other; a corrected one is looked at again."""
+        repeated = guard.check_duplicate_call(call)
+        if repeated is not None:
+            return repeated
+        result = self._invalid(call, message)
+        guard.record_call_result(call, result)
+        return result
 
     def _invalid(self, call: ToolCall, message: str) -> str:
         self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)

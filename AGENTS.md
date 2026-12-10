@@ -88,7 +88,13 @@ profile listed with Sign out (ADR-0050), and per-tool user approval overrides (`
 explicit warning while keeping protected paths and prompt-injection taint checks enforced
 (ADR-0051), and in-app updates read from a fixed `update-feed` release on the public repository,
 signed with an updater key the maintainer holds as a repository secret, checked at most once a day
-(a switch turns it off) and installed only when the user presses Install and restart (ADR-0052).
+(a switch turns it off) and installed only when the user presses Install and restart (ADR-0052),
+and fewer limits on the model, where SPA looks before it asks, creates new files in allowed folders
+with Undo, asks before an unrequested clipboard use and lets watching tools repeat (ADR-0053), and
+the loaded local model itself deciding the route and whether a task worked, with one automatic
+retry only where nothing can happen twice (ADR-0054), and sending to an email address or phone
+number that neither the user nor anything SPA read ever gave stopped, first to be looked up and
+then asked about (ADR-0055).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

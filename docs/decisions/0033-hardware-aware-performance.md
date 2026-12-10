@@ -138,3 +138,12 @@ From the experiment on an RTX 4060 Laptop GPU:
 while loading the model, and SPA showed only an error. When llama-server exits while loading
 on a GPU, SPA keeps that log as `llama-server-gpu.log` and starts the model on the CPU build;
 the Model page says why and suggests a newer graphics driver.
+
+**Note (2026-12-10): the installer carries Vulkan.** This replaces "Vulkan is downloaded at
+first setup" above; the decision itself left that choice open. On a user's PC the download never
+arrived and the model stayed on the CPU. Someone who already had a model file, or whose setup ran
+before the GPU build existed, also had to find a button for it. The installer now carries the
+pinned Vulkan build in `runtime/llama-vulkan/`, so using a graphics card needs no download. It
+is larger for it. A PC that already runs the model on the CPU is still offered the GPU rather
+than switched to it, and a copy downloaded earlier counts as SPA's own build, not the user's.
+Run from source, SPA downloads it as before.

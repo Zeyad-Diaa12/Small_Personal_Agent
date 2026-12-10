@@ -142,7 +142,7 @@ def setup_for(
     vulkan = setup.available_vulkan(data_folder)
     own = Path(current.llama_server).absolute() if current.llama_server else None
     # The user's own llama-server stays; SPA's Vulkan build is only kept by GPU setups.
-    keep = "" if own is not None and own == vulkan else current.llama_server
+    keep = "" if own is not None and setup.is_spa_vulkan(own, data_folder) else current.llama_server
     plain = setup.available_runtime(data_folder, keep)
     gpu_capable = plain is not None and (sys.platform != "win32" or setup.is_gpu_build(plain))
     own_gpu = plain is not None and plain != vulkan and setup.is_gpu_build(plain)
