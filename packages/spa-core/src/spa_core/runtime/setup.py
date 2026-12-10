@@ -107,6 +107,13 @@ def available_vulkan(folder: Path) -> Path | None:
     return next((Path(p).absolute() for p in candidates if p and Path(p).is_file()), None)
 
 
+def is_spa_vulkan(binary: Path, folder: Path) -> bool:
+    """Whether this is SPA's own Vulkan build rather than one the user chose: the installer's
+    copy, or one an earlier version downloaded and saved in the settings."""
+    downloaded = (vulkan_folder(folder) / "llama-server.exe").absolute()
+    return binary in (available_vulkan(folder), downloaded)
+
+
 def is_vulkan(binary: Path) -> bool:
     """Whether this llama-server is a Vulkan build (it ships its Vulkan backend next to it)."""
     return (binary.parent / "ggml-vulkan.dll").is_file()

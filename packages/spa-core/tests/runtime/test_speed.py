@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from spa_core.config import ModelSettings
-from spa_core.runtime import benchmark, devices, profiles
+from spa_core.runtime import benchmark, devices, profiles, setup
 from spa_core.runtime.benchmark import Candidate, Result
 from spa_core.runtime.devices import Device, best_gpu, parse
 from spa_core.runtime.gguf import GgufInfo
@@ -132,6 +132,24 @@ def test_candidates_cover_cpu_and_the_best_gpu(
     # A model file SPA cannot read is not measured at all.
     monkeypatch.setattr(benchmark, "read_gguf", lambda p: (_ for _ in ()).throw(OSError("no")))
     assert benchmark.candidates(m, tmp_path, HW) == []
+
+
+def test_a_vulkan_build_downloaded_earlier_is_still_spas_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An older install downloaded it and saved its path; the installer now carries one too.
+    cpu, bundled = _binary(tmp_path / "cpu"), _binary(tmp_path / "vk", vulkan=True)
+    downloaded = _binary(setup.vulkan_folder(tmp_path), vulkan=True)
+    monkeypatch.setenv("SPA_BUNDLED_LLAMA", str(cpu))
+    monkeypatch.setenv("SPA_BUNDLED_LLAMA_VULKAN", str(bundled))
+    monkeypatch.setattr(benchmark, "read_gguf", lambda p: QWEN_2B)
+    monkeypatch.setattr(benchmark, "list_devices", lambda b: parse(LISTING))
+    m = ModelSettings(
+        alias="qwen3.5-2b", gguf_path=str(tmp_path / "m.gguf"), llama_server=str(downloaded)
+    )
+    found = benchmark.candidates(m, tmp_path, HW)
+    assert [c.label for c in found] == ["CPU", "GPU · RTX 4060 Laptop GPU"]
+    assert Path(found[1].settings.llama_server) == bundled.absolute()
 
 
 def test_the_cpu_winner_uses_spas_own_runtime(tmp_path: Path, monkeypatch) -> None:

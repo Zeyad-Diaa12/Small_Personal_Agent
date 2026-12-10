@@ -236,6 +236,26 @@ try {
     $server = Join-Path $runtime 'llama-server.exe'
     Invoke-Native -Quiet -Failure 'The staged llama.cpp server did not start.' { & $server --version } | Out-Null
 
+    # The same release built for Vulkan: any recent graphics card, with nothing to download
+    # after installing (ADR-0033). It gets the same C++ runtime as the processor build.
+    Write-Host 'Staging llama.cpp for graphics cards (Vulkan)...'
+    $vulkan = Join-Path $stage 'llama-vulkan'
+    $release = @(Invoke-Native -Quiet -Failure 'Cannot resolve the Vulkan pin.' {
+        uv run --locked --no-sync python -c 'from spa_core.runtime.setup import RUNTIME_VULKAN as R; print(R.url); print(R.sha256.upper()); print(R.local)'
+    })
+    if ($release.Count -ne 3) { throw 'Cannot resolve the Vulkan pin.' }
+    $archive = Get-PinnedFile $release[0] $release[1] $release[2]
+    Invoke-Native -Quiet -Failure 'Unable to stage the Vulkan build.' {
+        uv run --locked --no-sync python -c 'from pathlib import Path; import sys; from spa_core.runtime.setup import install_runtime; install_runtime(Path(sys.argv[1]),Path(sys.argv[2]))' $archive $vulkan
+    } | Out-Null
+    foreach ($name in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll') {
+        Copy-Item -LiteralPath (Join-Path $runtime $name) -Destination (Join-Path $vulkan $name) -Force
+    }
+    Copy-Item -LiteralPath $notice -Destination (Join-Path $vulkan 'LICENSE-llama.cpp.txt')
+    if (-not (Test-Path -LiteralPath (Join-Path $vulkan 'ggml-vulkan.dll'))) { throw 'The Vulkan build has no Vulkan backend.' }
+    $gpuServer = Join-Path $vulkan 'llama-server.exe'
+    Invoke-Native -Quiet -Failure 'The staged Vulkan server did not start.' { & $gpuServer --version } | Out-Null
+
     Write-Host 'Staging cua-driver...'
     $cua = Join-Path $stage 'cua-driver'
     Copy-CuaDriver $cua
@@ -284,6 +304,7 @@ try {
     $resources = @{
         ((Join-Path $stage 'spa-core') + '/') = 'runtime/spa-core/'
         ($runtime + '/') = 'runtime/llama/'
+        ($vulkan + '/') = 'runtime/llama-vulkan/'
         ($cua + '/') = 'runtime/cua-driver/'
         (Join-Path $repo 'LICENSE') = 'LICENSE.txt'
         $notices = 'THIRD_PARTY_NOTICES.txt'

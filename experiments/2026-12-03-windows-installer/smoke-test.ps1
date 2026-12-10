@@ -86,10 +86,12 @@ $app = Get-ChildItem -LiteralPath $installDir -Filter '*.exe' |
 Assert-That ($null -ne $app) 'the app is installed'
 $core = Join-Path $installDir 'runtime/spa-core/spa-core.exe'
 $server = Join-Path $installDir 'runtime/llama/llama-server.exe'
+$gpuServer = Join-Path $installDir 'runtime/llama-vulkan/llama-server.exe'
+$gpuBackend = Join-Path $installDir 'runtime/llama-vulkan/ggml-vulkan.dll'
 $driver = Join-Path $installDir 'runtime/cua-driver/cua-driver.exe'
 # Playwright's Node.js driver, frozen with the core, runs SPA's browser (ADR-0040).
 $node = Join-Path $installDir 'runtime/spa-core/_internal/playwright/driver/node.exe'
-foreach ($file in $core, $server, $driver, $node,(Join-Path $installDir 'LICENSE.txt'), (Join-Path $installDir 'THIRD_PARTY_NOTICES.txt')) {
+foreach ($file in $core, $server, $gpuServer, $gpuBackend, $driver, $node,(Join-Path $installDir 'LICENSE.txt'), (Join-Path $installDir 'THIRD_PARTY_NOTICES.txt')) {
     Assert-That (Test-Path -LiteralPath $file) "$(Split-Path $file -Leaf) is installed"
 }
 Assert-That (Test-Path -LiteralPath $shortcut) 'the Start menu shortcut is there'
@@ -105,6 +107,7 @@ function Test-Starts([string]$Exe) {
     try { & $Exe --version *> $null; return $LASTEXITCODE -eq 0 } finally { $ErrorActionPreference = $previous }
 }
 Assert-That (Test-Starts $server) 'the bundled llama-server starts'
+Assert-That (Test-Starts $gpuServer) 'the bundled Vulkan llama-server starts'
 Assert-That (Test-Starts $core) 'the installed core starts'
 Assert-That (Test-Starts $node) "Playwright's driver starts"
 # Its telemetry and update check stay off, as for every start by SPA (ADR-0026, ADR-0039).

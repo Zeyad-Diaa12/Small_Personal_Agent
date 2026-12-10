@@ -14,7 +14,8 @@ Hardware-aware performance (ADR-0033):
 - `devices.py` asks a llama-server build which GPUs it can use (`--list-devices`).
 - `benchmark.py` is the speed test: up to three setups (CPU, SPA's Vulkan build, the user's
   own llama-server), each timed on a fixed prompt, and the fastest kept.
-- `setup.py` pins the CPU and Vulkan llama.cpp builds that first-run setup downloads.
+- `setup.py` pins the CPU and Vulkan llama.cpp builds. The Windows installer carries both;
+  first-run setup downloads whichever is missing, as when SPA runs from source.
 
 Cloud models the user chooses instead (ADR-0043):
 
