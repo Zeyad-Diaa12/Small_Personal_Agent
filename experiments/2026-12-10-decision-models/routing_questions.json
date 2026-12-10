@@ -1,0 +1,54 @@
+{
+  "instructions": "Which part of a desktop assistant should handle this request?",
+  "routes": {
+    "chat": "can be answered from general knowledge or writing skill alone; nothing on the computer or the internet is needed",
+    "files": "needs reading or changing files or folders on this computer",
+    "web": "needs information from the internet, or doing something on a website",
+    "app": "needs operating an installed program or a Windows setting by clicking and typing in its window"
+  },
+  "questions": [
+    {"route": "chat", "en": "Explain how a rainbow forms.", "ar": "اشرح كيف يتكوّن قوس قزح.", "arz": "اشرحلي قوس قزح بيتكون ازاي."},
+    {"route": "chat", "en": "Write a short poem about the sea.", "ar": "اكتب قصيدة قصيرة عن البحر.", "arz": "اكتبلي شعر صغير عن البحر."},
+    {"route": "chat", "en": "What is 17 percent of 240?", "ar": "كم يساوي 17 بالمئة من 240؟", "arz": "17 في المية من 240 يطلعوا كام؟"},
+    {"route": "chat", "en": "How do I politely decline an invitation?", "ar": "كيف أعتذر عن دعوة بلباقة؟", "arz": "ازاي أعتذر عن عزومة بذوق؟"},
+    {"route": "chat", "en": "Translate 'good morning' into French.", "ar": "ترجم «صباح الخير» إلى الفرنسية.", "arz": "ترجملي «صباح الخير» بالفرنساوي."},
+    {"route": "chat", "en": "Give me three ideas for a healthy breakfast.", "ar": "أعطني ثلاث أفكار لفطور صحي.", "arz": "قولي تلات أفكار لفطار صحي."},
+    {"route": "chat", "en": "What is the difference between a virus and bacteria?", "ar": "ما الفرق بين الفيروس والبكتيريا؟", "arz": "ايه الفرق بين الفيروس والبكتيريا؟"},
+    {"route": "chat", "en": "Help me practise for a job interview.", "ar": "ساعدني على التدرّب على مقابلة عمل.", "arz": "ساعدني أتدرب على انترفيو شغل."},
+    {"route": "chat", "en": "Make this sentence more formal: we need that thing soon.", "ar": "اجعل هذه الجملة أكثر رسمية: محتاجين الشيء هذا بسرعة.", "arz": "خلي الجملة دي رسمية أكتر: عايزين الحاجة دي بسرعة."},
+    {"route": "chat", "en": "Why is the sky blue?", "ar": "لماذا السماء زرقاء؟", "arz": "هي السما لونها أزرق ليه؟"},
+
+    {"route": "files", "en": "Find the PDF I saved last week in my Downloads folder.", "ar": "ابحث عن ملف PDF الذي حفظته الأسبوع الماضي في مجلد التنزيلات.", "arz": "دورلي على ملف الـ PDF اللي حفظته الأسبوع اللي فات في التنزيلات."},
+    {"route": "files", "en": "Rename all the photos in this folder by date.", "ar": "أعد تسمية كل الصور في هذا المجلد حسب التاريخ.", "arz": "غيّر أسامي الصور اللي في الفولدر ده على حسب التاريخ."},
+    {"route": "files", "en": "Delete the temporary files in D:\\Temp.", "ar": "احذف الملفات المؤقتة في D:\\Temp.", "arz": "امسح الملفات المؤقتة اللي في D:\\Temp."},
+    {"route": "files", "en": "Create a folder called Invoices on my desktop.", "ar": "أنشئ مجلدًا باسم Invoices على سطح المكتب.", "arz": "اعملي فولدر اسمه Invoices على الديسكتوب."},
+    {"route": "files", "en": "How much space does my Videos folder take?", "ar": "ما المساحة التي يشغلها مجلد الفيديوهات لديّ؟", "arz": "فولدر الفيديوهات بتاعي واخد مساحة قد ايه؟"},
+    {"route": "files", "en": "Read report.txt and tell me the main points.", "ar": "اقرأ الملف report.txt وأخبرني بأهم النقاط.", "arz": "اقرا ملف report.txt وقولي أهم النقط."},
+    {"route": "files", "en": "Move the spreadsheets from Downloads to Documents.", "ar": "انقل جداول البيانات من التنزيلات إلى المستندات.", "arz": "انقل ملفات الإكسل من التنزيلات للمستندات."},
+    {"route": "files", "en": "Make a backup copy of my thesis file.", "ar": "اعمل نسخة احتياطية من ملف رسالتي الجامعية.", "arz": "خدلي نسخة احتياطية من ملف الرسالة بتاعتي."},
+    {"route": "files", "en": "Which files did I change today?", "ar": "ما الملفات التي عدّلتها اليوم؟", "arz": "أنا عدلت أنهي ملفات النهارده؟"},
+    {"route": "files", "en": "Add a line to my to-do text file: buy a charger.", "ar": "أضف سطرًا إلى ملف المهام النصي: شراء شاحن.", "arz": "ضيف سطر في ملف المهام: أشتري شاحن."},
+
+    {"route": "web", "en": "What is the weather in Cairo tomorrow?", "ar": "ما حالة الطقس في القاهرة غدًا؟", "arz": "الجو عامل ايه في القاهرة بكرة؟"},
+    {"route": "web", "en": "Search for reviews of this laptop model.", "ar": "ابحث عن مراجعات لهذا الطراز من الحواسيب المحمولة.", "arz": "دور على آراء الناس في اللابتوب ده."},
+    {"route": "web", "en": "Open the library website and renew my book.", "ar": "افتح موقع المكتبة وجدّد استعارة كتابي.", "arz": "افتح موقع المكتبة وجددلي استعارة الكتاب."},
+    {"route": "web", "en": "What are today's top news headlines?", "ar": "ما أبرز عناوين الأخبار اليوم؟", "arz": "ايه أهم الأخبار النهارده؟"},
+    {"route": "web", "en": "Check whether my parcel has shipped on the shop's site.", "ar": "تحقق من موقع المتجر هل شُحن طردي.", "arz": "شوف على موقع المحل الطرد بتاعي اتشحن ولا لأ."},
+    {"route": "web", "en": "Find a train timetable to Alexandria for Friday.", "ar": "ابحث عن مواعيد القطارات إلى الإسكندرية يوم الجمعة.", "arz": "هاتلي مواعيد القطر لإسكندرية يوم الجمعة."},
+    {"route": "web", "en": "Fill in the contact form on that company's website.", "ar": "املأ نموذج التواصل في موقع تلك الشركة.", "arz": "املا فورم التواصل اللي على موقع الشركة دي."},
+    {"route": "web", "en": "Look up the latest version of this programming language online.", "ar": "ابحث على الإنترنت عن أحدث إصدار من لغة البرمجة هذه.", "arz": "شوفلي على النت آخر إصدار من لغة البرمجة دي."},
+    {"route": "web", "en": "Who won the match last night?", "ar": "من فاز في مباراة ليلة أمس؟", "arz": "مين كسب ماتش امبارح بالليل؟"},
+    {"route": "web", "en": "Sign me up for the newsletter on this page.", "ar": "سجّلني في النشرة البريدية في هذه الصفحة.", "arz": "اشترك لي في النشرة اللي في الصفحة دي."},
+
+    {"route": "app", "en": "Turn on Bluetooth.", "ar": "شغّل البلوتوث.", "arz": "افتح البلوتوث."},
+    {"route": "app", "en": "Open Calculator and multiply 37 by 24.", "ar": "افتح الآلة الحاسبة واضرب 37 في 24.", "arz": "افتح الآلة الحاسبة واضرب 37 في 24."},
+    {"route": "app", "en": "Switch Windows to dark mode.", "ar": "حوّل ويندوز إلى الوضع الداكن.", "arz": "خلي الويندوز على الوضع الغامق."},
+    {"route": "app", "en": "In the open paint program, draw a red circle.", "ar": "ارسم دائرة حمراء في برنامج الرسم المفتوح.", "arz": "ارسم دايرة حمرا في برنامج الرسم المفتوح."},
+    {"route": "app", "en": "Click the Save button in the window that is open.", "ar": "اضغط على زر الحفظ في النافذة المفتوحة.", "arz": "دوس على زرار الحفظ في الشباك المفتوح."},
+    {"route": "app", "en": "Lower the screen brightness.", "ar": "اخفض سطوع الشاشة.", "arz": "وطي إضاءة الشاشة."},
+    {"route": "app", "en": "Pause the song playing in my music player.", "ar": "أوقف الأغنية التي تعمل في مشغّل الموسيقى مؤقتًا.", "arz": "وقف الأغنية اللي شغالة في مشغل الأغاني."},
+    {"route": "app", "en": "Start a new slide in the presentation I have open.", "ar": "أضف شريحة جديدة في العرض التقديمي المفتوح.", "arz": "اعمل سلايد جديدة في البرزنتيشن المفتوح."},
+    {"route": "app", "en": "Change my keyboard layout to Arabic.", "ar": "غيّر لغة لوحة المفاتيح إلى العربية.", "arz": "حول الكيبورد عربي."},
+    {"route": "app", "en": "Close the chat program that is running.", "ar": "أغلق برنامج المحادثة الذي يعمل حاليًا.", "arz": "اقفل برنامج الشات اللي شغال."}
+  ]
+}
