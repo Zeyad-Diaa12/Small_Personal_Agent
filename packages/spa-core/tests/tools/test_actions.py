@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from spa_core.policy import Grants
 from spa_core.tools import ToolFailed
 from spa_core.tools.builtin import apps
 
@@ -162,8 +163,32 @@ def test_file_info_and_system_tools_are_read_only(tools, check, tmp_path: Path) 
 
 
 def test_clipboard_read_asks_and_write_does_not(tools, check) -> None:
-    assert check(tools["clipboard_read"], {}).action == "ask"
-    assert check(tools["clipboard_write"], {"text": "x"}).action == "allow"
+    said = {"user_words": "copy this and read my clipboard"}
+    assert check(tools["clipboard_read"], {}, **said).action == "ask"
+    assert check(tools["clipboard_write"], {"text": "x"}, **said).action == "allow"
+
+
+@pytest.mark.parametrize("name", ["clipboard_read", "clipboard_write"])
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+def test_a_clipboard_use_nobody_asked_for_asks_first(tools, check, name: str, mode: str) -> None:
+    """A small model copied and read the clipboard in the middle of a web search (v0.2.0
+    report). It may still try, but the user decides (ADR-0053)."""
+    args = {"text": "x"} if name == "clipboard_write" else {}
+    searching = "search the news for rain"
+    d = check(tools[name], args, mode=mode, user_words=searching)
+    assert (d.action, d.scopes) == ("ask", ("once", "task"))
+    assert "copying or pasting" in d.reason
+    # Only the latest message counts: an earlier "copy" does not cover a new request.
+    earlier = f"copy that\n{searching}"
+    d = check(tools[name], args, mode=mode, user_words=earlier, latest_words=searching)
+    assert d.action == "ask"
+    # Nor does an "always allow" given when the clipboard was asked for.
+    d = check(tools[name], args, mode=mode, user_words=searching, grants=Grants(always={name}))
+    assert d.action == "ask"
+    # Allowed for the task, it does not ask again.
+    grants = Grants(task={name})
+    d = check(tools[name], args, mode=mode, user_words=searching, grants=grants)
+    assert d.action == "allow"
 
 
 def test_download_refuses_local_addresses(tools, tmp_path: Path) -> None:
@@ -206,9 +231,8 @@ def test_zip_overwrite_uses_real_destination(tools, check, tmp_path: Path):
     assert decision.action == "ask" and decision.risk == "destructive"
 
 
-def test_clipboard_tools_are_found_on_request(tools) -> None:
-    """A small model copied and read the clipboard in the middle of a web search (v0.2.0
-    report): they are offered only once the user's words are about the clipboard."""
+def test_clipboard_tools_are_sent_when_the_user_talks_about_the_clipboard(tools) -> None:
+    """Otherwise they wait behind find_tools (ADR-0053)."""
     for name in ("clipboard_read", "clipboard_write"):
         offered = tools[name].offered
         assert not offered("open the news site and search for rain")

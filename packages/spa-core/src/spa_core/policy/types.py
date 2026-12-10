@@ -57,6 +57,9 @@ class PolicyContext:
     user_words: str
     profile_values: tuple[str, ...]
     tool_approval: ToolApproval = "default"
+    latest_words: str = ""  # the user's latest message alone
+    # Addresses SPA has seen besides those in ``user_words`` (``policy.addresses`` keys).
+    seen_addresses: frozenset[str] = frozenset()
 
 
 PolicyRule = Callable[[PolicyContext], Decision | None]

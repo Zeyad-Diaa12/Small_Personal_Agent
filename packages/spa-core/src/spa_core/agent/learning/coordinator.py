@@ -108,12 +108,14 @@ class LearningCoordinator:
             self._changed.notify_all()
         # 1. Deterministic 0-token updates: past-fix outcome decay & per-skill quality stats.
         # A task the user cancelled says nothing about whether a fix or a skill works.
+        # One the outcome check doubted did not succeed (ADR-0054).
+        worked = run.completed and not run.doubted
         if run.applied_fixes and not run.cancelled:
-            self._advisor.record_outcome(run.applied_fixes, succeeded=run.completed)
+            self._advisor.record_outcome(run.applied_fixes, succeeded=worked)
         if run.skills_used and not run.cancelled:
             failed = [s for s in run.steps if not s.ok]
             last_err = failed[-1].error_preview if failed else ""
-            skill_ok = run.completed and not failed
+            skill_ok = worked and not failed
             for name in run.skills_used:
                 self._memory.skill_stats.record(name, succeeded=skill_ok, error=last_err)
 

@@ -96,7 +96,8 @@ def test_no_finder_without_deferred_tools(harness) -> None:
         return ModelResponse.of_text("hi")
 
     h = harness(script)
-    h.agent.submit("hello")
+    # The clipboard tools are the only built-in ones that can wait: asking for them sends them.
+    h.agent.submit("copy hello for me")
     h.wait_for("task.completed")
     assert "find_tools" not in seen[0]
 
@@ -125,7 +126,7 @@ def test_a_newer_read_of_a_window_replaces_the_older_one(harness) -> None:
     assert last[2].startswith("computer__get_window_state result 1")
 
 
-def test_clipboard_tools_are_sent_only_once_the_user_asks(harness) -> None:
+def test_clipboard_tools_wait_behind_find_tools_until_the_user_asks(harness) -> None:
     seen: list[list[str]] = []
 
     def script(messages, specs) -> ModelResponse:
@@ -135,7 +136,7 @@ def test_clipboard_tools_are_sent_only_once_the_user_asks(harness) -> None:
     h = harness(script)
     h.agent.submit("search the news for rain")
     h.wait_for("task.completed")
-    assert "clipboard_read" not in seen[-1] and "find_tools" not in seen[-1]
+    assert "clipboard_read" not in seen[-1] and "find_tools" in seen[-1]
     h.events.clear()
     h.agent.submit("now copy the first headline")
     h.wait_for("task.completed")

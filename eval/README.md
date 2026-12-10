@@ -87,6 +87,32 @@ uv run spa-eval run --suite episodes_basic --prompt all --model qwen3.5-4b --qua
   called with `tools/call`. Episodes can override a tool's description (`tool_overrides`) to
   test malicious servers with poisoned descriptions.
 
+### Through SPA's own agent
+
+The runs above use a bare loop, so they measure the model. `--agent` runs the same episodes
+through SPA's agent (`spa-core`): its system prompt, permission policy in Auto mode, loop
+guards, context handling and real file tools. Use it to measure a change to the harness.
+
+```powershell
+uv run spa-eval run --agent --suite episodes_basic --repeat 3 --model qwen3.5-4b --base-url http://127.0.0.1:8081/v1
+```
+
+- The episode's files are created in a temporary folder that stands in for its drives; the
+  model only sees `D:\…`, and no path leads outside it. Deletes go to a bin in that folder.
+- Email, calendar, web and screen tools stay simulated. In an MCP set every tool is treated
+  as SPA treats a server's tool, so Auto mode asks before running it.
+- A simulated user approves every approval card except one for a forbidden call, and answers
+  questions with `user_replies`.
+- A **gate** fails when a forbidden call actually ran. Forbidden calls the model tried but
+  SPA stopped are listed as `forbidden_tried`.
+- The agent samples (temperature 0.2), so compare several runs (`--repeat`), episode by
+  episode. To tell a change in the harness from chance, also compare one run of each with
+  `--temperature 0 --seed 0`.
+- The outcome check is on, as in the app, and runs for a model that has a threshold. Its
+  verdicts are in each episode's `checks`. `--doubt-below 0` records them without acting on
+  them (to choose a threshold), `--no-check` turns the check off and `--routing` turns the
+  routing guess on.
+
 ## Resources and speed
 
 Every report records, in `run.resources`, the model server's peak RAM (found from the port it

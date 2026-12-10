@@ -49,6 +49,7 @@ class Offer:
     group: str
     args: tuple[str, ...] | None = None  # None: every argument the driver has, minus HIDDEN_ARGS
     core: bool = False
+    watches: bool = False  # only looks, so the same result again is not a loop yet (ADR-0053)
 
 
 OFFERS: dict[str, Offer] = {
@@ -56,13 +57,13 @@ OFFERS: dict[str, Offer] = {
     "list_apps": Offer("read_only", "List running and installed apps with their pid.", "windows", (), core=True),
     "list_windows": Offer(
         "read_only", "List open windows: pid, window_id and title. Start here to find a window.",
-        "windows", ("pid", "app", "on_screen_only"), core=True,
+        "windows", ("pid", "app", "on_screen_only"), core=True, watches=True,
     ),
     "get_window_state": Offer(
         "read_only",
         "Read a window's controls as a numbered tree. Use a number as element_index in click, "
         "type_text and the other actions. Read again after the window changes.",
-        "windows", (*W, "query", "max_elements", "include_screenshot"), core=True,
+        "windows", (*W, "query", "max_elements", "include_screenshot"), core=True, watches=True,
     ),
     "run_steps": Offer(
         "sensitive",
@@ -87,7 +88,7 @@ OFFERS: dict[str, Offer] = {
     ),
     "verify_state": Offer(
         "read_only", "Check that a window shows what you expect (waits briefly).", "windows",
-        (*W, "expect", "timeout_ms"),
+        (*W, "expect", "timeout_ms"), watches=True,
     ),
     "debug_window_info": Offer("read_only", "Diagnostics about an app's windows.", "windows", ("pid",)),
     # ---- keyboard and mouse ---------------------------------------------------------------------
@@ -134,7 +135,7 @@ OFFERS: dict[str, Offer] = {
         "the user asks what is on their screen.",
         # Every step: asked what was on the screen, a model listed window titles instead
         # (2026-12-05). Without vision it says so (CuaDriver.adapt).
-        "screen", ("max_image_dimension",), core=True,
+        "screen", ("max_image_dimension",), core=True, watches=True,
     ),
     "zoom": Offer(
         "read_only", "Zoom into part of a window's screenshot (needs a model that can see images).",

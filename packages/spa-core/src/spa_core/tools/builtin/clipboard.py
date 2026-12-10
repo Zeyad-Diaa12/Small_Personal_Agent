@@ -68,8 +68,9 @@ def clipboard_tools() -> list[Tool]:
             companion_state="tool_use",
             untrusted=True,
             private=lambda a: True,
-            # Offered when the user asks: a small model used the clipboard mid-search (v0.2.0).
+            # Sent when the user talks about the clipboard, found with find_tools otherwise.
             offered=mentions_clipboard,
+            group="Clipboard",
         ),
         tool(
             "clipboard_write",
@@ -80,5 +81,6 @@ def clipboard_tools() -> list[Tool]:
             side_effects=("clipboard",),
             companion_state="tool_use",
             offered=mentions_clipboard,
+            group="Clipboard",
         ),
     ]

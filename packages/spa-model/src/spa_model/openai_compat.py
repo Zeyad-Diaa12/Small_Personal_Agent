@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import base64
 import json
+import math
+import string
 import time
 import urllib.error
 import urllib.request
@@ -146,6 +148,49 @@ class OpenAICompatBackend:
         if not isinstance(tokens, list):
             raise BackendError("The model server did not return tokens.")
         return len(tokens)
+
+    def choose(
+        self, system: str, user: str, options: int, timeout_s: float = 60.0
+    ) -> list[float] | None:
+        """How likely the model is to answer with each of the first ``options`` letters
+        (A, B, …) as its next token, adding up to 1. One token, with thinking off, through
+        llama.cpp's own chat template; the conversation's cached prompt is left alone.
+        None for a remote server, or when the model was not really answering with a letter
+        (together they got less than half of its chances)."""
+        if self._remote:
+            return None
+        root = self._base_url.removesuffix("/v1")
+
+        def post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            return self._request("POST", path, payload, timeout_s, base=root)
+
+        try:
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+            template = {"messages": messages, "chat_template_kwargs": {"enable_thinking": False}}
+            prompt = str(post("/apply-template", template)["prompt"])
+            tokenize = {
+                "content": prompt,
+                "add_special": not prompt.startswith("<bos>"),
+                "parse_special": True,
+            }
+            completion = {
+                "prompt": post("/tokenize", tokenize)["tokens"],
+                "n_predict": 1,
+                "n_probs": 200,
+                "temperature": 0,
+                "cache_prompt": False,
+            }
+            top = post("/completion", completion)["completion_probabilities"][0]["top_logprobs"]
+            seen = {str(e["token"]): float(e["logprob"]) for e in top}
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise BackendError(f"Unexpected response shape from model server: {exc}") from exc
+        letters = string.ascii_uppercase[:options]
+        if sum(math.exp(seen[letter]) for letter in letters if letter in seen) < 0.5:
+            return None
+        unlisted = min(seen.values()) - 2.0
+        found = [seen.get(letter, unlisted) for letter in letters]
+        weights = [math.exp(p - max(found)) for p in found]
+        return [w / sum(weights) for w in weights]
 
     def _server_props(self, timeout_s: float) -> dict[str, Any] | None:
         """Best-effort read of llama.cpp's ``/props`` (server root); None for other servers."""

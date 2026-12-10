@@ -150,6 +150,7 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             risk="read_only",
             run=read,
             supersedes=lambda a: "browser:read",
+            watches=True,
             **common,
         ),
         tool(
@@ -196,6 +197,7 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             risk="read_only",
             run=wait,
             deferred=True,
+            watches=True,
             **common,
         ),
     ]

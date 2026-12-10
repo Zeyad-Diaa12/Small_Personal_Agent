@@ -176,6 +176,10 @@ class Settings:
     max_steps: int = DEFAULT_STEPS
     memory_paused: bool = False
     user_name: str = ""
+    # ADR-0054: ask the loaded model whether a task worked, and retry once where that is safe.
+    outcome_check: bool = True
+    # ADR-0054: tell the model which way a request probably goes. Off until measured better.
+    routing: bool = False
     # ADR-0052: the companion checks for a new version at most once a day; the user can turn it off.
     update_check: bool = True
 
@@ -185,6 +189,8 @@ class Settings:
         self.computer_use = self.computer_use is True
         self.computer_foreground = self.computer_foreground is not False
         self.update_check = self.update_check is not False
+        self.outcome_check = self.outcome_check is not False
+        self.routing = self.routing is True
         self.local_apps = clean_app_names(self.local_apps)
         self.browser_use = self.browser_use is True
         if self.browser not in BROWSERS:

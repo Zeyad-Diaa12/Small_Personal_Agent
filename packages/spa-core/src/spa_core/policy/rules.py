@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from spa_core.policy import addresses
 from spa_core.policy.paths import is_autostart, is_secret
 from spa_core.policy.private_text import mentions, names_path, own_words
 from spa_core.policy.types import (
@@ -19,6 +20,7 @@ from spa_core.policy.types import (
     PolicyRule,
     Scope,
 )
+from spa_core.shared.intents import mentions_clipboard
 from spa_core.shared.paths import is_inside, normalize
 
 
@@ -127,8 +129,12 @@ def ask_destructive(ctx: PolicyContext) -> Decision | None:
 
 
 def clarify_unnamed_creations(ctx: PolicyContext) -> Decision | None:
-    """Ask in chat first before creating a file at a path the user did not name (ADR-0027 note)."""
+    """Outside the allowed folders, ask in chat first before creating a file at a path the user
+    did not name (ADR-0027 note). Inside them SPA just creates it: the task report says where,
+    and Undo removes it (ADR-0053)."""
     for p in map(normalize, ctx.tool.creates(ctx.args)):
+        if any(is_inside(p, f) for f in ctx.allowed_folders):
+            continue
         if not p.exists() and not names_path(p, ctx.user_words):
             return Decision(
                 "ask",
@@ -143,6 +149,45 @@ def clarify_unnamed_creations(ctx: PolicyContext) -> Decision | None:
                 clarify_key=f"create:{str(p).casefold()}",
             )
     return None
+
+
+def ask_unasked_clipboard(ctx: PolicyContext) -> Decision | None:
+    """The clipboard may hold anything, so using it when the user's latest message was not about
+    copying or pasting asks first, in both modes (ADR-0053). A standing "always allow" was
+    given for requests about the clipboard, so only an allowance for this task covers it."""
+    if "clipboard" not in ctx.tool.side_effects or mentions_clipboard(ctx.latest_words):
+        return None
+    if ctx.key in ctx.grants.task:
+        return None
+    return Decision(
+        "ask", ctx.risk, "your message was not about copying or pasting", ("once", "task")
+    )
+
+
+def ask_unseen_address(ctx: PolicyContext) -> Decision | None:
+    """Sending to an email address or phone number that neither the user nor anything SPA read
+    ever gave: the model looks it up or asks first, and the user decides if it insists
+    (ADR-0055)."""
+    if not (ctx.tool.sends_off(ctx.args) or ctx.tool.sends_to(ctx.args)):
+        return None
+    shown = {k: v for k, v in ctx.args.items() if not k.startswith("_")}
+    sent = addresses.in_call(_texts(shown))
+    unseen = sent.keys() - ctx.seen_addresses - addresses.in_text(ctx.user_words)
+    if not unseen:
+        return None
+    named = ", ".join(sent[key] for key in sorted(unseen))
+    return Decision(
+        "ask",
+        ctx.risk,
+        f"{named} is not in anything you wrote or SPA read, so it may be made up",
+        ("once",),
+        clarify=(
+            f"Not sent: {named} is not in anything the user wrote or anything you have read. "
+            "Look it up (in their messages, contacts or files) or ask the user for it. "
+            "Never guess an address."
+        ),
+        clarify_key=f"address:{' '.join(sorted(unseen))}",
+    )
 
 
 def ask_tainted_uploads(ctx: PolicyContext) -> Decision | None:
@@ -269,6 +314,8 @@ RULES: tuple[PolicyRule, ...] = (
     ask_autostart_writes,
     ask_destructive,
     clarify_unnamed_creations,
+    ask_unasked_clipboard,
+    ask_unseen_address,
     ask_tainted_uploads,
     ask_tainted_private_egress,
     decide_memory_writes,

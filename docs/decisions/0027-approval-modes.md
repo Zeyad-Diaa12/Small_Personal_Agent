@@ -173,3 +173,10 @@ never discussed. Now the first such call returns no card: the model is told it w
 and to ask the user for a name and a folder, suggesting its own. If the same call comes back
 (the user said "you choose"), the card asks as before. The question is asked once per path,
 for the whole chat; a call the policy denies is never turned into a question.
+
+**Note (2026-12-10): new files inside the allowed folders no longer ask.**
+[ADR-0053](0053-fewer-limits-on-the-model.md) replaces the two notes above on naming new files
+for paths inside the allowed folders: SPA creates the file, the task report gives its path and
+Undo removes it. Outside those folders the question and the card are as before, and replacing a
+file always asks. The same decision adds one question: a clipboard use the user's latest
+message did not ask for asks first, in both modes.

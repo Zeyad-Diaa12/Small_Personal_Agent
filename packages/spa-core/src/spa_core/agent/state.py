@@ -6,14 +6,17 @@ per-task tracking (``TaskRun``) starts completely fresh on every ``submit()``.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from spa_model import Message
 
+from spa_core.agent.context import EARLIER
 from spa_core.agent.pieces import Pieces
 from spa_core.agent.report import Untracked
+from spa_core.policy import addresses
 from spa_core.tools.changes import Journal
 
 
@@ -55,6 +58,24 @@ class StepTrace:
     applied_fix_id: int | None = None
 
 
+def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
+    """What a saved chat shows as really seen, and what the model made up. Seen: the user's
+    messages (without the lines of folded steps, which quote calls) and what tools returned.
+    Never the model's own words."""
+    seen: set[str] = set()
+    guessed: set[str] = set()
+    put_in: dict[str | None, set[str]] = {}
+    for m in messages:
+        for c in m.tool_calls or ():
+            put_in[c.id] = addresses.in_text(json.dumps(c.arguments, ensure_ascii=False))
+        if m.role == "user":
+            seen |= addresses.in_text(m.content.split(EARLIER)[0])
+        elif m.role == "tool":
+            guessed |= put_in.get(m.tool_call_id, set()) - seen
+            seen |= addresses.in_text(m.content) - guessed
+    return seen, guessed
+
+
 @dataclass
 class SessionState:
     """State that lives across tasks in one open chat."""
@@ -65,6 +86,10 @@ class SessionState:
     private: bool = False
     # The user's own instructions in this chat (ADR-0041 own words).
     said: list[str] = field(default_factory=list)
+    # Addresses tools returned in this chat (``said`` covers the user's own), and those the
+    # model put into a call before they were seen, which no later result makes real (ADR-0055).
+    addresses: set[str] = field(default_factory=set)
+    guessed: set[str] = field(default_factory=set)
     # Deferred tools loaded with find_tools in load order (ADR-0029).
     loaded: dict[str, None] = field(default_factory=dict)
     # Big texts kept aside for this chat, read in pieces (ADR-0037).
@@ -88,6 +113,7 @@ class SessionState:
         self.private = may_hold_untrusted(messages) if private is None else private
         self.loaded = {}
         self.said = []
+        self.addresses, self.guessed = _addresses_in(messages)
         self.pieces.clear()
         self.skills_used = {
             str((c.arguments or {}).get("name")): None
@@ -138,6 +164,9 @@ class TaskRun:
         self.skills_used: list[str] = []
         self.applied_fixes: list[int] = []
         self.after_undo_or_reject: bool = False
+        # False once the task did something that must not happen twice (ADR-0054).
+        self.repeatable: bool = True
+        self.doubted: bool = False  # the check found the task not done
         self.answer: str = ""
         self.tainted_at_end: bool = False
         self.completed: bool = False

@@ -108,5 +108,5 @@ def build_trace(
         skills_used=tuple(run.skills_used),
         tainted=run.tainted_at_end,
         after_undo_or_reject=run.after_undo_or_reject,
-        completed=run.completed,
+        completed=run.completed and not run.doubted,
     )

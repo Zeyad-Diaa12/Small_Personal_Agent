@@ -476,3 +476,12 @@ def test_the_installers_own_driver_is_used_first(monkeypatch, tmp_path: Path) ->
     # A path to a missing file (a development run) falls back to the user's copy.
     monkeypatch.setenv("SPA_BUNDLED_CUA_DRIVER", str(tmp_path / "missing.exe"))
     assert cua.find_driver() == users
+
+
+def test_clipboard_and_watching_tools_are_marked(driver: cua.CuaDriver) -> None:
+    """The clipboard rule and the repeat allowance apply to computer use too (ADR-0053)."""
+    tools = {name: driver.adapt(remote(name)) for name in OFFERS}
+    clipboard = {n for n, t in tools.items() if t and "clipboard" in t.side_effects}
+    assert clipboard == {"clipboard_read", "clipboard_write"}
+    watching = {n for n, t in tools.items() if t and t.watches}
+    assert watching == {"list_windows", "get_window_state", "get_desktop_state", "verify_state"}

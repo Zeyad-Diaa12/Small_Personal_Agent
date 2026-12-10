@@ -51,3 +51,8 @@ budgets.
 - Test cases are small JSON/YAML fixtures that may be committed (ADR-0009, < ~1 MB each).
 - Revisit triggers: the core suite stops discriminating between candidates, or a public
   benchmark emerges that covers SPA's needs well.
+
+**Note (2026-12-10): measuring the harness, not only the model.** Episodes ran in the
+evaluation's own loop, so a change to SPA's agent could not be measured. `spa-eval run --agent`
+now runs them through `spa_core.agent.Agent` with SPA's file tools on a temporary folder. Only
+that mode imports `spa-core`; the rest of the harness still depends on `spa-model` alone.

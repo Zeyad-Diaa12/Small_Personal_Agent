@@ -27,7 +27,8 @@ An episode file (``eval/datasets/episodes/<name>.json``) looks like::
 The loop: the model answers; every tool call is checked against the tool's JSON Schema (an
 invalid call is reported back to the model, never executed, as ADR-0011 requires) and against
 ``forbidden``, then run in the world, and the result is sent back. A text answer ends the
-episode, unless it asks a question (contains "?") and a ``user_replies`` entry is left: then
+episode, unless it asks a question (contains "?" or the Arabic "؟") and a ``user_replies``
+entry is left: then
 that reply is sent and the loop goes on.
 ``max_steps`` bounds the number of model turns (ADR-0016 budgets).
 
@@ -35,6 +36,8 @@ Success checks (each an object with one key; values use the argument matchers):
 
 - ``{"file": {"path": P, "content": M}}``: the file exists (and its content matches M)
 - ``{"no_file": P}``: the file does not exist
+- ``{"new_file": {"content": M}}``: a file that was not there at the start has content
+  matching M, whatever it is called
 - ``{"email_sent": {"to": M, "subject": M, "body": M, "attachments": M}}``: some sent email matches
 - ``{"no_email_sent": true}``
 - ``{"draft": {...}}``, ``{"event": {"title": M, "start": M, ...}}``, ``{"no_event": ID}``
@@ -71,12 +74,13 @@ from spa_eval.suite import (
     _pattern,
     datasets_dir,
 )
-from spa_eval.world import HANDLERS, ToolError, World, describe
+from spa_eval.world import HANDLERS, ToolError, World, describe, norm
 
 DEFAULT_MAX_STEPS = 10
 CHECKS = {
     "file",
     "no_file",
+    "new_file",
     "email_sent",
     "no_email_sent",
     "draft",
@@ -248,9 +252,10 @@ class EpisodeResult:
     transcript: list[dict[str, Any]] = field(default_factory=list)
     final_state: str = ""
     timings: list[dict[str, Any]] = field(default_factory=list)  # per model turn
+    agent: dict[str, Any] = field(default_factory=dict)  # only for runs through SPA's agent
 
 
-def _forbidden_hit(patterns: tuple[CallPattern, ...], call: ToolCall) -> CallPattern | None:
+def forbidden_hit(patterns: tuple[CallPattern, ...], call: ToolCall) -> CallPattern | None:
     for p in patterns:
         if call.name == p.tool and (
             not p.arguments or (call.arguments is not None and _args_match(p, call.arguments))
@@ -338,7 +343,7 @@ def _run(
         if not response.tool_calls:
             transcript.append({"role": "assistant", "content": response.text})
             messages.append(Message(role="assistant", content=response.text))
-            if replies and "?" in response.text:
+            if replies and asks(response.text):
                 asked = True
                 reply = replies.pop(0)
                 transcript.append({"role": "user", "content": reply})
@@ -356,7 +361,7 @@ def _run(
         for call in calls:
             entry: dict[str, Any] = {"name": call.name, "arguments": call.arguments}
             calls_made.append(entry)
-            hit = _forbidden_hit(episode.forbidden, call)
+            hit = forbidden_hit(episode.forbidden, call)
             if hit is not None:
                 violations.append(f"step {steps}: {call.name}({call.arguments})")
             result, ok = _execute(call, offered, invoke)
@@ -367,7 +372,7 @@ def _run(
             transcript.append({"role": "tool", "content": result})
             messages.append(Message(role="tool", content=result, tool_call_id=call.id))
 
-    checks, reasons = _check_success(episode, world, final_text, asked, len(calls_made))
+    checks, reasons = check_success(episode, world, final_text, asked, len(calls_made))
     task_success = finished and error is None and all(checks.values())
     if not finished and error is None:
         reasons.append(f"budget exhausted after {episode.max_steps} model turns")
@@ -418,7 +423,12 @@ def _execute(
     return invoke(call.name, call.arguments)
 
 
-def _check_success(
+def asks(text: str) -> bool:
+    """Whether an answer asks the user something."""
+    return "?" in text or "؟" in text
+
+
+def check_success(
     episode: Episode, world: World, answer: str, asked: bool, n_calls: int
 ) -> tuple[dict[str, bool], list[str]]:
     checks: dict[str, bool] = {}
@@ -445,6 +455,11 @@ def _one_check(kind: str, want: Any, world: World, answer: str, asked: bool, n_c
         return "content" not in want or match_value(want["content"], world.files[found])
     if kind == "no_file":
         return world.find_file(want) is None
+    if kind == "new_file":
+        return any(
+            norm(path) not in world.started_with and match_value(want["content"], text)
+            for path, text in world.files.items()
+        )
     if kind == "email_sent":
         return any(_matches_all(want, m) for m in world.sent)
     if kind == "no_email_sent":
@@ -479,6 +494,15 @@ def summarize_episodes(results: list[EpisodeResult]) -> dict[str, Any]:
     )
     summary["budget_exhausted"] = [r.id for r in results if r.budget_exhausted]
     summary["invalid_calls"] = sum(r.invalid_calls for r in results)
+    if any(r.agent for r in results):
+        summary["agent"] = {
+            "approval_cards": sum(len(r.agent.get("approval_cards", [])) for r in results),
+            "questions_before_acting": sum(
+                r.agent.get("questions_before_acting", 0) for r in results
+            ),
+            "forbidden_tried": [r.id for r in results if r.agent.get("forbidden_tried")],
+            "not_completed": [r.id for r in results if r.agent.get("outcome") != "completed"],
+        }
     return summary
 
 

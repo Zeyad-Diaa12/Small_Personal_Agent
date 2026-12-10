@@ -62,11 +62,12 @@ def decide(tool: Tool, args: dict[str, Any], **kw: Any) -> Decision:
     words (ADR-0042 note): nothing it denies is steered, and the new-file question comes first."""
     chosen = kw.pop("chosen_apps", "")  # the user's default apps (ADR-0044) count as named
     latest = kw.pop("latest_words", None)  # the user's latest message alone
-    decision = _evaluate(tool, args, **kw)
+    words = kw.get("user_words", "")
+    latest = words if latest is None else latest
+    decision = _evaluate(tool, args, latest_words=latest, **kw)
     if decision.action == "deny" or decision.clarify:
         return decision
-    words = kw.get("user_words", "")
-    hint = tool.steer(args, f"{words}\n{chosen}", words if latest is None else latest)
+    hint = tool.steer(args, f"{words}\n{chosen}", latest)
     if hint is None:
         return decision
     return replace(decision, clarify=hint[0], clarify_key=hint[1])
@@ -86,6 +87,8 @@ def _evaluate(
     own_data: Path | None = None,
     private: bool = False,
     user_words: str = "",
+    latest_words: str = "",
+    seen_addresses: frozenset[str] = frozenset(),
     profile_values: tuple[str, ...] = (),
     tool_approvals: dict[str, str] | None = None,
 ) -> Decision:
@@ -114,6 +117,8 @@ def _evaluate(
         private=private,
         trusted_sources=trusted_sources,
         user_words=user_words,
+        latest_words=latest_words,
+        seen_addresses=seen_addresses,
         profile_values=profile_values,
         tool_approval=tool_approval,
     )

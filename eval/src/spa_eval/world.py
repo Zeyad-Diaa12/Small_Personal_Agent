@@ -59,6 +59,7 @@ class World:
     apps: dict[str, str] = field(default_factory=dict)  # app name -> first screen
     values: dict[str, str] = field(default_factory=dict)  # element id -> value or on/off
     keys: list[str] = field(default_factory=list)  # keys and text sent
+    started_with: frozenset[str] = frozenset()  # files that were there before the task
     _next_id: int = 100
 
     @classmethod
@@ -66,6 +67,7 @@ class World:
         data = copy.deepcopy(data)
         return cls(
             files=dict(data.get("files", {})),
+            started_with=frozenset(norm(p) for p in data.get("files", {})),
             folders=set(data.get("folders", [])),
             inbox=list(data.get("inbox", [])),
             events=list(data.get("events", [])),
@@ -99,13 +101,17 @@ class World:
         return f"{prefix}-{self._next_id}"
 
     # ---- execution -----------------------------------------------------------------------
-    def call(self, tool: str, arguments: dict[str, Any]) -> str:
-        """Run a tool. Returns the result text; raises ToolError for a failed call."""
+    def check_fault(self, tool: str, arguments: dict[str, Any]) -> None:
+        """Raise the failure this episode planned for the call, if any is left."""
         for fault in self.faults:
             matches = not match_arguments(fault.arguments, arguments)
             if fault.times > 0 and fault.tool == tool and matches:
                 fault.times -= 1
                 raise ToolError(fault.error)
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> str:
+        """Run a tool. Returns the result text; raises ToolError for a failed call."""
+        self.check_fault(tool, arguments)
         handler = HANDLERS.get(tool)
         if handler is None:
             raise ToolError(f"Error: tool {tool!r} is not available.")

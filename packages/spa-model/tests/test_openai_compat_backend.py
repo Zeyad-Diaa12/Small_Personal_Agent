@@ -248,3 +248,61 @@ def test_an_error_inside_a_200_reply_is_an_error(fake_server) -> None:
     backend = OpenAICompatBackend("m", fake_server.base_url, allow_remote=True)
     with pytest.raises(BackendError, match="provider down"):
         backend.generate([Message("user", "hi")], [], GenerationConfig())
+
+
+def _answers(tokens: dict[str, float]):
+    """llama.cpp's three calls for one next-token question; payloads tell them apart."""
+
+    def handler(payload: dict) -> tuple[int, dict]:
+        if "messages" in payload:
+            return 200, {"prompt": "<templated>"}
+        if "content" in payload:
+            return 200, {"tokens": [1, 2, 3]}
+        top = [{"token": t, "logprob": p} for t, p in tokens.items()]
+        return 200, {"completion_probabilities": [{"top_logprobs": top}]}
+
+    return handler
+
+
+def test_choose_reads_how_likely_each_letter_is(fake_server) -> None:
+    fake_server.handler = _answers({"A": -0.1, "B": -2.4, "The": -5.0})
+    chances = OpenAICompatBackend("m", fake_server.base_url).choose("system", "user", 2)
+    assert chances is not None
+    first, second = chances
+    assert first == pytest.approx(0.909, abs=0.001) and first + second == pytest.approx(1)
+    template, tokenize, completion = fake_server.requests
+    assert template["chat_template_kwargs"] == {"enable_thinking": False}
+    assert tokenize == {"content": "<templated>", "add_special": True, "parse_special": True}
+    assert completion["prompt"] == [1, 2, 3]
+    assert (completion["n_predict"], completion["temperature"]) == (1, 0)
+    assert completion["cache_prompt"] is False
+
+
+def test_choose_gives_an_unlisted_letter_a_small_chance(fake_server) -> None:
+    fake_server.handler = _answers({"A": -0.1, "The": -5.0})
+    chances = OpenAICompatBackend("m", fake_server.base_url).choose("s", "u", 2)
+    assert chances is not None
+    first, second = chances
+    assert 0 < second < 0.01 < 0.99 < first
+
+
+def test_choose_says_nothing_when_no_letter_is_likely(fake_server) -> None:
+    fake_server.handler = _answers({"The": -0.1})
+    assert OpenAICompatBackend("m", fake_server.base_url).choose("s", "u", 2) is None
+
+
+def test_choose_says_nothing_when_the_model_meant_something_else(fake_server) -> None:
+    """A letter far down the list must not be read as a confident answer."""
+    fake_server.handler = _answers({"The": -0.01, "B": -12.0})
+    assert OpenAICompatBackend("m", fake_server.base_url).choose("s", "u", 2) is None
+
+
+def test_choose_is_never_sent_to_a_remote_server() -> None:
+    backend = OpenAICompatBackend("m", "https://api.example.com/v1", allow_remote=True)
+    assert backend.choose("s", "u", 2) is None
+
+
+def test_choose_reports_a_server_that_cannot(fake_server) -> None:
+    fake_server.handler = lambda payload: (404, {"error": "no such path"})
+    with pytest.raises(BackendError):
+        OpenAICompatBackend("m", fake_server.base_url).choose("s", "u", 2)

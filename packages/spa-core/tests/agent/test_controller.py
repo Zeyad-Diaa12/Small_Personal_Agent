@@ -144,9 +144,10 @@ def test_the_same_call_may_repeat_while_its_result_changes(harness, tmp_path: Pa
 
 def test_a_new_file_spa_named_itself_is_asked_about_in_chat_first(harness, tmp_path: Path) -> None:
     """Asked for "a .txt file with my shopping list", most models created it at once, under a
-    name and in a folder they picked (routing check, 2026-12-05). The first time, the model
-    is told to ask the user in chat, with no card; proposed again, the card shows."""
-    folder = tmp_path / "ok"
+    name and in a folder they picked (routing check, 2026-12-05). Outside the allowed folders
+    (ADR-0053), the model is first told to ask in chat, with no card; proposed again, the card
+    shows."""
+    folder = tmp_path / "elsewhere"
     folder.mkdir()
     new = {"path": str(folder / "shopping_list.txt"), "content": "eggs"}
     seen: list[str] = []

@@ -117,3 +117,16 @@ A first answer that says it cannot do something, before any tool was tried, now 
 once per task: look at your tools, call one that can do it, or give the answer again. An
 answer that ends in a question to the user ("which file do you mean?") gets no note. The
 answer and the note are left out of the saved chat.
+
+**Note (2026-12-10): a stumble does not end the task.** A review of the loop found three places
+where it was harsher or poorer than intended. A reply cut off at the length limit failed the
+task; it is now asked for again once with twice the room, an answer still cut off is shown and
+says so, and a cut-off tool call is never run. The second identical failure lost its recovery
+hint; the model now gets the hint and the warning together. Calls that could not run (unknown
+tool, bad arguments) were not covered by the repeated-call guard; the exact same bad call is
+now refused the third time, while a corrected call is always looked at again.
+
+**Note (2026-12-10): watching is not a loop.** Tools that only watch something that changes by
+itself (waiting, reading a page or a window, listing windows) may give the same result five
+times before the call is refused, and waiting does not count toward the "nothing changed" stop
+([ADR-0053](0053-fewer-limits-on-the-model.md)).
