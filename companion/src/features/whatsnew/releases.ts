@@ -20,6 +20,37 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.3.1",
+    date: "2026-12-10",
+    headline: "Graphics card support built in, and fewer mistakes",
+    items: [
+      {
+        icon: "cpu",
+        title: "Your graphics card, ready to use",
+        summary: "SPA now comes with what it needs to run its AI on a graphics card, with nothing extra to download. If your model is running on the processor, press Use the GPU.",
+        tab: "model",
+        action: "Open Model",
+      },
+      {
+        icon: "person",
+        title: "No sending to made-up addresses",
+        summary: "Before SPA sends to an email address or phone number that neither you nor anything it read ever gave, it has to look it up or ask you.",
+      },
+      {
+        icon: "list",
+        title: "Finished tasks get a second look",
+        summary: "SPA says when it isn't sure a task worked, and tries once more when that is safe. Turn this off under Model → Advanced.",
+        tab: "model",
+        action: "Open Model",
+      },
+      {
+        icon: "folder",
+        title: "Fewer unnecessary questions",
+        summary: "SPA looks around before asking you, and creates new files in your allowed folders right away, with Undo.",
+      },
+    ],
+  },
+  {
     version: "0.3.0",
     date: "2026-12-07",
     headline: "Updates arrive inside SPA, and a tidier Settings",
