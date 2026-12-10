@@ -164,6 +164,11 @@ def test_paths_map_both_ways(tmp_path: Path) -> None:
     real = drives.real("d:/Docs/a b.txt")
     assert Path(real).is_relative_to(tmp_path.resolve())
     assert drives.shown(f"Saved {real}.") == "Saved D:\\Docs\\a b.txt."
+    # Written with "/", as every path is outside Windows.
+    slashed = real.replace("\\", "/")
+    assert drives.shown(f"Moved {slashed} to {slashed}.") == (
+        "Moved D:\\Docs\\a b.txt to D:\\Docs\\a b.txt."
+    )
 
 
 def test_the_outcome_check_is_recorded_without_real_locations(

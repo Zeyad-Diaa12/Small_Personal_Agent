@@ -72,10 +72,12 @@ class Drives:
         self.root = root.resolve()
         for letter in DRIVES:
             (self.root / letter).mkdir(exist_ok=True)
-        parts = [re.escape(p.rstrip("\\/")) for p in self.root.parts]
-        self._real = re.compile(
-            r"[\\/]+".join(parts) + r"[\\/]+([A-Za-z])(?!\w)([\\/]*)", re.IGNORECASE
-        )
+        base = r"[\\/]+".join(re.escape(p.rstrip("\\/")) for p in self.root.parts)
+        # A path written with "/" (every path, outside Windows) is taken whole, so that all of
+        # it is rewritten; it stops where the next real location starts.
+        name = rf"(?:(?!{base})[^\\/\r\n\"'<>|*?:])*"
+        slashed = rf"(?:(?!{base})/+{name})+"
+        self._real = re.compile(rf"{base}[\\/]+([A-Za-z])(?!\w)({slashed}|[\\/]*)", re.IGNORECASE)
 
     def folders(self) -> list[str]:
         return sorted(str(p) for p in self.root.iterdir() if p.is_dir())
@@ -84,7 +86,8 @@ class Drives:
         """Where ``path`` really is. Anything that would land outside the drives is refused,
         because SPA's real file tools act on whatever this returns."""
         match = _DRIVE_PATH.match(path.strip())
-        if match:
+        # No file name has a colon; outside Windows "D:\C:\x" would pass for a folder "C:".
+        if match and ":" not in match[2]:
             drive = self.root / match[1].upper()
             target = (drive / match[2].replace("\\", "/")).resolve()
             if target.is_relative_to(drive):
@@ -93,7 +96,9 @@ class Drives:
 
     def shown(self, text: str) -> str:
         """``text`` with real locations written as the model's drive paths."""
-        return self._real.sub(lambda m: f"{m[1].upper()}:{m[2] or chr(92)}", text)
+        return self._real.sub(
+            lambda m: f"{m[1].upper()}:{m[2].replace('/', chr(92)) or chr(92)}", text
+        )
 
     def shown_args(self, arguments: dict[str, Any]) -> dict[str, Any]:
         return {k: self.shown(v) if isinstance(v, str) else v for k, v in arguments.items()}
