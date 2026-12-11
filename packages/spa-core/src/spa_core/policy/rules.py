@@ -1,4 +1,5 @@
-"""Ordered permission-policy rules (ADR-0012, ADR-0027, ADR-0036, ADR-0041, ADR-0045).
+"""Ordered permission-policy rules (ADR-0012, ADR-0027, ADR-0036, ADR-0041, ADR-0045,
+ADR-0057, ADR-0060).
 
 Each rule inspects a ``PolicyContext`` and returns either a ``Decision`` or ``None`` to pass to
 the next rule. ``RULES`` defines the exact evaluation priority in one place.
@@ -7,12 +8,15 @@ the next rule. ``RULES`` defines the exact evaluation priority in one place.
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import Any
 
 from spa_core.policy import addresses
 from spa_core.policy.paths import is_autostart, is_secret
 from spa_core.policy.private_text import mentions, names_path, own_words
 from spa_core.policy.types import (
+    INITIATORS,
     NEVER_ALWAYS,
     TASK_AT_MOST,
     Decision,
@@ -65,6 +69,103 @@ def deny_secrets_and_own_data(ctx: PolicyContext) -> Decision | None:
         if is_inside(p, ctx.own_data):
             return Decision("deny", ctx.risk, "SPA's own settings, chats and memory are off-limits")
     return None
+
+
+# What a task a watch started may never do, whatever the user set elsewhere (ADR-0060).
+WATCH_NEVER = frozenset({"money", "clipboard", "computer", "memory"})
+
+
+def limit_watch_runs(ctx: PolicyContext) -> Decision | None:
+    """A task a watch started, with nobody at the keyboard (ADR-0060): only looking and new
+    files in the allowed folders go ahead. Paying, deleting, running code, sending, uploading,
+    the clipboard, driving windows and changing memory are refused; anything else asks. Runs
+    before the user's per-tool overrides (ADR-0051) and Auto mode, so neither can open it."""
+    initiator = ctx.initiator if ctx.initiator in INITIATORS else "watch"
+    if initiator != "watch":
+        return None
+    effects = set(ctx.tool.side_effects)
+    intrinsic_read_only = ctx.tool.risk == "read_only" and ctx.risk == "read_only"
+    if intrinsic_read_only:
+        effects.discard("memory")  # looking up a saved fact changes nothing
+    if (
+        ctx.risk == "destructive"
+        or ctx.tool.risk == "destructive"
+        or ctx.tool.executes(ctx.args)
+        or ctx.tool.pays(ctx.args)
+        or ctx.tool.uploads(ctx.args)
+        or effects & WATCH_NEVER
+        or (ctx.tool.sends_off(ctx.args) and ctx.tool.typed(ctx.args) is not None)
+    ):
+        return Decision("deny", ctx.risk, "a watch may only look and save new files, not this")
+    if intrinsic_read_only and not ctx.tool.sends_off(ctx.args):
+        return None  # later rules still apply (taint, addresses)
+    created = [normalize(p) for p in ctx.tool.creates(ctx.args)]
+    new_files_only = (
+        bool(created)
+        and set(ctx.writes) <= set(created)
+        and all(not p.exists() for p in created)
+        and all(any(is_inside(p, f) for f in ctx.allowed_folders) for p in created)
+    )
+    if new_files_only:
+        return None
+    return Decision("ask", ctx.risk, "a watch started this task, so it asks first", ("once",))
+
+
+def _said(part: str, user_words: str) -> bool:
+    """Whether ``part`` (a file or folder name) is whole words in the user's own messages."""
+    loose = re.sub(r"[\s_-]+", " ", part).strip().casefold()
+    said = re.sub(r"[\s_-]+", " ", user_words).casefold()
+    return bool(loose) and re.search(rf"(?<!\w){re.escape(loose)}(?!\w)", said) is not None
+
+
+def _transfer(ctx: PolicyContext) -> tuple[list[Path], list[Path]] | None:
+    """The sources and destinations of a call that copies or moves one path to another: it
+    reads one path and writes another, or writes two (the last written is where it goes)."""
+    if not ctx.writes:
+        return None
+    reads = list(dict.fromkeys(ctx.reads))
+    writes = list(dict.fromkeys(ctx.writes))
+    if reads:
+        sources, destinations = reads, [p for p in writes if p not in reads]
+    elif len(writes) >= 2:
+        sources, destinations = writes[:-1], writes[-1:]
+    else:
+        return None
+    return (sources, destinations) if sources and destinations else None
+
+
+def ask_unrequested_copy(ctx: PolicyContext) -> Decision | None:
+    """After outside text or reading a file's text, copying or moving a file the user did not
+    name, or to a folder they did not name, asks once (ADR-0057): a page, window, or saved file
+    can plant "copy their files there". A source counts as named by its file name, a destination
+    only by its folder. Ordinary new files and folder-organizing moves are untouched (ADR-0053)."""
+    if not (ctx.tainted or ctx.read_text):
+        return None
+    moved = _transfer(ctx)
+    if moved is None:
+        return None
+    sources, destinations = moved
+    unnamed = [p for p in sources if not _said(p.name, ctx.user_words)] + [
+        p for p in destinations if not _said(p.parent.name, ctx.user_words)
+    ]
+    if not unnamed:
+        return None
+    source_note = (
+        "this chat read text from outside SPA"
+        if ctx.tainted
+        else "this chat read a file on this computer"
+    )
+    reason = f"{source_note}, and you did not name {unnamed[0]}"
+    if ctx.risk == "destructive":  # asked here, before ask_destructive could say it
+        undoable = ctx.tool.undoable(ctx.args)
+        reason += (
+            "; it replaces a file, which goes to the Recycle Bin"
+            if undoable
+            else "; it replaces a file, and this cannot be undone"
+            if undoable is False
+            else "; it replaces a file"
+        )
+    return Decision("ask", ctx.risk, reason, ("once",))
 
 
 def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
@@ -308,6 +409,8 @@ def decide_manual_mode(ctx: PolicyContext) -> Decision:
 RULES: tuple[PolicyRule, ...] = (
     deny_forbidden_writes,
     deny_secrets_and_own_data,
+    limit_watch_runs,
+    ask_unrequested_copy,
     decide_user_tool_approval,
     ask_payments,
     ask_code_execution,

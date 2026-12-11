@@ -140,6 +140,7 @@ class StepExecutor:
                 m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
             ),
             private=session.private,
+            read_text=session.read_text,
             user_words=self._user_words(),
             # This task's message; one with only an attachment says nothing.
             latest_words=str(task.info.get("instruction", "")) if task else None,
@@ -148,6 +149,7 @@ class StepExecutor:
             profile_values=self._profile_values() if session.tainted else (),
             tool_approvals=s.tool_approvals,
             seen_addresses=self._seen_addresses(session),
+            initiator=task.initiator if task else "user",
         )
         key = decision.clarify_key
         if decision.action != "deny" and decision.clarify and key and key not in session.clarified:
@@ -227,6 +229,8 @@ class StepExecutor:
             session.tainted = True
         if tool.private(args) or tool.reads(args):
             session.private = True
+        if tool.reads_text:
+            session.read_text = True
 
         started_at = time.monotonic()
         verified = True

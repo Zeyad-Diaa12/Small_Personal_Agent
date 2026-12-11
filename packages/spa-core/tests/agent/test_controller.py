@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
-from spa_model import Message, ModelResponse
+from spa_model import BackendError, BackendInfo, Message, ModelResponse, Stopped
 
 
 def test_task_runs_tools_and_completes(harness, tmp_path: Path) -> None:
@@ -506,6 +509,117 @@ def test_stop_ends_a_wait_for_the_user(harness) -> None:
     h.agent.stop()
     h.wait_for("task.cancelled")
     assert done == []
+
+
+def test_stop_while_the_model_wakes_is_a_cancel_not_a_failure(harness) -> None:
+    waking = threading.Event()
+
+    def wake_then_stopped(messages: Any, tools: Any) -> ModelResponse:
+        # The local model is waking from standby (ADR-0058); Stop ends the wait.
+        waking.set()
+        assert _wait_for_cancel(h)
+        raise BackendError("Stopped while the model was waking.")
+
+    h = harness(wake_then_stopped)
+    h.agent.submit("hello")
+    assert waking.wait(5)
+    h.agent.cancel()
+    h.wait_for("task.cancelled")
+    assert "task.failed" not in h.methods()
+
+
+class _SlowModel:
+    """A model still writing its answer: it answers only after ``release``, unless Stop
+    aborts the call first."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.aborted = threading.Event()
+        self.release = threading.Event()
+
+    def info(self) -> BackendInfo:
+        return BackendInfo(backend="slow", model="slow")
+
+    def generate(self, messages: Any, tools: Any, config: Any) -> ModelResponse:
+        self.started.set()
+        while not self.release.is_set():
+            if self.aborted.wait(0.01):
+                raise Stopped("Stopped before the model answered.")
+        return ModelResponse.of_text("Here it is.")
+
+    def abort(self) -> None:
+        self.aborted.set()
+
+
+def test_stop_ends_a_model_answer_in_progress_at_once(harness) -> None:
+    model = _SlowModel()
+    h = harness([])
+    h.agent._backend = lambda: model
+    h.agent.submit("hello")
+    assert model.started.wait(5)
+    h.agent.cancel()
+    h.wait_for("task.cancelled", timeout=2)  # not after the model's whole answer
+    assert model.aborted.is_set() and "task.failed" not in h.methods()
+
+
+def test_pause_after_stop_cannot_hold_the_task(harness) -> None:
+    model = _SlowModel()
+    h = harness([])
+    h.agent._backend = lambda: _NoAbort(model)
+    h.agent.submit("hello")
+    assert model.started.wait(5)
+    h.agent.cancel()  # the model cannot abort: Stop lands at the next step
+    h.agent.pause()  # pressed while Stop had not landed yet
+    model.release.set()
+    h.wait_for("task.cancelled")
+    assert "task.paused" not in h.methods()
+
+
+def test_pause_and_resume_after_the_task_say_nothing(harness) -> None:
+    h = harness([ModelResponse.of_text("done")])
+    h.agent.submit("hi")
+    h.wait_for("task.completed")
+    h.wait_for("session.idle")
+    h.agent.pause()
+    h.agent.resume()
+    assert "task.paused" not in h.methods() and "task.resumed" not in h.methods()
+    assert h.agent.state == "idle"
+
+
+def test_resume_without_a_pause_says_nothing(harness) -> None:
+    model = _SlowModel()
+    h = harness([])
+    h.agent._backend = lambda: model
+    h.agent.submit("hello")
+    assert model.started.wait(5)
+    h.agent.resume()
+    h.agent.pause()
+    h.agent.pause()  # a second press changes nothing
+    paused = [m for m in h.methods() if m in ("task.paused", "task.resumed")]
+    assert paused == ["task.paused"]
+    h.agent.resume()
+    model.release.set()
+    h.wait_for("task.completed")
+
+
+class _NoAbort:
+    """The same model behind a backend that has no ``abort``."""
+
+    def __init__(self, model: _SlowModel) -> None:
+        self._model = model
+
+    def info(self) -> BackendInfo:
+        return self._model.info()
+
+    def generate(self, messages: Any, tools: Any, config: Any) -> ModelResponse:
+        return self._model.generate(messages, tools, config)
+
+
+def _wait_for_cancel(h: Any) -> bool:
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not h.agent.cancel_requested:
+        time.sleep(0.01)
+    return h.agent.cancel_requested
 
 
 def test_continue_without_a_wait_does_nothing_and_cancel_ends_a_wait(harness) -> None:

@@ -17,6 +17,10 @@ The agent controller loop (ADR-0016) and its collaborators:
   screenshots, superseded reads, and history commits).
 - `attachments.py` — checks the images and file paths the user attached to a message
   (ADR-0049).
+- `proactive.py` — after a watch saw a change (ADR-0060, ADR-0061): the warm-only zero-tool
+  digest, opening a notice in its own tainted chat, the routine rehearsal and the bounded Act run.
+- `reflex.py` — work done without the model (ADR-0061): SPA's slash commands, `run_steps` for
+  fixed policy-checked and verified steps, and the reflex compiler for proven skills.
 - Supporting modules: `approvals.py`, `chats.py`, `compaction.py`, `context.py`, `events.py`,
   `pieces.py`, `prompt.py`, `recall.py`, `report.py`, `skills.py`, `tool_finder.py`, `undo.py`.
 

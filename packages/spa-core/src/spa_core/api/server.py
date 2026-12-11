@@ -25,6 +25,8 @@ SCHEMA = "spa.events/1"
 MAX_MESSAGE_BYTES = 4 * 1024 * 1024  # room for up to 4 attached images (ADR-0049)
 RATE_MESSAGES, RATE_WINDOW_S = 40, 10.0
 AUTH_TIMEOUT_S = 5.0
+# Answered as soon as they arrive, never behind a slow request on the same connection.
+TASK_CONTROLS = frozenset({"task.cancel", "task.pause", "task.resume", "agent.stop"})
 # Tauri 2 serves the companion from these origins (Windows, macOS/Linux).
 COMPANION_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]
 DEV_ORIGINS = ["http://localhost:1420", "http://127.0.0.1:1420"]
@@ -112,6 +114,11 @@ class EventServer:
         if not await self._authenticate(ws):
             return
         self._clients.add(ws)
+        # Requests are answered in the order they came, except the task controls: Stop and
+        # Pause never wait behind a slow request (JSON-RPC replies carry their ``id``).
+        queue: asyncio.Queue[str | bytes] = asyncio.Queue()
+        in_order = asyncio.create_task(self._answer_in_order(ws, queue))
+        controls: set[asyncio.Task[None]] = set()
         stamps: list[float] = []
         try:
             async for raw in ws:
@@ -120,15 +127,38 @@ class EventServer:
                 if len(stamps) > RATE_MESSAGES:
                     await ws.close(1008, "rate limit")
                     return
-                reply = await self._dispatch(raw)
-                if reply is None:
-                    await ws.close(1003, "malformed message")
-                    return
-                await ws.send(json.dumps(reply, ensure_ascii=False))
+                if _method(raw) in TASK_CONTROLS:
+                    task = asyncio.create_task(self._answer(ws, raw))
+                    controls.add(task)
+                    task.add_done_callback(controls.discard)
+                else:
+                    queue.put_nowait(raw)
         except ConnectionClosed:
             pass
         finally:
             self._clients.discard(ws)
+            in_order.cancel()
+
+    async def _answer_in_order(
+        self, ws: ServerConnection, queue: asyncio.Queue[str | bytes]
+    ) -> None:
+        while True:
+            await self._answer(ws, await queue.get())
+
+    async def _answer(self, ws: ServerConnection, raw: str | bytes) -> None:
+        """Answer one request. Whatever a handler raises, the request gets a reply and the
+        connection keeps answering the next ones."""
+        try:
+            reply = await self._dispatch(raw)
+            text = None if reply is None else json.dumps(reply, ensure_ascii=False)
+        except Exception:
+            log.exception("request %s failed", _method(raw))
+            text = json.dumps(_error(_request_id(raw), -32603, "Internal error"))
+        with contextlib.suppress(ConnectionClosed):
+            if text is None:
+                await ws.close(1003, "malformed message")
+            else:
+                await ws.send(text)
 
     async def _authenticate(self, ws: ServerConnection) -> bool:
         try:
@@ -177,6 +207,24 @@ class EventServer:
         except (KeyError, ValueError, TypeError, RuntimeError, OSError) as exc:
             return _error(rid, -32000, str(exc))
         return {"jsonrpc": "2.0", "id": rid, "result": result if result is not None else {}}
+
+
+def _field(raw: str | bytes, name: str) -> Any:
+    try:
+        msg = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return msg.get(name) if isinstance(msg, dict) else None
+
+
+def _method(raw: str | bytes) -> str | None:
+    method = _field(raw, "method")
+    return method if isinstance(method, str) else None
+
+
+def _request_id(raw: str | bytes) -> Any:
+    rid = _field(raw, "id")
+    return rid if isinstance(rid, str | int) else None
 
 
 def _error(rid: Any, code: int, message: str) -> dict[str, Any]:

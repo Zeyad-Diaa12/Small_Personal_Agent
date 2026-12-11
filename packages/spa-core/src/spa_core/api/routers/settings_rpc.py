@@ -7,6 +7,7 @@ from typing import Any, Protocol
 
 from spa_core.api.server import EventServer, RpcError
 from spa_core.config import Settings, mcp_url_problem
+from spa_core.config.companion import check_shortcuts
 from spa_core.config.settings import APPROVAL_MODES
 from spa_core.integrations.mcp import server_name_problem
 from spa_core.policy import effective_risk, may_always_allow
@@ -46,6 +47,13 @@ def settings_snapshot(app: SettingsApi) -> dict[str, Any]:
 def _validate_settings(app: SettingsApi, values: dict[str, Any]) -> Settings:
     if not isinstance(values, dict):
         raise RpcError(-32602, "settings must be an object")
+    companion = values.get("companion")
+    if isinstance(companion, dict) and "shortcuts" in companion:
+        # A changed key is refused, never silently replaced (ADR-0062); loading is lenient.
+        try:
+            check_shortcuts(companion["shortcuts"])
+        except ValueError as exc:
+            raise RpcError(-32602, str(exc)) from exc
     new = Settings.from_dict(values)
     bad = [r for r in new.risk_overrides.values() if r not in RISKS]
     if bad:
@@ -83,6 +91,56 @@ def settings_set(app: SettingsApi, params: dict[str, Any]) -> dict[str, Any]:
         return app.settings.to_dict()
 
 
+NESTED = ("model", "cloud", "companion")  # merged one level deep; lists are replaced
+DEEPER = {"companion": ("shortcuts",)}  # merged one more level: a patch may name one shortcut
+
+
+def settings_patch(app: SettingsApi, params: dict[str, Any]) -> dict[str, Any]:
+    """Change only the given settings, keeping everything else as it is.
+
+    The reply names the revision the patch was applied to (``previous_revision``), so a
+    page with unsaved edits can tell whether anything else changed since it loaded."""
+    patch = params.get("patch")
+    if not isinstance(patch, dict) or not patch:
+        raise RpcError(-32602, "patch must be a non-empty object")
+    with app.settings_lock:
+        revision = params.get("revision")
+        if revision is not None and revision != app.settings_revision:
+            raise RpcError(-32001, "Settings changed in another window. Reload and try again.")
+        current = app.settings.to_dict()
+        unknown = sorted(set(patch) - set(current))
+        if unknown:
+            raise RpcError(-32602, f"unknown setting {unknown[0]!r}")
+        merged = dict(current)
+        for key, value in patch.items():
+            if key in NESTED:
+                if not isinstance(value, dict):
+                    raise RpcError(-32602, f"{key} must be an object")
+                unknown = sorted(set(value) - set(current[key]))
+                if unknown:
+                    raise RpcError(-32602, f"unknown setting {key}.{unknown[0]}")
+                merged[key] = {**current[key], **value}
+                for inner in DEEPER.get(key, ()):
+                    part = value.get(inner)
+                    if part is None:
+                        continue
+                    if not isinstance(part, dict):
+                        raise RpcError(-32602, f"{key}.{inner} must be an object")
+                    unknown = sorted(set(part) - set(current[key][inner]))
+                    if unknown:
+                        raise RpcError(-32602, f"unknown setting {key}.{inner}.{unknown[0]}")
+                    merged[key][inner] = {**current[key][inner], **part}
+            else:
+                merged[key] = value
+        try:
+            new = _validate_settings(app, merged)
+        except (TypeError, ValueError) as exc:
+            raise RpcError(-32602, f"invalid setting: {exc}") from exc
+        previous = app.settings_revision
+        app.apply_settings(new)
+        return {**settings_snapshot(app), "previous_revision": previous}
+
+
 def set_approval_mode(app: SettingsApi, params: dict[str, Any]) -> dict[str, Any]:
     """Switch between Manual and Auto approvals (ADR-0027)."""
     mode = params.get("mode")
@@ -99,6 +157,7 @@ def register(server: EventServer, app: SettingsApi) -> None:
     h("settings.get", lambda p: app.settings.to_dict())
     h("settings.snapshot", lambda p: settings_snapshot(app))
     h("settings.set", lambda p: settings_set(app, p))
+    h("settings.patch", lambda p: settings_patch(app, p))
     h("approvals.set_mode", lambda p: set_approval_mode(app, p))
     h("tools.list", lambda p: tools_list(app))
     h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})

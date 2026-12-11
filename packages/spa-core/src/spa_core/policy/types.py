@@ -13,6 +13,9 @@ from spa_core.tools.base import Tool
 Action = Literal["allow", "ask", "deny"]
 Scope = Literal["once", "task", "always"]
 ToolApproval = Literal["default", "ask", "never"]
+# Who started the task (ADR-0057, ADR-0060): the user typing, the user's summon hotkey with a
+# selection, or a watch the user set up. Anything else counts as a watch, the strictest.
+INITIATORS = ("user", "summon", "watch")
 
 NEVER_ALWAYS = ("destructive",)  # §2: "always allow" is never offered for these
 # Side effects whose grants last one task at most: driving app windows can reach anything the
@@ -60,6 +63,8 @@ class PolicyContext:
     latest_words: str = ""  # the user's latest message alone
     # Addresses SPA has seen besides those in ``user_words`` (``policy.addresses`` keys).
     seen_addresses: frozenset[str] = frozenset()
+    initiator: str = "user"
+    read_text: bool = False
 
 
 PolicyRule = Callable[[PolicyContext], Decision | None]

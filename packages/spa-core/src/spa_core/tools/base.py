@@ -124,6 +124,9 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # Whether the result returns text read from a file on this computer (even inside an allowed
+    # folder, a saved attachment or shared document can plant copy/move instructions; ADR-0057).
+    reads_text: bool = False
     # Whether the result can carry the user's own data (the clipboard, recall, an MCP server
     # reaching the user's accounts, a page of the user's own sites). A call that reads files
     # counts without this (``reads``). Once a chat read both this and outside text, sending

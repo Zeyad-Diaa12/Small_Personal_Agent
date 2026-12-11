@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from spa_model import (
@@ -63,6 +64,9 @@ HISTORY_TOOL_CHARS = 600
 EXACT_FROM = 0.85
 # Recall searches more hits than it keeps: some are still in the history word for word.
 RECALL_SEARCH = 12
+# Thinking gets only the room the request leaves free, never room taken from the chat; with
+# less than this left a reply does not think (ADR-0056).
+MIN_THINK_TOKENS = 128
 
 _SKILLS_LINE = re.compile(r"\n?Skills used in this chat: [^\n]*")
 
@@ -221,6 +225,8 @@ class ContextPipeline:
         if not older:
             return summary
         self._set_state("planning")
+        # The companion shows the summarizing as it happens, not only once it is done.
+        self._emit_task("agent.compacting", {"messages": len(older), "tokens_before": before})
         try:
             room = budget.chars(s.model.context, compaction.SUMMARY_TOKENS)
             new = compaction.summarize(backend, summary, older, room)
@@ -272,11 +278,16 @@ class ContextPipeline:
         specs: list[ToolSpec],
         config: GenerationConfig,
     ) -> ModelResponse:
-        """Run one model call that fits the context window, retrying once on server overflow."""
+        """Run one model call that fits the context window, retrying once on server overflow.
+        A reply that may think keeps room for its thinking too (ADR-0056)."""
         s = self._settings()
         n_ctx = s.model.context
+        config = self.think_room(config, system, history, turn, specs)
+        reserve = s.model.max_tokens
+        if config.thinking and config.reasoning_budget:
+            reserve += config.reasoning_budget
         for attempt in (1, 2):
-            if not fit(system, history, turn, specs, self.budget.chars(n_ctx, s.model.max_tokens)):
+            if not fit(system, history, turn, specs, self.budget.chars(n_ctx, reserve)):
                 raise RuntimeError(
                     "That is more text than the model can hold at once. Try a smaller file or "
                     "a shorter message, or raise Context in Settings > Model."
@@ -306,6 +317,26 @@ class ContextPipeline:
             self.report_usage(used, history, specs)
             return response
         raise AssertionError("unreachable")
+
+    def think_room(
+        self,
+        config: GenerationConfig,
+        system: Message,
+        history: list[Message],
+        turn: list[Message],
+        specs: list[ToolSpec],
+    ) -> GenerationConfig:
+        """``config`` with its thinking budget cut to the room the request leaves free; without
+        thinking when too little is left. Nothing of the chat is dropped to make room."""
+        if not (config.thinking and config.reasoning_budget):
+            return config
+        s = self._settings()
+        free = self.budget.chars(s.model.context, s.model.max_tokens)
+        free -= request_size(system, history, turn, specs)
+        room = min(config.reasoning_budget, self.budget.tokens(max(0, free)))
+        if room >= MIN_THINK_TOKENS:
+            return replace(config, reasoning_budget=room)
+        return replace(config, thinking=None, reasoning_budget=None)
 
     @staticmethod
     def show_screenshot(turn: list[Message], shots: list[tuple[str, Image]]) -> None:
@@ -350,7 +381,11 @@ class ContextPipeline:
         # The notes and recalled messages were for this task only; the lines of folded steps
         # stay, since those steps are gone from the turn.
         head = turn[0].content
-        earlier = head[head.index(EARLIER) :] if EARLIER in head else ""
+        # Never match a spoofed EARLIER marker inside transient <selected_text> blocks (ADR-0059).
+        search_from = head.rfind("</selected_text>")
+        search_from = search_from + len("</selected_text>") if search_from >= 0 else 0
+        pos = head.find(EARLIER, search_from)
+        earlier = head[pos:] if pos >= 0 else ""
         turn[0] = Message("user", shown + earlier)
         kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not is_screenshot(m)]
         recent = history + kept

@@ -6,7 +6,9 @@ from spa_core.api.routers import (
     learning_rpc,
     memory_rpc,
     model_rpc,
+    resource_rpc,
     settings_rpc,
+    watch_rpc,
 )
 
 __all__ = [
@@ -15,5 +17,7 @@ __all__ = [
     "learning_rpc",
     "memory_rpc",
     "model_rpc",
+    "resource_rpc",
     "settings_rpc",
+    "watch_rpc",
 ]

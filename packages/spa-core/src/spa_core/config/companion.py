@@ -1,7 +1,9 @@
-"""Companion presentation and appearance settings (ADR-0021, ADR-0023)."""
+"""Companion presentation, appearance and shortcut settings (ADR-0021, ADR-0023, ADR-0059,
+ADR-0062)."""
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,6 +11,43 @@ from typing import Any
 SLEEP_CORNERS = ("bottom-right", "bottom-left", "top-right", "top-left", "stay")
 CHATTER = ("off", "sometimes", "often")
 MIN_OPACITY = 30  # never so faint that it is lost on the desktop
+
+log = logging.getLogger("spa.config")
+
+# SPA's keys (ADR-0062). Keys that work anywhere on the PC ("global") and keys inside SPA.
+# The companion's Rust `shortcuts::check` holds the full rule set; this checks only the
+# structure and must accept everything the companion accepts.
+SHORTCUT_DEFAULTS = {
+    "summon": "Ctrl+Alt+Space",
+    "stop_all": "Ctrl+Alt+Shift+K",
+    "search_settings": "Ctrl+K",
+    "close_panel": "Esc",
+    "complete_command": "Tab",
+}
+GLOBAL_SHORTCUTS = ("summon", "stop_all")
+SEND_WITH = ("enter", "ctrl_enter")
+# On load, the first of two actions with the same key keeps it.
+_SHORTCUT_PRIORITY = ("stop_all", "summon", "search_settings", "close_panel", "complete_command")
+_MODIFIER_ORDER = ("Ctrl", "Alt", "Shift")
+_MODIFIERS = {"ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift"}
+_F_KEYS = tuple(f"F{n}" for n in range(1, 25))
+_KEYS = {
+    k.lower(): k
+    for k in (
+        "Space", "Enter", "Esc", "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp",
+        "PageDown", "Up", "Down", "Left", "Right", "Backquote", "Minus", "Equal", "BracketLeft",
+        "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", *_F_KEYS,
+    )
+}  # fmt: skip
+_KEYS.update({c.lower(): c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"})
+_KEYS.update({f"key{c.lower()}": c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"})
+_KEYS.update({f"digit{d}": d for d in "0123456789"})
+_KEYS.update({
+    "escape": "Esc", "arrowup": "Up", "arrowdown": "Down", "arrowleft": "Left",
+    "arrowright": "Right", "del": "Delete", "return": "Enter",
+})  # fmt: skip
+_APP = re.compile(r"[\w .+-]{1,64}")
+MAX_EXCLUDED_APPS = 50
 
 # The character's looks (ADR-0021 note, 2026-12-02). These lists match the variant sheets the
 # art generator writes (``companion/assets/sprites/spa-appearance.json``; a test checks it).
@@ -40,6 +79,72 @@ def known_fields(cls: type, data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("Invalid settings object.")
     names = set(cls.__dataclass_fields__)  # type: ignore[attr-defined]
     return {k: v for k, v in data.items() if k in names}
+
+
+def clean_combo(action: str, value: Any) -> str:
+    """One action's key in the stored form (``Ctrl+Alt+Space``, ``Esc``); ``""`` is not set.
+
+    Structure only (ADR-0062): modifiers from Ctrl, Alt and Shift without repeats, then one
+    key. Keys that work anywhere need two modifiers; keys inside SPA need one, or an F-key.
+    An action's own default always passes. Raises ``ValueError`` when the value doesn't fit."""
+    invalid = ValueError(f"Invalid shortcut for {action}.")
+    default = SHORTCUT_DEFAULTS.get(action)
+    if default is None or not isinstance(value, str):
+        raise invalid
+    raw = value.strip()
+    if not raw:
+        if action == "stop_all":
+            raise invalid
+        return ""
+    *mod_names, key_name = (p.strip() for p in raw.split("+"))
+    mods = [_MODIFIERS.get(m.lower()) for m in mod_names]
+    key = _KEYS.get(key_name.lower())
+    if key is None or None in mods or len(set(mods)) != len(mods):
+        raise invalid
+    ordered = sorted((m for m in mods if m is not None), key=_MODIFIER_ORDER.index)
+    combo = "+".join([*ordered, key])
+    if combo == default:
+        return combo
+    if action in GLOBAL_SHORTCUTS:
+        if len(ordered) < 2:
+            raise invalid
+    elif not ordered and key not in _F_KEYS:
+        raise invalid
+    return combo
+
+
+def check_shortcuts(data: Any) -> None:
+    """Refuse a ``shortcuts`` object with an invalid key or two actions on one key (used when
+    the user changes settings; loading falls back to the defaults instead)."""
+    if not isinstance(data, dict):
+        raise ValueError("Invalid shortcuts.")
+    unknown = sorted(set(data) - {*SHORTCUT_DEFAULTS, "send_with"})
+    if unknown:
+        raise ValueError(f"Invalid shortcut for {unknown[0]}.")
+    taken: set[str] = set()
+    for action in _SHORTCUT_PRIORITY:
+        if action not in data:
+            continue
+        combo = clean_combo(action, data[action])
+        if combo in taken:
+            raise ValueError(f"Invalid shortcut for {action}.")
+        if combo:
+            taken.add(combo)
+    if "send_with" in data and data["send_with"] not in SEND_WITH:
+        raise ValueError("Invalid shortcut for send_with.")
+
+
+def clean_excluded_apps(names: Any) -> list[str]:
+    """Apps whose selection Summon never reads: lower case, without folders or ``.exe``."""
+    out: list[str] = []
+    for n in names if isinstance(names, list | tuple) else []:
+        if not isinstance(n, str):
+            continue
+        key = n.strip().lower().replace("/", "\\").rsplit("\\", 1)[-1]
+        key = key.removesuffix(".exe").strip()
+        if key and _APP.fullmatch(key) and key not in out:
+            out.append(key)
+    return out[:MAX_EXCLUDED_APPS]
 
 
 def _hex(value: Any) -> str | None:
@@ -125,6 +230,43 @@ class Appearance:
 
 
 @dataclass
+class ShortcutSettings:
+    """SPA's keys (ADR-0062). ``""`` means not set, which Stop everything never is."""
+
+    summon: str = SHORTCUT_DEFAULTS["summon"]
+    stop_all: str = SHORTCUT_DEFAULTS["stop_all"]
+    search_settings: str = SHORTCUT_DEFAULTS["search_settings"]
+    close_panel: str = SHORTCUT_DEFAULTS["close_panel"]
+    complete_command: str = SHORTCUT_DEFAULTS["complete_command"]
+    send_with: str = "enter"
+
+    def __post_init__(self) -> None:
+        for action, default in SHORTCUT_DEFAULTS.items():
+            try:
+                setattr(self, action, clean_combo(action, getattr(self, action)))
+            except ValueError:
+                log.warning("The shortcut for %s was not valid; using %s.", action, default)
+                setattr(self, action, default)
+        if self.send_with not in SEND_WITH:
+            log.warning("The send key choice was not valid; using Enter.")
+            self.send_with = "enter"
+        taken: set[str] = set()
+        for action in _SHORTCUT_PRIORITY:
+            combo = getattr(self, action)
+            if combo in taken:
+                default = SHORTCUT_DEFAULTS[action]
+                combo = "" if default in taken else default
+                log.warning("Two actions had the same shortcut; %s now uses %r.", action, combo)
+                setattr(self, action, combo)
+            if combo:
+                taken.add(combo)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ShortcutSettings:
+        return cls(**known_fields(cls, data)) if isinstance(data, dict) else cls()
+
+
+@dataclass
 class CompanionSettings:
     """How the desktop companion behaves. Presentation only."""
 
@@ -134,8 +276,21 @@ class CompanionSettings:
     opacity: int = 100
     chatter: str = "sometimes"
     appearance: Appearance = field(default_factory=Appearance)
+    # ADR-0062: SPA's keys, the Summon key among them.
+    shortcuts: ShortcutSettings = field(default_factory=ShortcutSettings)
+    # ADR-0059: whether Summon may read the text selected in another app (off until the user
+    # turns it on; never in the apps listed here).
+    summon_read_selection: bool = False
+    summon_excluded_apps: list[str] = field(default_factory=list)
+    # ADR-0059: open the chat when an approval card appears, not only the Control Center.
+    open_chat_on_approval: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.shortcuts, ShortcutSettings):
+            self.shortcuts = ShortcutSettings.from_dict(self.shortcuts)
+        self.summon_read_selection = self.summon_read_selection is True
+        self.summon_excluded_apps = clean_excluded_apps(self.summon_excluded_apps)
+        self.open_chat_on_approval = self.open_chat_on_approval is True
         if not isinstance(self.appearance, Appearance):
             self.appearance = Appearance.from_dict(self.appearance)
         self.sleep_after_minutes = max(0, min(int(self.sleep_after_minutes), 240))
@@ -148,3 +303,13 @@ class CompanionSettings:
             self.opacity = 100
         if self.chatter not in CHATTER:
             self.chatter = "sometimes"
+
+    @classmethod
+    def from_dict(cls, data: Any) -> CompanionSettings:
+        """Also moves an old ``summon_shortcut`` (ADR-0059) into ``shortcuts.summon``; an old
+        value the new rules refuse, like ``Alt+Space``, becomes the default."""
+        known = known_fields(cls, data)
+        if "shortcuts" not in data and "summon_shortcut" in data:
+            old = data["summon_shortcut"]
+            known["shortcuts"] = {"summon": "" if old is None else old}
+        return cls(**known)

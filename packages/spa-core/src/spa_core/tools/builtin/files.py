@@ -209,6 +209,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             reads=arg_paths("path"),
+            reads_text=True,
         ),
         tool(
             "file_info",

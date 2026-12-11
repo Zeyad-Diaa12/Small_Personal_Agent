@@ -96,6 +96,9 @@ class Memory:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.executescript(
+            "PRAGMA busy_timeout = 5000;PRAGMA journal_mode = WAL;PRAGMA synchronous = NORMAL;"
+        )
+        self._db.executescript(
             "CREATE TABLE IF NOT EXISTS notes ("
             " id INTEGER PRIMARY KEY, text TEXT NOT NULL, created TEXT NOT NULL);"
             "CREATE TABLE IF NOT EXISTS profile ("

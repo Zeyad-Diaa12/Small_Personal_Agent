@@ -26,6 +26,7 @@ from spa_model import (
     OpenAICompatBackend,
     ResponsesBackend,
     ResponsesError,
+    Stopped,
     ToolSpec,
 )
 from spa_model.responses import OPENAI_API
@@ -196,11 +197,20 @@ class _Audited:
     def info(self) -> BackendInfo:
         return self._inner.info()
 
+    def abort(self) -> None:
+        """Stop: end the call in flight now, not when the provider finishes."""
+        abort = getattr(self._inner, "abort", None)
+        if callable(abort):
+            abort()
+
     def generate(
         self, messages: Sequence[Message], tools: Sequence[ToolSpec], config: GenerationConfig
     ) -> ModelResponse:
         try:
             response = self._inner.generate(messages, tools, config)
+        except Stopped:
+            self._audit.write("model_call_stopped", provider=self._provider, model=self._model)
+            raise
         except BackendError as exc:
             text = self._words(exc)
             self._audit.write("model_call_failed", provider=self._provider, model=self._model,

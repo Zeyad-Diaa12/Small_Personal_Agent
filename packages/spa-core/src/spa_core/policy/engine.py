@@ -91,6 +91,8 @@ def _evaluate(
     seen_addresses: frozenset[str] = frozenset(),
     profile_values: tuple[str, ...] = (),
     tool_approvals: dict[str, str] | None = None,
+    initiator: str = "user",
+    read_text: bool = False,
 ) -> Decision:
     risk = effective_risk(tool, args, overrides)
     key = tool.permission_key
@@ -121,6 +123,8 @@ def _evaluate(
         seen_addresses=seen_addresses,
         profile_values=profile_values,
         tool_approval=tool_approval,
+        initiator=initiator,
+        read_text=read_text,
     )
     for rule in RULES:
         decision = rule(ctx)

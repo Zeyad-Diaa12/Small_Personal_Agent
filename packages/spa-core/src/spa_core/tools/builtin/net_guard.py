@@ -88,14 +88,30 @@ class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
     max_redirections = 5
+    https_only = False
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
         check_public_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if self.https_only and new.scheme.lower() != "https":
+            raise ToolFailed("Refused redirect from https to an unencrypted address.")
+        next_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if next_req is not None and (old.scheme, old.netloc) != (new.scheme, new.netloc):
+            for h in ("If-None-Match", "If-Modified-Since", "Cookie", "Authorization"):
+                next_req.remove_header(h)
+        return next_req
+
+
+class _HttpsOnlyRedirects(_CheckedRedirects):
+    https_only = True
 
 
 _OPENER = urllib.request.build_opener(
     urllib.request.ProxyHandler({}), _PinnedHTTPHandler, _PinnedHTTPSHandler, _CheckedRedirects
+)
+_WATCH_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _PinnedHTTPHandler, _PinnedHTTPSHandler, _HttpsOnlyRedirects
 )
 
 
@@ -104,9 +120,36 @@ def public_open(url: str, timeout: float = 20) -> Iterator[http.client.HTTPRespo
     """Open a public http(s) URL; the response is closed when the block ends."""
     check_public_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
+    opener = _WATCH_OPENER if url.lower().startswith("https://") else _OPENER
     try:
-        with _OPENER.open(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             yield response
+    except OSError as exc:
+        raise ToolFailed(fetch_problem(url, exc)) from exc
+
+
+def public_conditional_get(
+    url: str, headers: dict[str, str], *, limit: int, timeout: float = 20
+) -> tuple[int, dict[str, str], bytes]:
+    """GET a public http(s) URL with extra request headers (``If-None-Match`` and the like).
+
+    Returns ``(status, lower-case headers, at most limit bytes)``; a 304 comes back as its
+    status instead of an error. No cookies are kept or sent and no proxy is used."""
+    check_public_url(url)
+    sent = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
+    request = urllib.request.Request(url, headers={**sent, "User-Agent": USER_AGENT})  # noqa: S310
+    opener = _WATCH_OPENER if url.lower().startswith("https://") else _OPENER
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            got = {k.lower(): v for k, v in response.headers.items()}
+            return int(response.status), got, response.read(limit)
+    except urllib.error.HTTPError as exc:
+        try:
+            if exc.code == 304:
+                return 304, {k.lower(): v for k, v in (exc.headers or {}).items()}, b""
+        finally:
+            exc.close()
+        raise ToolFailed(fetch_problem(url, exc)) from exc
     except OSError as exc:
         raise ToolFailed(fetch_problem(url, exc)) from exc
 
