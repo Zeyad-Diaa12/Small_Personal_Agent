@@ -1,6 +1,7 @@
 """SPA model interface: types, backend protocol and backends."""
 
 from spa_model.backend import BackendError, ModelBackend, Stopped
+from spa_model.markup import has_tool_markup, strip_tool_markup
 from spa_model.openai_compat import OpenAICompatBackend
 from spa_model.responses import ResponsesBackend, ResponsesError
 from spa_model.scripted import ScriptedBackend
@@ -33,6 +34,8 @@ __all__ = [
     "ToolCall",
     "ToolSpec",
     "Usage",
+    "has_tool_markup",
+    "strip_tool_markup",
 ]
 
 __version__ = "0.1.0"
