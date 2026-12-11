@@ -134,3 +134,11 @@ Typing actions (`type_text`, `set_value`) match a label only against fields (Edi
 ComboBox). In a chat app, "prompt" matched just a "Send prompt" button and the text went
 there. A label no field has means the window's only field, and the result says so; with
 several fields the error names them.
+
+## Note (2026-12-11)
+
+Window reads compact rows (dropping `id=` on named rows, `actions=[invoke]` and the
+`element_token` header, and clipping long values), list any `Document` subtree before the
+window frame, and return up to 32,000 characters for text-only reads so overflow goes to
+`read_more` (ADR-0037) instead of being dropped at 6,000 characters. Reads with a screenshot
+stay capped at a 6,000-character row boundary with a `query` note.

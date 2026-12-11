@@ -107,7 +107,9 @@ read is opt-in, text-only and never stored, and one presence reducer driven by r
 routines rehearsed by a dry run and reflexes for proven skills (ADR-0061), and every SPA
 shortcut changeable in one `companion.shortcuts` block, where the stop key can't be turned off,
 a new global key is registered before the old one is released, and the stop key is cached so it
-works at startup (ADR-0062).
+works at startup (ADR-0062), and a Windows app catalog combining Start-menu shortcuts with
+packaged Shell AppsFolder apps via ctypes COM, a read-only `find_app` search tool, and
+`launch_app` focusing an already-open window instead of starting a second copy (ADR-0063).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

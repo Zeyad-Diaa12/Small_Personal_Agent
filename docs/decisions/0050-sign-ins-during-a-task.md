@@ -41,8 +41,9 @@ not evade a site's checks.
      opens again on the page that asked, now with the sign-in.
    - **Continue** stays for sites that accept a sign-in in the controlled window.
 3. **Secrets in addresses are hidden.** In the addresses SPA reports from its browser (the page,
-   its tabs, a moved address) and from web results and fetch errors, the values of sign-in
-   parameters are replaced with `•••`.
+   its tabs, a moved address), from web results and fetch errors, and in every computer-use result
+   (added 2026-12-11, including scheme-less addresses such as browser address bars), the values of
+   sign-in parameters are replaced with `•••`.
    - **Hidden:** `code`, `state`, `token`, `access_token`, `id_token`, `refresh_token`,
      `session`, `sig`, `key`, `auth`, `password`, `otp` and similar. Also any parameter whose
      name ends in token, signature, secret, credential or password, as signed download links

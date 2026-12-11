@@ -79,5 +79,6 @@ Every significant technical or design decision is recorded here as an
 | [0060](0060-proactive-watches-and-inbox.md) | Proactive watches and an inbox, with a firewall for watch runs | Accepted |
 | [0061](0061-approved-local-routines-and-reflex.md) | Approved local routines, and a reflex path for proven skills | Proposed |
 | [0062](0062-customizable-shortcuts.md) | Customizable shortcuts | Accepted |
+| [0063](0063-windows-app-catalog.md) | Windows app catalog: packaged apps, app search, and focusing running apps | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
