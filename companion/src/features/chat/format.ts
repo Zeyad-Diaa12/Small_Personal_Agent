@@ -24,6 +24,12 @@ export const label = (tool: string) => tool.replace(/^[^_]+__/, "").replaceAll("
 /** The end of a long value (paths are most telling at the end). */
 export const tailOf = (s: string, n = 34) => (s.length > n ? `…${s.slice(-n)}` : s);
 
+/** The start of the first line (error messages are most telling at the start). */
+export const headOf = (s: string, n = 80) => {
+  const first = s.split(/\r?\n/, 1)[0].trim();
+  return first.length > n ? `${first.slice(0, n)}…` : first;
+};
+
 /** Who wrote a recalled excerpt (ADR-0034). A tool result may hold text written by others. */
 export function speakerLabel(speaker: string): string {
   if (speaker === "user") return "You";

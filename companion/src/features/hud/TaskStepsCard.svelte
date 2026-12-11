@@ -4,7 +4,7 @@
   import Dots from "../../ui/Dots.svelte";
   import { shortcutLabel } from "../../platform/shortcuts.svelte";
   import Icon from "../../ui/Icon.svelte";
-  import { label, tailOf } from "../chat/format";
+  import { headOf, label, tailOf } from "../chat/format";
 
   const recentSteps = $derived(core.steps.slice(-4));
   const effortDeep = $derived((core.effort?.rung ?? 0) > 0);
@@ -75,7 +75,7 @@
                 <Icon name="bolt" size={9} /> Deep
               </span>
             {/if}
-            {#if st.detail}<span class="arg">{tailOf(st.detail, 24)}</span>{/if}
+            {#if st.detail}<span class="arg">{st.status === "failed" ? headOf(st.detail, 48) : tailOf(st.detail, 24)}</span>{/if}
           </li>
         {/each}
       </ol>

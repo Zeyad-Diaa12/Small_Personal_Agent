@@ -3,7 +3,7 @@
   import type { ChatItem } from "../../core/types";
   import Dots from "../../ui/Dots.svelte";
   import Icon from "../../ui/Icon.svelte";
-  import { label, tailOf } from "./format";
+  import { headOf, label, tailOf } from "./format";
 
   let { items }: { items: ChatItem[] } = $props();
 </script>
@@ -22,7 +22,7 @@
           <Icon name="bolt" size={9} /> Deep
         </span>
       {/if}
-      {#if item.detail}<span class="arg">{tailOf(item.detail)}</span>{/if}
+      {#if item.detail}<span class="arg">{item.status === "failed" ? headOf(item.detail) : tailOf(item.detail)}</span>{/if}
     </li>
   {/each}
 </ol>
