@@ -72,6 +72,10 @@ class Message:
 class Usage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    # Tokens the model spent thinking before it answered (ADR-0056): from the server's usage
+    # details when it reports them, else estimated from the thinking SPA removed. The thinking
+    # text itself is never returned.
+    reasoning_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,12 @@ class GenerationConfig:
     max_tokens: int = 512
     temperature: float = 0.0
     seed: int | None = 0
+    # Per-request thinking (ADR-0056). None leaves the server's own default alone and sends
+    # nothing; True or False asks a backend that ``supports_thinking`` to turn it on or off.
+    thinking: bool | None = None
+    # Extra tokens a thinking reply may spend on its thinking, on top of ``max_tokens``. A
+    # backend adds them to the reply's room; nothing else is sent for it.
+    reasoning_budget: int | None = None
 
 
 @dataclass(frozen=True)

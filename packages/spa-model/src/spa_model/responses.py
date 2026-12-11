@@ -19,7 +19,8 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
-from spa_model.backend import BackendError
+from spa_model.abort import Inflight
+from spa_model.backend import BackendError, Stopped
 from spa_model.openai_compat import LOOPBACK_HOSTS
 from spa_model.types import (
     BackendInfo,
@@ -67,11 +68,16 @@ class ResponsesBackend:
         self._token = token
         self._base_url = base_url.rstrip("/")
         self._timeout_s = timeout_s
-        self._opener = urllib.request.build_opener(_NoRedirect())
+        self._inflight = Inflight()
+        self._opener = self._inflight.opener(_NoRedirect())
         self._info = BackendInfo(backend="openai-responses", model=model, engine=engine)
 
     def info(self) -> BackendInfo:
         return self._info
+
+    def abort(self) -> None:
+        """End the calls in flight (Stop): each raises ``Stopped``."""
+        self._inflight.abort()
 
     def generate(
         self,
@@ -82,8 +88,15 @@ class ResponsesBackend:
         """One assistant turn. ``config`` is not sent: the route refuses length and sampling
         fields, so the model decides how long its answer is."""
         start = time.perf_counter()
-        with self._open("POST", "/responses", build_request(self._model, messages, tools)) as resp:
-            return _read_stream(_events(resp), time.perf_counter() - start)
+        epoch = self._inflight.epoch
+        try:
+            payload = build_request(self._model, messages, tools)
+            with self._open("POST", "/responses", payload) as resp:
+                return _read_stream(_events(resp), time.perf_counter() - start)
+        except Exception as exc:
+            if self._inflight.stopped_since(epoch):
+                raise Stopped("Stopped before the model answered.") from exc
+            raise
 
     def list_models(self, timeout_s: float = 20.0) -> list[dict[str, str]]:
         """The models this account may use, in the server's order: ``{"id", "name"}``."""
