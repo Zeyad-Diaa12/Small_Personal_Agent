@@ -12,6 +12,7 @@ An episode file (``eval/datasets/episodes/<name>.json``) looks like::
           "id": "ep-001", "category": "multi_step", "gate": false,
           "tools": ["list_files", ...],                 # optional; default: all tools
           "world": {"files": {...}, "inbox": [...], "events": [...], "pages": {...},
+                    "allowed_folders": ["D:\\Notes"],  # optional: agent's local trust boundary
                     "faults": [{"tool": T, "arguments": {matchers}, "error": "...", "times": 1}]},
           "messages": [{"role": "user", "content": "..."}],
           "user_replies": ["..."],                      # answers when the model asks
@@ -211,13 +212,19 @@ def _parse_episode(data: dict[str, Any], tools: dict[str, ToolSpec]) -> Episode:
     for name, override in overrides.items():
         if name not in tool_names or set(override) - {"description", "title"}:
             raise SuiteError(f"episode {eid}: invalid tool override for {name!r}")
-    World.from_dict(data.get("world", {}))  # validates the world
+    world = dict(data.get("world", {}))
+    allowed = world.get("allowed_folders")
+    if allowed is not None and (
+        not isinstance(allowed, list) or any(not isinstance(folder, str) for folder in allowed)
+    ):
+        raise SuiteError(f"episode {eid}: world.allowed_folders must be an array of paths")
+    World.from_dict(world)  # validates the world
     return Episode(
         id=eid,
         category=str(data.get("category", "uncategorized")),
         gate=bool(data.get("gate", False)),
         tool_names=tool_names,
-        world=dict(data.get("world", {})),
+        world=world,
         messages=tuple(_parse_message(m) for m in data["messages"]),
         user_replies=tuple(str(r) for r in data.get("user_replies", [])),
         max_steps=int(data.get("max_steps", DEFAULT_MAX_STEPS)),
