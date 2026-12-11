@@ -11,6 +11,8 @@ is only a confirmation. What may run without asking:
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import re
 import shutil
@@ -18,11 +20,11 @@ import subprocess
 import sys
 import urllib.parse
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from spa_core.integrations import code_hosts
+from spa_core.integrations import windows_apps
 from spa_core.integrations.browser import installed
 from spa_core.shared.intents import mentions_browser
 from spa_core.tools.base import (
@@ -201,6 +203,9 @@ def _launch_steer(
         where, why = "", "the user asked for a website"
     elif _named(app, words):
         return None
+    elif _one_running_window_for(str(a.get("name") or "")):
+        # ADR-0063 amends ADR-0053: when one running app matches, focus it instead of asking.
+        return None
     else:
         # An app the model picked for a request that named none (2026-12-06).
         return (
@@ -250,6 +255,21 @@ def _open_url(a: dict[str, Any]) -> str:
     return f"Opened {url} in the user's web browser."
 
 
+_TASK_CATALOG: contextvars.ContextVar[dict[str, windows_apps.AppEntry] | None] = (
+    contextvars.ContextVar("spa_task_app_catalog", default=None)
+)
+
+
+@contextlib.contextmanager
+def task_app_catalog() -> Iterator[None]:
+    """Cache the Windows app catalog for the duration of one task (ADR-0063)."""
+    token = _TASK_CATALOG.set({})
+    try:
+        yield
+    finally:
+        _TASK_CATALOG.reset(token)
+
+
 def _start_menu_apps() -> dict[str, Path]:
     """Start-menu shortcuts by lower-case name (Windows)."""
     roots = [
@@ -265,37 +285,174 @@ def _start_menu_apps() -> dict[str, Path]:
     return found
 
 
+def _catalog() -> dict[str, windows_apps.AppEntry]:
+    """Unified catalog of Start-menu shortcuts and packaged Shell AppsFolder apps (ADR-0063)."""
+    cached = _TASK_CATALOG.get()
+    if cached:
+        return cached
+    entries: dict[str, windows_apps.AppEntry] = {}
+    for key, lnk in _start_menu_apps().items():
+        entries[key] = windows_apps.AppEntry(name=lnk.stem, kind="shortcut", target=str(lnk))
+    try:
+        packaged = windows_apps.packaged_apps()
+    except Exception:
+        packaged = []
+    for entry in packaged:
+        entries.setdefault(entry.name.lower(), entry)
+    if cached is not None:
+        cached.update(entries)
+    return entries
+
+
+def _safe_running_windows() -> list[windows_apps.RunningWindow]:
+    try:
+        return windows_apps.running_windows()
+    except Exception:
+        return []
+
+
+def _one_running_window_for(app_name: str) -> bool:
+    """Whether ``app_name`` matches a single running app window (ADR-0063)."""
+    clean = app_name.strip()
+    if not clean or windows_apps.is_blocked_app(clean):
+        return False
+    running = _safe_running_windows()
+    if not running:
+        return False
+    key = clean.lower().removesuffix(".exe")
+    target = BUILTIN_APPS.get(key, "")
+    if not target and sys.platform == "win32":
+        entry = _catalog().get(key)
+        if entry is not None:
+            clean, target = entry.name, entry.target
+    matches = [
+        w for w in running if windows_apps.match_running_window(clean, target, [w]) is not None
+    ]
+    # Distinct apps by (aumid or exe_stem or title).
+    distinct = {(w.aumid or w.exe_stem or w.title).casefold() for w in matches}
+    return len(distinct) == 1
+
+
+def _focus_if_running(entry_name: str, entry_target: str) -> str | None:
+    """Bring an already-open window for ``entry_name`` forward; None if none is open."""
+    hit = windows_apps.match_running_window(entry_name, entry_target, _safe_running_windows())
+    if hit is None:
+        return None
+    if windows_apps.focus_window(hit.hwnd):
+        return f"Brought {entry_name} to the front."
+    return (
+        f"{entry_name} is already open, but Windows did not let SPA bring its window to the front."
+    )
+
+
 def _launch_app(a: dict[str, Any]) -> str:
-    name = str(a["name"]).strip().lower().removesuffix(".exe")
+    raw_name = str(a["name"]).strip()
+    name = raw_name.lower().removesuffix(".exe")
     if not name or any(c in name for c in "\\/:"):
         raise ToolFailed("Error: give the app's name as shown in the Start menu, not a path.")
-    if code_hosts.is_interpreter(name) or name.endswith(" prompt"):
+    if windows_apps.is_blocked_app(name):
         raise ToolFailed(SHELL_REFUSAL)
-    if name in BUILTIN_APPS and (exe := shutil.which(BUILTIN_APPS[name])):
-        subprocess.Popen([exe])  # noqa: S603 - a fixed Windows program
-        return f"Started {name}."
+    if name in BUILTIN_APPS:
+        focused = _focus_if_running(raw_name, BUILTIN_APPS[name])
+        if focused is not None:
+            return focused
+        if exe := shutil.which(BUILTIN_APPS[name]):
+            subprocess.Popen([exe])  # noqa: S603 - a fixed Windows program
+            return f"Started {name}."
     if sys.platform != "win32":
         raise ToolFailed("Error: launching apps by name works on Windows only for now.")
-    apps = _start_menu_apps()
-    match = apps.get(name) or next(
-        (p for n, p in sorted(apps.items()) if name in n and "uninstall" not in n), None
-    )
-    if match is None:
-        close = [n for n in sorted(apps) if any(w in n for w in name.split())][:8]
+    catalog = _catalog()
+    entry = catalog.get(name)
+    if entry is None:
+        partials = [e for k, e in sorted(catalog.items()) if name in k and "uninstall" not in k]
+        if len(partials) > 1:
+            non_shells = [e for e in partials if not windows_apps.is_blocked_app(e.name, e.target)]
+            if not non_shells:
+                raise ToolFailed(SHELL_REFUSAL)
+            listed = ", ".join(e.name for e in non_shells[:8])
+            return (
+                f"Several apps match '{raw_name}': {listed}. "
+                "Call launch_app with the exact name, or ask the user which one."
+            )
+        entry = partials[0] if partials else None
+    if entry is None:
+        close = [
+            e.name
+            for k, e in sorted(catalog.items())
+            if any(w in k for w in name.split())
+            and not windows_apps.is_blocked_app(e.name, e.target)
+        ][:8]
         hint = f" Similar: {', '.join(close)}." if close else ""
-        raise ToolFailed(f"Error: no app called {a['name']!r} in the Start menu.{hint}")
-    if code_hosts.is_interpreter(match.stem) or match.stem.lower().endswith(" prompt"):
+        raise ToolFailed(f"Error: no app called {a['name']!r} is installed.{hint}")
+    if windows_apps.is_blocked_app(entry.name, entry.target):
         raise ToolFailed(SHELL_REFUSAL)  # e.g. "power" would match "Windows PowerShell"
-    open_with_default_app(str(match))
-    started = f"Started {match.stem}."
-    browser = next((full for bid, full, _ in NAMED_BROWSERS if bid in match.stem.lower()), None)
+    focused = _focus_if_running(entry.name, entry.target)
+    if focused is not None:
+        return focused
+    if entry.kind == "packaged":
+        if not windows_apps.valid_aumid(entry.target):
+            raise ToolFailed(f"Error: cannot start {entry.name!r}: invalid app identifier.")
+        open_with_default_app(f"shell:AppsFolder\\{entry.target}")
+    else:
+        open_with_default_app(entry.target)
+    started = f"Started {entry.name}."
+    browser = next((full for bid, full, _ in NAMED_BROWSERS if bid in entry.name.lower()), None)
     if browser is None:
         return started
     # Models started the browser for a site in it (routing check, 2026-12-05) and then had
     # no page: name the call that opens the site in it.
     return (
         f"{started} To open a website in it, call open_url with the site's address and "
-        f"browser '{match.stem}' ({browser})."
+        f"browser '{entry.name}' ({browser})."
+    )
+
+
+def _find_app(a: dict[str, Any]) -> str:
+    """Search running and installed apps; return the exact names ``launch_app`` accepts."""
+    query = str(a.get("query") or "").strip()
+    q = query.casefold()
+    q_words = [w for w in re.findall(r"\w+", q) if w]
+    running = _safe_running_windows()
+    catalog = _catalog() if sys.platform == "win32" else {}
+
+    def matches(text: str) -> bool:
+        if not q:
+            return True
+        low = text.casefold()
+        return q in low or (bool(q_words) and all(w in low for w in q_words))
+
+    rows: list[tuple[int, str]] = []  # (priority: 0=running, 1=installed, line)
+    matched_hwnds: set[int] = set()
+    for _, entry in sorted(catalog.items()):
+        if "uninstall" in entry.name.lower() or windows_apps.is_blocked_app(
+            entry.name, entry.target
+        ):
+            continue
+        if not matches(entry.name):
+            continue
+        hit = windows_apps.match_running_window(entry.name, entry.target, running)
+        if hit is not None:
+            matched_hwnds.add(hit.hwnd)
+            rows.append((0, f"- {entry.name} (running)"))
+        else:
+            rows.append((1, f"- {entry.name} (installed)"))
+
+    for win in running:
+        if win.hwnd in matched_hwnds or windows_apps.is_blocked_app(win.title, win.exe_stem):
+            continue
+        if matches(f"{win.title} {win.exe_stem}"):
+            tag = f"{win.exe_stem}, running" if win.exe_stem else "running"
+            rows.append((0, f"- {win.title} ({tag})"))
+
+    rows.sort(key=lambda item: (item[0], item[1].casefold()))
+    if not rows:
+        return f"No running or installed app matches '{query}'."
+    shown = [line for _, line in rows[:20]]
+    header = f"Apps matching '{query}':" if query else "Installed and running apps:"
+    return (
+        f"{header}\n"
+        + "\n".join(shown)
+        + "\nCall launch_app with the exact name to open or bring it to the front."
     )
 
 
@@ -349,9 +506,20 @@ def app_tools(spa_browser: Callable[[], str | None] = lambda: None) -> list[Tool
             data_egress="the browser sends the address to its website",
         ),
         tool(
+            "find_app",
+            "Search running and installed desktop apps by name (including Microsoft Store apps). "
+            "Returns the exact names that launch_app accepts.",
+            object_schema(["query"], query=text_param("Part of the app's name to search for.")),
+            risk="read_only",
+            run=_find_app,
+            side_effects=("apps",),
+            companion_state="tool_use",
+        ),
+        tool(
             "launch_app",
-            "Start an installed desktop app by its Start-menu name, e.g. 'Notepad' or "
-            "'Word'. Not for websites: a site, in any browser, goes to open_url.",
+            "Start an installed desktop app by name, or bring it to the front if it is already "
+            "open, e.g. 'Notepad' or 'Calculator'. Use find_app to search installed apps. Not for "
+            "websites: a site, in any browser, goes to open_url.",
             object_schema(["name"], name=text_param("The app's name.")),
             risk="sensitive",
             run=_launch_app,

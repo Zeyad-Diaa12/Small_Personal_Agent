@@ -834,3 +834,89 @@ def test_a_sign_in_step_offers_a_normal_window_only_while_it_waits(harness) -> N
     h.wait_for("task.completed")
     with pytest.raises(ValueError, match="not waiting"):
         h.agent.sign_in_window_url()
+
+
+def test_tool_markup_on_a_normal_step_is_nudged_and_not_shown(harness) -> None:
+    """If a model writes a tool call as plain text while tools are offered, SPA does not
+    return it as the final answer (ADR-0016)."""
+    seen: list[list[Message]] = []
+    replies = iter(
+        [
+            ModelResponse.of_text("<tool_call>\n<function=get_time></function>\n</tool_call>"),
+            ModelResponse.of_text("It is noon."),
+        ]
+    )
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        return next(replies)
+
+    h = harness(script)
+    h.agent.submit("what time is it")
+    done = h.wait_for("task.completed")
+    assert done["answer"] == "It is noon."
+    assert "<tool_call>" not in done["answer"]
+    assert len(seen) == 2
+    assert "written as text and did not run" in seen[1][-1].content
+
+
+def test_tool_markup_twice_in_a_row_stops_via_last_answer(harness) -> None:
+    calls = 0
+
+    def script(messages, tools):
+        nonlocal calls
+        calls += 1
+        if not tools:
+            return ModelResponse.of_text("I could not run the tool.")
+        return ModelResponse.of_text("<tool_call><function=get_time></function></tool_call>")
+
+    h = harness(script)
+    h.agent.submit("check time")
+    done = h.wait_for("task.completed")
+    assert calls == 3
+    assert done["answer"] == "I could not run the tool."
+    assert done["outcome"] == "unsure"
+
+
+def test_tool_failed_preview_uses_raw_error_without_recovery_hint(harness) -> None:
+    from spa_core.tools.base import ToolFailed, object_schema, tool
+
+    def fail(a):
+        raise ToolFailed("No control in this window is labelled 'Draft'.")
+
+    bad = tool("fake_click", "Click.", object_schema([]), risk="read_only", run=fail)
+    replies = iter([ModelResponse.of_call("fake_click", {}), ModelResponse.of_text("Could not.")])
+    h = harness(lambda m, s: next(replies), extra=[bad])
+    h.agent.submit("click draft")
+    h.wait_for("task.completed")
+    failed = [p for m, p in h.events if m == "tool.failed"]
+    assert failed and failed[0]["preview"].startswith("No control in this window is labelled")
+    assert "[Recovery hint" not in failed[0]["preview"]
+
+
+def test_refused_duplicate_call_is_written_to_audit_and_emits_tool_failed(harness) -> None:
+    replies = iter(
+        [
+            ModelResponse.of_call("get_time", {}),
+            ModelResponse.of_call("get_time", {}),
+            ModelResponse.of_call("get_time", {}),
+            ModelResponse.of_text("Done."),
+        ]
+    )
+    from spa_core.tools.base import object_schema, tool
+
+    steady = tool("steady_read", "Read.", object_schema([]), risk="read_only", run=lambda a: "same")
+    replies = iter(
+        [
+            ModelResponse.of_call("steady_read", {}),
+            ModelResponse.of_call("steady_read", {}),
+            ModelResponse.of_call("steady_read", {}),
+            ModelResponse.of_text("Done."),
+        ]
+    )
+    h = harness(lambda m, s: next(replies), extra=[steady])
+    h.agent.submit("check steady")
+    h.wait_for("task.completed")
+    refused = [e for e in h.audit.tail(30) if e["kind"] == "tool_refused"]
+    assert refused and refused[0]["reason"] == "repeat" and refused[0]["tool"] == "steady_read"
+    assert any(m == "tool.failed" and p["tool"] == "steady_read" for m, p in h.events)

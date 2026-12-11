@@ -91,6 +91,34 @@ def test_secrets_in_an_address_are_hidden() -> None:
     assert redact("not a url") == "not a url"
 
 
+def test_redact_text_hides_secrets_in_full_and_scheme_less_addresses() -> None:
+    """Computer-use trees and diffs often show addresses without ``://`` (ADR-0050 §3)."""
+    from spa_core.shared.urls import redact_text
+
+    # Scheme-less address bar with fragment #code= and extra params.
+    bar = 'Edit "Address" [value="portal.example.org/mail/#code=sec123&nonce=n9&tab=inbox"]'
+    assert redact_text(bar) == (
+        'Edit "Address" [value="portal.example.org/mail/#code=•••&nonce=•••&tab=inbox"]'
+    )
+    # Full URL with ?state= and PKCE / client assertion params.
+    full = (
+        "Moved to https://auth.example.org/cb?state=st42&code_verifier=cv1"
+        "&code_challenge=cc2&client_assertion=ca3&lang=en done"
+    )
+    assert redact_text(full) == (
+        "Moved to https://auth.example.org/cb?state=•••&code_verifier=•••"
+        "&code_challenge=•••&client_assertion=•••&lang=en done"
+    )
+    # Signed download link with X-Amz-Signature.
+    signed = "Link: files.example.org/doc.pdf?X-Amz-Signature=deadbeef&X-Amz-Expires=60"
+    assert redact_text(signed) == (
+        "Link: files.example.org/doc.pdf?X-Amz-Signature=•••&X-Amz-Expires=60"
+    )
+    # Plain prose and ordinary scheme-less address stay unchanged.
+    prose = "Set code=42 in the notes and visit portal.example.org/mail/inbox tomorrow."
+    assert redact_text(prose) == prose
+
+
 def test_what_counts_as_asking_to_remember() -> None:
     from spa_core.shared.intents import asks_to_remember
 

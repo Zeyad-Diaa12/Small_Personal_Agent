@@ -18,10 +18,12 @@ from spa_core.integrations.cua.constants import (
     VERBS,
 )
 from spa_core.integrations.cua.schema import as_int
+from spa_core.shared.urls import redact_text
 
 
 def compare_views(view: grounding.View, tree: str) -> str:
     """Compare a full fallback window read against the previous view."""
+    tree = redact_text(tree)
     new_rows, new_texts = grounding.parse_tree(tree), grounding.texts(tree)
     if view.rows and not new_rows:
         view.rows, view.texts = {}, ()
@@ -154,7 +156,7 @@ def diff_window_changes(
         snapshots.pop(key, None)  # type: ignore[arg-type]
         snapshots[key] = snap  # type: ignore[index]
         view.snapshot = snap
-        return structured, str(raw.get("text") or "")
+        return structured, redact_text(str(raw.get("text") or ""))
 
     try:
         structured, text = reread(read)

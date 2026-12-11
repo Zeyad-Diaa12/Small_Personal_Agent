@@ -84,7 +84,7 @@ def test_actions_that_change_nothing_get_a_nudge_then_stop_the_task() -> None:
     from spa_core.agent.guards import NO_PROGRESS, UNCHANGED_TO_NUDGE, UNCHANGED_TO_STOP
 
     guard = LoopGuard(max_calls=50)
-    same = "<web_page>\nPage: A - http://x/\nNothing on the page changed.\n</web_page>"
+    same = f"<web_page>\nPage: A - http://x/\n{UNCHANGED} on the page.\n</web_page>"
     for _ in range(UNCHANGED_TO_NUDGE - 1):
         assert guard.note_result(same) is None
     assert guard.note_result('Page: A\nadded: [3] link "B"') is None  # progress resets
@@ -125,3 +125,32 @@ def test_waiting_does_not_count_toward_the_nothing_changed_stop() -> None:
         assert guard.note_result(UNCHANGED) is None
         assert guard.note_result(UNCHANGED, watching=True) is None
     assert guard.note_result(UNCHANGED) is not None
+
+
+def test_computer_use_no_change_survives_reads_and_counts_non_error_failures() -> None:
+    from spa_core.integrations import cua_grounding as g
+
+    guard = LoopGuard(max_calls=50)
+    cua_same = f'Clicked [46] Button "Notes".\n{g.NO_CHANGE} that SPA can see.'
+    for _ in range(UNCHANGED_TO_NUDGE - 1):
+        assert guard.note_result(cua_same) is None
+        # Watching or read-only window reads in between must not reset the streak.
+        assert guard.note_result("window_id=1 elements=50", watching=True) is None
+        assert guard.note_result("window_id=1 elements=50", read_only=True) is None
+    assert guard.note_result(cua_same) is not None
+    for _ in range(UNCHANGED_TO_STOP - UNCHANGED_TO_NUDGE - 1):
+        guard.note_result(cua_same)
+        guard.note_result("window_id=1 elements=50", watching=True)
+    with pytest.raises(OutOfSteps, match="changed nothing"):
+        guard.note_result(cua_same)
+
+    # A failure whose message does not start with "Error" still counts when ok=False.
+    g2 = LoopGuard(max_calls=50)
+    for _ in range(FAILS_IN_A_ROW - 1):
+        assert not g2.note_step_outcome("No control in this window is labelled 'X'.", ok=False)
+    assert g2.note_step_outcome("No control in this window is labelled 'X'.", ok=False)
+
+    # Quoted and unquoted labels share one call signature.
+    c1 = ToolCall("computer__click", {"label": '"Save"', "pid": 1}, "{}", "1")
+    c2 = ToolCall("computer__click", {"label": "Save", "pid": 1}, "{}", "2")
+    assert LoopGuard.call_signature(c1) == LoopGuard.call_signature(c2)

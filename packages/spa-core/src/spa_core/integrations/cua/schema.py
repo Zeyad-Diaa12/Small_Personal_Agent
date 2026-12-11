@@ -17,6 +17,8 @@ from spa_core.integrations.cua.constants import (
     MAX_FALLBACK_DOC,
     MAX_IMAGE_SIDE,
     MAX_RESULT_CHARS,
+    MAX_VALUE_CHARS,
+    MAX_WINDOW_READ_CHARS,
     STEP_KEYS,
     STEP_TOOLS,
 )
@@ -159,8 +161,175 @@ def slim_schema(schema: dict[str, Any], allowed: tuple[str, ...]) -> dict[str, A
     return {"type": "object", "properties": props, "required": required}
 
 
-def clip(text: str) -> str:
+_ELEMENT_TOKEN_HEADER = re.compile(r"^\s*element_token for row \[N\]")
+_NUMBERED_ROW = re.compile(
+    r"^(?P<indent>\s*)-\s+\[(?P<n>\d+)\]\s+(?P<role>\S+)"
+    r'(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?:\s+\[(?P<attrs>.*)\])?\s*$'
+)
+_DOC_ROW = re.compile(r"^(?P<indent>\s*)-\s+(?:\[\d+\]\s+)?Document(?:\s|$)")
+_ATTR_ID = re.compile(r"(?:^|\s)id=[^\s\]]+")
+_ATTR_ACTIONS = re.compile(r"(?:^|\s)actions=\[(?P<a>[^\]]*)\]")
+_ATTR_VALUE = re.compile(r'value="(?P<v>(?:[^"\\]|\\.)*)"')
+_ROW_INDEX = re.compile(r"^\s*-\s+\[(?P<n>\d+)\]")
+
+
+def _join_multiline_rows(lines: list[str]) -> list[str]:
+    """Rejoin control names that span multiple lines (e.g. a tooltip embedded in a title)."""
+    out: list[str] = []
+    for line in lines:
+        if (
+            out
+            and not line.lstrip().startswith("-")
+            and out[-1].lstrip().startswith("- [")
+            and out[-1].count('"') % 2 == 1
+        ):
+            # Unclosed quote on the previous numbered row: join with a space.
+            out[-1] = out[-1] + " " + line.strip()
+            continue
+        out.append(line)
+    return out
+
+
+def _compact_attrs(attrs: str, *, has_name: bool) -> str:
+    """Drop ``id=`` on named rows and ``actions=[invoke]``; shorten other actions and ``value=``."""
+    cleaned = _ATTR_VALUE.sub(
+        lambda m: (
+            f'value="{m.group("v")[:MAX_VALUE_CHARS]}…"'
+            if len(m.group("v")) > MAX_VALUE_CHARS
+            else m.group(0)
+        ),
+        attrs,
+    )
+    if has_name:
+        cleaned = _ATTR_ID.sub("", cleaned)
+
+    def shorten_actions(m: re.Match[str]) -> str:
+        acts = [a.strip() for a in m.group("a").split(",") if a.strip() and a.strip() != "invoke"]
+        return (" " + " ".join(acts)) if acts else ""
+
+    cleaned = _ATTR_ACTIONS.sub(shorten_actions, cleaned)
+    return " ".join(cleaned.split())
+
+
+def _compact_row(line: str, *, names_only: bool = False) -> str:
+    m = _NUMBERED_ROW.match(line)
+    if not m:
+        return "" if names_only else line
+    indent, n, role, name, attrs = (
+        m.group("indent"),
+        m.group("n"),
+        m.group("role"),
+        m.group("name"),
+        m.group("attrs") or "",
+    )
+    if names_only:
+        if name:
+            return f'- [{n}] {role} "{name}"'
+        ident = _ATTR_ID.search(attrs)
+        return f"- [{n}] {role} [{ident.group(0).strip()}]" if ident else f"- [{n}] {role}"
+    compact = _compact_attrs(attrs, has_name=bool(name)) if attrs else ""
+    head = f"{indent}- [{n}] {role}" + (f' "{name}"' if name is not None else "")
+    return f"{head} [{compact}]" if compact else head
+
+
+def _indices_in(lines: list[str]) -> set[int]:
+    out: set[int] = set()
+    for line in lines:
+        m = _ROW_INDEX.match(line)
+        if m:
+            out.add(int(m.group("n")))
+    return out
+
+
+def _cut_at_row_boundary(lines: list[str], limit: int) -> list[str]:
+    """Keep as many complete lines as fit within ``limit`` characters."""
+    kept: list[str] = []
+    size = 0
+    for line in lines:
+        extra = len(line) + (1 if kept else 0)
+        if kept and size + extra > limit:
+            break
+        kept.append(line)
+        size += extra
+    return kept
+
+
+def compact_window_read(
+    text: str, total_rows: int, *, shot: bool = False
+) -> tuple[str, frozenset[int]]:
+    """Compact a ``get_window_state`` read for small models (ADR-0035 note, 2026-12-11).
+
+    Drops ``element_token`` header and redundant row noise, puts a ``Document`` subtree before
+    the window frame, and applies one cut policy:
+    - text-only reads return up to ``MAX_WINDOW_READ_CHARS`` (32k) with a header when over 6k
+      so the controller's ``read_more`` store keeps the rest;
+    - reads carrying a screenshot are cut here at a row boundary at ``MAX_RESULT_CHARS`` (6k).
+
+    Returns ``(formatted_text, indices_past_first_6k)``.
+    """
+    raw_lines = _join_multiline_rows(text.splitlines())
+    meta: list[str] = []
+    tree_start = len(raw_lines)
+    for idx, line in enumerate(raw_lines):
+        if line.lstrip().startswith("- "):
+            tree_start = idx
+            break
+        if _ELEMENT_TOKEN_HEADER.match(line):
+            continue
+        meta.append(line)
+    while meta and not meta[-1].strip():
+        meta.pop()
+    tree_lines = raw_lines[tree_start:]
+
+    doc_idx = next((i for i, ln in enumerate(tree_lines) if _DOC_ROW.match(ln)), None)
+    if doc_idx is not None:
+        doc_match = _DOC_ROW.match(tree_lines[doc_idx])
+        doc_indent = len(doc_match.group("indent")) if doc_match else 0
+        end = doc_idx + 1
+        while end < len(tree_lines):
+            ln = tree_lines[end]
+            if ln.strip() and (len(ln) - len(ln.lstrip(" "))) <= doc_indent:
+                break
+            end += 1
+        doc_raw = tree_lines[doc_idx:end]
+        frame_raw = tree_lines[:doc_idx] + tree_lines[end:]
+        doc_dedented = [
+            ln[doc_indent:] if ln.startswith(" " * doc_indent) else ln.lstrip(" ") for ln in doc_raw
+        ]
+        doc_out = [_compact_row(ln, names_only=False) for ln in doc_dedented]
+        frame_out = [c for ln in frame_raw if (c := _compact_row(ln, names_only=True))]
+        body = doc_out + (["", "Window frame:", *frame_out] if frame_out else [])
+    else:
+        body = [_compact_row(ln, names_only=False) for ln in tree_lines]
+
+    assembled = [*meta, "", *body] if meta and body else (meta or body)
+    all_indices = _indices_in(assembled)
+    joined = "\n".join(assembled)
+
+    if shot and len(joined) > MAX_RESULT_CHARS:
+        kept = _cut_at_row_boundary(assembled, MAX_RESULT_CHARS)
+        shown_indices = _indices_in(kept)
+        note = (
+            f"Showing {len(shown_indices)} of {total_rows} controls. "
+            'Find one by name with get_window_state query: "<words>".'
+        )
+        return "\n".join(kept) + "\n" + note, frozenset(all_indices - shown_indices)
+
+    if not shot and len(joined) > MAX_RESULT_CHARS:
+        head_note = (
+            f"This window has {total_rows} controls. Find one by name with "
+            'get_window_state query: "<words>", or read on with read_more.'
+        )
+        with_head = [head_note, *assembled]
+        first_chunk = _cut_at_row_boundary(with_head, MAX_RESULT_CHARS)
+        past_cut = frozenset(all_indices - _indices_in(first_chunk))
+        return clip("\n".join(with_head), MAX_WINDOW_READ_CHARS), past_cut
+
+    return joined, frozenset()
+
+
+def clip(text: str, limit: int = MAX_RESULT_CHARS) -> str:
     """Cut long cua-driver responses to fit the small-model context budget."""
-    if len(text) <= MAX_RESULT_CHARS:
+    if len(text) <= limit:
         return text
-    return text[:MAX_RESULT_CHARS] + f"\n... [{len(text) - MAX_RESULT_CHARS} characters cut]"
+    return text[:limit] + f"\n... [{len(text) - limit} characters cut]"

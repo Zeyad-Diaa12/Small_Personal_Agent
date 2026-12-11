@@ -102,7 +102,7 @@ def test_format_view_shows_what_changed() -> None:
 
 def test_format_view_says_when_nothing_changed() -> None:
     view = PageView("e1", "https://x.test/", "X", [_el(1, "Send")], "a", 2)
-    assert "Nothing on the page changed" in reader.format_view(view, since=view)
+    assert "Nothing changed on the page" in reader.format_view(view, since=view)
 
 
 @pytest.mark.browser

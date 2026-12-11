@@ -560,3 +560,144 @@ def test_typing_with_a_label_no_field_matches_names_the_fields() -> None:
     with pytest.raises(ToolFailed, match=r"'Message'.*'Search'"):
         t["type_text"].run({"label": "prompt", "text": "hello"})
     assert "type_text" not in chat.sent
+
+
+def _large_document_tree(frame_count: int = 35, doc_count: int = 185) -> str:
+    """Synthetic 220-row window with a frame and an embedded Document subtree (neutral names)."""
+    lines = [
+        f"window_id=9 pid=7 elements={frame_count + doc_count} snapshot_id=s00000001",
+        'element_token for row [N] = s00000001:N (row [1] is "s00000001:1")',
+        "",
+        '- Window "Notes app"',
+    ]
+    for i in range(frame_count):
+        lines.append(
+            f'      - [{i}] Button "Bookmark item {i:02d}" [id=view_{1000 + i} actions=[invoke]]'
+        )
+    doc_start = frame_count
+    lines.append(
+        f'      - [{doc_start}] Document "Notes workspace" '
+        f'[value="https://notes.example.org/workspace/folder/' + ("a" * 90) + '" id=doc_root]'
+    )
+    for k in range(1, doc_count):
+        idx = doc_start + k
+        name = "Send report" if k == doc_count - 2 else f"Document action {k:03d}"
+        lines.append(f'          - [{idx}] Button "{name}" [id=btn_{idx} actions=[invoke]]')
+    return "\n".join(lines) + "\n"
+
+
+def test_window_read_compacts_puts_document_first_and_preserves_overflow(harness) -> None:
+    """P1-1: compact rows, Document subtree first, overflow handed to read_more, screenshot cut."""
+    from spa_core.agent import pieces
+    from spa_core.config import Settings
+    from spa_core.integrations.cua.constants import MAX_RESULT_CHARS
+    from spa_model import ModelResponse
+
+    raw_tree = _large_document_tree()
+    big = FakeDriver(tree=raw_tree)
+    d, t = adapted(big, "click", vision=True)
+    out = str(t["get_window_state"].run({"pid": 7, "window_id": 9}))
+
+    assert "element_token for row" not in out
+    assert "id=btn_" not in out and "actions=[invoke]" not in out
+    assert "This window has 220 controls." in out.splitlines()[0]
+    assert 'query: "<words>"' in out.splitlines()[0]
+    assert "read_more" in out.splitlines()[0]
+    # Document subtree comes before Window frame, and row numbers are unchanged.
+    doc_pos = out.index('[35] Document "Notes workspace"')
+    frame_pos = out.index("Window frame:")
+    assert doc_pos < frame_pos
+    assert '[0] Button "Bookmark item 00"' in out[frame_pos:]
+    assert "…" in out  # long value= clipped to 80 chars + ellipsis
+    # Every label in the full tree still resolves via find_label.
+    rows = d.views[(7, 9)].rows
+    assert g.find_label(rows, "Send report").index == 218
+    assert g.find_label(rows, "Bookmark item 00").index == 0
+
+    # On T2 settings, the first read_more piece shows at least as many document rows as a naive
+    # 6,000-char cut of the raw tree.
+    raw_doc_in_6k = sum(
+        1 for ln in raw_tree[:MAX_RESULT_CHARS].splitlines() if "Document action" in ln
+    )
+    t2 = Settings()
+    piece_w = pieces.piece_size(t2.model.context * 3)
+    first_piece = pieces.Pieces().shorten(out, piece_w)
+    compacted_doc_in_first = sum(1 for ln in first_piece.splitlines() if "Document action" in ln)
+    assert compacted_doc_in_first >= raw_doc_in_6k and compacted_doc_in_first > 0
+
+    # A read with a screenshot is cut at a row boundary at 6,000 chars with a Showing note.
+    shot_out = str(
+        t["get_window_state"].run({"pid": 7, "window_id": 9, "include_screenshot": True})
+    )
+    assert "Showing " in shot_out and " of 220 controls." in shot_out
+    assert 'query: "<words>"' in shot_out
+    assert "... [" not in shot_out
+
+    # Through the controller, a control past the first piece is reachable with read_more.
+    big2 = FakeDriver(tree=raw_tree)
+    _, t2_tools = adapted(big2, "click")
+    seen_msgs: list[str] = []
+    replies = iter(
+        [
+            ModelResponse.of_call("computer__get_window_state", {"pid": 7, "window_id": 9}),
+            ModelResponse.of_call("read_more", {"ref": 1, "find": "Send report"}),
+            ModelResponse.of_text("Found Send report."),
+        ]
+    )
+
+    def script(messages, specs):
+        seen_msgs.append(messages[-1].content)
+        return next(replies)
+
+    h = harness(script, extra=list(t2_tools.values()))
+    h.settings.model.context = 8192
+    h.agent.submit("find Send report")
+    h.wait_for("task.completed")
+    assert "read_more(" in seen_msgs[1]
+    assert "[218]" not in seen_msgs[1]
+    assert any("Send report" in m and "[218]" in m for m in seen_msgs[2:])
+
+
+def test_label_miss_lists_candidates_orders_similar_and_past_cut_and_strips_quotes() -> None:
+    rows = {
+        1: g.Row(1, "Button", "Home", actions=("invoke",)),
+        2: g.Row(2, "Button", "Archive", actions=("invoke",)),
+        3: g.Row(3, "Button", "Send report", actions=("invoke",)),
+        150: g.Row(150, "Button", "Create item", actions=("invoke",)),
+    }
+    with pytest.raises(ToolFailed) as exc:
+        g.find_label(rows, '"Send draft"', g.PRESSED, past_cut={150}, vision=True)
+    msg = str(exc.value)
+    assert "No control in this window is labelled 'Send draft'." in msg
+    assert "include_screenshot: true" in msg
+    # Similar ("Send report") comes before past-cut ("Create item"), which comes before rest.
+    assert msg.index("Send report") < msg.index("Create item") < msg.index("Home")
+
+
+def test_silent_prefer_resolution_notes_other_same_name_controls() -> None:
+    rows = {
+        45: g.Row(45, "Group", "Inbox", actions=()),
+        46: g.Row(46, "Button", "Inbox", actions=("invoke",)),
+    }
+    chosen, note = g.resolve_label(rows, "Inbox", g.PRESSED)
+    assert chosen.index == 46
+    assert "Other controls with this name:" in note and '[45] Group "Inbox"' in note
+
+
+def test_password_field_adds_sign_in_notice_and_non_password_does_not() -> None:
+    pw_tree = (
+        "window_id=2 pid=1 elements=2 snapshot_id=s00000001\n\n"
+        '- [1] Edit "Account" [actions=[set_value]]\n'
+        '- [2] Edit "Secret" [password actions=[set_value]]\n'
+    )
+    plain_tree = (
+        "window_id=2 pid=1 elements=2 snapshot_id=s00000001\n\n"
+        '- [1] Edit "Title" [actions=[set_value]]\n'
+        '- [2] Button "Save" [actions=[invoke]]\n'
+    )
+    _, t_pw = adapted(FakeDriver(tree=pw_tree))
+    _, t_plain = adapted(FakeDriver(tree=plain_tree))
+    out_pw = str(t_pw["get_window_state"].run({"pid": 1, "window_id": 2}))
+    out_plain = str(t_plain["get_window_state"].run({"pid": 1, "window_id": 2}))
+    assert "This window is asking for a sign-in; the user does that." in out_pw
+    assert "This window is asking for a sign-in" not in out_plain

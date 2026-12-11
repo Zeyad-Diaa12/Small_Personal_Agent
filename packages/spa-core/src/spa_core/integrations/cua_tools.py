@@ -54,7 +54,7 @@ class Offer:
 
 OFFERS: dict[str, Offer] = {
     # ---- windows and apps ----------------------------------------------------------------------
-    "list_apps": Offer("read_only", "List running and installed apps with their pid.", "windows", (), core=True),
+    "list_apps": Offer("read_only", "List running apps with their pid.", "windows", (), core=True),
     "list_windows": Offer(
         "read_only", "List open windows: pid, window_id and title. Start here to find a window.",
         "windows", ("pid", "app", "on_screen_only"), core=True, watches=True,
@@ -62,7 +62,8 @@ OFFERS: dict[str, Offer] = {
     "get_window_state": Offer(
         "read_only",
         "Read a window's controls as a numbered tree. Use a number as element_index in click, "
-        "type_text and the other actions. Read again after the window changes.",
+        "type_text and the other actions. Read again after the window changes. "
+        "Pass query to find controls by name.",
         "windows", (*W, "query", "max_elements", "include_screenshot"), core=True, watches=True,
     ),
     "run_steps": Offer(

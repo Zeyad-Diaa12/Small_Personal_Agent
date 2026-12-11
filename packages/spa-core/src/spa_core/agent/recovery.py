@@ -82,6 +82,14 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
     (
         "NOT_FOUND",
+        re.compile(r"(?i)no (control|text field) (in this window )?is labelled"),
+        (
+            "Use a name from the list in this error, or read the window with a query for the "
+            "word you need."
+        ),
+    ),
+    (
+        "NOT_FOUND",
         re.compile(
             r"(?i)(not found|does not exist|no such file|cannot find the path|file not found|"
             r"folder not found|no window|has no file|winerror 2|winerror 3)"

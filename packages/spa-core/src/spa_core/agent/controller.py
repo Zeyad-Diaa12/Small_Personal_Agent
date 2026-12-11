@@ -24,6 +24,8 @@ from spa_model import (
     ModelResponse,
     ToolCall,
     ToolSpec,
+    has_tool_markup,
+    strip_tool_markup,
 )
 
 from spa_core.agent import attachments as attachments_
@@ -86,6 +88,7 @@ from spa_core.shared.intents import says_cannot
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import NeedsUser, Tool, images_of
+from spa_core.tools.builtin.apps import task_app_catalog
 from spa_core.tools.changes import preview_change
 
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
@@ -103,6 +106,10 @@ LAST_ANSWER = (
 CANNOT_NUDGE = (
     "(SPA: you said you cannot do this, without trying a tool. Look at your tools: if one of "
     "them can do what the user asked, call it now. If none can, give your answer again.)"
+)
+MARKUP_NUDGE = (
+    "(SPA: your tool call was written as text and did not run. Call the tool, or answer in "
+    "plain sentences.)"
 )
 INITIATORS = ("user", "summon", "watch")  # who started a task (ADR-0057, ADR-0060)
 SNAPSHOT_STEPS = 20  # the last steps a snapshot lists
@@ -444,7 +451,8 @@ class Agent:
             self._audit.write("instruction", task_id=run.id, text=text, **extra)
             self._set_state("listening")
             self._event("instruction.received", {"text": text, **extra})
-            answer = self._loop(run, text, attached)
+            with task_app_catalog():
+                answer = self._loop(run, text, attached)
         except Cancelled:
             run.cancelled = True
             self._audit.write("task_cancelled", task_id=run.id)
@@ -598,6 +606,16 @@ class Agent:
                 self._checkpoint()
                 if not response.tool_calls:
                     answer = response.text.strip()
+                    if specs and has_tool_markup(answer):
+                        invalid_in_row += 1
+                        if invalid_in_row >= 2:
+                            raise OutOfSteps(
+                                "the model wrote tool calls as text instead of calling tools",
+                                "Stopped because the model wrote tool calls as text instead of "
+                                "calling them.",
+                            )
+                        turn += [Message("assistant", answer), Message("user", MARKUP_NUDGE)]
+                        continue
                     if not answer:
                         raise RuntimeError("The model returned no answer. Try again.")
                     # Not when it asks the user something back ("which file do you mean?").
@@ -663,13 +681,15 @@ class Agent:
                         triggers.append("invalid_twice")
                     if self._session.tainted and not outside:
                         triggers.append("read_others_text")
-                    if guard.note_step_outcome(result):
+                    step_ok = run.steps[-1].ok if len(run.steps) > traced else False
+                    if guard.note_step_outcome(result, ok=step_ok):
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
                         raise OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
                     try:
                         called = tools.get(call.name)
                         watching = called is not None and called.watches
-                        nudge = guard.note_result(result, watching) or nudge
+                        read_only = called is not None and called.risk == "read_only"
+                        nudge = guard.note_result(result, watching, read_only=read_only) or nudge
                         if nudge:
                             triggers.append("loop_nudge")
                     except OutOfSteps:
@@ -703,7 +723,9 @@ class Agent:
                 f"Stopped after {s.max_steps} steps without finishing (step budget).",
             )
         except OutOfSteps as stop:
-            return self._last_answer(backend, config, base, summary, history, turn, shown, stop)
+            return self._last_answer(
+                run, backend, config, base, summary, history, turn, shown, stop
+            )
 
     def _reply(
         self,
@@ -852,7 +874,9 @@ class Agent:
             for i, m in enumerate(turn)
             if i
             and m.role == "user"
-            and (m.content == CANNOT_NUDGE or m.content.startswith(judge.RETRY_START))
+            and (
+                m.content in (CANNOT_NUDGE, MARKUP_NUDGE) or m.content.startswith(judge.RETRY_START)
+            )
         ]
         for i in reversed(notes):
             del turn[i - 1 : i + 1]
@@ -862,6 +886,7 @@ class Agent:
 
     def _last_answer(
         self,
+        run: TaskRun,
         backend: ModelBackend,
         config: GenerationConfig,
         base: str,
@@ -872,22 +897,33 @@ class Agent:
         stop: OutOfSteps,
     ) -> str:
         """One last call without tools answers from what was found when work stops early."""
+        run.doubted = True
         self._checkpoint()
         answered = {m.tool_call_id for m in turn if m.role == "tool"}
         for m in [m for m in turn if m.role == "assistant"]:
             for c in m.tool_calls:
                 if c.id not in answered:
                     turn.append(Message("tool", "Not run: SPA stopped here.", tool_call_id=c.id))
-        self._audit.write("last_answer", reason=stop.why)
+        self._audit.write("last_answer", task_id=run.id, reason=stop.why)
         self._set_state("thinking")
         self._event("agent.thinking", {"step": "last"})
         note = Message("user", LAST_ANSWER.format(why=stop.why))
         system = self._context.system_message(base, summary)
         self._context.fold_turn(system, history, turn, [])
         response = self._context.generate(backend, system, history, [*turn, note], [], config)
-        answer = "" if response.tool_calls else response.text.strip()
-        if not answer:
-            raise RuntimeError(stop.error)
+        raw_text = "" if response.tool_calls else response.text
+        if has_tool_markup(raw_text):
+            self._audit.write("markup_in_answer", task_id=run.id)
+            stripped = strip_tool_markup(raw_text).strip()
+            if not stripped:
+                err = stop.error if stop.error.endswith(".") else f"{stop.error}."
+                answer = f"SPA stopped before finishing: {err}"
+            else:
+                answer = f"{stripped}\n\nSPA stopped here and did not do the step above."
+        else:
+            answer = raw_text.strip()
+            if not answer:
+                raise RuntimeError(stop.error)
         return self._finish(answer, summary, history, turn, shown)
 
     def _start_skill(self, name: str, run: TaskRun, guard: LoopGuard) -> list[Message]:

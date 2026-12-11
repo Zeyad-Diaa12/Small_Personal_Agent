@@ -15,6 +15,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error, Frame, Locator, Page
 
+from spa_core.shared.text import NO_CHANGE_MARK
 from spa_core.shared.urls import redact
 
 SCRIPT = (Path(__file__).with_name("reader.js")).read_text(encoding="utf-8")
@@ -301,7 +302,7 @@ def format_view(view: PageView, since: PageView | None = None) -> str:
         if added:
             out.append("New text:\n" + "\n".join(added[:40]))
     if not out:
-        return f"{head}\nNothing on the page changed."
+        return f"{head}\n{NO_CHANGE_MARK} on the page."
     if view.url != since.url:  # a new page: list it in full
         return format_view(view)
     return head + "\n" + "\n".join(out)

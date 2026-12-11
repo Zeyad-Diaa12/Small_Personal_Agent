@@ -21,7 +21,7 @@ from spa_model import ToolCall
 
 from spa_core.agent.guards import LoopGuard
 from spa_core.agent.recovery import RecoveryAdvisor
-from spa_core.agent.state import Cancelled, SessionState, StepTrace, TaskRun
+from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace, TaskRun
 from spa_core.agent.verifier import verify_step
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, addresses, decide
@@ -103,8 +103,41 @@ class StepExecutor:
         ):
             return self._invalid(call, "Error: the MCP server configuration changed.")
 
-        duplicate = guard.check_duplicate_call(call, watching=tool.watches)
+        try:
+            duplicate = guard.check_duplicate_call(call, watching=tool.watches)
+        except OutOfSteps as stop:
+            self._audit.write(
+                "tool_refused",
+                task_id=task.id if task is not None else None,
+                tool=call.name,
+                arguments=call.arguments,
+                reason="repeat",
+            )
+            self._emit_task(
+                "tool.failed",
+                {
+                    "tool": call.name,
+                    "preview": stop.error[:300],
+                    "companion_state": tool.companion_state,
+                },
+            )
+            raise
         if duplicate is not None:
+            self._audit.write(
+                "tool_refused",
+                task_id=task.id if task is not None else None,
+                tool=call.name,
+                arguments=call.arguments,
+                reason="repeat",
+            )
+            self._emit_task(
+                "tool.failed",
+                {
+                    "tool": call.name,
+                    "preview": duplicate[:300],
+                    "companion_state": tool.companion_state,
+                },
+            )
             return duplicate
 
         result = self._checked(call, tool, args, s, session=session, task=task, guard=guard)
@@ -336,7 +369,11 @@ class StepExecutor:
         )
         self._emit_task(
             "tool.finished" if ok else "tool.failed",
-            {"tool": tool.name, "preview": result[:300], "companion_state": tool.companion_state},
+            {
+                "tool": tool.name,
+                "preview": (result if ok else raw_error)[:300],
+                "companion_state": tool.companion_state,
+            },
         )
         if ok:
             return result

@@ -38,6 +38,7 @@ from spa_core.integrations.cua.constants import (
 from spa_core.integrations.cua.schema import (
     as_int,
     clip,
+    compact_window_read,
     decode_images,
     model_args,
     prepare,
@@ -48,6 +49,7 @@ from spa_core.integrations.cua.schema import (
 )
 from spa_core.integrations.cua_tools import ELEMENT_TOOLS, HELD_BACK, OFFERS
 from spa_core.integrations.mcp import ManagedServer
+from spa_core.shared.urls import redact_text
 from spa_core.tools.base import Tool, ToolFailed, ToolText
 
 Runner = Callable[[list[str]], str]
@@ -175,6 +177,20 @@ class CuaDriver:
         uses_token: bool,
         inner: Callable[[dict[str, Any]], str],
     ) -> str:
+        try:
+            return self._dispatch_inner(remote, args, offer, driver_props, uses_token, inner)
+        except ToolFailed as exc:
+            raise ToolFailed(redact_text(str(exc))) from exc
+
+    def _dispatch_inner(
+        self,
+        remote: str,
+        args: dict[str, Any],
+        offer: Any,
+        driver_props: set[str],
+        uses_token: bool,
+        inner: Callable[[dict[str, Any]], str],
+    ) -> str:
         args = prepare(remote, args, offer, driver_props, look=self.vision())
         if remote in WINDOW_TOOLS:
             self._default_window(args)
@@ -228,7 +244,10 @@ class CuaDriver:
             out = windows_named(args["app"], json.loads(inner({})).get("text") or "") or out
         if remote in ("list_windows", "list_apps", "get_accessibility_tree"):
             out = private_windows.hide_private_lines(out)
-        return ToolText(clip(out), decode_images(raw.get("images")))
+        out = redact_text(out)
+        if remote != "get_window_state":
+            out = clip(out)
+        return ToolText(out, decode_images(raw.get("images")))
 
     def _set_last(self, key: tuple[int, int]) -> None:
         self.last = key
@@ -239,35 +258,45 @@ class CuaDriver:
     def _remember(
         self, args: dict[str, Any], structured: dict[str, Any], text: str = "", shot: bool = False
     ) -> str:
+        text = redact_text(text)
         snapshot = structured.get("snapshot_id")
         pid = structured.get("pid", args.get("pid"))
         window = structured.get("window_id", args.get("window_id"))
         if not (isinstance(snapshot, str) and pid is not None and window is not None):
-            return text
+            return clip(text)
         key = (int(pid), int(window))
         self.snapshots.pop(key, None)
         self.snapshots[key] = snapshot
         capture = structured.get("capture_id")
+        rows = grounding.parse_tree(text)
+        has_password = any(r.password for r in rows.values()) or any(
+            isinstance(el, dict) and el.get("is_password") is True
+            for el in (structured.get("elements") or ())
+        )
+        compacted, past_cut = compact_window_read(text, len(rows), shot=shot)
         view = grounding.View(
             snapshot,
-            grounding.parse_tree(text),
+            rows,
             query=args.get("query") if isinstance(args.get("query"), str) else None,
             max_elements=as_int(args.get("max_elements")),
             capture_id=capture if shot and isinstance(capture, str) else None,
             texts=grounding.texts(text),
+            past_cut=past_cut,
         )
         self.views.pop(key, None)
         self.views[key] = view
         self.last = key
+        if has_password:
+            compacted += "\n\nThis window is asking for a sign-in; the user does that."
         if view.query is None and grounding.few_controls(view.rows) and not shot:
-            text += "\n\n" + (
+            compacted += "\n\n" + (
                 "Few controls here can be read as text. To see the window, read it again with "
                 "include_screenshot: true, then click a point x, y of that screenshot."
                 if self.vision()
                 else "Few controls here can be read as text. Working inside this window needs "
                 "a model that can see screenshots (Settings > Model)."
             )
-        return text
+        return compacted
 
     def _default_window(self, args: dict[str, Any]) -> None:
         pid, window = as_int(args.get("pid")), as_int(args.get("window_id"))
@@ -296,18 +325,19 @@ class CuaDriver:
 
     @staticmethod
     def _field(rows: dict[int, grounding.Row], label: str) -> tuple[grounding.Row, str]:
+        clean = label.strip().strip("\"'")
         fields = {i: r for i, r in rows.items() if r.role in grounding.TYPED}
         try:
-            return grounding.find_label(fields, label, grounding.TYPED), ""
+            return grounding.resolve_label(fields, label, grounding.TYPED)
         except ToolFailed as e:
             if not str(e).startswith("No control"):
                 raise
         usable = [r for r in fields.values() if r.enabled]
         if len(usable) == 1:
-            return usable[0], f" (no field is labelled '{label}'; this is the window's only one)"
+            return usable[0], f" (no field is labelled '{clean}'; this is the window's only one)"
         named = ", ".join(f"'{r.name}'" if r.name else r.describe() for r in usable[:8])
         raise ToolFailed(
-            f"No text field is labelled '{label}'. "
+            f"No text field is labelled '{clean}'. "
             + (f"The fields here: {named}." if usable else "This window has no text field.")
         )
 
@@ -321,6 +351,7 @@ class CuaDriver:
         self._snapshot(args)
         view = self._view(args)
         rows = view.rows if view else {}
+        past_cut = view.past_cut if view else frozenset()
         row, note = None, ""
         if isinstance(label, str) and label.strip():
             if not rows and index is None:
@@ -333,12 +364,15 @@ class CuaDriver:
                 if typed:
                     row, note = self._field(rows, label)
                 else:
-                    row = grounding.find_label(rows, label, grounding.PRESSED)
+                    row, note = grounding.resolve_label(
+                        rows, label, grounding.PRESSED, past_cut=past_cut, vision=self.vision()
+                    )
             except ToolFailed:
                 if index is None:
                     raise
         if row is not None and index is not None and row.index != index:
-            note = f" (you gave [{index}], but the label '{label}' is [{row.index}])"
+            clean = label.strip().strip("\"'") if isinstance(label, str) else ""
+            note = f" (you gave [{index}], but the label '{clean}' is [{row.index}]){note}"
         chosen = row.index if row is not None else index
         args["element_index"] = chosen
         self._address(args, uses_token)

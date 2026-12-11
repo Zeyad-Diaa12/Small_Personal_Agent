@@ -90,18 +90,183 @@ def test_open_url_opens_the_browser_the_user_names(tools, monkeypatch: pytest.Mo
 def test_launch_app_refuses_a_shell_matched_by_part_of_its_name(
     tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
 ) -> None:
+    from spa_core.integrations import windows_apps
+
     shortcuts = {
         "windows powershell": Path("Windows PowerShell.lnk"),
         "python 3.13 (64-bit)": Path("Python 3.13 (64-bit).lnk"),
         "snipping tool": Path("Snipping Tool.lnk"),
     }
     monkeypatch.setattr(apps, "_start_menu_apps", lambda: shortcuts)
+    monkeypatch.setattr(windows_apps, "packaged_apps", lambda: [])
+    monkeypatch.setattr(windows_apps, "running_windows", lambda: [])
     monkeypatch.setattr(sys, "platform", "win32")
     for partial in ("power", "python 3"):
         with pytest.raises(ToolFailed, match="use run_command"):
             tools["launch_app"].run({"name": partial})
     assert tools["launch_app"].run({"name": "snipping"}) == "Started Snipping Tool."
     assert opened == ["Snipping Tool.lnk"]
+
+
+def test_launch_app_lists_multiple_partial_matches_without_starting(
+    tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    """P1-5: exact match wins, single partial starts, multiple partials list choices."""
+    from spa_core.integrations import windows_apps
+
+    shortcuts = {
+        "notes (classic)": Path("Notes (classic).lnk"),
+        "notes (new)": Path("Notes (new).lnk"),
+        "notes": Path("Notes.lnk"),
+        "calc helper": Path("Calc Helper.lnk"),
+        "windows powershell": Path("Windows PowerShell.lnk"),
+    }
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: shortcuts)
+    monkeypatch.setattr(windows_apps, "packaged_apps", lambda: [])
+    monkeypatch.setattr(windows_apps, "running_windows", lambda: [])
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    # Exact match wins even when partials exist.
+    assert tools["launch_app"].run({"name": "Notes"}) == "Started Notes."
+    assert opened == ["Notes.lnk"]
+
+    # Two partial matches with no exact match: nothing starts and both are listed.
+    del shortcuts["notes"]
+    out = tools["launch_app"].run({"name": "Notes"})
+    assert "Several apps match 'Notes':" in out
+    assert "Notes (classic)" in out and "Notes (new)" in out
+    assert opened == ["Notes.lnk"]
+
+    # One partial match starts as before.
+    assert tools["launch_app"].run({"name": "helper"}) == "Started Calc Helper."
+    assert opened == ["Notes.lnk", "Calc Helper.lnk"]
+
+    # Interpreter name still refused.
+    with pytest.raises(ToolFailed, match="use run_command"):
+        tools["launch_app"].run({"name": "power"})
+
+
+def test_windows_app_catalog_packaged_apps_find_app_and_focus(
+    tools, check, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    """ADR-0063: packaged apps via AUMID, find_app, interpreter refusal, fallback, focus."""
+    from spa_core.integrations import windows_apps
+
+    aumid = "Contoso.NotesApp_8wekyb3d8bbwe!App"
+    term_aumid = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
+    shortcuts = {"notes (classic)": Path("Notes (classic).lnk")}
+    packaged = [
+        windows_apps.AppEntry("Notes (new)", "packaged", aumid),
+        windows_apps.AppEntry("Terminal", "packaged", term_aumid),
+        windows_apps.AppEntry("Bad App", "packaged", "bad id; calc"),
+    ]
+    running: list[windows_apps.RunningWindow] = []
+    focused_hwnds: list[int] = []
+    focus_allowed = True
+
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: shortcuts)
+    monkeypatch.setattr(windows_apps, "packaged_apps", lambda: list(packaged))
+    monkeypatch.setattr(windows_apps, "running_windows", lambda: list(running))
+    monkeypatch.setattr(
+        windows_apps,
+        "focus_window",
+        lambda hwnd: (focused_hwnds.append(hwnd) or True) and focus_allowed,
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    # find_app is read-only and returns exact launchable names (excluding interpreters).
+    assert check(tools["find_app"], {"query": "notes"}).action == "allow"
+    found = tools["find_app"].run({"query": "notes"})
+    assert "Notes (classic)" in found and "Notes (new)" in found
+    assert "No running or installed" in tools["find_app"].run({"query": "terminal"})
+
+    # Two variants (one shortcut, one packaged) listed by P1-5 without starting either.
+    ambiguous = tools["launch_app"].run({"name": "Notes"})
+    assert "Several apps match 'Notes':" in ambiguous
+    assert "Notes (classic)" in ambiguous and "Notes (new)" in ambiguous
+    assert opened == []
+
+    # Packaged-only app launches through shell:AppsFolder\<AUMID>.
+    assert tools["launch_app"].run({"name": "Notes (new)"}) == "Started Notes (new)."
+    assert opened == [f"shell:AppsFolder\\{aumid}"]
+
+    # Interpreter AUMID and malformed AUMID are refused.
+    with pytest.raises(ToolFailed, match="use run_command"):
+        tools["launch_app"].run({"name": "Terminal"})
+    with pytest.raises(ToolFailed, match="invalid app identifier"):
+        tools["launch_app"].run({"name": "Bad App"})
+
+    # Running app is focused instead of starting a second copy.
+    running.append(
+        windows_apps.RunningWindow(
+            hwnd=4242, pid=99, title="Inbox - Notes", exe_stem="applicationframehost", aumid=aumid
+        )
+    )
+    assert "(running)" in tools["find_app"].run({"query": "Notes (new)"})
+    assert tools["launch_app"].run({"name": "Notes (new)"}) == "Brought Notes (new) to the front."
+    assert focused_hwnds == [4242]
+    assert len(opened) == 1  # no second copy started
+
+    # ADR-0053 amendment: when one running app matches, unnamed-app launch hint is skipped.
+    d_running = check(tools["launch_app"], {"name": "Notes (new)"}, user_words="open my inbox")
+    assert d_running.clarify is None
+    # With no running window, an app the user did not name still asks first.
+    saved = list(running)
+    running.clear()
+    d_not_running = check(tools["launch_app"], {"name": "Notes (new)"}, user_words="open my inbox")
+    assert d_not_running.clarify is not None and "did not name" in d_not_running.clarify
+    running.extend(saved)
+
+    # When Windows foreground lock refuses focus, report honestly and never start a second copy.
+    focus_allowed = False
+    refused_msg = tools["launch_app"].run({"name": "Notes (new)"})
+    assert "already open" in refused_msg and "did not let SPA" in refused_msg
+    assert len(opened) == 1
+
+    # Provider failure falls back cleanly to Start-menu shortcuts.
+    running.clear()
+
+    def broken_com():
+        raise OSError("COM unavailable")
+
+    monkeypatch.setattr(windows_apps, "packaged_apps", broken_com)
+    assert tools["launch_app"].run({"name": "Notes (classic)"}) == "Started Notes (classic)."
+    assert opened[-1] == "Notes (classic).lnk"
+
+
+def test_task_app_catalog_caches_per_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    from spa_core.integrations import windows_apps
+
+    calls = 0
+
+    def count_packaged():
+        nonlocal calls
+        calls += 1
+        return [windows_apps.AppEntry("Notes App", "packaged", "Contoso.Notes_1!App")]
+
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: {})
+    monkeypatch.setattr(windows_apps, "packaged_apps", count_packaged)
+    with apps.task_app_catalog():
+        assert "notes app" in apps._catalog()
+        assert "notes app" in apps._catalog()
+    assert calls == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Shell AppsFolder COM is Windows only")
+def test_real_windows_packaged_catalog_finds_calculator_bypassing_builtin(
+    tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    """Real-app catalog check (ADR-0063): Calculator resolves through the packaged COM catalog."""
+    from spa_core.integrations import windows_apps
+
+    monkeypatch.setattr(apps, "BUILTIN_APPS", {})
+    monkeypatch.setattr(windows_apps, "running_windows", lambda: [])
+    found = tools["find_app"].run({"query": "Calculator"})
+    assert "Calculator" in found
+    out = tools["launch_app"].run({"name": "Calculator"})
+    assert out == "Started Calculator."
+    assert len(opened) == 1 and opened[0].startswith("shell:AppsFolder\\")
+    assert "!" in opened[0]
 
 
 def test_run_command_always_asks_once_and_stays_in_allowed_folders(tmp_path: Path) -> None:
@@ -206,7 +371,11 @@ def test_launching_a_browser_says_how_to_open_a_site_in_it(
     """Asked to play a song on YouTube Music in Brave, Qwen 3.5 4B and 9B started Brave with
     launch_app and had no page to work in (routing check, 2026-12-05). Brave still starts, and
     the result names the call that opens the site in it."""
+    from spa_core.integrations import windows_apps
+
     monkeypatch.setattr(apps, "_start_menu_apps", lambda: {"brave": Path("Brave.lnk")})
+    monkeypatch.setattr(windows_apps, "packaged_apps", lambda: [])
+    monkeypatch.setattr(windows_apps, "running_windows", lambda: [])
     monkeypatch.setattr(sys, "platform", "win32")
     out = tools["launch_app"].run({"name": "Brave"})
     assert opened == ["Brave.lnk"]

@@ -11,6 +11,7 @@ import json
 from spa_model import ToolCall
 
 from spa_core.agent.state import OutOfSteps
+from spa_core.shared.text import NO_CHANGE_MARK
 
 # A call that gave the same result this often is refused. Tools that only watch something
 # that changes by itself get more looks (ADR-0053).
@@ -26,7 +27,7 @@ SAME_TEXT_TO_STOP = 8
 # Browser actions in a row that changed nothing on the page: a nudge, then a stop (2026-12-07).
 UNCHANGED_TO_NUDGE = 4
 UNCHANGED_TO_STOP = 6
-UNCHANGED = "Nothing on the page changed."
+UNCHANGED = NO_CHANGE_MARK
 NO_PROGRESS = (
     "You are repeating yourself and the task is not moving. Try a different way, or tell the "
     "user what is in the way."
@@ -69,7 +70,12 @@ class LoopGuard:
     @staticmethod
     def call_signature(call: ToolCall) -> str:
         # Arguments that did not parse are told apart by what the model wrote.
-        arguments = call.raw_arguments if call.arguments is None else call.arguments
+        if call.arguments is None:
+            arguments: object = call.raw_arguments
+        else:
+            arguments = dict(call.arguments)
+            if isinstance(arguments.get("label"), str):
+                arguments["label"] = arguments["label"].strip().strip("\"'")
         return f"{call.name} {json.dumps(arguments, sort_keys=True, default=str)}"
 
     def check_duplicate_call(self, call: ToolCall, watching: bool = False) -> str | None:
@@ -108,9 +114,10 @@ class LoopGuard:
             )
         return shown
 
-    def note_step_outcome(self, result: str) -> bool:
+    def note_step_outcome(self, result: str, ok: bool | None = None) -> bool:
         """Update consecutive-failure streak; return True when the streak hits the stop limit."""
-        self.failed_in_a_row = self.failed_in_a_row + 1 if str(result).startswith("Error") else 0
+        failed = (not ok) if ok is not None else str(result).startswith("Error")
+        self.failed_in_a_row = self.failed_in_a_row + 1 if failed else 0
         return self.failed_in_a_row >= FAILS_IN_A_ROW
 
     def note_text(self, text: str) -> str | None:
@@ -129,13 +136,15 @@ class LoopGuard:
             raise OutOfSteps(f"the model said the same thing {times} steps in a row")
         return NO_PROGRESS if times >= SAME_TEXT_TO_NUDGE else None
 
-    def note_result(self, result: str, watching: bool = False) -> str | None:
+    def note_result(
+        self, result: str, watching: bool = False, *, read_only: bool = False
+    ) -> str | None:
         """Count actions in a row that changed nothing; a nudge, then a stop past the limit.
-        Waiting and looking change nothing by design, so they do not count."""
+        Waiting and read-only lookups neither count toward nor reset the unchanged streak."""
+        if watching or read_only:
+            return None
         if UNCHANGED not in str(result):
             self.unchanged_in_a_row = 0
-            return None
-        if watching:
             return None
         self.unchanged_in_a_row += 1
         if self.unchanged_in_a_row >= UNCHANGED_TO_STOP:

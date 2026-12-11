@@ -11,6 +11,9 @@ _TAG = re.compile(
     re.IGNORECASE,
 )
 
+# Shared marker included in both browser and computer-use no-change action reports (ADR-0016).
+NO_CHANGE_MARK = "Nothing changed"
+
 
 def shield(text: str) -> str:
     """``text`` with any tag of SPA's own prompt blocks (opening or closing) made inert (a

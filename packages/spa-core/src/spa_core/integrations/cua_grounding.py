@@ -12,9 +12,12 @@ Pure helpers: no driver calls here.
 
 from __future__ import annotations
 
+import difflib
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
+from spa_core.shared.text import NO_CHANGE_MARK
 from spa_core.tools.base import ToolFailed
 
 _ROW = re.compile(
@@ -30,6 +33,7 @@ PRESSED = ("Button", "TabItem", "MenuItem", "ListItem", "CheckBox", "RadioButton
 TYPED = ("Edit", "Document", "ComboBox")
 _ID = re.compile(r"(?:^|\s)id=(?P<id>[^\s\]]+)")
 _ACTIONS = re.compile(r"actions=\[(?P<a>[^\]]*)\]")
+_PASSWORD = re.compile(r"(?:^|\s)(?:is_password=true|password(?:=true)?)(?=\s|$)", re.IGNORECASE)
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 MAX_REPORT_LINES, MAX_REPORT_CHARS = 12, 1_200
 # A read with this many controls or fewer is probably a surface the tree can't describe
@@ -45,6 +49,7 @@ class Row:
     ident: str = ""
     actions: tuple[str, ...] = ()
     enabled: bool = True
+    password: bool = False
 
     @property
     def actionable(self) -> bool:
@@ -68,6 +73,8 @@ class View:
     capture_id: str | None = None
     # Its plain text without numbers (a status line), to see what an action changed there.
     texts: tuple[str, ...] = ()
+    # Row indices that fell past the first 6,000-char piece (prioritized in label-miss lists).
+    past_cut: frozenset[int] = field(default_factory=frozenset)
 
 
 def parse_row(text: str) -> Row | None:
@@ -84,6 +91,7 @@ def parse_row(text: str) -> Row | None:
         ident=ident["id"] if ident else "",
         actions=tuple(a.strip() for a in actions["a"].split(",") if a.strip()) if actions else (),
         enabled="enabled=false" not in attrs,
+        password=bool(_PASSWORD.search(attrs)),
     )
 
 
@@ -150,7 +158,7 @@ def apply_diff(rows: dict[int, Row], lines: list[str]) -> dict[int, Row]:
     return out
 
 
-NO_CHANGE = "Nothing in the window changed"
+NO_CHANGE = f"{NO_CHANGE_MARK} in the window"
 
 
 def report(lines: list[str]) -> str:
@@ -176,16 +184,48 @@ def _words(text: str) -> list[str]:
     return [w.lower() for w in _WORDS.findall(text)]
 
 
-def find_label(rows: dict[int, Row], label: str, prefer: tuple[str, ...] = ()) -> Row:
-    """The control a label names: an exact name, then an exact id, then a control whose name or
-    id holds all the label's words ("7" finds ``num7Button``), then a name it starts.
-    Several matches prefer controls that can be acted on, then the roles the action means
-    (``prefer``: a click means the "Note" tab, typing means the "Note" box); still several is an
-    error that lists them, and so is none."""
-    want = _norm(label)
+def _miss_candidates(
+    rows: dict[int, Row],
+    want: str,
+    words: set[str],
+    prefer: tuple[str, ...],
+    past_cut: Collection[int],
+) -> list[Row]:
+    """Up to 12 actionable candidates: similar names first, then past-cut controls, then rest."""
+    pool = [r for r in rows.values() if r.actionable and (not prefer or r.role in prefer)]
+    if not pool:
+        pool = [r for r in rows.values() if r.actionable]
+    cut_set = set(past_cut)
+
+    def key(r: Row) -> tuple[int, int, float, int]:
+        r_words = set(_words(r.name) + _words(r.ident))
+        overlap = len(words & r_words)
+        ratio = difflib.SequenceMatcher(None, want, _norm(r.name or r.ident)).ratio()
+        if overlap > 0 or ratio >= 0.4:
+            tier = 0
+        elif r.index in cut_set:
+            tier = 1
+        else:
+            tier = 2
+        return (tier, -overlap, -ratio, r.index)
+
+    return sorted(pool, key=key)[:12]
+
+
+def resolve_label(
+    rows: dict[int, Row],
+    label: str,
+    prefer: tuple[str, ...] = (),
+    *,
+    past_cut: Collection[int] = (),
+    vision: bool = False,
+) -> tuple[Row, str]:
+    """Resolve ``label`` to a control row and an optional note about other same-name controls."""
+    clean = label.strip().strip("\"'")
+    want = _norm(clean)
     if not want:
         raise ToolFailed("label is empty. Give a control's name as the window shows it.")
-    words = set(_words(label))
+    words = set(_words(clean))
     stages = (
         lambda r: _norm(r.name) == want,
         lambda r: bool(r.ident) and r.ident.casefold() == want,
@@ -197,18 +237,47 @@ def find_label(rows: dict[int, Row], label: str, prefer: tuple[str, ...] = ()) -
         if not hits:
             continue
         acting = [r for r in hits if r.actionable] or hits
+        narrowed = acting
         if len(acting) > 1 and prefer:
-            acting = [r for r in acting if r.role in prefer] or acting
-        if len(acting) == 1:
-            return acting[0]
-        listed = "; ".join(r.describe() for r in acting[:6])
+            narrowed = [r for r in acting if r.role in prefer] or acting
+        if len(narrowed) == 1:
+            chosen = narrowed[0]
+            note = ""
+            if len(hits) > 1:
+                others = [r for r in hits if r.index != chosen.index][:4]
+                if others:
+                    also = "; ".join(r.describe() for r in others)
+                    note = f" Other controls with this name: {also}."
+            return chosen, note
+        listed = "; ".join(r.describe() for r in narrowed[:6])
         raise ToolFailed(
-            f"Several controls match '{label}': {listed}. Pick one with element_index."
+            f"Several controls match '{clean}': {listed}. Pick one with element_index."
+        )
+    candidates = _miss_candidates(rows, want, words, prefer, past_cut)
+    vis = ", or look with include_screenshot: true" if vision else ""
+    if candidates:
+        listed = "; ".join(r.describe() for r in candidates)
+        raise ToolFailed(
+            f"No control in this window is labelled '{clean}'. "
+            f"Controls here you can click: {listed}. "
+            f"Use one of these names or its number as element_index{vis}."
         )
     raise ToolFailed(
-        f"No control in this window is labelled '{label}'. Use a name exactly as the window "
-        "read shows it in quotes, or element_index."
+        f"No control in this window is labelled '{clean}'. "
+        f"Use a name as the window read shows it or its number as element_index{vis}."
     )
+
+
+def find_label(
+    rows: dict[int, Row],
+    label: str,
+    prefer: tuple[str, ...] = (),
+    *,
+    past_cut: Collection[int] = (),
+    vision: bool = False,
+) -> Row:
+    """The control a label names (see ``resolve_label``)."""
+    return resolve_label(rows, label, prefer, past_cut=past_cut, vision=vision)[0]
 
 
 def few_controls(rows: dict[int, Row]) -> bool:

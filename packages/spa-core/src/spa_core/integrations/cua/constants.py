@@ -6,6 +6,8 @@ from spa_core.integrations.cua_tools import ELEMENT_TOOLS
 
 SERVER = "computer"
 MAX_RESULT_CHARS = 6_000
+MAX_WINDOW_READ_CHARS = 32_000
+MAX_VALUE_CHARS = 80
 MAX_ELEMENTS, MAX_DEPTH = 400, 16
 # Environment for every cua-driver process: no telemetry, no update check (checked 0.28, 0.71).
 PRIVATE_ENV = {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "0"}
@@ -57,7 +59,7 @@ ARG_DOCS = {
     "pid": "Process id, from list_windows. Leave out to use the window you read last.",
     "window_id": "Window id, from list_windows. Leave out to use the window you read last.",
     "element_index": "Control number [N], from get_window_state.",
-    "label": 'The control\'s name as the window read shows it in quotes, e.g. "Seven" or "Save".',
+    "label": "The control's name as the window read shows it, e.g. Seven or Save.",
     "x": "Pixels from the left of the window's screenshot (only after you looked at it).",
     "y": "Pixels from the top of the window's screenshot (only after you looked at it).",
     "path": "Menu item names from the top menu down.",
