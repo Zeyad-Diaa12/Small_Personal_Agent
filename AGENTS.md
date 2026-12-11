@@ -94,7 +94,20 @@ with Undo, asks before an unrequested clipboard use and lets watching tools repe
 the loaded local model itself deciding the route and whether a task worked, with one automatic
 retry only where nothing can happen twice (ADR-0054), and sending to an email address or phone
 number that neither the user nor anything SPA read ever gave stopped, first to be looked up and
-then asked about (ADR-0055).
+then asked about (ADR-0055), and code, not the model, deciding per step when the model thinks
+harder, raised by real failures, lowered by verified steps, measured per model and surface and
+never returning thinking text (ADR-0056), and after outside text a copy or move the user did not
+name asking once, before per-tool overrides and Auto mode, with every task recording who started
+it (`user`, `summon`, `watch`) (ADR-0057), and the local model unloaded after an idle time with
+SPA under 200 MB in standby and one priority arbiter for it (user, then proactive, then learning)
+(ADR-0058), and the companion as a control center with a HUD, a Summon hotkey whose selection
+read is opt-in, text-only and never stored, and one presence reducer driven by real events
+(ADR-0059), and proactive watches checked by code first with an inbox, quiet hours and a
+`limit_watch_runs` firewall no override can open (ADR-0060), and, proposed, approved local
+routines rehearsed by a dry run and reflexes for proven skills (ADR-0061), and every SPA
+shortcut changeable in one `companion.shortcuts` block, where the stop key can't be turned off,
+a new global key is registered before the old one is released, and the stop key is cached so it
+works at startup (ADR-0062).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

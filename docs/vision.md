@@ -218,11 +218,20 @@ Potential long-term deliverables:
 - User-facing applications and customization capabilities.
 
 ## 8. Current stage
-*(Updated 2026-12-06.)* SPA runs as a Windows developer preview (version 0.2.0). The agent core,
+*(Updated 2026-12-10.)* SPA runs as a Windows developer preview (version 0.3.1). The agent core,
 the companion, local inference, files, web research, app windows, the browser, MCP servers,
-skills, memory, approvals, the audit log and optional cloud models are built. The languages,
-runtimes, frameworks and policies behind them are recorded in [decisions/](decisions/). The
-final base model is still open ([open-questions.md](decisions/open-questions.md), Q-002).
+skills, memory, approvals, the audit log and optional cloud models are built. Since 0.2.0 the
+harness checks each step and classifies failures (ADR-0046), learns from finished tasks behind a
+gate and drafts skills only the user approves (ADR-0047, ADR-0048), takes attachments
+(ADR-0049), lets the user tune approvals per tool (ADR-0051), updates in the app (ADR-0052),
+gives the model fewer limits where code can check its work (ADR-0053, ADR-0055), and lets the
+loaded model route requests and check its own outcome (ADR-0054). The languages, runtimes, frameworks
+and policies behind them are recorded in [decisions/](decisions/). The final base model is still
+open ([open-questions.md](decisions/open-questions.md), Q-002).
 
-The next stage makes small-model work dependable and undoable, then makes the companion the
-main way people use SPA. The order and the remaining phases are in [roadmap.md](roadmap.md).
+The next stage is decided in ADR-0056 to ADR-0061: code-made, per-step thinking for small models
+(ADR-0056), a closed gap for copies planted by outside text and a record of who started each
+task (ADR-0057), the model unloaded when idle with one arbiter for it (ADR-0058), the companion
+as a control center with a Summon hotkey (ADR-0059), proactive watches with an inbox and a
+firewall for what they may do (ADR-0060), and, proposed, approved local routines (ADR-0061). The
+order and the remaining phases are in [roadmap.md](roadmap.md).

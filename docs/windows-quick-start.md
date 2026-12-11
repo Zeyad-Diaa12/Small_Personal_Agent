@@ -34,7 +34,7 @@ Later, **Settings → Getting started** shows a checklist of what is left, and *
 
 - Double-click the character to open chat. Try “Give me three ideas for a quick lunch” or “Draft a friendly reminder about tomorrow’s meeting.” Press **Enter** to send.
 - In **Manual** mode, review an approval card when SPA asks to use a tool. Use **Settings → Allowed folders** to manage where it may work. **Settings → Activity log** shows tool use and approvals.
-- Use the chat controls to pause or stop a task. The global **Ctrl+Alt+Shift+K** shortcut stops the agent. Choose **Quit SPA** from the character’s right-click menu when you want it to exit.
+- Use the chat controls to pause or stop a task. The global **Ctrl+Alt+Shift+K** shortcut stops the agent by default; you can change it in **Settings → Shortcuts**. Choose **Quit SPA** from the character’s right-click menu when you want it to exit.
 - Ordinary local chats work offline after setup. Web tools and remote integrations require their own connection. You can revisit this walkthrough under **Settings → Getting started**.
 
 ## 5. Let SPA work in app windows (optional)
@@ -58,7 +58,7 @@ Good to know:
   gets the focus back. **Bring a window forward when needed** turns this off.
 - SPA leaves password managers, sign-in and administrator prompts alone.
 - The small preview models make mistakes. Watch what SPA does, and stop it with
-  **Ctrl+Alt+Shift+K** if it goes the wrong way.
+  your stop key (**Ctrl+Alt+Shift+K** by default) if it goes the wrong way.
 
 ## 6. Let SPA use websites (optional)
 

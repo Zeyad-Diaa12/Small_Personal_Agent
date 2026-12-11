@@ -72,5 +72,12 @@ Every significant technical or design decision is recorded here as an
 | [0053](0053-fewer-limits-on-the-model.md) | Fewer limits on the model | Accepted |
 | [0054](0054-routing-and-outcome-check.md) | Routing and an outcome check by the loaded model | Accepted |
 | [0055](0055-unseen-addresses.md) | Ask before sending to an address SPA has not seen | Accepted |
+| [0056](0056-adaptive-effort.md) | Adaptive effort: code decides when the model thinks harder | Accepted |
+| [0057](0057-unrequested-copy-and-initiator.md) | Ask before an unrequested copy after outside text; who started a task | Accepted |
+| [0058](0058-model-standby-and-inference-arbiter.md) | Model standby when idle, and one arbiter for the model | Accepted |
+| [0059](0059-control-center-summon-and-presence.md) | The companion as control center: HUD, Summon and honest presence | Accepted |
+| [0060](0060-proactive-watches-and-inbox.md) | Proactive watches and an inbox, with a firewall for watch runs | Accepted |
+| [0061](0061-approved-local-routines-and-reflex.md) | Approved local routines, and a reflex path for proven skills | Proposed |
+| [0062](0062-customizable-shortcuts.md) | Customizable shortcuts | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).
