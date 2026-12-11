@@ -20,6 +20,55 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.4.0",
+    date: "2026-12-11",
+    headline: "Control center HUD, customizable shortcuts, smarter thinking & sharper computer use",
+    items: [
+      {
+        icon: "sparkle",
+        title: "Control center HUD & Summon anywhere",
+        summary: "Press your Summon key anywhere to bring SPA near your cursor with live task steps, a one-click Undo drawer, optional text-selection reading, and new honest companion animations.",
+        tab: "character",
+        action: "Open Character",
+      },
+      {
+        icon: "keyboard",
+        title: "Customizable shortcuts for every SPA action",
+        summary: "Rebind Summon, Stop everything, Settings search, panel close, and send key from one page — with automatic free-key suggestions whenever another app holds a combo.",
+        tab: "shortcuts",
+        action: "Open Shortcuts",
+      },
+      {
+        icon: "bell",
+        title: "Proactive watches & Inbox",
+        summary: "Ask SPA to watch folders, files, or web pages on a schedule with quiet hours, an Inbox for updates, and strict safety boundaries that never run risky actions unasked.",
+        tab: "watches",
+        action: "Open Watches",
+      },
+      {
+        icon: "bolt",
+        title: "Adaptive thinking & idle model standby",
+        summary: "SPA thinks harder only on steps that need care, unloads the local model while idle to stay light on memory, and wakes it back up automatically when you ask.",
+        tab: "effort",
+        action: "Thinking & standby",
+      },
+      {
+        icon: "apps",
+        title: "Find Store apps, focus open windows & cleaner window reads",
+        summary: "SPA now finds Microsoft Store apps alongside Start-menu apps, brings already-open apps to the front instead of opening duplicates, and reads complex windows more cleanly with helpful control lists.",
+        tab: "computer",
+        action: "Computer use",
+      },
+      {
+        icon: "shield",
+        title: "Instant Stop, safer sign-ins & tidier Settings",
+        summary: "Stop ends an active model reply right away, sign-in secrets are hidden in computer-use reads too, failed steps show the start of the error, and Settings has simpler tabs.",
+        tab: "about",
+        action: "Open About",
+      },
+    ],
+  },
+  {
     version: "0.3.1",
     date: "2026-12-10",
     headline: "Graphics card support built in, and fewer mistakes",
@@ -173,8 +222,7 @@ function removeStorage(key: string): void {
 }
 
 export function currentReleaseVersion(coreVersion?: string | null): string {
-  const clean = (coreVersion ?? "").trim();
-  return clean || LATEST_RELEASE.version;
+  return LATEST_RELEASE.version || (coreVersion ?? "").trim();
 }
 
 export function seenWhatsNewVersion(): string | null {

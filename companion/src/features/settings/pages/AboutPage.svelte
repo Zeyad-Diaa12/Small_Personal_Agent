@@ -35,7 +35,7 @@
 <section class="panel">
   <div class="field">
     <div class="lbl">
-      <b>What's new in v{coreState?.version || LATEST_RELEASE.version}</b>
+      <b>What's new in v{LATEST_RELEASE.version}</b>
       <small>{LATEST_RELEASE.headline}</small>
     </div>
     {#if onwhatsnew}
