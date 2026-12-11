@@ -1,17 +1,29 @@
 //! Where the companion window is: the chat beside the character on the side facing the
 //! screen centre, gliding to a corner to sleep and back, and the first-start position.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
-/// Where the companion window is: the chat open or not, which side of the character the chat
-/// is on, and where the character was before it went to sleep in a corner.
+/// Supported layout modes for the companion window (`closed`, compact `hud`, or full `chat`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum LayoutMode {
+    #[default]
+    Closed,
+    Hud,
+    Chat,
+}
+
+/// Where the companion window is: the layout mode, which side of the character any open panel
+/// sits on, and where the character was before it went to sleep in a corner.
 #[derive(Default)]
 pub(crate) struct Placement(Mutex<PlacementState>);
 
 #[derive(Default)]
 pub(crate) struct PlacementState {
+    mode: LayoutMode,
     chat: bool,
     chat_left: bool,
     before_sleep: Option<PhysicalPosition<i32>>,
@@ -88,9 +100,166 @@ pub(crate) async fn place_window(
             .map_err(|e| e.to_string())?;
         win.set_position(PhysicalPosition::new(x, y))
             .map_err(|e| e.to_string())?;
+        place.mode = if chat {
+            LayoutMode::Chat
+        } else {
+            LayoutMode::Closed
+        };
         place.chat = chat;
         place.chat_left = chat_left;
         Ok(chat_left)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Physical work area rectangle `(x, y, width, height)`.
+pub(crate) type WorkArea = (i32, i32, i32, i32);
+
+/// Logical dimensions for the character stage and optional side panel (HUD or chat).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LayoutDims {
+    pub(crate) stage_w: f64,
+    pub(crate) stage_h: f64,
+    pub(crate) panel_w: f64,
+    pub(crate) panel_h: f64,
+}
+
+/// Result of computing a physical window rectangle near a cursor point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CursorLayout {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) panel_left: bool,
+}
+
+/// Compute the physical window size and clamped position near `cursor` (in physical pixels)
+/// for any of the three layout modes (`closed` | `hud` | `chat`), respecting multi-DPI scaling
+/// and negative-coordinate multi-monitor work areas.
+pub(crate) fn compute_near_cursor(
+    cursor: (i32, i32),
+    mode: LayoutMode,
+    dims: LayoutDims,
+    scale: f64,
+    area: WorkArea,
+) -> CursorLayout {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let px = |v: f64| (v.max(0.0) * scale).round() as i32;
+    let sw = px(dims.stage_w).max(1);
+    let sh = px(dims.stage_h).max(1);
+    let has_panel = mode != LayoutMode::Closed;
+    let (pw, ph) = if has_panel {
+        (px(dims.panel_w), px(dims.panel_h))
+    } else {
+        (0, 0)
+    };
+
+    let raw_w = if has_panel { sw + pw } else { sw };
+    let raw_h = if has_panel { sh.max(ph) } else { sh };
+    let w = raw_w.min(area.2.max(1));
+    let h = raw_h.min(area.3.max(1));
+
+    // Place the open panel facing the centre of the monitor containing the cursor.
+    let panel_left = cursor.0 > area.0 + area.2 / 2;
+    let offset = px(14.0);
+    let raw_x = if panel_left {
+        cursor.0 - w - offset
+    } else {
+        cursor.0 + offset
+    };
+    let raw_y = cursor.1 - h / 2;
+    let (x, y) = clamp_into(raw_x, raw_y, w, h, area);
+    CursorLayout {
+        x,
+        y,
+        w,
+        h,
+        panel_left,
+    }
+}
+
+/// Find the work area and DPI scale of the monitor containing physical point `(cx, cy)`.
+fn monitor_for_cursor(win: &WebviewWindow, cx: i32, cy: i32) -> Result<(WorkArea, f64), String> {
+    if let Ok(monitors) = win.available_monitors() {
+        for m in monitors {
+            let pos = m.position();
+            let size = m.size();
+            let in_x = cx >= pos.x && cx < pos.x + size.width as i32;
+            let in_y = cy >= pos.y && cy < pos.y + size.height as i32;
+            if in_x && in_y {
+                let area = m.work_area();
+                return Ok((
+                    (
+                        area.position.x,
+                        area.position.y,
+                        area.size.width as i32,
+                        area.size.height as i32,
+                    ),
+                    m.scale_factor(),
+                ));
+            }
+        }
+    }
+    let area = work_area(win)?;
+    let scale = win.scale_factor().unwrap_or(1.0);
+    Ok((area, scale))
+}
+
+/// Place and size the companion window near the cursor (in physical coordinates) for one of
+/// the three layout modes (`closed` | `hud` | `chat`). Returns true when the panel sits on the
+/// character's left.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn place_near_cursor(
+    app: AppHandle,
+    cursor_x: Option<i32>,
+    cursor_y: Option<i32>,
+    mode: LayoutMode,
+    stage_w: f64,
+    stage_h: f64,
+    panel_w: Option<f64>,
+    panel_h: Option<f64>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let win = main_window(&app)?;
+        let (cx, cy) = match (cursor_x, cursor_y) {
+            (Some(x), Some(y)) => (x, y),
+            _ => crate::input::cursor_position().ok_or("cursor position unknown")?,
+        };
+        GLIDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (area, scale) = monitor_for_cursor(&win, cx, cy)?;
+        let layout = compute_near_cursor(
+            (cx, cy),
+            mode,
+            LayoutDims {
+                stage_w,
+                stage_h,
+                panel_w: panel_w.unwrap_or(0.0),
+                panel_h: panel_h.unwrap_or(0.0),
+            },
+            scale,
+            area,
+        );
+        // Move first: crossing to a monitor with another scale makes Windows rescale the
+        // window (WM_DPICHANGED). The size, in the target monitor's pixels, is set once the
+        // window is there, and the position again in case the rescale shifted it.
+        let at = PhysicalPosition::new(layout.x, layout.y);
+        win.set_position(at).map_err(|e| e.to_string())?;
+        win.set_size(PhysicalSize::new(layout.w as u32, layout.h as u32))
+            .map_err(|e| e.to_string())?;
+        win.set_position(at).map_err(|e| e.to_string())?;
+        let state = app.state::<Placement>();
+        let mut place = state.0.lock().map_err(|e| e.to_string())?;
+        place.mode = mode;
+        place.chat = mode != LayoutMode::Closed;
+        place.chat_left = layout.panel_left;
+        Ok(layout.panel_left)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -249,12 +418,127 @@ pub(crate) fn home(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::follow;
+    use super::{clamp_into, compute_near_cursor, follow, LayoutDims, LayoutMode};
 
     #[test]
     fn the_window_keeps_its_offset_from_the_cursor() {
         assert_eq!(follow((100, 200), (150, 260), (150, 260)), (100, 200));
         assert_eq!(follow((100, 200), (150, 260), (90, 300)), (40, 240));
         assert_eq!(follow((-50, 10), (0, 0), (-20, -5)), (-70, 5));
+    }
+
+    #[test]
+    fn clamps_into_negative_coordinate_left_monitor() {
+        // Secondary 1920x1040 monitor to the left of primary (x = -1920..0).
+        let area = (-1920, 0, 1920, 1040);
+        // Cursor near the far-left edge on the negative monitor.
+        let left_edge = compute_near_cursor(
+            (-1910, 50),
+            LayoutMode::Hud,
+            LayoutDims {
+                stage_w: 200.0,
+                stage_h: 230.0,
+                panel_w: 300.0,
+                panel_h: 180.0,
+            },
+            1.0,
+            area,
+        );
+        assert!(!left_edge.panel_left);
+        assert!(left_edge.x >= area.0);
+        assert!(left_edge.y >= area.1);
+        assert!(left_edge.x + left_edge.w <= area.0 + area.2);
+        assert!(left_edge.y + left_edge.h <= area.1 + area.3);
+
+        // Cursor near the right-bottom edge of the negative monitor.
+        let right_bottom = compute_near_cursor(
+            (-10, 1030),
+            LayoutMode::Chat,
+            LayoutDims {
+                stage_w: 200.0,
+                stage_h: 230.0,
+                panel_w: 360.0,
+                panel_h: 540.0,
+            },
+            1.0,
+            area,
+        );
+        assert!(right_bottom.panel_left);
+        assert!(right_bottom.x >= area.0);
+        assert!(right_bottom.y >= area.1);
+        assert_eq!(right_bottom.x + right_bottom.w, -24);
+        assert_eq!(right_bottom.y + right_bottom.h, 1040);
+    }
+
+    #[test]
+    fn supports_multi_dpi_and_all_three_layout_modes() {
+        // High-DPI (1.5x) monitor above primary (negative Y).
+        let area = (0, -1440, 2560, 1400);
+        let closed = compute_near_cursor(
+            (400, -700),
+            LayoutMode::Closed,
+            LayoutDims {
+                stage_w: 200.0,
+                stage_h: 230.0,
+                panel_w: 360.0,
+                panel_h: 540.0,
+            },
+            1.5,
+            area,
+        );
+        assert_eq!(closed.w, 300);
+        assert_eq!(closed.h, 345);
+        assert!(!closed.panel_left);
+
+        let hud = compute_near_cursor(
+            (400, -700),
+            LayoutMode::Hud,
+            LayoutDims {
+                stage_w: 200.0,
+                stage_h: 230.0,
+                panel_w: 320.0,
+                panel_h: 160.0,
+            },
+            1.5,
+            area,
+        );
+        assert_eq!(hud.w, 300 + 480);
+        assert_eq!(hud.h, 345);
+
+        let chat = compute_near_cursor(
+            (2200, -1430),
+            LayoutMode::Chat,
+            LayoutDims {
+                stage_w: 200.0,
+                stage_h: 230.0,
+                panel_w: 360.0,
+                panel_h: 540.0,
+            },
+            1.5,
+            area,
+        );
+        assert_eq!(chat.w, 300 + 540);
+        assert_eq!(chat.h, 810);
+        assert!(chat.panel_left);
+        assert_eq!(chat.y, -1440);
+    }
+
+    #[test]
+    fn oversized_window_clamps_to_work_area() {
+        let small = (100, 100, 400, 300);
+        let res = compute_near_cursor(
+            (250, 200),
+            LayoutMode::Chat,
+            LayoutDims {
+                stage_w: 200.0,
+                stage_h: 230.0,
+                panel_w: 360.0,
+                panel_h: 540.0,
+            },
+            1.0,
+            small,
+        );
+        assert_eq!((res.x, res.y, res.w, res.h), (100, 100, 400, 300));
+        assert_eq!(clamp_into(-50, 500, 100, 100, small), (100, 300));
     }
 }

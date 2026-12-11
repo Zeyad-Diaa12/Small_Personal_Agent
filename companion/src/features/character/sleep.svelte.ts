@@ -6,6 +6,22 @@ import type { LineKind } from "./chatter";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const BACKGROUND_EXACT = new Set([
+  "model.status",
+  "system.resources",
+  "context.usage",
+  "session.idle",
+]);
+const BACKGROUND_PREFIXES = ["watch.", "notice."];
+
+/** True for routine/background/status events that must NOT reset the sleep timer or wake
+ * a sleeping companion (proactive notices while asleep use `bed_notice` instead). */
+export function isBackgroundEvent(method: string): boolean {
+  if (!method) return false;
+  if (BACKGROUND_EXACT.has(method)) return true;
+  return BACKGROUND_PREFIXES.some((prefix) => method.startsWith(prefix));
+}
+
 export interface SleepHooks {
   canSleep: () => boolean;
   isChatOpen: () => boolean;
@@ -33,8 +49,21 @@ export class SleepController {
     this.#hooks = hooks;
   }
 
-  touch(): void {
+  touch(eventMethod?: string): boolean {
+    if (eventMethod && isBackgroundEvent(eventMethod)) return false;
     this.lastActive = Date.now();
+    return true;
+  }
+
+  /** Handle a core event method without letting routine/background events reset sleep or wake. */
+  async wakeForEvent(method: string, withChat = false): Promise<boolean> {
+    if (isBackgroundEvent(method)) return false;
+    this.touch();
+    if (this.sleeping) {
+      await this.wake(withChat);
+      return true;
+    }
+    return false;
   }
 
   async sleep(): Promise<void> {

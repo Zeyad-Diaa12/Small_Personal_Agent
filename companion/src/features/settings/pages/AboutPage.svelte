@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The kill switch, version info, What's New release highlights, and updates (ADR-0052).
+  // Version info, What's New release highlights, and updates (ADR-0052). Stop everything lives
+  // in Shortcuts (ADR-0062).
   import { onMount } from "svelte";
   import { core } from "../../../core/client.svelte";
   import Icon from "../../../ui/Icon.svelte";
@@ -32,10 +33,6 @@
 </script>
 
 <section class="panel">
-  <div class="field">
-    <div class="lbl"><b>Kill switch</b><small>Stops everything at once: the shortcut, the Stop all button, or the tray menu.</small></div>
-    <kbd>Ctrl + Alt + Shift + K</kbd>
-  </div>
   <div class="field">
     <div class="lbl">
       <b>What's new in v{coreState?.version || LATEST_RELEASE.version}</b>

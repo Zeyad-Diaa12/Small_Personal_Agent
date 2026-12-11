@@ -1,8 +1,27 @@
-// The settings being edited: loaded from the core, changed by the pages, saved on demand.
-// Only the user changes settings, here (ADR-0012 §7); the core validates and saves them.
+// The settings being edited: loaded from the core, changed by the pages, saved on demand or
+// applied immediately via `settings.patch` (ADR-0012 §7, Wave 2A/2B).
 
 import { core } from "../../core/client.svelte";
 import { look } from "../character/look.svelte";
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Copy only the keys named in `patch` from authoritative `source` into `target`. */
+function applyPatchedKeys(target: any, source: any, patch: Record<string, unknown>): void {
+  if (!isPlainObject(target) || !isPlainObject(source)) return;
+  for (const key of Object.keys(patch)) {
+    const pv = patch[key];
+    const sv = source[key];
+    if (isPlainObject(pv) && isPlainObject(sv)) {
+      if (!isPlainObject(target[key])) target[key] = {};
+      applyPatchedKeys(target[key], sv, pv);
+    } else if (sv !== undefined) {
+      target[key] = structuredClone(sv);
+    }
+  }
+}
 
 export class SettingsStore {
   /** The settings as edited (null until loaded). */
@@ -63,6 +82,44 @@ export class SettingsStore {
 
   async loadTools(): Promise<void> {
     this.tools = (await core.request("tools.list")).tools;
+  }
+
+  /** Instantly apply a partial settings update via `settings.patch` without deadlocking
+   * on unrelated dirty edits in other tabs. */
+  async patch(partial: Record<string, unknown>, message = "Saved"): Promise<boolean> {
+    if (!core.connected) {
+      this.error = "Core is disconnected.";
+      return false;
+    }
+    this.saving = true;
+    this.error = "";
+    try {
+      const snap = await core.patchSettings(partial);
+      if (!this.dirty || !this.s) {
+        this.#accept(snap);
+      } else {
+        const base = JSON.parse(this.original);
+        applyPatchedKeys(base, snap.settings, partial);
+        applyPatchedKeys(this.s, snap.settings, partial);
+        this.original = JSON.stringify(base);
+        // Adopt the new revision only when this patch was the sole change since the page
+        // loaded. Otherwise something else changed (the approval mode in the chat header,
+        // another window): keep the old revision so Save is refused, not silently reverted.
+        if (snap.previous_revision === this.#revision) {
+          this.#revision = snap.revision;
+        } else {
+          this.conflict = true;
+        }
+        look.set(snap.settings.companion?.appearance);
+      }
+      this.flash(message);
+      return true;
+    } catch (e) {
+      this.error = String((e as Error).message ?? e);
+      return false;
+    } finally {
+      this.saving = false;
+    }
   }
 
   async save(): Promise<void> {

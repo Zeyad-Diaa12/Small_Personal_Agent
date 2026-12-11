@@ -229,7 +229,7 @@ Steps for SPA to follow, in your own words.
   <div class="actions">
     <button class="primary" onclick={() => edit(null)} disabled={!!editing}><Icon name="plus" size={12} /> New skill</button>
     <form class="add grow" onsubmit={doImport}>
-      <input bind:value={importPath} placeholder="C:\Users\you\skills\pdf-forms  or  …\pdf-forms.zip" aria-label="Skill folder or zip to import" />
+      <input bind:value={importPath} placeholder="Folder or .zip file" aria-label="Skill folder or zip to import" />
       <button class="ghost" disabled={!importPath.trim() || importing}>{importing ? "Importing…" : "Import"}</button>
     </form>
   </div>
@@ -340,7 +340,6 @@ Steps for SPA to follow, in your own words.
   .tags li.script { background: var(--warn-soft); border-color: var(--gold); color: var(--warn-ink); }
   .gap { gap: 8px; }
   .skill .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: start; }
-  .skill.off .main { opacity: 0.68; }
   .title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .title b { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; color: var(--navy); overflow-wrap: anywhere; }
   .desc { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

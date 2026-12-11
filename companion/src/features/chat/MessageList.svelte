@@ -1,6 +1,6 @@
 <script lang="ts">
   // The conversation: model notices, the welcome, messages, tool timelines, approval cards
-  // and the "working" line. It scrolls to the newest entry.
+  // and the "working" line (including Adaptive Effort & model warming status). It scrolls to the newest entry.
   import { tick } from "svelte";
   import { core } from "../../core/client.svelte";
   import type { ChatItem } from "../../core/types";
@@ -34,7 +34,15 @@
   }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const connecting = $derived(!core.connected);
-  const ready = $derived(core.connected && core.model.state === "ready");
+  const ready = $derived(core.connected && (core.model.state === "ready" || core.model.state === "standby"));
+  const effortDeep = $derived((core.effort?.rung ?? 0) > 0);
+  const workingLabel = $derived(
+    core.model.state === "warming"
+      ? "Warming local model…"
+      : effortDeep
+        ? `Step ${core.effort?.step ?? Math.max(1, core.steps.length)} · Deep thinking`
+        : core.status || "Working",
+  );
 
   // Consecutive tool steps are shown together, as one small timeline.
   type Row = { kind: "tools"; items: ChatItem[]; key: string } | { kind: "one"; item: ChatItem; key: string };
@@ -70,7 +78,7 @@
     try {
       const r = await core.request("memory.undo", { change_id: id });
       if (r.undone) item.undone = true;
-      else undoErrors[id] = "This can't be undone any more. Change it in Settings › Memory.";
+      else undoErrors[id] = "This can't be undone any more. Change it in Settings › Your Data.";
     } catch (e) {
       undoErrors[id] = String((e as Error).message);
     }
@@ -107,8 +115,8 @@
       <p>{core.model.detail}</p>
       <button class="primary" onclick={() => openSettings()}>Open model settings</button>
     </div>
-  {:else if core.model.state === "starting" && core.chat.length === 0}
-    <p class="hint">Loading the model on this computer…</p>
+  {:else if (core.model.state === "starting" || core.model.state === "warming") && core.chat.length === 0}
+    <p class="hint">{core.model.state === "warming" ? "Warming local model…" : "Loading the model on this computer…"}</p>
   {/if}
 
   {#if ready && core.chat.length === 0}
@@ -116,6 +124,8 @@
       <p class="hello">Hi! I'm SPA.</p>
       {#if core.model.cloud}
         <p class="sub">I think through {core.model.cloud} now, so our chat leaves this computer. I ask before anything risky.</p>
+      {:else if core.standby}
+        <p class="sub">Standby mode (RAM freed). Send a message to wake the local model right away.</p>
       {:else}
         <p class="sub">I work on this computer and ask before anything risky.</p>
       {/if}
@@ -135,10 +145,12 @@
       <div class="msg user">
         {#if row.item.text}<span>{row.item.text}</span>{/if}
         {#if row.item.attachments?.length}
-          <!-- Names only: attached images are never stored, so a chat shows that one was sent. -->
+          <!-- Names only: attached images and selections are never stored in full. -->
           <ul class="attached" aria-label="Attached">
             {#each row.item.attachments as a, i (i)}
-              <li title={a.path ?? a.name}><Icon name={a.kind === "image" ? "image" : a.kind === "folder" ? "folder" : "file"} size={11} />{a.name}</li>
+              <li title={a.path ?? a.title ?? a.name}>
+                <Icon name={a.kind === "image" ? "image" : a.kind === "folder" ? "folder" : a.kind === "selection" ? "copy" : "file"} size={11} />{a.name}
+              </li>
             {/each}
           </ul>
         {/if}
@@ -146,7 +158,12 @@
     {:else if row.item.kind === "agent"}
       {@const item = row.item}
       <div class="reply">
-        <div class="msg agent"><RichText text={item.text} /></div>
+        <div class="msg agent">
+          <RichText text={item.text} />
+          {#if item.outcome === "unsure"}
+            <p class="unsure-note"><Icon name="warn" size={11} /> Not 100% sure everything worked — please double-check.</p>
+          {/if}
+        </div>
         <div class="reply-actions">
           <button class="copy" class:done={copied === row.key} onclick={() => copy(row.key, item.text)}
             aria-label={copied === row.key ? "Copied" : "Copy reply"} title="Copy reply">
@@ -222,14 +239,16 @@
   {/each}
 
   {#each core.approvals as a (a.approval_id)}
-    <ApprovalCard approval={a} />
+    <ApprovalCard approval={a} modelLabel={core.model.label ?? core.model.alias} isCloud={Boolean(core.model.cloud)} />
   {/each}
 
   {#if core.waiting !== null}
     <WaitingCard reason={core.waiting} action={core.waitingAction} />
   {:else if core.busy && core.approvals.length === 0}
-    <div class="msg agent thinking" aria-label={core.status}>
-      <Dots /><span>{core.status || "Working"}</span>
+    <div class="msg agent thinking" class:deep={effortDeep} aria-label={workingLabel}>
+      <Dots />
+      {#if effortDeep}<Icon name="bolt" size={11} />{/if}
+      <span>{workingLabel}</span>
     </div>
   {/if}
 </div>
@@ -264,6 +283,10 @@
   .log :global(button) { user-select: none; }
   .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 88%; }
   .reply .msg { max-width: 100%; }
+  .unsure-note {
+    display: flex; align-items: center; gap: 5px; margin: 7px 0 0; padding: 5px 7px;
+    font-size: 11px; font-weight: 650; background: var(--warn-soft); border: 1px solid var(--gold); color: var(--warn-ink);
+  }
   .reply-actions { display: flex; align-items: center; gap: 6px; }
   .copy {
     display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; font-size: 11px; font-weight: 650;
@@ -314,7 +337,9 @@
   .msg.error { align-self: stretch; max-width: none; background: var(--dest-soft); border: 2px solid var(--dest); padding: 9px 12px; color: var(--dest-ink); clip-path: none; }
   .msg.error b { display: block; font-size: 13px; }
   .msg.error p { margin: 3px 0 0; font-size: 12.5px; }
-  .thinking { display: inline-flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .thinking { display: inline-flex; gap: 7px; align-items: center; font-size: 12px; color: var(--muted); }
+  .thinking.deep { background: var(--warn-soft); box-shadow: inset 0 0 0 2px var(--gold); color: var(--warn-ink); font-weight: 650; }
+  .thinking.deep :global(svg) { color: var(--gold); }
   details { margin-top: 6px; font-size: 11.5px; }
   summary { cursor: pointer; color: var(--dest); font-weight: 600; width: max-content; }
   details code { display: block; margin-top: 4px; padding: 6px 8px; background: rgba(255, 255, 255, 0.6); white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 120px; overflow: auto; }

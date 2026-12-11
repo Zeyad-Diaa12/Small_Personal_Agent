@@ -68,11 +68,54 @@
 .settings .seg button:focus-visible { z-index: 2; outline: 2px solid var(--gold); outline-offset: -2px; }
 .settings .seg.small button { font-size: 11.5px; padding: 5px 10px; min-height: 30px; }
 
+/* Inline keys in text: an 18px box that fits the 18.75px line of 12.5px body text. */
 .settings kbd {
-  font: inherit; font-size: 11.5px; font-weight: 700; padding: 2px 8px;
-  background: var(--surface-raised); border: 2px solid var(--line-strong); border-bottom-width: 3px;
-  width: max-content; color: var(--navy);
+  display: inline-block; font-family: inherit; font-size: 11px; font-weight: 700; line-height: 14px; padding: 0 6px;
+  border: 2px solid var(--line-strong); background: var(--surface-raised); color: var(--navy);
+  white-space: nowrap; vertical-align: baseline;
 }
+
+/* The shortcut recorder's keycap (Settings › Shortcuts, ADR-0062). */
+.settings .keycap {
+  min-height: 32px !important; height: 32px; min-width: 120px; padding: 0 10px;
+  font: var(--t-meta); font-variant-numeric: tabular-nums; letter-spacing: 0.01em;
+  border: 2px solid var(--line-strong); background: var(--surface-raised); color: var(--navy);
+  box-shadow: inset 0 -2px 0 rgba(18, 26, 44, 0.08); white-space: nowrap;
+}
+.settings .keycap:hover:not(:disabled) { border-color: var(--navy); background: var(--gold-soft); }
+.settings .keycap.notset { font-style: italic; font-weight: 600; color: var(--muted); border-style: dashed; background: var(--surface); }
+.settings .keycap.rec { border-color: var(--gold); background: var(--warn-soft); justify-content: flex-start; }
+.settings .keycap.rec:hover { background: var(--warn-soft); }
+.settings .keycap .caret { width: 2px; height: 14px; background: var(--navy); flex: none; animation: caret 1s steps(2) infinite; }
+.settings .keycap.ghost-cap { min-width: 0; background: var(--surface); border-style: dashed; border-color: var(--navy); }
+.settings .keycap.ghost-cap:hover:not(:disabled) { border-style: solid; }
+@keyframes caret { 50% { opacity: 0; } }
+
+/* Text buttons: Reset, Reset all, Change. */
+.settings button.textbtn {
+  min-height: 28px !important; padding: 2px 6px; border: 0; background: none; box-shadow: none;
+  color: var(--navy); font-weight: 650; text-decoration: underline; text-decoration-thickness: 2px;
+  text-underline-offset: 3px; text-decoration-color: var(--line-strong);
+}
+.settings button.textbtn:hover:not(:disabled) { background: var(--cream); box-shadow: none; text-decoration-color: var(--gold); }
+.settings button.textbtn:disabled { background: none; color: var(--muted); text-decoration: none; }
+
+/* Callouts: one sentence, at most one per group, at the top of its card. */
+.settings .callout {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  padding: 10px 14px; border: 2px solid var(--line-strong); border-left-width: 5px;
+  background: var(--surface-raised); color: var(--ink); font: var(--t-body);
+}
+.settings .callout.warn { border-color: var(--gold); background: var(--warn-soft); color: var(--warn-ink); }
+.settings .callout.error { border-color: var(--dest); background: var(--dest-soft); color: var(--dest-ink); }
+.settings .callout .glyph {
+  display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none;
+  font-family: inherit; font-size: 12px; font-weight: 800; line-height: 1;
+}
+.settings .callout.warn .glyph { background: var(--gold); color: var(--navy); }
+.settings .callout.error .glyph { background: var(--dest); color: #fff; }
+.settings .callout.info .glyph { background: var(--navy); color: var(--cream); }
+.settings .callout > span:nth-child(2) { grid-column: 2; }
 
 /* Status chips: one vocabulary for every page (state words like CONNECTED, OFF, SIGN IN NEEDED). */
 .settings .chip {
@@ -81,7 +124,7 @@
   font-size: 10.5px; font-weight: 800; line-height: 1.6; text-transform: uppercase; letter-spacing: 0.05em;
   white-space: nowrap;
 }
-.settings .chip.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.settings .chip.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok-ink); }
 .settings .chip.warn { background: var(--warn-soft); border-color: var(--gold); color: var(--warn-ink); }
 .settings .chip.bad { background: var(--dest-soft); border-color: var(--dest); color: var(--dest-ink); }
 .settings .chip.dark { background: var(--navy); border-color: var(--navy); color: var(--cream); }
@@ -128,20 +171,33 @@
 .settings :is(input, select, textarea):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .settings :is(input, select, textarea) { min-width: 0; max-width: 100%; }
 .settings :is(input:not([type="checkbox"],[type="range"],[type="color"]),select) { min-height: 34px; }
+.settings select { min-height: 32px; border-color: var(--line-strong); }
 .settings button:not(.nav) { min-height: 34px; }
+/* One disabled look for every button variant (5.45:1). */
+.settings button:disabled,
+.settings button.primary:disabled,
+.settings button.ghost:disabled,
+.settings button.danger:disabled {
+  background: var(--cream); border-color: var(--line-strong); color: var(--muted);
+  box-shadow: none; cursor: not-allowed; opacity: 1; transform: none;
+}
+.settings .seg button:disabled { background: transparent; border-color: var(--line); }
+.settings .seg button.on:disabled { background: var(--line-strong); color: var(--surface-raised); }
+.settings .keycap:disabled { background: var(--cream); border-color: var(--line-strong); color: var(--muted); }
 .settings :is(p, small, b) { overflow-wrap: anywhere; }
 
 @container page (max-width: 460px) {
   .settings .grid { grid-template-columns: minmax(0, 1fr); }
   .settings .span2 { grid-column: 1; }
 }
-/* Layouts follow the width of the page area (the .body container), not the window: the
-   sidebar takes ~218px of the window. */
-@container page (max-width: 600px) {
+/* Layouts follow the width of the page area (the .body container), not the window: at 720
+   wide the page is about 500px, and rows stay two-column. */
+@container page (max-width: 440px) {
   .settings .field { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .settings .field > :last-child { justify-self: start; }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings .led.wait { animation: none; }
+  .settings .keycap .caret { animation: none; }
   .settings .rows li { transition: none; }
 }

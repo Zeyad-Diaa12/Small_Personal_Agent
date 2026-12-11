@@ -2,6 +2,7 @@
   // Getting started: What's New spotlight, a live checklist of what makes SPA useful,
   // the model setup inline until a model runs, and day-to-day usage tips.
   import { core } from "../../../core/client.svelte";
+  import { shortcutLabel } from "../../../platform/shortcuts.svelte";
   import { openFirstChat } from "../../../platform/window";
   import Icon from "../../../ui/Icon.svelte";
   import { isDefault, normalize } from "../../character/appearance";
@@ -191,7 +192,7 @@
     </div>
     <div>
       <dt><Icon name="stop" size={14} /> Pause or stop</dt>
-      <dd>Use the controls in chat, or press <kbd>Ctrl+Alt+Shift+K</kbd> from anywhere to stop SPA immediately.</dd>
+      <dd>{#if shortcutLabel("stop_all")}Use the controls in chat, or press <kbd>{shortcutLabel("stop_all")}</kbd> from anywhere to stop SPA.{:else}Use the controls in chat or the tray menu to stop SPA.{/if}</dd>
     </div>
   </dl>
   <p>Local chats work offline after setup. Web tools and remote integrations need a connection.</p>
@@ -259,7 +260,6 @@
   .guide dt { display: flex; gap: 7px; align-items: center; color: var(--navy); font-weight: 750; font-size: 13px; }
   .guide dd { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
   .guide p { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
-  kbd { font: inherit; font-weight: 700; color: var(--navy); white-space: nowrap; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   @container page (max-width: 520px) {
     .guide dl { grid-template-columns: 1fr; }

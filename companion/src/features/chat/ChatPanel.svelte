@@ -1,14 +1,17 @@
 <script lang="ts">
   // The chat: a pixel speech bubble beside the character, its tail pointing at the head from
-  // the side facing it. Composes the header, the conversation, the task bar and the composer.
+  // the side facing it. Composes the header, Chat/Inbox tabs, Undo drawer, conversation, task bar and composer.
   import { tick } from "svelte";
   import { core } from "../../core/client.svelte";
+  import type { SelectionAttachment } from "../../core/types";
+  import { openSettings } from "../../platform/window";
+  import Icon from "../../ui/Icon.svelte";
+  import UndoDrawer from "../hud/UndoDrawer.svelte";
+  import ProactiveInbox from "../inbox/ProactiveInbox.svelte";
+  import { requestSettingsTab, updates } from "../updates/updates.svelte";
+  import { hasUnseenWhatsNew, LATEST_RELEASE, markWhatsNewSeen, requestOpenWhatsNew } from "../whatsnew/releases";
   import ChatHeader from "./ChatHeader.svelte";
   import ChatHistory from "./ChatHistory.svelte";
-  import Icon from "../../ui/Icon.svelte";
-  import { openSettings } from "../../platform/window";
-  import { hasUnseenWhatsNew, LATEST_RELEASE, markWhatsNewSeen, requestOpenWhatsNew } from "../whatsnew/releases";
-  import { requestSettingsTab, updates } from "../updates/updates.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
   import TaskBar from "./TaskBar.svelte";
@@ -16,12 +19,25 @@
   let {
     left,
     confirmQuit = $bindable(false),
+    selection = $bindable<SelectionAttachment | null>(null),
     dropping = false,
+    wide = false,
+    onwidth,
     onclose,
-  }: { left: boolean; confirmQuit?: boolean; dropping?: boolean; onclose: () => void } = $props();
+  }: {
+    left: boolean;
+    confirmQuit?: boolean;
+    selection?: SelectionAttachment | null;
+    dropping?: boolean;
+    wide?: boolean;
+    onwidth?: () => void;
+    onclose: () => void;
+  } = $props();
 
   let composer: Composer | undefined = $state();
+  let activeTab = $state<"chat" | "inbox">("chat");
   let showHistory = $state(false);
+  let showUndo = $state(false);
   let showWhatsNewBanner = $state(hasUnseenWhatsNew());
 
   function openWhatsNew() {
@@ -43,21 +59,30 @@
     composer?.focus();
   }
 
+  export function openTab(tab: "chat" | "inbox") {
+    showHistory = false;
+    activeTab = tab;
+    if (tab === "chat") tick().then(() => composer?.focus());
+  }
+
   /** Attach dropped files to the message being written (ADR-0049). */
   export async function attach(paths: string[]) {
     showHistory = false;
+    activeTab = "chat";
     await tick();
     await composer?.attach(paths);
   }
 
   export async function showExample(example: string) {
     showHistory = false;
+    activeTab = "chat";
     await tick();
     composer?.draft(example);
   }
 
   async function newChat() {
     showHistory = false;
+    activeTab = "chat";
     await core.request("chats.new").catch(() => {});
     composer?.focus();
   }
@@ -65,8 +90,29 @@
 
 <div class="bubble" class:left>
   <section class="panel" aria-label="SPA chat">
-    <ChatHeader bind:confirmQuit onnew={newChat} onhistory={() => (showHistory = !showHistory)} historyOpen={showHistory} {onclose} />
-    {#if updates.offer && !showHistory}
+    <ChatHeader
+      bind:confirmQuit
+      {activeTab}
+      ontab={(t) => {
+        showHistory = false;
+        activeTab = t;
+      }}
+      undoOpen={showUndo}
+      onundo={() => (showUndo = !showUndo)}
+      {wide}
+      {onwidth}
+      onnew={newChat}
+      onhistory={() => {
+        activeTab = "chat";
+        showHistory = !showHistory;
+      }}
+      historyOpen={showHistory}
+      {onclose}
+    />
+
+    <UndoDrawer open={showUndo} onclose={() => (showUndo = false)} />
+
+    {#if updates.offer && !showHistory && activeTab === "chat"}
       <div class="whatsnew-bar update-bar" role="status">
         <button type="button" class="wn-open" onclick={openUpdate}>
           <Icon name="download" size={11} />
@@ -76,7 +122,7 @@
           <Icon name="close" size={9} />
         </button>
       </div>
-    {:else if showWhatsNewBanner && !showHistory}
+    {:else if showWhatsNewBanner && !showHistory && activeTab === "chat"}
       <div class="whatsnew-bar" role="status">
         <button type="button" class="wn-open" onclick={openWhatsNew}>
           <Icon name="sparkle" size={11} />
@@ -87,15 +133,25 @@
         </button>
       </div>
     {/if}
-    {#if showHistory}
+
+    {#if activeTab === "inbox"}
+      <ProactiveInbox
+        onopenchat={() => {
+          activeTab = "chat";
+          showHistory = false;
+          tick().then(() => composer?.focus());
+        }}
+      />
+    {:else if showHistory}
       <ChatHistory onback={() => { showHistory = false; composer?.focus(); }} />
     {:else}
       <MessageList onsuggest={(s) => composer?.send(s)} />
       <TaskBar />
       {#if !core.stopped}
-        <Composer bind:this={composer} {dropping} />
+        <Composer bind:this={composer} bind:selection {dropping} />
       {/if}
     {/if}
+
     {#if dropping}
       <!-- Files dragged over the chat: show they will join the message being written. -->
       <div class="drop-over" role="status"><span><Icon name="clip" size={11} />Drop to attach to your message</span></div>

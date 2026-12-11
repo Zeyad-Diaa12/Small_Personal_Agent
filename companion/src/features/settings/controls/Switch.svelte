@@ -65,7 +65,9 @@
   .switch:active:not(:disabled) { transform: none; }
   .switch:active:not(:disabled) .knob { width: 27px; }
   .switch.on:active:not(:disabled) .knob { translate: 33px 0; }
-  .switch:disabled { opacity: 0.45; }
+  /* The one disabled look of every Settings button: cream, line-strong, muted, no fade. */
+  .switch:disabled { opacity: 1; background: var(--cream); border-color: var(--line-strong); color: var(--muted); box-shadow: none; cursor: not-allowed; }
+  .switch:disabled .knob { border-color: var(--line-strong); box-shadow: none; }
   @media (prefers-reduced-motion: reduce) {
     .switch, .knob { transition: none; }
   }

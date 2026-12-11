@@ -1,6 +1,7 @@
 <script lang="ts">
   // What a task changed on this PC, written by the core from its records, not by the model
-  // (ADR-0045): each file change, what SPA could not track, and Undo task.
+  // (ADR-0045): each file change, escalated effort steps (ADR-0056), optional "Watch this folder"
+  // offer (ADR-0060), what SPA could not track, and Undo task.
   import { core } from "../../core/client.svelte";
   import type { ChatItem, FileChange } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
@@ -10,6 +11,7 @@
   const report = $derived(item.report!);
   const undo = $derived(item.undo);
   let working = $state(false);
+  let watching = $state<"idle" | "working" | "done">("idle");
   let error = $state("");
 
   const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -36,16 +38,49 @@
   // After Undo, the changes that were left as they are keep their normal look.
   const kept = $derived(new Set((undo?.skipped ?? []).map((s) => `${s.kind}|${s.path}`)));
   const total = $derived(report.changes.length + report.more);
+  const escalated = $derived(report.escalated?.count ?? report.escalated_steps ?? 0);
+
+  // Offer a lightweight "Watch this folder" button when the report explicitly names a watchable
+  // allowed folder or when all touched files share a single folder.
+  const watchFolder = $derived.by(() => {
+    if (report.watchable_folder) return report.watchable_folder;
+    const dirs = new Set(
+      report.changes
+        .map((c) => (c.folder ? c.path : folderOf(c.to || c.path)))
+        .filter((d) => d.length > 0),
+    );
+    return dirs.size === 1 ? [...dirs][0] : "";
+  });
 
   async function undoTask(): Promise<void> {
     working = true;
     error = "";
     try {
-      item.undo = await core.request("tasks.undo", { undo_key: report.undo_key });
+      item.undo = await core.undoTask(report.undo_key, core.chatId);
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
       working = false;
+    }
+  }
+
+  async function watchThisFolder(): Promise<void> {
+    if (!watchFolder || watching !== "idle") return;
+    watching = "working";
+    error = "";
+    try {
+      await core.createWatch({
+        name: `Watch ${name(watchFolder)}`,
+        kind: "folder",
+        target: watchFolder,
+        level: "notice",
+        enabled: true,
+      });
+      watching = "done";
+      void core.listWatches().catch(() => {});
+    } catch (e) {
+      error = String((e as Error).message ?? e);
+      watching = "idle";
     }
   }
 </script>
@@ -54,6 +89,11 @@
   <header>
     <Icon name="folder" size={12} />
     <b>{undo ? "Undone" : `Changed ${total} ${total === 1 ? "thing" : "things"} on this PC`}</b>
+    {#if escalated > 0}
+      <span class="effort-pill" title="Steps where SPA switched to deeper thinking">
+        <Icon name="bolt" size={9} /> {escalated} deep {escalated === 1 ? "step" : "steps"}
+      </span>
+    {/if}
   </header>
 
   {#if report.changes.length}
@@ -91,12 +131,27 @@
         {/each}
       </ul>
     {/if}
-  {:else if report.undoable}
+  {:else if report.undoable || watchFolder}
     <div class="actions">
+      {#if watchFolder}
+        <button
+          type="button"
+          class="ghost watch-btn"
+          onclick={watchThisFolder}
+          disabled={watching !== "idle" || core.busy}
+          title={`Create a quiet notice watch on ${watchFolder}`}
+        >
+          <Icon name={watching === "done" ? "check" : "bell"} size={10} />
+          {watching === "working" ? "Adding…" : watching === "done" ? "Watching folder" : "Watch this folder"}
+        </button>
+      {/if}
+      <span class="spacer"></span>
       {#if permanent}<span class="hint">{permanent} can't be undone</span>{/if}
-      <button class="undo" onclick={undoTask} disabled={working || core.busy} title={core.busy ? "Wait for the running task" : "Reverse this task's file changes"}>
-        {working ? "Undoing…" : "Undo task"}
-      </button>
+      {#if report.undoable}
+        <button class="undo" onclick={undoTask} disabled={working || core.busy} title={core.busy ? "Wait for the running task" : "Reverse this task's file changes"}>
+          {working ? "Undoing…" : "Undo task"}
+        </button>
+      {/if}
     </div>
   {/if}
   {#if error}<p class="error">{error}</p>{/if}
@@ -109,10 +164,15 @@
     box-shadow: 0 2px 0 rgba(217, 204, 171, 0.45);
   }
   header {
-    display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+    display: flex; align-items: center; gap: 7px; padding: 6px 10px; flex-wrap: wrap;
     background: var(--cream); border-bottom: 2px solid var(--line); color: var(--navy);
   }
   header b { font-weight: 700; font-size: 12px; }
+  .effort-pill {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 6px; font-size: 10px; font-weight: 800;
+    background: var(--warn-soft); border: 1px solid var(--gold); color: var(--warn-ink);
+  }
   ul { margin: 0; padding: 0 10px; list-style: none; display: flex; flex-direction: column; gap: 4px; }
   /* On a narrow panel the note moves under the name rather than squeezing it. */
   li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; min-width: 0; }
@@ -128,7 +188,9 @@
   .untracked :global(svg), .result :global(svg) { flex: none; margin-top: 2px; color: var(--navy); }
   .result { font-weight: 700; color: var(--ok); }
   .skipped .what { color: var(--muted); }
-  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 2px 10px 0; }
+  .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 2px 10px 0; }
+  .spacer { flex: 1; }
+  .watch-btn { font-size: 11px; padding: 3px 8px; min-height: 26px; }
   .hint { font-size: 10.5px; color: var(--muted); }
   .undo { flex: none; font-size: 11px; font-weight: 700; padding: 4px 10px; border: 2px solid var(--navy); background: var(--surface-raised); color: var(--navy); }
   .undo:hover:not(:disabled) { background: var(--navy); color: var(--cream); }

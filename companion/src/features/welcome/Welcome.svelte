@@ -6,6 +6,7 @@
   import { tick } from "svelte";
   import { core } from "../../core/client.svelte";
   import type { Reaction } from "../../core/types";
+  import { shortcutLabel } from "../../platform/shortcuts.svelte";
   import { openFirstChat } from "../../platform/window";
   import Icon from "../../ui/Icon.svelte";
   import Sprite from "../character/Sprite.svelte";
@@ -247,7 +248,7 @@
         </div>
         {#if modeError}<p class="err" role="alert">{modeError}</p>{/if}
         <ul class="points">
-          <li><span class="ic"><Icon name="stop" size={16} /></span><div><b>Stop me anytime</b><span>Use the stop button in the chat, or press <kbd>Ctrl+Alt+Shift+K</kbd> anywhere.</span></div></li>
+          <li><span class="ic"><Icon name="stop" size={16} /></span><div><b>Stop me anytime</b><span>Use the stop button in the chat{#if shortcutLabel("stop_all")}, or press <kbd>{shortcutLabel("stop_all")}</kbd> anywhere{/if}.</span></div></li>
           <li><span class="ic"><Icon name="folder" size={16} /></span><div><b>Allowed folders</b><span>{(store.s?.allowed_folders ?? []).length ? `I may write here without asking: ${store.s.allowed_folders.map((f: string) => f.split(/[\\/]/).pop()).join(", ")}.` : "No folders are open to me yet; I ask before writing anywhere."}</span></div></li>
           <li><span class="ic"><Icon name="list" size={16} /></span><div><b>Everything is logged</b><span>Settings → Activity log shows every action and every approval.</span></div></li>
         </ul>

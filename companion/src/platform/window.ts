@@ -5,6 +5,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo } from "@tauri-apps/api/event";
 import { getCurrentWindow, Window } from "@tauri-apps/api/window";
 
+export type LayoutMode = "closed" | "hud" | "chat";
+
 export interface Placement {
   chat: boolean;
   stageW: number;
@@ -15,6 +17,38 @@ export interface Placement {
 
 /** Size and place the window; returns true when the chat sits on the character's left. */
 export const placeWindow = (p: Placement) => invoke<boolean>("place_window", { ...p });
+
+/** Place and size the companion window near the cursor for `closed` | `hud` | `chat` (ADR-0059).
+ * Matches `companion/src-tauri/src/placement.rs::place_near_cursor`. Returns true when the open
+ * panel sits on the character's left. */
+export const placeNearCursor = (
+  cursorX: number | null,
+  cursorY: number | null,
+  mode: LayoutMode,
+  stageW: number,
+  stageH: number,
+  panelW?: number | null,
+  panelH?: number | null,
+) =>
+  invoke<boolean>("place_near_cursor", {
+    cursorX,
+    cursorY,
+    mode,
+    stageW,
+    stageH,
+    panelW: panelW ?? null,
+    panelH: panelH ?? null,
+  });
+
+/** The non-key half of Summon (ADR-0059): whether a summon may read the selected text, and the
+ * apps it never reads from. Matches `companion/src-tauri/src/shortcuts.rs::set_summon_options`.
+ * The keys themselves go through `platform/shortcuts.svelte.ts` (ADR-0062). */
+export const setSummonOptions = (readSelection: boolean, excludedApps: string[]) =>
+  invoke<void>("set_summon_options", {
+    readSelection: Boolean(readSelection),
+    excludedApps,
+  });
+
 /** Walk to a corner to sleep (or stay, for "stay"). */
 export const sleepMove = (corner: string, animate: boolean) => invoke<void>("sleep_move", { corner, animate });
 /** Walk back from the sleeping corner. */

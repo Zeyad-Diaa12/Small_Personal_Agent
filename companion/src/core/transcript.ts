@@ -19,8 +19,28 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       // memory change as its own step with Undo (memory.changed). A refusal still shows, as a
       // failed step.
       if (p.tool === RECALL_TOOL || MEMORY_TOOLS.has(p.tool)) break;
-      add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
+      add({
+        kind: "tool",
+        text: p.tool,
+        detail: summarize(p.arguments),
+        status: "running",
+        ...(typeof p.effort_rung === "number" && p.effort_rung > 0 ? { effort_rung: p.effort_rung } : {}),
+      });
       break;
+    case "agent.effort": {
+      const rung = Number(p.rung ?? 0);
+      if (rung > 0) {
+        for (let i = chat.length - 1; i >= 0; i--) {
+          const c = chat[i];
+          if (c.kind === "tool" && c.status === "running") {
+            c.effort_rung = Math.max(c.effort_rung ?? 0, rung);
+            break;
+          }
+          if (c.kind === "user" || c.kind === "agent") break;
+        }
+      }
+      break;
+    }
     case "tool.finished":
       finishTool(chat, p.tool, "ok", p.preview);
       break;
@@ -34,7 +54,13 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       if (p.answer === "reject") add({ kind: "info", text: "You rejected the action." });
       break;
     case "task.completed":
-      add({ kind: "agent", text: p.answer, task_id: p.task_id ?? undefined, saveable: Boolean(p.saveable) });
+      add({
+        kind: "agent",
+        text: p.answer,
+        task_id: p.task_id ?? undefined,
+        saveable: Boolean(p.saveable),
+        ...(p.outcome === "unsure" ? { outcome: "unsure" } : { outcome: "done" }),
+      });
       break;
     case "task.failed": {
       const why = explain(p.error);
@@ -143,8 +169,12 @@ function finishTool(chat: ChatItem[], tool: string, status: "ok" | "failed", pre
   return false;
 }
 
-function summarize(args: Record<string, unknown>): string {
+export function summarizeArgs(args: Record<string, unknown> | undefined): string {
   const v = Object.values(args ?? {}).filter((x) => typeof x === "string") as string[];
-  const s = v[0] ?? JSON.stringify(args);
+  const s = v[0] ?? (args ? JSON.stringify(args) : "");
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
+}
+
+function summarize(args: Record<string, unknown>): string {
+  return summarizeArgs(args);
 }

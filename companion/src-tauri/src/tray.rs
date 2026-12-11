@@ -1,47 +1,55 @@
-//! The user's ways to control SPA from outside its window: the tray menu and the global
-//! kill-switch shortcut (ADR-0012 §6). Both only send events; the web view and core act on them.
+//! The tray menu: the user's way to control SPA from outside its window. Its "Stop the agent"
+//! item always works, whatever the stop key's state (ADR-0012 §6, ADR-0062); its label names the
+//! live stop key from `shortcuts.rs`.
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{App, AppHandle, Emitter, Runtime};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri::{App, AppHandle, Emitter, Manager, Wry};
 
 use crate::{
     core_process::stop_agent,
+    shortcuts::{self, ShortcutState},
     windows::{request_quit, show_settings, toggle_main},
 };
 
-/// Kill switch (ADR-0012 §6).
-const KILL_SHORTCUT: &str = "ctrl+alt+shift+k";
+const TRAY_ID: &str = "spa";
+const TOOLTIP: &str = "SPA";
+const TOOLTIP_NO_STOP_KEY: &str = "SPA: Stop everything has no keys. Use this menu to stop.";
 
-/// The global-shortcut plugin, sending `kill-switch` when the shortcut is pressed.
-pub(crate) fn kill_switch_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed && !stop_agent(app) {
-                let _ = app.emit("kill-switch", ());
-            }
-        })
-        .build()
+/// The tray's "Stop the agent" item, kept so its label can follow the stop key.
+struct StopItem(MenuItem<Wry>);
+
+fn stop_label(key: Option<&str>) -> String {
+    match key {
+        Some(k) => format!("Stop the agent ({k})"),
+        None => "Stop the agent (no key)".to_string(),
+    }
 }
 
-/// Register the kill-switch shortcut and build the tray icon with its menu.
+/// Make the stop key live, then build the tray icon with its menu.
 pub(crate) fn install(app: &App) -> tauri::Result<()> {
-    if let Err(e) = app.global_shortcut().register(KILL_SHORTCUT) {
-        eprintln!("kill-switch shortcut unavailable: {e}");
-    }
+    shortcuts::start(app.handle());
+    let (stop_key, no_key, statuses) = {
+        let state = app.state::<ShortcutState>();
+        let inner = state.lock();
+        (inner.stop_key(), inner.stop_has_no_key(), inner.statuses())
+    };
     let show = MenuItem::with_id(app, "show", "Show / hide SPA", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let stop = MenuItem::with_id(
         app,
         "stop",
-        "Stop the agent (Ctrl+Alt+Shift+K)",
+        stop_label(stop_key.as_deref()),
         true,
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(app, "quit", "Quit SPA", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &settings, &stop, &quit])?;
-    let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("SPA");
+    app.manage(StopItem(stop));
+    let tooltip = if no_key { TOOLTIP_NO_STOP_KEY } else { TOOLTIP };
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip(tooltip);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
@@ -59,5 +67,32 @@ pub(crate) fn install(app: &App) -> tauri::Result<()> {
         _ => {}
     })
     .build(app)?;
+    // No web view listens yet; Settings and the companion also ask with `shortcut_status`.
+    let _ = app.emit("shortcut-status", statuses);
     Ok(())
+}
+
+/// Show the live stop key in the tray label, and say so in the tooltip when it has none.
+pub(crate) fn refresh_stop(app: &AppHandle, key: Option<&str>, no_key: bool) {
+    if let Some(item) = app.try_state::<StopItem>() {
+        let _ = item.0.set_text(stop_label(key));
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let tooltip = if no_key { TOOLTIP_NO_STOP_KEY } else { TOOLTIP };
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stop_label;
+
+    #[test]
+    fn the_stop_label_names_the_live_key() {
+        assert_eq!(
+            stop_label(Some("Ctrl+Alt+Shift+K")),
+            "Stop the agent (Ctrl+Alt+Shift+K)"
+        );
+        assert_eq!(stop_label(None), "Stop the agent (no key)");
+    }
 }
