@@ -11,6 +11,10 @@ from character.parts import (
     BULB_OFF,
     BULB_ON,
     BULB_RAYS,
+    EYE_R,
+    EYE_Y,
+    EYES,
+    HEAD_X,
     HOURGLASS,
     METER,
     NOTEBOOK,
@@ -659,6 +663,238 @@ def walk() -> Frames:
     return [(f(i % 4, "blink" if i == 6 else "open"), 120) for i in range(8)]
 
 
+# --- additional honest event-driven states (ADR-0021, ADR-0054, proactive/summon) --------
+
+QUESTION: Grid = [
+    ".KKKK.",
+    "KYYYYK",
+    "KYKKYK",
+    ".KKYYK",
+    "..KYK.",
+    "..KKK.",
+    "..KYK.",
+    "..KKK.",
+]
+
+GEAR_A: Grid = [
+    "..KKK..",
+    ".KEEEK.",
+    "KEKYKEK",
+    "KEYwYEK",
+    "KEKYKEK",
+    ".KEeEK.",
+    "..KKK..",
+]
+GEAR_B: Grid = [
+    "KK...KK",
+    "KEKKKEK",
+    ".KEYEK.",
+    ".KYwYK.",
+    ".KEYEK.",
+    "KEKKKeK",
+    "KK...KK",
+]
+GEAR_SMALL_A: Grid = [
+    ".KKK.",
+    "KEEEK",
+    "KEYEK",
+    "KEeEK",
+    ".KKK.",
+]
+GEAR_SMALL_B: Grid = [
+    "K.K.K",
+    ".KEK.",
+    "KEYEK",
+    ".KeK.",
+    "K.K.K",
+]
+
+ENVELOPE: Grid = [
+    "KKKKKKKKK",
+    "KFFFFFFFK",
+    "KFKFFFKFK",
+    "KFFKFKFFK",
+    "KFFFrFFFK",
+    "KFFfffFFK",
+    "KKKKKKKKK",
+]
+NOTICE_EXCLAM: Grid = [
+    "KKKK",
+    "KYYK",
+    "KYYK",
+    "KYYK",
+    "KYYK",
+    "KKKK",
+    "KYYK",
+    "KKKK",
+]
+
+
+def unsure() -> Frames:
+    """Gentle shrug, flat mouth, and pixel '?' above the head (ADR-0054 doubted outcome)."""
+
+    def f(eyes: str, dy: int, qy: int) -> Pose:
+        return Pose(
+            eyes=eyes,
+            mouth="flat",
+            left="side",
+            right="side",
+            left_dy=-1 - dy,
+            right_dy=-1 - dy,
+            head_dy=dy,
+            extras=[(QUESTION, 39, qy)],
+        )
+
+    return [
+        (f("side", 0, 2), 340),
+        (f("side", 1, 1), 340),
+        (f("open", 1, 1), 340),
+        (f("open", 0, 2), 340),
+        (f("blink", 0, 2), 150),
+        (f("side", 0, 2), 340),
+    ]
+
+
+def warming() -> Frames:
+    """Stretching and rubbing eyes with subtle pixel gears while llama-server wakes."""
+
+    def f(
+        eyes: str,
+        mouth: str,
+        left: str,
+        right: str,
+        left_dy: int,
+        right_dy: int,
+        phase: int,
+        head_dy: int = 0,
+    ) -> Pose:
+        extras: list[tuple[Grid, int, int]] = [
+            (GEAR_A if phase == 0 else GEAR_B, 39, 4),
+            (GEAR_SMALL_B if phase == 0 else GEAR_SMALL_A, 3, 5),
+        ]
+        return Pose(
+            eyes=eyes,
+            mouth=mouth,
+            left=left,
+            right=right,
+            left_dy=left_dy,
+            right_dy=right_dy,
+            head_dy=head_dy,
+            extras=extras,
+        )
+
+    return [
+        (f("squint", "small", "chin", "raise", -2, -1, 0, 1), 280),
+        (f("sleep", "o", "raise", "raise", -1, -1, 1, 0), 300),
+        (f("squint", "o", "raise", "raise", -1, -1, 0, 0), 280),
+        (f("blink", "small", "chin", "side", -1, 0, 1, 1), 160),
+        (f("open", "smile", "side", "side", 0, 0, 0, 0), 280),
+        (f("open", "smile", "pocket", "pocket", 0, 0, 1, 0), 280),
+    ]
+
+
+def notice() -> Frames:
+    """Perks up holding a pixel envelope with a golden '!' when a proactive notice arrives."""
+
+    def f(eyes: str, mouth: str, lift: int, mark_y: int, head_dy: int = 0) -> Pose:
+        extras: list[tuple[Grid, int, int]] = [
+            (ENVELOPE, 34, 24 - lift),
+            (["KSSK", "KSSK", ".KK."], 33, 29 - lift),
+            (NOTICE_EXCLAM, 40, mark_y),
+        ]
+        return Pose(
+            eyes=eyes,
+            mouth=mouth,
+            left="raise",
+            left_dy=-lift,
+            right="side",
+            head_dy=head_dy,
+            extras=extras,
+        )
+
+    return [
+        (f("wide", "o", 1, 2, -1), 240),
+        (f("wide", "smile", 1, 1, 0), 260),
+        (f("open", "smile", 0, 2, 0), 260),
+        (f("happy", "smile", 1, 1, 0), 280),
+        (f("blink", "smile", 0, 2, 0), 140),
+        (f("open", "smile", 0, 2, 0), 280),
+    ]
+
+
+def bed_notice() -> Frames:
+    """Stays in bed with one eye peeking open and '!' replacing Z (no wake-up walk)."""
+    breathe = [0, 0, 1, 1, 0, 0]
+
+    def f(i: int, open_eye: str, mark_y: int) -> Pose:
+        extras: list[tuple[Grid, int, int]] = [
+            (EYES[open_eye], HEAD_X + EYE_R, 12 + EYE_Y),
+            (NOTICE_EXCLAM, 39, mark_y),
+        ]
+        return Pose(
+            bed=True,
+            eyes="sleep",
+            mouth="o" if i in (0, 1) else "small",
+            breathe=breathe[i],
+            extras=extras,
+            tick=i,
+        )
+
+    return [
+        (f(0, "wide", 4), 380),
+        (f(1, "open", 3), 380),
+        (f(2, "open", 4), 380),
+        (f(3, "wide", 3), 380),
+        (f(4, "blink", 4), 150),
+        (f(5, "open", 4), 380),
+    ]
+
+
+def summoned() -> Frames:
+    """Quick alert pop-in pose transitioning cleanly into listening."""
+    return [
+        (
+            Pose(
+                eyes="wide",
+                mouth="o",
+                head_dy=-1,
+                left="raise",
+                right="side",
+                left_dy=-1,
+                extras=[(ACCENT, 38, 1), (SPARKLE_SMALL, 4, 5)],
+            ),
+            90,
+        ),
+        (
+            Pose(
+                eyes="wide",
+                mouth="o",
+                body_dy=1,
+                left="front",
+                right="side",
+                extras=[(ACCENT, 38, 2), (WAVE_SMALL, 37, 12)],
+            ),
+            110,
+        ),
+        (
+            Pose(
+                eyes="wide",
+                mouth="o",
+                extras=[(WAVE_SMALL, 37, 12), (WAVE_BIG, 40, 10), (ACCENT, 38, 1)],
+            ),
+            130,
+        ),
+        (
+            Pose(
+                eyes="wide",
+                mouth="o",
+                extras=[(WAVE_SMALL, 37, 12), (ACCENT, 38, 1)],
+            ),
+            180,
+        ),
+    ]
+
+
 STATES = {
     "idle": idle,
     "listening": listening,
@@ -690,4 +926,9 @@ STATES = {
     "flop": flop,
     "walk": walk,
     "bed": bed,
+    "unsure": unsure,
+    "warming": warming,
+    "notice": notice,
+    "bed_notice": bed_notice,
+    "summoned": summoned,
 }

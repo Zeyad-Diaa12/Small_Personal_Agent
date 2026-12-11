@@ -1,8 +1,10 @@
 """SPA companion prop icons (ADR-0021 §4): 24x24 cells, 4 frames each.
 
 magnifying glass (searching), miniature computer (computer use), documents and folder
-(file management), connection symbol (MCP). Original art; colors come from the character
-palette so props and character match.
+(file management), connection symbol (MCP), browser window (browsing), cloud badge (ADR-0043),
+ringing bell (proactive notice), effort spark (ADR-0056 deep thinking), memory notebook, and
+hourglass (wait tools). Original art; colors come from the character palette so props and
+character match.
 """
 
 from __future__ import annotations
@@ -161,11 +163,232 @@ def mcp_connection(i: int) -> Canvas:
     return cv
 
 
+BROWSER_WIN: Grid = [
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KXKYKVKDDDDDDDDDDDDK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KEKFFFFFFFFFFFFFFKEK",
+    "KKKKKKKKKKKKKKKKKKKK",
+    "KFFFFFFFFFFFFFFFFFFK",
+    "KFFUUUUUUUFFFFFFFFFK",
+    "KFFFFFFFFFFFFFFFFFFK",
+    "KFFffffffFFTTTTTFFFK",
+    "KFFfffffFFFTTTTTFFFK",
+    "KFFffffffFFTTTTTFFFK",
+    "KFFFFFFFFFFFFFFFFFFK",
+    "KFFffffffffffFFFFFFK",
+    "KFFFFFFFFFFFFFFFFFFK",
+    "KKKKKKKKKKKKKKKKKKKK",
+]
+CURSOR: Grid = [
+    "K...",
+    "KK..",
+    "KwK.",
+    "KwwK",
+    "K.KK",
+]
+
+CLOUD_SHAPE: Grid = [
+    "......KKKKKK........",
+    "....KKwwwwwwKK......",
+    "...KwwFFFFFFwwK.....",
+    "..KwFFFFFFFFFFwKKKK.",
+    ".KwwFFFFFFFFFFFFwwKK",
+    "KwwFFFFFFFFFFFFFFFwK",
+    "KwFFFFFFFFFFFFFFFFFK",
+    "KFFTTTTTTTTTTTTTTFFK",
+    "KFFttttttttttttttFFK",
+    ".KKKKKKKKKKKKKKKKKK.",
+]
+
+BELL_BODY: Grid = [
+    ".....KKKK.....",
+    "....KYYYYK....",
+    "...KYwYYYYK...",
+    "..KYwYYYYYYK..",
+    "..KYYYYYYYyk..",
+    "..KYYYYYYYyk..",
+    ".KYYYYYYYYyyK.",
+    "KYYYYYYYYYYyyK",
+    "KKKKKKKKKKKKKK",
+]
+BELL_RING_L: Grid = ["Y.", ".Y", ".Y", "Y."]
+BELL_RING_R: Grid = [".Y", "Y.", "Y.", ".Y"]
+
+MEMORY_BOOK: Grid = [
+    "..KKKKKKKKKKKKKKKK..",
+    ".KbbKFFFFFFFFFFFFFK.",
+    ".KbgKFffffffffFFFFK.",
+    "KKbgKFFFFFFFFFFFFFK.",
+    ".KbgKFfffffffFFFFFK.",
+    ".KbgKFFFFFFFFFFFFFK.",
+    "KKbgKFffffffffFFFFK.",
+    ".KbgKFFFFFFFFFFFFFK.",
+    ".KbgKFfffffFFFFFFFK.",
+    "KKbgKFFFFFFFFFFFFFK.",
+    ".KbgKFFFFFFFFFFFFFK.",
+    ".KbbKKKKKKKKKKKKKKK.",
+    "..KKKK........KrK...",
+    "..............KrK...",
+    "..............K.K...",
+]
+
+HOURGLASS_FRAME: Grid = [
+    "KKKKKKKKKKKKKK",
+    "KbbbbbbbbbbbbK",
+    ".KKKKKKKKKKKK.",
+    "..KTTTTTTTTK..",
+    "..KTTTTTTTTK..",
+    "...KTTTTTTK...",
+    "....KTTTTK....",
+    ".....KTTK.....",
+    "....KTTTTK....",
+    "...KTTTTTTK...",
+    "..KTTTTTTTTK..",
+    "..KTTTTTTTTK..",
+    ".KKKKKKKKKKKK.",
+    "KbbbbbbbbbbbbK",
+    "KKKKKKKKKKKKKK",
+]
+
+
+def browser(i: int) -> Canvas:
+    cv = Canvas(SIZE, SIZE)
+    cv.stamp(BROWSER_WIN, 2, 4)
+    cx, cy = [(7, 10), (11, 11), (14, 12), (11, 10)][i]
+    if i == 2:
+        cv.put(cx - 1, cy - 1, "Y")
+        cv.put(cx + 1, cy - 1, "Y")
+    cv.stamp(CURSOR, cx, cy)
+    return cv
+
+
+def cloud(i: int) -> Canvas:
+    cv = Canvas(SIZE, SIZE)
+    dy = [0, -1, 0, 1][i]
+    cv.stamp(CLOUD_SHAPE, 2, 7 + dy)
+    # Subtle pulsing signal dots beneath the cloud so cloud-model activity reads clearly.
+    dots = [(8, 19), (12, 19), (16, 19)]
+    for idx, (dx, y) in enumerate(dots):
+        color = "U" if idx == i % 3 else "T"
+        cv.stamp(["KK", f"K{color}"], dx - 1, y - 1)
+    return cv
+
+
+def watch_bell(i: int) -> Canvas:
+    cv = Canvas(SIZE, SIZE)
+    dx = [0, -1, 0, 1][i]
+    cv.stamp([row.replace("k", "K") for row in BELL_BODY], 5 + dx, 6)
+    # Swinging clapper
+    cx = [11, 10, 11, 12][i]
+    cv.stamp(["KKK", "KyK", ".K."], cx, 15)
+    # Top knob
+    cv.stamp(["KK", "YK"], 11 + dx, 4)
+    if i in (1, 3):
+        cv.stamp(BELL_RING_L, 2, 8)
+        cv.stamp(BELL_RING_R, 20, 8)
+    return cv
+
+
+def effort_spark(i: int) -> Canvas:
+    cv = Canvas(SIZE, SIZE)
+    # Pulsing golden gear/bulb core for deep-thinking effort steps (ADR-0056).
+    gear_a: Grid = [
+        "....KKKK....",
+        "...KYYYYK...",
+        ".KKYwwwwYKK.",
+        "KYYwYYYYwYYK",
+        "KYwYYwwYYwYK",
+        "KYwYwwwwYwYK",
+        "KYwYYwwYYwYK",
+        "KYYwYYYYwYYK",
+        ".KKYyyyyYKK.",
+        "...KyyyyK...",
+        "....KKKK....",
+    ]
+    gear_b: Grid = [
+        ".KK......KK.",
+        "KYYKKKKKKYYK",
+        "KYYYwwwwYYYK",
+        ".KYwYYYYwYK.",
+        ".KYwYwwYwYK.",
+        ".KYwYwwYwYK.",
+        ".KYwYYYYwYK.",
+        ".KYyyyyyyYK.",
+        "KYYyKKKKyYYK",
+        "KyyK....KyyK",
+        ".KK......KK.",
+    ]
+    cv.stamp(gear_a if i % 2 == 0 else gear_b, 6, 6)
+    rays = [
+        [(11, 2), (12, 2), (11, 20), (12, 20), (2, 11), (21, 11)],
+        [(4, 4), (19, 4), (4, 19), (19, 19)],
+        [(11, 1), (12, 1), (11, 21), (12, 21), (1, 11), (22, 11)],
+        [(3, 3), (20, 3), (3, 20), (20, 20)],
+    ][i]
+    for rx, ry in rays:
+        cv.put(rx, ry, "w" if i == 2 else "Y")
+    return cv
+
+
+def memory(i: int) -> Canvas:
+    cv = Canvas(SIZE, SIZE)
+    cv.stamp(MEMORY_BOOK, 2, 4)
+    # Ticking notes as memory is written/recalled.
+    checks = [(8, 6), (8, 8), (8, 10)]
+    for cx, cy in checks[: i % 4]:
+        cv.put(cx, cy, "V")
+        cv.put(cx + 1, cy, "V")
+    if i in (1, 2):
+        cv.stamp(["Y..", ".D.", "..D"], 16, 7 + i)
+    return cv
+
+
+def hourglass(i: int) -> Canvas:
+    cv = Canvas(SIZE, SIZE)
+    ox, oy = 5, 4
+    cv.stamp(HOURGLASS_FRAME, ox, oy)
+    if i == 0:
+        cv.stamp(["YYYYYYYY"], ox + 3, oy + 3)
+        cv.stamp(["YYYYYYYY"], ox + 3, oy + 4)
+        cv.stamp(["YYYYYY"], ox + 4, oy + 5)
+        cv.stamp(["YYYY"], ox + 5, oy + 6)
+        cv.stamp(["yy"], ox + 6, oy + 11)
+    elif i == 1:
+        cv.stamp(["YYYYYYYY"], ox + 3, oy + 4)
+        cv.stamp(["YYYYYY"], ox + 4, oy + 5)
+        cv.stamp(["YYYY"], ox + 5, oy + 6)
+        cv.put(ox + 6, oy + 7, "Y")
+        cv.put(ox + 6, oy + 8, "Y")
+        cv.stamp(["YYYY"], ox + 5, oy + 10)
+        cv.stamp(["yyyyyy"], ox + 4, oy + 11)
+    elif i == 2:
+        cv.stamp(["YYYYYY"], ox + 4, oy + 5)
+        cv.stamp(["YYYY"], ox + 5, oy + 6)
+        cv.put(ox + 6, oy + 7, "Y")
+        cv.put(ox + 6, oy + 8, "Y")
+        cv.put(ox + 6, oy + 9, "Y")
+        cv.stamp(["YYYYYY"], ox + 4, oy + 10)
+        cv.stamp(["yyyyyyyy"], ox + 3, oy + 11)
+    else:
+        cv.stamp(["YYYY"], ox + 5, oy + 6)
+        cv.stamp(["YYYY"], ox + 5, oy + 9)
+        cv.stamp(["YYYYYYYY"], ox + 3, oy + 10)
+        cv.stamp(["yyyyyyyy"], ox + 3, oy + 11)
+    return cv
+
+
 PROPS = {
     "searching": magnifier,
     "computer_use": computer,
     "file_management": documents,
     "mcp_connection": mcp_connection,
+    "browser": browser,
+    "cloud": cloud,
+    "watch_bell": watch_bell,
+    "effort_spark": effort_spark,
+    "memory": memory,
+    "hourglass": hourglass,
 }
 FRAMES_PER_PROP = 4
 DURATION_MS = 250

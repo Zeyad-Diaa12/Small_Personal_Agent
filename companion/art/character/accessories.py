@@ -22,17 +22,20 @@ ACCESSORIES = [
     "hat", "cap", "crown", "halo", "bandana", "cat_ears", "bow", "flower", "headphones",
     "glasses", "sunglasses", "earrings", "scarf", "bowtie", "necklace", "cape", "backpack", "wings",
 ]  # fmt: skip
+# Honest steady-state indicator accessories (not user cosmetics; never randomly equipped).
+INDICATORS = ["watch_antenna"]
 # Layer names in drawing order: BACK behind the body, FRONT in front of it (and of the face).
 BACK = ["wings", "cape_back", "backpack_back"]
 FRONT = [
     "backpack_front", "necklace", "scarf", "bowtie", "cape_front", "earrings", "glasses",
     "sunglasses", "bandana", "cat_ears", "hat", "cap", "flower", "bow", "crown", "halo",
-    "headphones",
+    "headphones", "watch_antenna",
 ]  # fmt: skip
 LAYERS = {
     "cape": ["cape_back", "cape_front"],
     "backpack": ["backpack_back", "backpack_front"],
     **{name: [name] for name in ACCESSORIES if name not in ("cape", "backpack")},
+    **{name: [name] for name in INDICATORS},
 }
 # Worn on the same spot: choosing one takes the others off.
 EXCLUSIVE = [
@@ -52,6 +55,7 @@ HEAD_ITEMS = {
     "flower",
     "headphones",
     "earrings",
+    "watch_antenna",
 }
 
 
@@ -321,6 +325,17 @@ CAP: Grid = [
     _row(2, "$$$$$$$$$$$$$$$$$$$$$$$$$$", 30),
 ]
 
+# Static, non-blinking watch indicator antenna (head-local; fixed palette keys, shown only
+# as a steady state when watches are enabled).
+WATCH_ANTENNA: Grid = [
+    _row(21, ".KKK."),
+    _row(21, "KTwTK"),
+    _row(21, ".KKK."),
+    _row(22, "KEK"),
+    _row(22, "KeK"),
+    _row(21, "KKEKK"),
+]
+
 _HEAD_ART: dict[str, Grid] = {
     "hat": HAT, "cap": CAP, "crown": CROWN, "halo": HALO, "bandana": BANDANA, "bow": BOW,
     "headphones": HEADPHONES, "earrings": EARRINGS, "cat_ears": CAT_EARS, "flower": FLOWER,
@@ -333,6 +348,7 @@ def layers(p: Pose) -> dict[str, Canvas]:
     hx, hy = p.head_at()
     for name, art in _HEAD_ART.items():
         out[name].stamp(for_accessory(name, art), hx, hy)
+    out["watch_antenna"].stamp(WATCH_ANTENNA, hx, hy)
     if not p.bed:
         ty = TORSO_Y + p.body_dy
         out["cape_back"].stamp(for_accessory("cape", CAPE_BACK), 0, CAPE_BACK_Y + p.body_dy)

@@ -29,6 +29,7 @@ class Canvas:
     width: int
     height: int
     keys: list[str | None] = field(default_factory=list)
+    clipped: list[tuple[int, int, str]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.keys:
@@ -37,6 +38,8 @@ class Canvas:
     def put(self, x: int, y: int, key: str) -> None:
         if 0 <= x < self.width and 0 <= y < self.height:
             self.keys[y * self.width + x] = key
+        else:
+            self.clipped.append((x, y, key))
 
     def get(self, x: int, y: int) -> str | None:
         return self.keys[y * self.width + x]
