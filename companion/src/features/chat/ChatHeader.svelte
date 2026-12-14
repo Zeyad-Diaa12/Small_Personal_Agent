@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The chat's title bar: who SPA is and what it is doing, plus past chats, new chat,
-  // settings, hide and quit (with a confirm). Dragging the bar moves the window.
+  // The chat's title bar: who SPA is and what it is doing, Chat | Inbox tabs, Undo Drawer,
+  // width toggle (360px / 480px), past chats, new chat, settings, hide and quit.
   import { core } from "../../core/client.svelte";
   import { openSettings, quitApp } from "../../platform/window";
   import Icon from "../../ui/Icon.svelte";
@@ -8,17 +8,47 @@
 
   let {
     confirmQuit = $bindable(false),
+    activeTab = "chat",
+    ontab,
+    undoOpen = false,
+    onundo,
+    wide = false,
+    onwidth,
     onnew,
     onhistory,
     historyOpen = false,
+    pendingActions = 0,
     onclose,
-  }: { confirmQuit?: boolean; onnew: () => void; onhistory: () => void; historyOpen?: boolean; onclose: () => void } = $props();
+  }: {
+    confirmQuit?: boolean;
+    activeTab?: "chat" | "inbox";
+    ontab?: (tab: "chat" | "inbox") => void;
+    undoOpen?: boolean;
+    onundo?: () => void;
+    wide?: boolean;
+    onwidth?: () => void;
+    onnew: () => void;
+    onhistory: () => void;
+    historyOpen?: boolean;
+    pendingActions?: number;
+    onclose: () => void;
+  } = $props();
+
+  const inboxTotal = $derived(core.unreadNotices + pendingActions);
+  const inboxLabel = $derived.by(() => {
+    const parts: string[] = [];
+    if (pendingActions > 0) parts.push(`${pendingActions} pending action${pendingActions === 1 ? "" : "s"}`);
+    if (core.unreadNotices > 0) parts.push(`${core.unreadNotices} unread notice${core.unreadNotices === 1 ? "" : "s"}`);
+    return parts.join(", ");
+  });
 
   const connecting = $derived(!core.connected);
   const ready = $derived(core.connected && core.model.state === "ready");
   const modelLine = $derived(
     connecting ? "waking up"
     : core.model.state === "ready" ? (core.model.alias ?? "ready")
+    : core.model.state === "standby" ? "Standby (RAM freed)"
+    : core.model.state === "warming" ? "Warming local model…"
     : core.model.state === "starting" ? `loading ${core.model.alias ?? "the model"}`
     : core.model.state === "measuring" ? "measuring speed"
     : core.model.state === "missing" ? "no model set up"
@@ -35,17 +65,30 @@
   // A cloud model is always labelled as one (ADR-0043): "Cloud · OpenRouter · model".
   const idleLine = $derived(ready ? (core.model.label || `${modelLine} · local`) : modelLine);
   const statusLine = $derived(
-    core.stopped ? "Stopped" : core.approvals.length || core.waiting !== null ? "Waiting for you" : core.busy ? (core.status || "Working") : idleLine,
+    core.stopped ? "Stopped"
+    : core.approvals.length || core.waiting !== null ? "Waiting for you"
+    : core.busy ? (core.status || "Working")
+    : idleLine,
   );
 </script>
 
 <header data-tauri-drag-region>
-  <span class="avatar" aria-hidden="true"><Sprite anim={core.anim} scale={1} /></span>
+  <span class="avatar" aria-hidden="true"><Sprite anim={core.anim} scale={1} frame="portrait" /></span>
   <span class="who" data-tauri-drag-region>
-    <b data-tauri-drag-region>SPA <span class="dot" class:ready class:busy={core.busy} class:off={connecting || core.stopped}></span></b>
+    <b data-tauri-drag-region>SPA <span class="dot" class:ready class:busy={core.busy} class:off={connecting || core.stopped || core.standby}></span></b>
     <small data-tauri-drag-region title={core.model.detail ? `${statusLine} · ${core.model.detail}` : statusLine}>{statusLine}</small>
   </span>
   <span class="tools">
+    {#if onundo}
+      <button class="ic" class:on={undoOpen} title="Undo recent file changes" aria-label="Undo drawer" aria-pressed={undoOpen} onclick={onundo}>
+        <Icon name="undo" size={13} />
+      </button>
+    {/if}
+    {#if onwidth}
+      <button class="ic" class:on={wide} title={wide ? "Narrow chat (360px)" : "Wide chat (480px)"} aria-label={wide ? "Switch to narrow width" : "Switch to wide width"} aria-pressed={wide} onclick={onwidth}>
+        <Icon name="expand" size={13} />
+      </button>
+    {/if}
     <button class="ic" class:on={historyOpen} title="Chats" aria-label="Chats" aria-pressed={historyOpen} onclick={onhistory}><Icon name="list" size={14} /></button>
     <button class="ic" title="New chat" aria-label="New chat" onclick={onnew} disabled={core.busy}><Icon name="plus" size={14} /></button>
     <button class="ic" title="Settings" aria-label="Settings" onclick={() => openSettings()}><Icon name="gear" size={14} /></button>
@@ -53,7 +96,35 @@
     <button class="ic" title="Quit SPA" aria-label="Quit SPA" onclick={() => (confirmQuit = true)}><Icon name="close" size={14} /></button>
   </span>
 </header>
-{#if ctx}
+
+{#if ontab}
+  <div class="tabs" role="tablist" aria-label="Chat and proactive inbox">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={activeTab === "chat"}
+      class:on={activeTab === "chat"}
+      onclick={() => ontab("chat")}
+    >
+      <Icon name="chat" size={11} /> Chat
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={activeTab === "inbox"}
+      class:on={activeTab === "inbox"}
+      title={inboxLabel ? `Inbox (${inboxLabel})` : "Inbox"}
+      onclick={() => ontab("inbox")}
+    >
+      <Icon name="bell" size={11} /> Inbox
+      {#if inboxTotal > 0}
+        <span class="pip" aria-label={inboxLabel || `${inboxTotal} unread`}>{inboxTotal > 9 ? "9+" : inboxTotal}</span>
+      {/if}
+    </button>
+  </div>
+{/if}
+
+{#if ctx && activeTab === "chat"}
   <div class="meter" class:past={pastPoint} role="meter" aria-label="Model memory" aria-valuemin={0}
     aria-valuemax={ctx.window} aria-valuenow={ctx.tokens} aria-valuetext={meterTitle} title={meterTitle}>
     <span class="fill" style="width:{fill * 100}%"></span>
@@ -73,25 +144,41 @@
 
 <style>
   header {
-    display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 6px 0 10px; flex: none;
+    display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 6px 0 10px; flex: none;
     background: var(--navy); color: var(--cream);
   }
-  .avatar { width: 34px; height: 34px; flex: none; overflow: hidden; background: var(--navy-2); border: 2px solid var(--navy-border); position: relative; }
-  .avatar :global(canvas) { position: absolute; left: -9px; top: -26px; }
+  .avatar { width: 32px; height: 32px; flex: none; overflow: hidden; background: var(--navy-2); border: 2px solid var(--navy-border); display: flex; align-items: flex-start; justify-content: center; }
+  .avatar :global(canvas) { flex: none; margin-top: -1px; }
   .who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; gap: 1px; }
-  .who b { font-size: 14px; letter-spacing: 0.06em; display: flex; align-items: center; gap: 7px; }
-  .who small { font-size: 11.5px; color: #cbc2af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who b { font-size: 13.5px; letter-spacing: 0.06em; display: flex; align-items: center; gap: 6px; }
+  .who small { font-size: 11px; color: #cbc2af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { width: 7px; height: 7px; background: var(--gold); flex: none; }
   .dot.ready { background: var(--ok-bright); }
   .dot.busy { background: var(--gold); animation: blink 1s steps(2) infinite; }
   .dot.off { background: var(--placeholder); }
   @keyframes blink { 50% { opacity: 0.35; } }
-  .tools { display: flex; gap: 2px; }
-  .ic { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--cream); box-shadow: none; }
+  .tools { display: flex; gap: 1px; flex: none; }
+  .ic { width: 27px; height: 27px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--cream); box-shadow: none; }
   .ic:hover:not(:disabled) { background: rgba(244, 236, 216, 0.16); box-shadow: none; }
   .ic:active:not(:disabled) { transform: none; }
   .ic:disabled { opacity: 0.35; }
   .ic.on { background: rgba(244, 236, 216, 0.22); color: var(--gold); }
+
+  .tabs {
+    display: grid; grid-template-columns: 1fr 1fr; flex: none;
+    background: var(--navy-2); border-top: 1px solid var(--navy-border); border-bottom: 2px solid var(--navy);
+  }
+  .tabs button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 30px; padding: 4px 10px; border: 0; border-bottom: 3px solid transparent;
+    background: transparent; color: #cbc2af; font-size: 12px; font-weight: 700; box-shadow: none;
+  }
+  .tabs button:hover:not(.on) { background: rgba(244, 236, 216, 0.08); color: var(--cream); box-shadow: none; }
+  .tabs button.on { background: var(--paper); color: var(--navy); border-bottom-color: var(--gold); }
+  .pip {
+    min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; font-weight: 800; line-height: 16px;
+    background: var(--gold); color: var(--navy); text-align: center; font-variant-numeric: tabular-nums;
+  }
 
   .meter { position: relative; height: 5px; flex: none; background: var(--navy-2); }
   .meter .fill { position: absolute; inset: 0 auto 0 0; background: var(--ok-bright); transition: width 300ms ease-out; }

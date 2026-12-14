@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from spa_core.tools.base import ToolFailed
-from spa_core.tools.changes import Journal, recording, undo, writing
+from spa_core.tools.changes import Change, Journal, preview_change, recording, undo, writing
 
 
 def run(tools: dict[str, Any], name: str, journal: Journal, **args: Any) -> str:
@@ -210,3 +210,79 @@ def test_a_failing_recycle_changes_nothing(tools, tmp_path, recycle_bin) -> None
     with pytest.raises(ToolFailed):
         tools["write_file"].run({"path": str(f), "content": "new"})
     assert f.read_text(encoding="utf-8") == "x"
+
+
+def test_overwrite_records_recycled_file_before_writing(tmp_path, recycle_bin) -> None:
+    path = tmp_path / "settings.txt"
+    path.write_text("previous", encoding="utf-8")
+    saved: list[Change] = []
+    journal = Journal(saved.append)
+    with recording(journal), writing(path):
+        assert len(saved) == 1 and saved[0].pending
+        assert recycle_bin.holds(saved[0].record)
+        assert not path.exists()
+        path.write_text("updated", encoding="utf-8")
+    assert journal.changes == [saved[1]]
+    assert saved[0].journal_id == saved[1].journal_id
+    assert not saved[1].pending
+
+
+def test_interrupted_move_can_be_reversed_from_the_intents(tmp_path: Path) -> None:
+    source, dest = tmp_path / "source.txt", tmp_path / "dest.txt"
+    source.write_text("source data", encoding="utf-8")
+    dest.write_text("destination data", encoding="utf-8")
+    saved: list[Change] = []
+    with recording(Journal(saved.append)), writing(dest, moved_from=source):
+        source.rename(dest)
+        interrupted = saved.copy()
+        assert len(interrupted) == 2 and all(change.pending for change in interrupted)
+    outcome = undo(interrupted)
+    assert len(outcome.undone) == 2 and not outcome.skipped
+    assert source.read_text(encoding="utf-8") == "source data"
+    assert dest.read_text(encoding="utf-8") == "destination data"
+
+
+def test_undo_rolls_back_current_version_when_restore_fails(
+    tools, tmp_path, recycle_bin, monkeypatch
+) -> None:
+    path = tmp_path / "settings.txt"
+    path.write_text("previous", encoding="utf-8")
+    journal = Journal()
+    run(tools, "write_file", journal, path=str(path), content="updated")
+    original = journal.changes[0].record
+    restore = recycle_bin.restore
+
+    def fail_once(record: str, dest: Path) -> None:
+        if record == original:
+            raise PermissionError("temporarily blocked")
+        restore(record, dest)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recycle_bin, "restore", fail_once)
+        outcome = undo(journal.changes)
+        assert "temporarily blocked" in outcome.skipped[0][1]
+        assert path.read_text(encoding="utf-8") == "updated"
+        assert recycle_bin.holds(original)
+    assert len(undo(journal.changes).undone) == 1
+    assert path.read_text(encoding="utf-8") == "previous"
+
+
+def test_preview_is_bounded_and_leaves_files_in_place(tmp_path: Path) -> None:
+    path = tmp_path / "report.txt"
+    old = "previous\n" * 80
+    path.write_text(old, encoding="utf-8")
+    args = {"path": str(path), "content": "new\n" * 80}
+    preview = preview_change("write_file", args, [tmp_path])
+    assert preview is not None and preview["kind"] == "overwritten"
+    assert len(preview["diff_lines"]) == 20 and "-previous" in preview["diff_lines"]
+    assert preview == preview_change("write_file", args, [tmp_path])
+    assert preview_change("write_file", args, [tmp_path / "other"]) is None
+    deleted = preview_change("delete_file", {"path": str(path)}, [tmp_path])
+    assert deleted is not None and deleted["kind"] == "deleted"
+    destination = tmp_path / "archive"
+    destination.mkdir()
+    moved = preview_change(
+        "move_file", {"source": str(path), "destination": str(destination)}, [tmp_path]
+    )
+    assert moved is not None and str(destination / path.name) in moved["summary"]
+    assert path.read_text(encoding="utf-8") == old and not list(destination.iterdir())

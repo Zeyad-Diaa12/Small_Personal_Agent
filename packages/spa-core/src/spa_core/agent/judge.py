@@ -12,11 +12,12 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from spa_model import BackendError, ModelBackend
 
 from spa_core.agent.state import TaskRun
+from spa_core.shared.intents import asks_to_commit, claims_done
 
 _SYSTEM = (
     "Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. "
@@ -92,11 +93,24 @@ _DONE = {
     "true": "the tool results show the whole request was carried out correctly",
     "false": "something requested is missing, wrong, failed, or not shown by the tool results",
 }
+# Narrow observational evidence question for gray-zone outcomes (ADR-0072: Evidence Questions,
+# Not Verdict Questions): asks what the tool results objectively show, reduced in code.
+_ERROR_EVIDENCE_QUESTION = (
+    "Looking ONLY at the tool results (ignoring the final answer), do the tool results still "
+    "show an unresolved error, validation failure, or missing requested item that was not fixed "
+    "by a later step?"
+)
+_YES_NO = {
+    "yes": "an error, rejection, or missing requirement remains unresolved in the tool results",
+    "no": "no unresolved error or missing requirement remains in the tool results",
+}
+GRAY_ZONE_CEIL = 0.50
+ERROR_EVIDENCE_DOUBT = 0.60
 # Per model, the chance of "done" under which SPA says it is not sure. Measured on task runs
 # (docs/research/2026-12-10-harness-review.md); a model that is not listed is not asked.
 DOUBT_BELOW: dict[str, float] = {"qwen3.5-2b": 0.05, "qwen3.5-4b": 0.05, "gemma-4-e2b": 0.05}
 _MAX_STEPS = 20
-_FAILED = ("Error", "The user rejected", "Not run")
+Status = Literal["ok", "failed", "not_run", "unconfirmed", "skipped"]
 
 
 @dataclass(frozen=True)
@@ -106,18 +120,149 @@ class Step:
     tool: str
     arguments: dict[str, Any] | None
     result: str
+    status: Status
+    mutation: bool = False
 
     def record(self) -> dict[str, Any]:
-        arguments = {
-            name: value[:300] if isinstance(value, str) else value
-            for name, value in (self.arguments or {}).items()
-        }
+        # Nested forms and MCP payloads can exceed the judge's entire context.
+        raw = json.dumps(self.arguments or {}, ensure_ascii=False)
         return {
             "tool": self.tool,
-            "arguments": arguments,
-            "ok": not self.result.startswith(_FAILED),
+            "arguments": self.arguments or {} if len(raw) <= 600 else raw[:600] + "…",
+            "ok": self.status == "ok",
+            "status": self.status,
             "result": self.result[:700],
         }
+
+
+def unresolved(steps: Sequence[Step]) -> Step | None:
+    """A successful observation is not proof of an unrelated change."""
+    # An unconfirmed write may have succeeded. Even another successful write
+    # cannot establish its effect. Failed (never applied) calls can be corrected.
+    for step in reversed(steps):
+        if step.status == "unconfirmed":
+            return step
+    for step in reversed(steps):
+        if step.mutation and step.status in ("failed", "ok"):
+            if step.status == "failed":
+                return step
+            break
+    for step in reversed(steps):
+        if step.status != "ok":
+            return step
+        if step.tool != "find_tools":
+            break
+    return None
+
+
+def needs_observation(steps: Sequence[Step], available_tools: Sequence[str]) -> bool:
+    """True when an unconfirmed desktop/browser action has not been followed by a fresh
+    read-only observation and the corresponding reader tool is available (ADR-0070)."""
+    pending = unresolved(steps)
+    if pending is None or pending.status != "unconfirmed":
+        return False
+    if pending.tool.startswith("computer__"):
+        reader = "computer__get_window_state"
+    elif pending.tool.startswith("browser_"):
+        reader = "browser_read"
+    else:
+        return False
+    if reader not in available_tools:
+        return False
+    idx = next((i for i in range(len(steps) - 1, -1, -1) if steps[i] is pending), -1)
+    return idx >= 0 and not any(s.tool == reader and s.status == "ok" for s in steps[idx + 1 :])
+
+
+def _tool_name(raw: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "", raw[:64]) or "tool"
+
+
+def with_receipt_warning(run: TaskRun, request: str, answer: str) -> str:
+    """Put the executor's evidence ahead of any unsupported model claim."""
+    actions = list(dict.fromkeys(_tool_name(s.tool) for s in run.steps if s.uncertain_effect))
+    if not actions:
+        return answer
+    names = ", ".join(actions[:3])
+    if _ARABIC.search(request):
+        warning = f"SPA غير متأكد من نتيجة الإجراء ({names}). تحقق منها قبل تكراره."
+    else:
+        warning = (
+            f"SPA is not sure whether the action took effect ({names}). Check before retrying."
+        )
+    return warning + "\n\n" + answer.removesuffix(unsure(request))
+
+
+def unbacked_claim(run: TaskRun, request: str, answer: str) -> bool:
+    """The answer says something was sent, paid or the like, and no step of this task could
+    have done it: a model said an email was sent after it pressed the button that opens a
+    new one (2026-12-14). Code, not the judging model, which agreed with it."""
+    steps = run.steps
+    return (
+        bool(steps)
+        and asks_to_commit(request)
+        and claims_done(answer)
+        and not any(s.commit and s.ok for s in steps)
+    )
+
+
+def with_claim_warning(run: TaskRun, request: str, answer: str) -> str:
+    """Say so first when the answer claims something no step did."""
+    if not unbacked_claim(run, request, answer):
+        return answer
+    if _ARABIC.search(request):
+        warning = (
+            "لم يرسل SPA أو يقدّم أو يدفع أي شيء في هذه المهمة، فتحقق قبل الاعتماد على هذا الرد."
+        )
+    else:
+        warning = (
+            "SPA did not send, submit, pay or order anything in this task, so check before "
+            "relying on this answer."
+        )
+    return warning + "\n\n" + answer
+
+
+def progress(steps: Sequence[Step], run: TaskRun | None = None) -> str:
+    """Task-local, bounded control state for the model (ADR-0070, ADR-0072).
+
+    Surfaces confirmed artifacts, active cross-step schema reminders, and recent mutation status
+    without copying raw untrusted tool output into system text.
+    """
+    parts: list[str] = []
+    if run is not None and run.artifacts:
+        parts.append("Known targets: " + "; ".join(run.artifacts[-6:]))
+    if run is not None and run.schema_mistakes:
+        hints = [f"{_tool_name(k)} ({v})" for k, v in list(run.schema_mistakes.items())[-2:]]
+        parts.append("Avoid prior argument errors: " + "; ".join(hints))
+    recent = [s for s in steps if s.mutation][-3:] if steps else []
+    if recent:
+        states = ", ".join(f"{_tool_name(s.tool)} {s.status}" for s in recent)
+        line = f"Recent actions (call status only): {states}. Verify the requested outcome."
+        if pending := unresolved(steps):
+            if pending.status == "unconfirmed":
+                line += (
+                    f" {_tool_name(pending.tool)} may already have taken effect. Do not repeat it. "
+                    "Check the affected item. If unclear, report uncertainty."
+                )
+            else:
+                line += " Keep completed fields. Inspect the failed target before changing method."
+        parts.append(line)
+    return ("\n" + "\n".join(parts)) if parts else ""
+
+
+def _build_evidence(
+    said: Sequence[str],
+    steps: Sequence[Step],
+    changes: Sequence[dict[str, Any]],
+    answer: str,
+) -> dict[str, Any]:
+    evidence: dict[str, Any] = {"request": said[-1][:1500] if said else ""}
+    if len(said) > 1:
+        evidence["earlier_messages"] = [m[:500] for m in said[-4:-1]]
+    evidence["steps"] = [s.record() for s in steps[-_MAX_STEPS:]]
+    if changes:
+        evidence["files_changed"] = list(changes[:_MAX_STEPS])
+    evidence["final_answer"] = answer[:1200]
+    return evidence
 
 
 def chance_done(
@@ -129,15 +274,54 @@ def chance_done(
 ) -> float | None:
     """How likely the task was completed, from what the user typed, what the tools returned
     and what changed; None when the model cannot say."""
-    evidence: dict[str, Any] = {"request": said[-1][:1500] if said else ""}
-    if len(said) > 1:
-        evidence["earlier_messages"] = [m[:500] for m in said[-4:-1]]
-    evidence["steps"] = [s.record() for s in steps[-_MAX_STEPS:]]
-    if changes:
-        evidence["files_changed"] = list(changes[:_MAX_STEPS])
-    evidence["final_answer"] = answer[:1200]
+    evidence = _build_evidence(said, steps, changes, answer)
     chances = _ask(backend, evidence, _DONE_QUESTION, _DONE)
     return None if chances is None else chances["true"]
+
+
+def unresolved_error_chance(
+    backend: ModelBackend,
+    said: Sequence[str],
+    steps: Sequence[Step],
+    changes: Sequence[dict[str, Any]],
+    answer: str,
+) -> float | None:
+    """Observational evidence question (ADR-0072): probability that tool results still show an
+    unresolved error or missing requirement."""
+    evidence = _build_evidence(said, steps, changes, answer)
+    chances = _ask(backend, evidence, _ERROR_EVIDENCE_QUESTION, _YES_NO)
+    return None if chances is None else chances["yes"]
+
+
+def evidence_doubted(
+    chance: float, threshold: float, *, error_evidence: float | None = None
+) -> bool:
+    """Deterministic code reducer over outcome and observational evidence (ADR-0072)."""
+    if chance < threshold:
+        return True
+    return error_evidence is not None and error_evidence >= ERROR_EVIDENCE_DOUBT
+
+
+def finish_hook(
+    run: TaskRun,
+    done: Sequence[Step],
+    tools: Sequence[str],
+    request: str,
+    answer: str,
+    fired: set[str],
+) -> tuple[str, str] | None:
+    """Ordered pre-finish verification hooks (ADR-0072: Stop Hook Auto-Continue).
+
+    Returns ``(hook_name, note_for_model)`` for the first hook that should continue the loop
+    once, or ``None`` when the answer may proceed to the outcome judge.
+    """
+    if asks_user(answer):
+        return None
+    if "claim_unbacked" not in fired and unbacked_claim(run, request, answer):
+        return "claim_unbacked", CLAIM_NOTE
+    if "observe_pending" not in fired and needs_observation(done, tools):
+        return "observe_pending", OBSERVE_NOTE
+    return None
 
 
 def doubt_below(backend: ModelBackend) -> float | None:
@@ -161,6 +345,20 @@ def asks_user(answer: str) -> bool:
 
 
 RETRY_START = "Check your work before finishing."
+
+
+CLAIM_NOTE = (
+    f"{RETRY_START} No step in this task sent, submitted, paid or ordered anything, so what "
+    "your answer says was done has not happened. Read the window again and press the button "
+    "that does it, if the user asked for it. If it was done in an earlier message, or it is not "
+    "done, say exactly that."
+)
+
+OBSERVE_NOTE = (
+    f"{RETRY_START} The last action was not confirmed yet. Read the window or page now "
+    "(do not repeat the action) to observe what actually happened, then tell the user honestly "
+    "whether it completed, failed, or is still in progress."
+)
 
 
 def retry_note(request: str) -> str:

@@ -66,6 +66,8 @@ def test_secrets_are_masked_and_listed_by_name() -> None:
     store.set("mcp/a/header/X-Api-Key", "abc")  # too short to mask safely
     assert store.names("mcp/a/") == ["env/API_KEY", "header/X-Api-Key"]
     assert store.mask("401: key sk-very-secret refused") == f"401: key {MASK} refused"
+    store.set("mcp/a/oauth/client", '{"client_secret":"sample-client-secret"}')
+    assert store.mask("failed sample-client-secret") == f"failed {MASK}"
     store.delete_prefix("mcp/a/")
     assert store.names("mcp/") == []
     with pytest.raises(SecretsUnavailable):
@@ -80,6 +82,28 @@ def test_the_windows_store_encrypts_its_file(tmp_path: Path) -> None:
     DpapiSecretStore(path).set("mcp/a/env/API_KEY", "sk-very-secret")
     assert b"sk-very-secret" not in path.read_bytes()
     assert DpapiSecretStore(path).get("mcp/a/env/API_KEY") == "sk-very-secret"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows only")
+def test_failed_settings_save_restores_encrypted_credentials_on_disk(tmp_path: Path) -> None:
+    from spa_core.storage.secrets import DpapiSecretStore
+
+    path = tmp_path / "secrets.bin"
+    store = DpapiSecretStore(path)
+    store.set("mcp/a/header/X-Key", "original-key")
+    store.set("mcp-poll/a", "previous-generation")
+    store.set("mcp/b/header/X-Key", "unrelated-key")
+
+    def fail() -> None:
+        raise OSError("cannot save settings")
+
+    with pytest.raises(OSError, match="cannot save settings"):
+        store.commit_mcp("a", {"oauth/tokens": "new-value"}, reconnect=True, save_settings=fail)
+    reopened = DpapiSecretStore(path)
+    assert reopened.get("mcp/a/header/X-Key") == "original-key"
+    assert reopened.get("mcp-poll/a") == "previous-generation"
+    assert reopened.get("mcp/b/header/X-Key") == "unrelated-key"
+    assert reopened.get("mcp/a/oauth/tokens") is None
 
 
 def _start(manager: McpManager, *servers: McpServerSettings) -> dict[str, Any]:

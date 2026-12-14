@@ -102,7 +102,7 @@ def test_format_view_shows_what_changed() -> None:
 
 def test_format_view_says_when_nothing_changed() -> None:
     view = PageView("e1", "https://x.test/", "X", [_el(1, "Send")], "a", 2)
-    assert "Nothing on the page changed" in reader.format_view(view, since=view)
+    assert "Nothing changed on the page" in reader.format_view(view, since=view)
 
 
 @pytest.mark.browser
@@ -154,3 +154,21 @@ def test_the_fallback_marks_password_fields(
     view = _read(session, f"{local_site}/form.html")
     kinds = {e.name: e.kind for e in view.elements}
     assert (kinds["Password"], kinds["Email"], kinds["Card number"]) == ("password", "", "card")
+
+
+@pytest.mark.browser
+def test_a_link_in_a_row_says_what_the_row_is_about(
+    session: BrowserSession, local_site: str
+) -> None:
+    """Asked to answer one person's message, a model opened the first link of the page: the
+    list of links did not say whose each one was (2026-12-12)."""
+    view = _read(session, f"{local_site}/rows.html")
+    lines = [reader.line(e) for e in view.elements]
+    assert [x.split("] ", 1)[1] for x in lines] == [
+        'link "New order"',
+        'link "Open" (beside: Garden chair 4 May)',
+        'link "Open" (beside: Desk lamp 9 May)',
+        'button "Remove" (beside: Blue mug)',
+    ]
+    found = reader.only(view, "lamp")
+    assert [e.near for e in found.elements] == ["Desk lamp 9 May"]

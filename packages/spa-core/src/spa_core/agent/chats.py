@@ -62,7 +62,10 @@ class ChatSession:
         self.active: str | None = None
         # Where the running task's events start in the open chat: recall searches only what
         # came before, since the task's own messages are in front of the model already.
-        self._task_seq: int | None = None
+        self._task_seq: dict[str, int] = {}
+
+    def close(self) -> None:
+        self._store.close()
 
     def restore(self) -> None:
         """Reopen the chat that was open when SPA last stopped."""
@@ -72,42 +75,76 @@ class ChatSession:
             self._load_history(*self._saved(chat_id))
 
     # ---- recording -----------------------------------------------------------------------------
-    def record(self, method: str, params: dict[str, Any]) -> None:
+    def record(self, method: str, params: dict[str, Any], chat_id: str | None = None) -> None:
         """Store one agent event with the open chat (starting a chat on its first message)."""
         if method not in RECORDED or not params.get("task_id"):
             return
-        chat_id = self.active
+        chat_id = self.active if chat_id is None else chat_id
         if chat_id is None:
             if method != "instruction.received":
                 return
             chat_id = self._store.create(str(params.get("text", "")))
             self._set_active(chat_id, reload=False)
-        seq = self._store.add_event(chat_id, method, params)
+        seq = self._store.record_event(chat_id, method, params)
         if method == "instruction.received":
-            self._task_seq = seq
+            self._task_seq[chat_id] = seq
+        elif method in {"task.completed", "task.failed", "task.cancelled"}:
+            self._task_seq.pop(chat_id, None)
 
-    def note(self, method: str, params: dict[str, Any]) -> None:
+    def note(self, method: str, params: dict[str, Any], chat_id: str | None = None) -> None:
         """Store an event that happened outside a task (Undo task) with the open chat."""
-        if self.active is not None:
-            self._store.add_event(self.active, method, params)
+        chat_id = self.active if chat_id is None else chat_id
+        if chat_id is not None:
+            self._store.record_event(chat_id, method, params)
 
     # ---- file changes, for Undo task (ADR-0045) ------------------------------------------------
-    def record_change(self, key: str, change: dict[str, Any]) -> None:
-        if self.active is not None:
-            self._store.add_change(self.active, key, change)
+    def record_change(self, key: str, change: dict[str, Any], chat_id: str | None = None) -> None:
+        chat_id = self.active if chat_id is None else chat_id
+        if chat_id is not None:
+            self._store.record_change(chat_id, key, change)
 
-    def changes(self, key: str) -> list[dict[str, Any]]:
-        return self._store.changes(self.active, key) if self.active else []
+    def changes(self, key: str, chat_id: str | None = None) -> list[dict[str, Any]]:
+        chat_id = self.active if chat_id is None else chat_id
+        return self._store.changes(chat_id, key) if chat_id is not None else []
 
-    def claim_undo(self, key: str) -> bool:
-        """Mark the task undone; False if it already was (Undo works once)."""
-        return self.active is not None and self._store.mark_undone(self.active, key)
+    def change_entries(self, key: str, chat_id: str) -> list[tuple[int, dict[str, Any]]]:
+        return self._store.change_entries(chat_id, key)
 
-    def save_history(self, messages: list[Message]) -> None:
-        if self.active is not None:
-            self._store.save_history(
-                self.active, messages, tainted=self._tainted(), private=self._private()
-            )
+    def mark_change_undone(self, key: str, seq: int, chat_id: str) -> None:
+        self._store.mark_change_undone(chat_id, key, seq)
+
+    def claim_undo(self, key: str, chat_id: str | None = None) -> bool:
+        """Check if Undo is available. TaskUndo serializes and checkpoints its attempts."""
+        chat_id = self.active if chat_id is None else chat_id
+        return chat_id is not None and not self._store.is_undone(chat_id, key)
+
+    def mark_undone(self, key: str, chat_id: str | None = None) -> bool:
+        chat_id = self.active if chat_id is None else chat_id
+        return chat_id is not None and self._store.mark_undone(chat_id, key)
+
+    def undoable_tasks(self, chat_id: str | None = None, limit: int = 10) -> list[dict[str, Any]]:
+        return self._store.undoable_tasks(chat_id, limit)
+
+    def append_history_note(self, chat_id: str, text: str) -> None:
+        self._store.append_history_note(chat_id, text)
+
+    def save_history(
+        self, messages: list[Message], chat_id: str | None = None, *,
+        tainted: bool | None = None, private: bool | None = None,
+    ) -> None:  # fmt: skip
+        chat_id = self.active if chat_id is None else chat_id
+        if chat_id is not None:
+            if chat_id == self.active:
+                if tainted is None:
+                    tainted = self._tainted()
+                if private is None:
+                    private = self._private()
+            else:
+                if tainted is None:
+                    tainted = self._store.tainted(chat_id) is not False
+                if private is None:
+                    private = self._store.private(chat_id) is not False
+            self._store.save_history(chat_id, messages, tainted=tainted, private=private)
 
     def _saved(self, chat_id: str) -> tuple[list[Message], bool | None, bool | None]:
         return (
@@ -116,12 +153,21 @@ class ChatSession:
             self._store.private(chat_id),
         )
 
-    def recall(self, query: str, limit: int) -> list[dict[str, Any]]:
+    def recall(self, query: str, limit: int, chat_id: str | None = None) -> list[dict[str, Any]]:
         """Indexed messages of the open chat, and only that chat, from before the running
         task that match ``query`` (ADR-0034)."""
-        if self.active is None:
+        chat_id = self.active if chat_id is None else chat_id
+        if chat_id is None:
             return []
-        return self._store.search(self.active, query, before=self._task_seq, limit=limit)
+        return self._store.search(chat_id, query, before=self._task_seq.get(chat_id), limit=limit)
+
+    def create_proactive_chat(
+        self, title: str, source_label: str, notice_text: str, tainted: bool = True
+    ) -> str:
+        """Store a watch notice without changing the conversation open in the companion."""
+        chat_id = self._store.create_proactive(title, source_label, notice_text, tainted=tainted)
+        self._changed(reload=False)
+        return chat_id
 
     # ---- commands from the companion -----------------------------------------------------------
     def current(self) -> dict[str, Any]:
@@ -138,6 +184,14 @@ class ChatSession:
         self._check_idle()
         self._load_history([], False, False)
         self._set_active(None, reload=True)
+
+    def open_notice(self, chat_id: str | None, title: str, source: str, text: str) -> str:
+        """The RPC holds the chat lock. A busy turn must not create an orphan chat."""
+        self._check_idle()
+        if not chat_id or not self._store.get(chat_id):
+            chat_id = self.create_proactive_chat(title, source, text, tainted=True)
+        self.open(chat_id)
+        return chat_id
 
     def open(self, chat_id: str) -> dict[str, Any]:
         self._check_idle()
@@ -174,8 +228,8 @@ class ChatSession:
             raise ChatBusy("Wait for the current task to finish, or cancel it, first.")
 
     def _set_active(self, chat_id: str | None, *, reload: bool) -> None:
-        if chat_id != self.active:
-            self._task_seq = None
+        if chat_id != self.active and self.active is not None:
+            self._task_seq.pop(self.active, None)
         self.active = chat_id
         self._store.set_active(chat_id)
         self._changed(reload=reload)

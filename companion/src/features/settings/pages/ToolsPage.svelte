@@ -2,12 +2,14 @@
   // Every tool: on or off, and whether SPA asks before using it (ADR-0051).
   // Users can set Default / Ask first / Never ask on ANY tool — including computer-use (CUA)
   // and destructive tools — with a clear warning when bypassing safety prompts.
+  import { shortcutLabel } from "../../../platform/shortcuts.svelte";
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
-  import { MODE_TEXT } from "../format";
   import type { SettingsStore } from "../store.svelte";
 
-  let { store }: { store: SettingsStore } = $props();
+  // The approval mode itself is set in Approvals & folders; this page only names it.
+  let { store, onopen }: { store: SettingsStore; onopen?: (target: string) => void } = $props();
+  const stopKeys = $derived(shortcutLabel("stop_all"));
   const s = $derived(store.s);
 
   let query = $state("");
@@ -93,15 +95,15 @@
   function warningForNeverAsk(t: any, risk: string): string | null {
     if (risk === "read_only") return null;
     if (t.spa.side_effects.includes("money"))
-      return "Your risk: payments will run without asking. Protected paths, taint checks & Kill Switch stay active.";
+      return "Your risk: payments will run without asking. Protected folders, the extra check after reading others' text and Stop everything stay active.";
     if (t.spa.always_ask)
-      return "Your risk: this can run programs or code without asking. Protected paths, taint checks & Kill Switch stay active.";
+      return "Your risk: this can run programs or code without asking. Protected folders, the extra check after reading others' text and Stop everything stay active.";
     if (risk === "destructive")
       return "Your risk: deletes/overwrites will run without asking (Recycle Bin & Undo still help where supported).";
     if (t.spa.side_effects.includes("computer"))
-      return "Your risk: SPA will click/type in apps without asking. Taint checks, Activity log & Kill Switch stay active.";
+      return "Your risk: SPA will click/type in apps without asking. The extra check after reading others' text, the Activity log and Stop everything stay active.";
     if (risk === "sensitive" || risk === "unknown")
-      return "Your risk: this tool will run without asking. Protected paths, taint checks & Activity log stay active.";
+      return "Your risk: this tool will run without asking. Protected folders, the extra check after reading others' text and the Activity log stay active.";
     return null;
   }
 
@@ -150,20 +152,10 @@
     `${list.filter((t) => !s.disabled_tools.includes(t.name)).length} of ${list.length} on`;
 </script>
 
-<section class="panel">
+<section class="panel mode-row">
   <div class="field">
-    <div class="lbl">
-      <b>Global approval mode</b>
-      <small>
-        {s.approval_mode === "auto"
-          ? `Auto: ${MODE_TEXT.auto} Per-tool choices set to Ask first or Never ask below still apply.`
-          : "Manual: SPA asks before risky tools according to each tool's default below. You can override any tool individually."}
-      </small>
-    </div>
-    <div class="seg" role="radiogroup" aria-label="Global approval mode">
-      <button type="button" role="radio" aria-checked={s.approval_mode === "manual"} class:on={s.approval_mode === "manual"} onclick={() => (s.approval_mode = "manual")}>Manual</button>
-      <button type="button" role="radio" aria-checked={s.approval_mode === "auto"} class:on={s.approval_mode === "auto"} onclick={() => (s.approval_mode = "auto")}>Auto</button>
-    </div>
+    <div class="lbl"><b>Approval mode: {s.approval_mode === "auto" ? "Auto" : "Manual"}</b></div>
+    <button type="button" class="textbtn" onclick={() => onopen?.("folders")}>Change ›</button>
   </div>
 </section>
 
@@ -172,7 +164,7 @@
     <Icon name="warn" size={16} />
     <div>
       <b>{riskyNeverCount} higher-risk {riskyNeverCount === 1 ? "tool is" : "tools are"} set to Never ask</b>
-      <p>SPA will run {riskyNeverCount === 1 ? "it" : "them"} without asking, so the risk is on you. Protected system folders, credential files, prompt-injection taint guards, the Activity log, and the Kill Switch (<code>Ctrl+Alt+Shift+K</code>) stay active.</p>
+      <p>SPA will run {riskyNeverCount === 1 ? "it" : "them"} without asking, so the risk is on you. Protected system folders, credential files, the extra check after SPA reads text written by others, the Activity log, and Stop everything{#if stopKeys} (<kbd>{stopKeys}</kbd>){/if} stay active.</p>
     </div>
   </div>
 {/if}
@@ -181,7 +173,7 @@
   <div class="bar">
     <label class="search">
       <Icon name="search" size={11} />
-      <input type="search" placeholder="Find a tool by name or description" aria-label="Find a tool" bind:value={query} />
+      <input type="search" placeholder="Search tools" aria-label="Find a tool" bind:value={query} />
     </label>
     <div class="adv-card">
       <Switch on={editRisk} set={(v) => (editRisk = v)} label="Customize risk labels" />
@@ -348,7 +340,6 @@
   .tools li.warned { background: rgba(251, 241, 214, 0.42); }
   .tools li.warned:hover { background: rgba(251, 241, 214, 0.65); }
   .tools li:first-child { border-top: 0; }
-  .tools li.off .tinfo { opacity: 0.55; }
 
   .tinfo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .tinfo b { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 13px; text-transform: capitalize; }

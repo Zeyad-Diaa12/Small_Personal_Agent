@@ -108,6 +108,14 @@ def test_error_classifier_taxonomy_and_normalized_signatures() -> None:
     c5 = classify_error("write_file", "Error: Verification failed: file does not exist")
     assert c5.category == "VERIFICATION_FAILED"
 
+    c6 = classify_error(
+        "computer__click", "No control in this window is labelled 'Compose'. Controls here..."
+    )
+    assert c6.category == "NOT_FOUND" and "query" in c6.hint
+
+    c7 = classify_error("computer__type_text", "No text field is labelled 'Body'.")
+    assert c7.category == "NOT_FOUND" and "query" in c7.hint
+
 
 def test_a_covered_element_gets_its_own_hint() -> None:
     """It was "UNKNOWN" with "read the error carefully" (real run, 2026-12-07); the page's own

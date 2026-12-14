@@ -212,6 +212,7 @@ try {
             --distpath $stage --workpath (Join-Path $stage 'build') `
             --collect-data jsonschema_specifications `
             --collect-all playwright `
+            --add-data "$(Join-Path $repo 'packages/spa-core/src/spa_core/integrations/mcp_catalog.json');spa_core/integrations" `
             --add-data "$(Join-Path $repo 'packages/spa-core/src/spa_core/integrations/browser/reader.js');spa_core/integrations/browser" `
             packages/spa-core/src/spa_core/__main__.py
     } | Out-Null

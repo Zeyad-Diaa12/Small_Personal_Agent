@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from spa_model import ModelBackend
 
@@ -18,6 +22,8 @@ from spa_core.agent.learning.trace import TaskTrace, build_trace
 from spa_core.agent.recovery import RecoveryAdvisor
 from spa_core.agent.state import TaskRun
 from spa_core.config import Settings
+from spa_core.runtime.lifecycle import P0_INTERACTIVE, P2_LEARNING, InferenceArbiter
+from spa_core.shared.urls import is_loopback_url, redact
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory, MemoryRefused
 from spa_core.storage.skill_drafts import SkillDraft, SkillDraftStore
@@ -28,6 +34,27 @@ MAX_RECENT_TRACES = 10
 # not wait behind it (llama-server serves one request at a time).
 IDLE_BEFORE_REFLECT_S = 20.0
 MAX_PENDING = 3  # older gated tasks are dropped first
+ROUTINE_ARGS = {"list_files": "path", "file_info": "path", "read_file": "path", "fetch_url": "url"}
+
+
+def _routine_target(tool: str, args_preview: str) -> str | None:
+    arg = ROUTINE_ARGS.get(tool)
+    if arg is None or not args_preview.startswith(f"{arg}="):
+        return None
+    value = args_preview[len(arg) + 1 :]
+    # Step traces clip their argument values. Never propose a target reconstructed from a clip.
+    if not value or len(value) >= 50 or ", " in value or "[REDACTED]" in value:
+        return None
+    if arg == "path":
+        path = Path(value).expanduser()
+        return os.path.normcase(os.path.normpath(path)) if path.is_absolute() else None
+    url = urlsplit(value)
+    if (
+        url.scheme != "https" or not url.hostname or url.username is not None
+        or redact(value) != value or is_loopback_url(value)
+    ):  # fmt: skip
+        return None
+    return urlunsplit((url.scheme, url.netloc.lower(), url.path or "/", url.query, ""))
 
 
 class LearningCoordinator:
@@ -46,6 +73,8 @@ class LearningCoordinator:
         audit: AuditLog,
         emit: Callable[[str, dict[str, Any]], None],
         idle_s: float = IDLE_BEFORE_REFLECT_S,
+        arbiter: InferenceArbiter | None = None,
+        on_routine_candidate: Callable[[str, str], None] | None = None,
     ) -> None:
         self._settings = settings
         self._backend = backend
@@ -57,6 +86,8 @@ class LearningCoordinator:
         self._audit = audit
         self._emit = emit
         self._advisor = RecoveryAdvisor(memory)
+        self._arbiter = arbiter
+        self._on_routine_candidate = on_routine_candidate
 
         self._idle_s = idle_s
         self._lock = threading.Lock()
@@ -71,8 +102,8 @@ class LearningCoordinator:
     def preempt(self) -> None:
         """A user task is starting: no reflection starts until SPA has been idle again.
 
-        llama-server runs one request at a time, so a reflection already running still
-        finishes first; it is bounded to ``REFLECTION_MAX_TOKENS``."""
+        A reflection already in inference drains its bounded request first. An interactive
+        lease can signal it to discard the result."""
         with self._changed:
             self._busy = True
             self._changed.notify_all()
@@ -102,10 +133,14 @@ class LearningCoordinator:
 
     def on_task_finished(self, run: TaskRun) -> None:
         """Handle deterministic post-task telemetry and schedule reflection when gated in."""
+        if getattr(run, "initiator", "user") == "watch":
+            return
         with self._changed:
             self._busy = False
             self._last_finished = time.monotonic()
             self._changed.notify_all()
+        if run.asked:
+            return  # a question to the user says nothing yet about what worked (ADR-0066)
         # 1. Deterministic 0-token updates: past-fix outcome decay & per-skill quality stats.
         # A task the user cancelled says nothing about whether a fix or a skill works.
         # One the outcome check doubted did not succeed (ADR-0054).
@@ -128,6 +163,9 @@ class LearningCoordinator:
 
         # 2. 0-token gatekeeper: trivial chats exit immediately with zero overhead.
         settings = self._settings()
+        proactivity = getattr(settings, "proactivity_level", "off")
+        if proactivity != "off" and not settings.memory_paused and worked and not run.cancelled:
+            self._record_routine_candidates(trace)
         decision = should_reflect(trace, settings)
         if not decision.run:
             return
@@ -158,19 +196,34 @@ class LearningCoordinator:
         settings = self._settings()
         if not focus_skill_only and (settings.memory_paused or settings.learning_mode == "off"):
             return {"skipped": True, "reason": "disabled"}
-        backend = self._backend()
-        if backend is None:
-            return {"skipped": True, "reason": "no_backend"}
-
-        existing = self._memory.search(trace.instruction, limit=3) if not focus_skill_only else []
+        arbiter = self._arbiter
+        if arbiter is None:
+            slot = nullcontext()
+        elif focus_skill_only:
+            slot = arbiter.acquire(P0_INTERACTIVE)
+        else:
+            slot = arbiter.acquire(P2_LEARNING, timeout_s=0)
         try:
-            result = reflect(
-                backend,
-                trace,
-                existing_facts=existing,
-                reasons=reasons,
-                focus_skill_only=focus_skill_only,
-            )
+            with slot as lease:
+                if arbiter is not None and lease is None:
+                    return {"skipped": True, "reason": "inference_busy"}
+                backend = self._backend()
+                if backend is None:
+                    return {"skipped": True, "reason": "no_backend"}
+                existing = (
+                    [] if focus_skill_only else self._memory.search(trace.instruction, limit=3)
+                )
+                if lease is not None and lease.preempt_event.is_set():
+                    return {"skipped": True, "reason": "preempted"}
+                result = reflect(
+                    backend,
+                    trace,
+                    existing_facts=existing,
+                    reasons=reasons,
+                    focus_skill_only=focus_skill_only,
+                )
+                if lease is not None and lease.preempt_event.is_set():
+                    return {"skipped": True, "reason": "preempted"}
         except Exception as exc:
             self._audit.write("reflection_skipped", task_id=trace.task_id, error=str(exc))
             return {"skipped": True, "reason": "error"}
@@ -180,6 +233,24 @@ class LearningCoordinator:
             return {"skipped": True, "reason": "empty_or_invalid"}
 
         return self._apply_result(result, trace, settings)
+
+    def _record_routine_candidates(self, trace: TaskTrace) -> None:
+        callback = self._on_routine_candidate
+        if callback is None:
+            return
+        seen: set[tuple[str, str]] = set()
+        for step in trace.steps:
+            if not step.ok or not step.verified:
+                continue
+            try:
+                target = _routine_target(step.tool, step.args_preview)
+                if target is not None and (step.tool, target) not in seen:
+                    seen.add((step.tool, target))
+                    callback(step.tool, target)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._audit.write(
+                    "routine_candidate_skipped", task_id=trace.task_id, error=str(exc)
+                )
 
     def save_task_as_skill(self, task_id: str | None = None) -> SkillDraft:
         """Manually distill a recent completed task into a quarantined skill draft (ADR-0048)."""

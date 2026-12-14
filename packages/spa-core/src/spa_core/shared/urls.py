@@ -40,7 +40,8 @@ def is_loopback_url(url: str) -> bool:
 SECRET_PARAMS = frozenset({
     "code", "state", "token", "access_token", "id_token", "refresh_token", "session",
     "sessionid", "sid", "sig", "signature", "key", "api_key", "apikey", "auth", "password",
-    "pass", "pwd", "otp", "ticket", "secret", "client_secret",
+    "pass", "pwd", "otp", "ticket", "secret", "client_secret", "nonce", "code_verifier",
+    "code_challenge", "client_assertion",
 })  # fmt: skip
 HIDDEN = "•••"
 # Signed links name their secrets with these endings (X-Amz-Signature, X-Goog-Credential, …).
@@ -54,6 +55,21 @@ def secret_param(name: str) -> bool:
 
 
 _PARAM = re.compile(r"(?P<sep>^|[?&#;])(?P<key>[^=&#;?]+)=(?P<value>[^&#;]*)")
+_AUTHORITY_SPLIT = re.compile(r"[/?#]")
+# Full URLs with scheme, or scheme-less host.tld/path?… / #… tokens (e.g. browser address bars).
+_URL_IN_TEXT = re.compile(
+    r"(?P<full>[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>\]\)]+)"
+    r"|(?P<bare>(?<![@\w.-])(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|"
+    r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,})"
+    r"(?::\d{1,5})?(?:/[^\s\"'<>\]\)]*)?(?P<tail>[?#][^\s\"'<>\]\)]+))"
+)
+
+
+def _hide_param(m: re.Match[str]) -> str:
+    key = m.group("key")
+    if not secret_param(unquote(key)) or not m.group("value"):
+        return m.group(0)
+    return f"{m.group('sep')}{key}={HIDDEN}"
 
 
 def redact(url: str) -> str:
@@ -61,17 +77,32 @@ def redact(url: str) -> str:
     if "://" not in url:
         return url
     scheme, rest = url.split("://", 1)
-    authority, sep, tail = rest.partition("/") if "/" in rest else (rest, "", "")
+    split = _AUTHORITY_SPLIT.search(rest)
+    if split is None:
+        authority, tail = rest, ""
+    else:
+        authority, tail = rest[: split.start()], rest[split.start() :]
     if "@" in authority:
         authority = f"{HIDDEN}@{authority.rsplit('@', 1)[1]}"
+    return f"{scheme}://{authority}{_PARAM.sub(_hide_param, tail)}"
 
-    def hide(m: re.Match[str]) -> str:
-        key = m.group("key")
-        if not secret_param(unquote(key)) or not m.group("value"):
-            return m.group(0)
-        return f"{m.group('sep')}{key}={HIDDEN}"
 
-    return f"{scheme}://{authority}{sep}{_PARAM.sub(hide, tail)}"
+def redact_text(text: str) -> str:
+    """``text`` with sign-in secrets hidden in any URL-like token, with or without ``://``
+    (ADR-0050 §3). Leaves plain prose and host names untouched."""
+    if not text or ("?" not in text and "#" not in text and "://" not in text):
+        return text
+
+    def replace(m: re.Match[str]) -> str:
+        full = m.group("full")
+        if full is not None:
+            return redact(full)
+        bare = m.group("bare")
+        tail = m.group("tail")
+        prefix = bare[: len(bare) - len(tail)]
+        return prefix + _PARAM.sub(_hide_param, tail)
+
+    return _URL_IN_TEXT.sub(replace, text)
 
 
 def registrable_domain(url: str) -> str:

@@ -24,3 +24,12 @@ Cloud models the user chooses instead (ADR-0043):
   content) and says provider errors in plain words.
 - `chatgpt_auth.py` is the "Sign in with ChatGPT" flow: PKCE on a `127.0.0.1` callback, the
   issued client ID, one refresh at a time, and sign-out that revokes the token.
+
+Standby and resources (ADR-0058):
+
+- `lifecycle.py` is the one inference slot (`InferenceArbiter`: user, then proactive, then
+  learning; while a task holds the model between steps only the user's requests get it), the
+  idle standby of the managed model (`ModelLifecycle`) and `LeasedBackend`, the agent's view of
+  the local model that takes the slot for every request. A task waits for the model to wake as
+  long as llama-server may take to load (`WARM_WAIT_S` in `llama.py`), and Stop ends that wait.
+- `resources.py` measures the memory of the core, llama-server and the GPU.

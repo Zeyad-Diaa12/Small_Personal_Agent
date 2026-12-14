@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from spa_core.agent.controller import SUPERSEDED
-from spa_core.agent.tool_finder import tool_finder
+from spa_core.agent.tool_finder import MAX_CATALOG_CHARS, defer_large_catalog, rank, tool_finder
 from spa_core.tools.base import Tool
 from spa_model import ModelResponse, ToolSpec
 
@@ -43,6 +44,37 @@ def test_find_tools_lists_searches_and_loads() -> None:
     assert list(loaded) == ["computer__zoom"]
     assert "Not found: computer__nope" in out
     assert "(loaded)" in finder.run({"query": "zoom"})
+
+
+def test_long_catalog_pages_are_complete_and_every_operation_is_reachable():
+    tools = {
+        n: tool(n, "Inspect the contents. " * 20, deferred=True)
+        for n in (f"store__read_{i}" for i in range(150))
+    }
+    finder = tool_finder(tools, {})
+    seen = []
+    while True:
+        page = finder.run({"query": "store", "offset": len(seen)})
+        assert len(page) <= MAX_CATALOG_CHARS
+        names = re.findall(r"store__read_\d+", page)
+        assert names
+        seen.extend(names)
+        if "More results" not in page:
+            break
+        assert f"offset {len(seen)}." in page
+    assert seen == list(tools)
+
+
+def test_explicit_service_and_action_win_over_description_keywords():
+    tools = {
+        "archive__findTickets": tool("archive__findTickets", server_identity="archive"),
+        "mirror__find_ticket": tool(
+            "mirror__find_ticket",
+            "Find archive ticket by project and date",
+            server_identity="mirror",
+        ),
+    }
+    assert rank("find an archive ticket by project and date", tools)[0] == "archive__findTickets"
 
 
 def test_deferred_tools_reach_the_model_only_after_loading(harness) -> None:
@@ -100,6 +132,42 @@ def test_no_finder_without_deferred_tools(harness) -> None:
     h.agent.submit("copy hello for me")
     h.wait_for("task.completed")
     assert "find_tools" not in seen[0]
+
+
+def test_large_catalog_prefers_relevant_tools_and_never_guesses_a_namespace() -> None:
+    tools = {
+        n: tool(n, source=n.split("__")[0], server_identity=n)
+        for n in [
+            *(f"store__item_{i}" for i in range(28)),
+            "rooms__book_space",
+            "files__book_space",
+        ]
+    }
+    available = defer_large_catalog(tools, "book a space in rooms")
+    assert not available["rooms__book_space"].deferred
+    assert sum(not t.deferred for t in available.values()) <= 4
+    loaded: dict[str, None] = {}
+    finder = tool_finder(defer_large_catalog(tools, "other"), loaded)
+    assert "rooms__book_space" in finder.run({"query": "book a room in rooms"})
+    assert "Use a full name" in finder.run({"load": ["book_space"]})
+    finder.run({"load": ["unknown__item_1"]})
+    assert not loaded
+    finder.run({"load": ["rooms__book_space"]})
+    assert list(loaded) == ["rooms__book_space"]
+
+
+def test_inline_and_deferred_tools_cannot_be_confused_by_short_name() -> None:
+    loaded: dict[str, None] = {}
+    tools = {
+        "alpha__save": tool("alpha__save"),
+        "beta__save": tool("beta__save", deferred=True),
+    }
+    finder = tool_finder(tools, loaded)
+    assert "alpha__save (loaded)" in finder.run({"query": "save"})
+    result = finder.run({"load": ["save"]})
+    assert "alpha__save" in result and "beta__save" in result
+    assert "Loaded: alpha__save" in finder.run({"load": ["alpha__save"]})
+    assert not loaded
 
 
 def test_a_newer_read_of_a_window_replaces_the_older_one(harness) -> None:

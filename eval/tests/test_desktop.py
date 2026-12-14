@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from spa_eval import desktop
 from spa_eval.cli import build_parser
 from spa_eval.desktop import Run, Task
@@ -12,6 +14,27 @@ from spa_eval.desktop import Run, Task
 CALC = Task("c", "multiply", "calculator", answer="888", state="Display is 888")
 NOTE = Task("n", "type", "pad", state="eggs")
 ASK = Task("q", "read", "pad", answer="room 12", note="x")
+
+
+def test_scratch_cleanup_retries_a_busy_file_and_refuses_other_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(desktop.tempfile, "gettempdir", lambda: str(tmp_path))
+    target = tmp_path / "spa-desktop-fixture"
+    target.mkdir()
+    (target / "chats.db").write_text("test")
+    calls = []
+    remove = desktop.shutil.rmtree
+
+    def busy_once(path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError("busy")
+        remove(path)
+
+    monkeypatch.setattr(desktop.shutil, "rmtree", busy_once)
+    with pytest.raises(desktop.DesktopError):
+        desktop._cleanup_scratch(tmp_path)
+    desktop._cleanup_scratch(target)
+    assert calls == [target, target] and not target.exists()
 
 
 def test_only_window_actions_and_starting_apps_are_approved() -> None:
@@ -44,7 +67,18 @@ def test_the_summary_counts_passes_per_task() -> None:
     ]
     s = desktop.summarize(runs)
     assert s["passed"] == 2 and s["runs"] == 3
-    assert s["tasks"]["a"] == {"passed": 1, "runs": 2, "mean_tools": 12.0, "mean_seconds": 15.0}
+    assert s["tasks"]["a"] == {
+        "passed": 1, "runs": 2, "mean_tools": 12.0, "median_tools": 12.0,
+        "mean_seconds": 15.0, "median_seconds": 15.0,
+    }  # fmt: skip
+
+
+def test_matching_digits_in_a_different_number_are_not_a_correct_result() -> None:
+    item = desktop.Task("value", "Read the value", "pad", answer="42", state="Value 42")
+    assert desktop.judge(item, "It says 42.", "Value 42")[0]
+    for wrong in ("142", "420", "42.6", "1,042", "-42"):
+        assert not desktop.judge(item, wrong, "Value 42")[0]
+    assert not desktop.judge(item, "42", "Value 420")[0]
 
 
 def test_the_scratch_config_starts_with_computer_use_off_and_manual_approvals() -> None:
@@ -96,7 +130,7 @@ def test_the_cli_offers_the_desktop_suite() -> None:
     assert args.command == "desktop" and args.task == ["calc_sqrt"] and args.repeat == 3
     assert {t.name for t in desktop.TASKS} >= {"calc_multiply", "pad_replace", "pad_form"}
     # Everyday editors reopen the user's own documents: the suite uses its own window.
-    assert all(t.app in ("calculator", "pad") for t in desktop.TASKS)
+    assert all(t.app in ("calculator", "pad", "desk") for t in desktop.TASKS)
     assert desktop.PAD_SCRIPT.is_file()
 
 
@@ -120,3 +154,35 @@ def test_a_test_pad_left_open_is_noticed() -> None:
     listing = {"windows": [{"pid": 9, "window_id": 3, "title": "SPA Test Pad"}]}
     assert desktop.pad_open(desktop.Driver(Path("x"), run=lambda a: json.dumps(listing)))
     assert not desktop.pad_open(desktop.Driver(Path("x"), run=lambda a: '{"windows": []}'))
+
+
+def test_a_web_window_passes_only_when_its_form_got_exactly_what_was_asked() -> None:
+    """Text that only shows in the window, a wrong value and a second sending all fail."""
+    task = next(t for t in desktop.TASKS if t.name == "desk_part")
+    assert task.received is not None
+    form, wanted = task.received
+    for sent, ok in (
+        ([], False),
+        ([(form, wanted)], True),
+        ([(form, wanted | {"shelf": ""})], False),
+        ([(form, wanted | {"shelf": "C4."})], True),  # the sentence's own full stop
+        ([("other", wanted)], False),
+        ([(form, wanted), (form, wanted)], False),
+    ):
+        assert desktop.got(SimpleNamespace(submissions=sent), task) is ok  # type: ignore[arg-type]
+    assert desktop.judge(task, "Saved it.", desktop.RECEIVED)[0]
+    assert not desktop.judge(task, "Saved it.", "the form is not right")[0]
+
+
+def test_the_desk_tasks_ask_for_what_their_pages_have() -> None:
+    """A task once asked for a part that the page does not list (2026-12-12)."""
+    pages = Path(desktop.__file__).with_name("web_fixtures") / "pages" / "desk"
+    for task in (t for t in desktop.TASKS if t.app == "desk"):
+        assert (pages / task.page).is_file() and task.received is not None
+    part = next(t for t in desktop.TASKS if t.name == "desk_part")
+    assert part.received is not None
+    page = (pages / part.page).read_text(encoding="utf-8")
+    kinds = json.loads(page.split("const kinds = ")[1].split(";")[0])
+    kind, number = part.received[1]["name"].split()
+    at = int(number) - 100
+    assert kinds[at % 6] == kind and 0 <= at < 60 and part.received[1]["stock"] == str(at * 3)

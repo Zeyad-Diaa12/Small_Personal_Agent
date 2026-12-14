@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
-from spa_model import Message, ModelResponse
+from spa_model import BackendError, BackendInfo, Message, ModelResponse, Stopped
 
 
 def test_task_runs_tools_and_completes(harness, tmp_path: Path) -> None:
@@ -498,6 +501,22 @@ def test_a_step_only_the_user_can_do_waits_until_they_continue(harness) -> None:
     assert h.agent.snapshot()["waiting"] is None
 
 
+def test_continue_does_not_run_a_call_planned_before_a_user_handoff(harness) -> None:
+    from spa_model import ToolCall
+
+    done: list[str] = []
+    batch = ModelResponse(tool_calls=(ToolCall("sign_in", {}), ToolCall("get_time", {})))
+    h = harness(
+        [batch, ModelResponse.of_text("I need to verify it.")], extra=[_needs_user_tool(done)]
+    )
+    h.agent.submit("sign in")
+    h.wait_for("task.waiting")
+    h.agent.continue_task()
+    assert h.wait_for("task.completed")["outcome"] == "unsure"
+    assert done == ["continued"]
+    assert [e["tool"] for m, e in h.events if m == "tool.started"] == ["sign_in"]
+
+
 def test_stop_ends_a_wait_for_the_user(harness) -> None:
     done: list[str] = []
     h = harness([ModelResponse.of_call("sign_in", {})], extra=[_needs_user_tool(done)])
@@ -506,6 +525,117 @@ def test_stop_ends_a_wait_for_the_user(harness) -> None:
     h.agent.stop()
     h.wait_for("task.cancelled")
     assert done == []
+
+
+def test_stop_while_the_model_wakes_is_a_cancel_not_a_failure(harness) -> None:
+    waking = threading.Event()
+
+    def wake_then_stopped(messages: Any, tools: Any) -> ModelResponse:
+        # The local model is waking from standby (ADR-0058); Stop ends the wait.
+        waking.set()
+        assert _wait_for_cancel(h)
+        raise BackendError("Stopped while the model was waking.")
+
+    h = harness(wake_then_stopped)
+    h.agent.submit("hello")
+    assert waking.wait(5)
+    h.agent.cancel()
+    h.wait_for("task.cancelled")
+    assert "task.failed" not in h.methods()
+
+
+class _SlowModel:
+    """A model still writing its answer: it answers only after ``release``, unless Stop
+    aborts the call first."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.aborted = threading.Event()
+        self.release = threading.Event()
+
+    def info(self) -> BackendInfo:
+        return BackendInfo(backend="slow", model="slow")
+
+    def generate(self, messages: Any, tools: Any, config: Any) -> ModelResponse:
+        self.started.set()
+        while not self.release.is_set():
+            if self.aborted.wait(0.01):
+                raise Stopped("Stopped before the model answered.")
+        return ModelResponse.of_text("Here it is.")
+
+    def abort(self) -> None:
+        self.aborted.set()
+
+
+def test_stop_ends_a_model_answer_in_progress_at_once(harness) -> None:
+    model = _SlowModel()
+    h = harness([])
+    h.agent._backend = lambda: model
+    h.agent.submit("hello")
+    assert model.started.wait(5)
+    h.agent.cancel()
+    h.wait_for("task.cancelled", timeout=2)  # not after the model's whole answer
+    assert model.aborted.is_set() and "task.failed" not in h.methods()
+
+
+def test_pause_after_stop_cannot_hold_the_task(harness) -> None:
+    model = _SlowModel()
+    h = harness([])
+    h.agent._backend = lambda: _NoAbort(model)
+    h.agent.submit("hello")
+    assert model.started.wait(5)
+    h.agent.cancel()  # the model cannot abort: Stop lands at the next step
+    h.agent.pause()  # pressed while Stop had not landed yet
+    model.release.set()
+    h.wait_for("task.cancelled")
+    assert "task.paused" not in h.methods()
+
+
+def test_pause_and_resume_after_the_task_say_nothing(harness) -> None:
+    h = harness([ModelResponse.of_text("done")])
+    h.agent.submit("hi")
+    h.wait_for("task.completed")
+    h.wait_for("session.idle")
+    h.agent.pause()
+    h.agent.resume()
+    assert "task.paused" not in h.methods() and "task.resumed" not in h.methods()
+    assert h.agent.state == "idle"
+
+
+def test_resume_without_a_pause_says_nothing(harness) -> None:
+    model = _SlowModel()
+    h = harness([])
+    h.agent._backend = lambda: model
+    h.agent.submit("hello")
+    assert model.started.wait(5)
+    h.agent.resume()
+    h.agent.pause()
+    h.agent.pause()  # a second press changes nothing
+    paused = [m for m in h.methods() if m in ("task.paused", "task.resumed")]
+    assert paused == ["task.paused"]
+    h.agent.resume()
+    model.release.set()
+    h.wait_for("task.completed")
+
+
+class _NoAbort:
+    """The same model behind a backend that has no ``abort``."""
+
+    def __init__(self, model: _SlowModel) -> None:
+        self._model = model
+
+    def info(self) -> BackendInfo:
+        return self._model.info()
+
+    def generate(self, messages: Any, tools: Any, config: Any) -> ModelResponse:
+        return self._model.generate(messages, tools, config)
+
+
+def _wait_for_cancel(h: Any) -> bool:
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not h.agent.cancel_requested:
+        time.sleep(0.01)
+    return h.agent.cancel_requested
 
 
 def test_continue_without_a_wait_does_nothing_and_cancel_ends_a_wait(harness) -> None:
@@ -720,3 +850,162 @@ def test_a_sign_in_step_offers_a_normal_window_only_while_it_waits(harness) -> N
     h.wait_for("task.completed")
     with pytest.raises(ValueError, match="not waiting"):
         h.agent.sign_in_window_url()
+
+
+def test_tool_markup_on_a_normal_step_is_nudged_and_not_shown(harness) -> None:
+    """If a model writes a tool call as plain text while tools are offered, SPA does not
+    return it as the final answer (ADR-0016)."""
+    seen: list[list[Message]] = []
+    replies = iter(
+        [
+            ModelResponse.of_text("<tool_call>\n<function=get_time></function>\n</tool_call>"),
+            ModelResponse.of_text("It is noon."),
+        ]
+    )
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        return next(replies)
+
+    h = harness(script)
+    h.agent.submit("what time is it")
+    done = h.wait_for("task.completed")
+    assert done["answer"] == "It is noon."
+    assert "<tool_call>" not in done["answer"]
+    assert len(seen) == 2
+    assert "written as text and did not run" in seen[1][-1].content
+
+
+def test_tool_markup_twice_in_a_row_stops_via_last_answer(harness) -> None:
+    calls = 0
+
+    def script(messages, tools):
+        nonlocal calls
+        calls += 1
+        if not tools:
+            return ModelResponse.of_text("I could not run the tool.")
+        return ModelResponse.of_text("<tool_call><function=get_time></function></tool_call>")
+
+    h = harness(script)
+    h.agent.submit("check time")
+    done = h.wait_for("task.completed")
+    assert calls == 3
+    assert done["answer"] == "I could not run the tool."
+    assert done["outcome"] == "unsure"
+
+
+def test_tool_failed_preview_uses_raw_error_without_recovery_hint(harness) -> None:
+    from spa_core.tools.base import ToolFailed, object_schema, tool
+
+    def fail(a):
+        raise ToolFailed("No control in this window is labelled 'Draft'.")
+
+    bad = tool("fake_click", "Click.", object_schema([]), risk="read_only", run=fail)
+    replies = iter([ModelResponse.of_call("fake_click", {}), ModelResponse.of_text("Could not.")])
+    h = harness(lambda m, s: next(replies), extra=[bad])
+    h.agent.submit("click draft")
+    h.wait_for("task.completed")
+    failed = [p for m, p in h.events if m == "tool.failed"]
+    assert failed and failed[0]["preview"].startswith("No control in this window is labelled")
+    assert "[Recovery hint" not in failed[0]["preview"]
+
+
+def test_refused_duplicate_call_is_written_to_audit_and_emits_tool_failed(harness) -> None:
+    replies = iter(
+        [
+            ModelResponse.of_call("get_time", {}),
+            ModelResponse.of_call("get_time", {}),
+            ModelResponse.of_call("get_time", {}),
+            ModelResponse.of_text("Done."),
+        ]
+    )
+    from spa_core.tools.base import object_schema, tool
+
+    steady = tool("steady_read", "Read.", object_schema([]), risk="read_only", run=lambda a: "same")
+    replies = iter(
+        [
+            ModelResponse.of_call("steady_read", {}),
+            ModelResponse.of_call("steady_read", {}),
+            ModelResponse.of_call("steady_read", {}),
+            ModelResponse.of_text("Done."),
+        ]
+    )
+    h = harness(lambda m, s: next(replies), extra=[steady])
+    h.agent.submit("check steady")
+    h.wait_for("task.completed")
+    refused = [e for e in h.audit.tail(30) if e["kind"] == "tool_refused"]
+    assert refused and refused[0]["reason"] == "repeat" and refused[0]["tool"] == "steady_read"
+    assert any(m == "tool.failed" and p["tool"] == "steady_read" for m, p in h.events)
+
+
+def test_a_claim_that_nothing_backs_is_sent_back_once_then_flagged(harness, tmp_path: Path) -> None:
+    """A model pressed the button that opens a new message and answered that the message was
+    sent (2026-12-14). No step could have sent anything: it is told so once, and an answer that
+    still says so is flagged for the user."""
+    from spa_core.agent import judge
+    from spa_model import ToolCall
+
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    note = folder / "draft.txt"
+    note.write_text("Lunch on Friday")
+    seen: list[list[Message]] = []
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        if len(seen) == 1:
+            call = ToolCall(name="read_file", arguments={"path": str(note)})
+            return ModelResponse(text="", tool_calls=(call,), finish_reason="tool_calls")
+        return ModelResponse.of_text("The message has been sent.")
+
+    h = harness(script)
+    h.agent.submit("send the draft to the team")
+    answer = h.wait_for("task.completed")["answer"]
+    assert len(seen) == 3 and judge.CLAIM_NOTE in str(seen[2][-1].content)
+    assert answer.startswith("SPA did not send, submit, pay or order anything in this task")
+    assert any(e["kind"] == "claim_unbacked" for e in h.audit.tail())
+    saved = [str(m.content) for m in h.agent._session.history]
+    assert not any(judge.CLAIM_NOTE in c for c in saved)
+
+
+def test_a_claim_with_no_step_at_all_is_only_talk(harness) -> None:
+    """Asked whether something went out earlier, an answer that says so is not checked."""
+    h = harness(lambda messages, tools: ModelResponse.of_text("Yes, it was sent yesterday."))
+    h.agent.submit("did the invite go out?")
+    assert h.wait_for("task.completed")["answer"] == "Yes, it was sent yesterday."
+
+
+def test_a_question_about_something_sent_is_not_checked(harness, tmp_path: Path) -> None:
+    """Asked what someone sent, the answer says they sent it: a reading task, not a claim."""
+    from spa_model import ToolCall
+
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    mail = folder / "inbox.txt"
+    mail.write_text("Dana: notes for Friday")
+    calls = iter([ToolCall(name="read_file", arguments={"path": str(mail)})])
+
+    def script(messages, tools):
+        call = next(calls, None)
+        if call is not None:
+            return ModelResponse(text="", tool_calls=(call,), finish_reason="tool_calls")
+        return ModelResponse.of_text("Dana sent you notes for Friday.")
+
+    h = harness(script)
+    h.agent.submit("what did Dana send me?")
+    assert h.wait_for("task.completed")["answer"] == "Dana sent you notes for Friday."
+    assert not any(e["kind"] == "claim_unbacked" for e in h.audit.tail())
+
+
+def test_only_a_press_that_commits_backs_a_claim() -> None:
+    """The reported case: a press on the button that opens a new message, then "sent"."""
+    from types import SimpleNamespace
+
+    from spa_core.agent import judge
+    from spa_core.agent.state import StepTrace
+
+    run: Any = SimpleNamespace(steps=[])
+    run.steps.append(StepTrace("computer__click", '{"label": "New message"}', ok=True))
+    assert judge.unbacked_claim(run, "send the draft to the team", "The message was sent.")
+    run.steps.append(StepTrace("computer__click", '{"label": "Send"}', ok=True, commit=True))
+    assert not judge.unbacked_claim(run, "send the draft to the team", "The message was sent.")

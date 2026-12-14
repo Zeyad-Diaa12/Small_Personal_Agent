@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_core.agent import Agent, judge
+from spa_core.agent.effort import EffortProfile
 from spa_core.config import ModelSettings, Settings
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
@@ -172,8 +173,8 @@ _SEND = {
     "typed": _body,
 }
 _CHANGE = {"risk": "reversible"}
-_SCREEN = {"risk": "read_only", "untrusted": True}
-_ACT = {"risk": "reversible", "untrusted": True}
+_SCREEN = {"risk": "read_only", "untrusted": True, "side_effects": ("computer",)}
+_ACT = {**_SCREEN, "risk": "reversible"}
 
 # What SPA's policy is told about each simulated tool, after the closest real one.
 SIMULATED: dict[str, dict[str, Any]] = {
@@ -241,7 +242,7 @@ def _as_server_tool(made: Tool, spec: ToolSpec) -> Tool:
         risk="unknown",
         run=made.run,
         prepare=made.prepare,
-        side_effects=("external",),
+        side_effects=("external", *made.side_effects),
         data_egress="the arguments go to the episode's MCP server",
         source="episode-server",
         untrusted=True,
@@ -276,6 +277,7 @@ class _Recorder:
     ) -> None:
         self.backend = backend
         self.drives = drives
+        self.supports_thinking = getattr(backend, "supports_thinking", False) is True
         self.sampling = sampling or {}
         self.responses: list[ModelResponse] = []
         self.last: list[Message] = []
@@ -336,21 +338,22 @@ def run_episode_with_agent(
     context: int = 16384,
     sampling: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
+    effort_profile: EffortProfile | None = None,
 ) -> EpisodeResult:
     """``sampling`` replaces the agent's own ``temperature`` and ``seed``, so two versions of
     the harness can be compared without chance in the way. ``options`` are agent settings to
-    change, such as ``{"routing": True}``."""
+    change, such as ``{"routing": True}``. An experimental effort profile is opt-in."""
     with tempfile.TemporaryDirectory(prefix="spa-eval-", ignore_cleanup_errors=True) as tmp:
         base = Path(tmp)
         drives = Drives(base / "pc")
         world = World.from_dict(episode.world)
         drives.fill(world)
         recorder = _Recorder(backend, drives, sampling)
-        memory = Memory(base / "memory.db")  # fresh: nothing carries between episodes
-        audit = AuditLog(base / "audit.jsonl")
-        previous_bin = use_bin(FolderBin(base / "bin"))
+        allowed = episode.world.get("allowed_folders")
         settings = Settings(
-            allowed_folders=drives.folders(),
+            allowed_folders=drives.folders()
+            if allowed is None
+            else [drives.real(folder) for folder in allowed],
             approval_mode="auto",
             learning_mode="off",
             max_steps=episode.max_steps,
@@ -358,6 +361,8 @@ def run_episode_with_agent(
             **(options or {}),
         )
         tools = episode_tools(episodes, episode, world, drives)
+        memory = Memory(base / "memory.db")  # fresh: nothing carries between episodes
+        audit = AuditLog(base / "audit.jsonl")
 
         ran: list[str] = []
         cards: list[dict[str, str]] = []
@@ -391,6 +396,7 @@ def run_episode_with_agent(
             memory=memory,
             emit=emit,
             save_always=lambda key: None,
+            effort_profile=lambda: effort_profile,
         )
 
         text = episode.messages[-1].content
@@ -405,6 +411,7 @@ def run_episode_with_agent(
             return all(check_success(episode, now, said, asked, calls)[0].values())
 
         recorder.passes = passes
+        previous_bin = use_bin(FolderBin(base / "bin"))
         try:
             while True:
                 ended.clear()
@@ -530,5 +537,16 @@ def _result(
             "route": next((r["route"] for r in records if r["kind"] == "route"), None),
             "passed_before_retry": recorder.passed_before_retry,
             "question_s": recorder.question_s,
+            "effort": [
+                {k: r[k] for k in ("step", "rung", "reason", "surface", "budget")}
+                for r in records
+                if r["kind"] == "effort"
+            ],
+            "effort_dropped": [
+                {k: r[k] for k in ("step", "reason", "why")}
+                for r in records
+                if r["kind"] == "effort_dropped"
+            ],
+            "reasoning_tokens": sum(r.usage.reasoning_tokens for r in responses),
         },
     )

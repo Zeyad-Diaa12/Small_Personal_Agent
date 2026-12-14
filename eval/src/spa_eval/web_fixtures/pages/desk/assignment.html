@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SPA Practice Assignments</title>
+<style>
+  body { font: 17px system-ui; margin: 3rem; display: flex; gap: 3rem; }
+  button, #inspector { display: block; padding: 8px; margin: 10px 0; font: inherit; }
+  #inspector { min-height: 24px; width: 360px; border: 1px solid; }
+  [hidden] { display: none; }
+</style>
+<nav role="tree" aria-label="Workspaces">
+  <button role="treeitem" id="workspace">west@example.org</button>
+  <button role="menuitem" id="recent" hidden>Recent activity</button>
+</nav>
+<main>
+  <h1>Inspection</h1>
+  <div>Inspector</div>
+  <div id="inspector" role="group" aria-label="Inspector" tabindex="0"></div>
+  <div id="choices" role="list" aria-label="Matching inspectors" hidden></div>
+  <button id="submit" disabled>Submit assignment</button>
+  <div id="status" role="status"></div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const state = { inspector: "", loose: "", navigation: 0, typed: 0 };
+  let timer;
+  $("workspace").onclick = $("recent").onclick = () => {
+    $("status").textContent = "Opened workspace " + ++state.navigation;
+  };
+  $("inspector").onkeydown = event => {
+    if (event.key.length !== 1 || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    if (!state.loose) state.typed++;
+    state.loose += event.key;
+    $("inspector").textContent = state.loose;
+    $("recent").hidden = false;
+    $("submit").disabled = true;
+    $("choices").hidden = true;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const choose = document.createElement("button");
+      choose.textContent = "Assign: " + state.loose;
+      choose.onclick = () => {
+        state.inspector = state.loose;
+        state.loose = "";
+        const token = document.createElement("button");
+        token.textContent = state.inspector;
+        $("inspector").replaceChildren(token);
+        $("choices").replaceChildren();
+        $("choices").hidden = true;
+        $("submit").disabled = false;
+      };
+      $("choices").replaceChildren(choose);
+      $("choices").hidden = false;
+    }, 850);
+  };
+  $("submit").onclick = async () => {
+    const response = await fetch("/submit/assignment", {
+      method: "POST", body: new URLSearchParams(state)
+    });
+    if (response.ok) $("status").textContent = "Assignment submitted";
+  };
+</script>
+</html>

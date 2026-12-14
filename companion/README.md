@@ -13,7 +13,7 @@ The character's animation comes only from the core's real events.
 | Path | What belongs there |
 |------|--------------------|
 | [src/](src/) | Svelte + TypeScript UI: character, chat, approvals, settings window |
-| [src-tauri/](src-tauri/) | Rust shell: transparent window, tray, kill-switch shortcut, starting the core |
+| [src-tauri/](src-tauri/) | Rust shell: transparent window, tray, global shortcuts (Summon, Stop everything; ADR-0062), starting the core |
 | [art/](art/) | Source of the art: the generator and the hand-drawn pixel grids |
 | [assets/](assets/) | Exported files the app bundles (sprite sheets + JSON) |
 | [dev/](dev/) | Development tools, such as the sprite preview page; never shipped |
@@ -31,7 +31,7 @@ pnpm tauri dev
 On first start, Settings opens to **Getting started** when inference needs setup. On Windows x64, choose a
 working model and approve the displayed download. SPA verifies the files, installs the pinned
 llama.cpp runtime if needed and starts the model. **Use existing files** opens the local GGUF
-and llama-server fields. Setup can pause and resume downloads and reuse verified SPA-managed models. The walkthrough explains approvals and opens a first chat when the model is ready. Stop the agent from the tray, the chat, or **Ctrl+Alt+Shift+K**.
+and llama-server fields. Setup can pause and resume downloads and reuse verified SPA-managed models. The walkthrough explains approvals and opens a first chat when the model is ready. Stop the agent from the tray, the chat, or the Stop everything key (**Ctrl+Alt+Shift+K** by default; change it in Settings › Shortcuts).
 
 The [Windows installer experiment](../experiments/2026-12-03-windows-installer/README.md)
 stages a frozen core, llama.cpp and WebView2 in a single NSIS setup executable. See the [Windows quick start](../docs/windows-quick-start.md) for the tester instructions.
@@ -57,7 +57,10 @@ stages a frozen core, llama.cpp and WebView2 in a single NSIS setup executable. 
   High setups for Qwen 3.5 or Gemma 4.
 - The core keeps its files in `%LOCALAPPDATA%\SPA` (settings, audit log, memory).
 
-Checks: `pnpm check` (svelte-check), `cargo fmt --check` and `cargo clippy` in `src-tauri/`.
+From `companion/`, run `pnpm check` for Svelte diagnostics and `pnpm test` for the TypeScript
+tests. CI uses Node 22. Run `pnpm build` before the Rust checks in `src-tauri/` so Tauri can
+embed the web assets. Run `cargo fmt --check`, `cargo clippy --locked -- -D warnings` and
+`cargo test --locked` there.
 
 ## Front-end dependencies
 

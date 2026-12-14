@@ -404,6 +404,9 @@
     "backpack",
     "wings"
   ],
+  "indicators": [
+    "watch_antenna"
+  ],
   "exclusive": [
     [
       "hat",
@@ -499,6 +502,7 @@
       "crown",
       "halo",
       "headphones",
+      "watch_antenna",
       "quilt_diamonds",
       "quilt_stripes",
       "quilt_checks",
@@ -565,6 +569,9 @@
       ],
       "wings": [
         "wings"
+      ],
+      "watch_antenna": [
+        "watch_antenna"
       ]
     },
     "bed": {

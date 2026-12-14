@@ -34,9 +34,12 @@ def test_the_tools_and_which_are_sent_every_step() -> None:
     assert set(names) == {
         "browser_open", "browser_read", "browser_click", "browser_type", "browser_select",
         "browser_scroll", "browser_back", "browser_tabs", "browser_wait", "browser_upload",
+        "browser_fill",
     }  # fmt: skip
     core = {n for n, t in names.items() if not t.deferred}
-    assert core == {"browser_open", "browser_read", "browser_click", "browser_type"}
+    assert core == {
+        "browser_open", "browser_read", "browser_click", "browser_type", "browser_fill",
+    }  # fmt: skip
     assert all(len(t.spec.description) <= 120 for t in names.values())
     assert names["browser_open"].sends({"url": "https://example.org"})  # no page open yet
 
@@ -191,6 +194,10 @@ def test_picking_a_delete_action_from_a_list_is_destructive(kit, local_site: str
     actions = _n(page, "Actions")
     assert pick.risk_for({"n": actions, "option": "Delete selected"}) == "destructive"
     assert pick.risk_for({"n": actions, "option": "Choose"}) is None
+    assert pick.prepare({"n": actions, "option": "Delete selected"})["_commit"] == "delete"
+    with pytest.raises(ToolFailed, match="unambiguous"):
+        pick.run({"n": actions, "option": "Missing"})
+    pick.run({"n": actions, "option": "Choose"})
 
 
 @pytest.mark.browser
@@ -203,6 +210,9 @@ def test_typing_with_enter_counts_like_pressing_the_forms_button(kit, local_site
     assert not typing.pays({"n": coupon, "text": "SAVE10"})  # no Enter: nothing is submitted
     assert typing.risk_for({"n": repo, "text": "spa", "submit": True}) == "destructive"
     assert typing.risk_for({"n": repo, "text": "spa"}) is None
+    assert "_commit" not in typing.prepare({"n": repo, "text": "spa"})
+    enter = typing.prepare({"n": repo, "text": "spa", "submit": True})
+    assert enter["_commit"] == "delete" and enter["_site"] == "site:127.0.0.1"
 
 
 @pytest.mark.browser
@@ -515,3 +525,64 @@ def test_a_covered_element_fails_fast_and_says_why(kit, local_site: str) -> None
     assert time.monotonic() - started < 12
     assert "covers it" in said and "outside the page" not in said
     assert "timeout" not in said.splitlines()[0].lower()  # not taken for a site refusing SPA
+
+
+@pytest.mark.browser
+def test_a_whole_form_is_one_step_and_its_button_stays_a_step_of_its_own(
+    kit, local_site: str
+) -> None:
+    """ADR-0069: one step per field made a short form a long task."""
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/booking.html"})
+    assert 'button "Reserve" (disabled)' in page  # what the page waits for is shown
+    book = {"n": _n(page, "Reserve")}
+    with pytest.raises(ToolFailed, match="disabled, so nothing was pressed"):
+        tools["browser_click"].run(book)
+    fill = tools["browser_fill"]
+    fields = {"Guest": "Alex Doe", "City": "oslo", "Room": "maple", "Quiet floor": "yes"}
+    out = fill.run({"fields": fields})
+    assert "4 of 4" in out and "City: chose 'Oslo'" in out
+    assert "changed: [" in out and 'button "Reserve"\n' in out + "\n"
+    assert "Reserved" not in out.split("Filled in", 1)[1]
+    assert "Reserved Alex Doe Oslo Maple true" in tools["browser_click"].run(book)
+    assert fill.sends({}) and fill.sends_to({"fields": fields}) == "site:127.0.0.1"
+    assert "City: oslo" in fill.typed({"fields": fields})
+
+
+@pytest.mark.browser
+def test_a_fill_stops_where_it_is_not_certain_and_says_what_is_done(kit, local_site: str) -> None:
+    s, tools, _ = kit
+    tools["browser_open"].run({"url": f"{local_site}/booking.html"})
+    fill = tools["browser_fill"]
+
+    def value(of: str) -> str:
+        return s.call(lambda ctx: s.page().evaluate(f"document.getElementById('{of}').value"))
+
+    with pytest.raises(ToolFailed) as stopped:
+        fill.run({"fields": {"Guest": "Alex Doe", "City": "Os", "Room": "Maple"}})
+    said = str(stopped.value)
+    assert "Stopped at 'City'" in said and "Osaka" in said and "Ostrava" in said
+    assert "do not repeat these:\n- Guest" in said and "Not tried yet: 'Room'" in said
+    assert value("room") == "None"
+    with pytest.raises(ToolFailed, match=r"does not offer 'Birch'\. It offers: None, Maple"):
+        fill.run({"fields": {"Room": "Birch"}})
+    # A wrong name or a field for the user: nothing at all is typed.
+    with pytest.raises(ToolFailed, match="no field has this name"):
+        fill.run({"fields": {"Guest": "Other", "Phone": "1"}})
+    with pytest.raises(NeedsUser, match="password"):
+        fill.run({"fields": {"Guest": "Other", "Password": "x"}})
+    assert value("guest") == "Alex Doe"
+
+
+@pytest.mark.browser
+def test_enter_never_sends_a_form_that_has_more_fields(kit, local_site: str) -> None:
+    """A model pressed Enter in the subject and sent a message without its text (2026-12-12)."""
+    _, tools, _ = kit
+    page = tools["browser_open"].run({"url": f"{local_site}/form.html"})
+    email = {"n": _n(page, "Email"), "text": "a@b.test", "submit": True}
+    out = tools["browser_type"].run(email)
+    assert "Enter was not pressed" in out and "Message" in out and "a@b.test" in out
+    assert "one browser_fill" not in out  # one field is left: nothing to gain
+    booking = tools["browser_open"].run({"url": f"{local_site}/booking.html"})
+    assert "browser_fill" not in booking
+    assert "Thanks, we got it." not in out

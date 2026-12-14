@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -81,26 +80,27 @@ def test_pages_the_user_visits_without_a_task_are_recorded(
     assert session.seen == ["127.0.0.1"]  # type: ignore[attr-defined]
 
 
-TASKLIST = str(Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32" / "tasklist.exe")
-
-
-def _edge_pids() -> set[int]:
-    out = subprocess.run(  # noqa: S603 - a fixed system program, fixed arguments
-        [TASKLIST, "/FI", "IMAGENAME eq msedge.exe", "/FO", "CSV", "/NH"],
-        capture_output=True, text=True, check=False,
-    ).stdout  # fmt: skip
-    return {int(line.split('","')[1]) for line in out.splitlines() if line.startswith('"msedge')}
-
-
 @pytest.mark.browser
 @pytest.mark.skipif(not Path("C:/Windows").is_dir(), reason="checks Windows processes")
-def test_spa_profile_runs_beside_the_users_edge(session: BrowserSession, local_site: str) -> None:
-    before = _edge_pids()
-    session.task_running = True
-    _goto(session, f"{local_site}/index.html")
-    assert session.pid() is not None and session.pid() not in before
-    session.close()
-    assert before - _edge_pids() == set()  # none of the user's Edge processes was stopped
+def test_spa_profile_runs_beside_the_users_edge(
+    session: BrowserSession, local_site: str, tmp_path: Path
+) -> None:
+    # Edge renderer processes come and go. Exercise a separate, controlled browser
+    # and prove its original tab still works after closing SPA's browser.
+    other = BrowserSession(tmp_path / "other-profile", headless=True)
+    try:
+        other.task_running = session.task_running = True
+        url = f"{local_site}/index.html"
+        assert _goto(other, url) == "Home"
+        pid = other.pid()
+        other.call(lambda _: other.page().evaluate("window.marker = 42"))
+        _goto(session, url)
+        assert pid and session.pid() and session.pid() != pid
+        session.close()
+        assert other.call(lambda _: other.page().evaluate("window.marker")) == 42
+        assert other.pid() == pid
+    finally:
+        other.close()
 
 
 def test_a_call_that_timed_out_never_runs_later(

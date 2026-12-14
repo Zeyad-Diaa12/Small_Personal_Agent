@@ -1,6 +1,6 @@
 # ADR-0031: Remote MCP servers, their keys, and signing in
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0068](0068-mcp-marketplace.md))
 - **Date:** 2026-12-02
 - **Related:** tool format and MCP from [ADR-0011](0011-tool-description-format.md); approvals
   from [ADR-0012](0012-permission-approval-policy.md) and
@@ -105,3 +105,13 @@ dependencies without a record.
 - **Revisit triggers:** OAuth servers that need a fixed redirect port or a client secret;
   servers using another transport (SSE only); a macOS or Linux release; a request to share
   keys between servers.
+
+**Note (2026-12-11, MCP watch read grants):** Named, revocable read grants for background MCP
+watches (ADR-0060 amendment) are stored locally in `watches.db`, bound to the server's
+`identity()`, tool name, input-schema hash, and canonical fixed arguments. Removing a server or
+changing its `identity()` invalidates its read grants alongside its secrets.
+
+**Note (2026-12-12, MCP marketplace):** Settings → MCP servers adds a bundled curated catalog of
+verified remote streamable-HTTP servers plus an opt-in official MCP Registry search, with atomic
+one-click OAuth or key-based Connect that names the remote host before sending anything and leaves
+no server or secret behind on cancel or failure. See [ADR-0068](0068-mcp-marketplace.md).

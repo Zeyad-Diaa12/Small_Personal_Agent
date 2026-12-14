@@ -20,6 +20,60 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.4.0",
+    date: "2026-12-14",
+    headline: "Control center, Automations, MCP Marketplace & SPA's own pointer",
+    items: [
+      {
+        icon: "sparkle",
+        title: "Control center & Summon anywhere",
+        summary: "Press your Summon shortcut from any app to bring SPA right to your cursor, follow live task steps, undo recent changes in one click, and enjoy new companion animations.",
+        tab: "character",
+        action: "Open Character",
+      },
+      {
+        icon: "bell",
+        title: "Automations, reminders & Inbox",
+        summary: "Ask SPA to watch folders, files, websites, or connected apps on a schedule, set quick reminders, and review updates or queued actions in your Inbox whenever you're ready.",
+        tab: "watches",
+        action: "Open Automations",
+      },
+      {
+        icon: "plug",
+        title: "One-click MCP Marketplace",
+        summary: "Browse ready-to-use integrations and search the MCP registry directly inside Settings, then connect services with a single click.",
+        tab: "mcp",
+        action: "Open MCP",
+      },
+      {
+        icon: "monitor",
+        title: "SPA's own pointer & smoother app control",
+        summary: "Watch SPA work with its own pixel-art pointer without ever moving your mouse. SPA also fills whole forms in one go, finds Microsoft Store apps, and switches to already-open windows.",
+        tab: "computer",
+        action: "Computer use",
+      },
+      {
+        icon: "keyboard",
+        title: "Customizable shortcuts",
+        summary: "Rebind Summon, Stop everything, Settings search, panel close, and send key from one page — with automatic free-key suggestions whenever another app uses a shortcut.",
+        tab: "shortcuts",
+        action: "Open Shortcuts",
+      },
+      {
+        icon: "bolt",
+        title: "Smarter thinking & lighter standby",
+        summary: "SPA spends extra thought only on tricky steps, can step up to a stronger local model you have installed when needed, and rests lightly in memory while idle.",
+        tab: "effort",
+        action: "Thinking & standby",
+      },
+      {
+        icon: "tools",
+        title: "Technical improvements & bug fixes",
+        summary: "Includes many under-the-hood technical improvements and bug fixes for faster, smoother, and more reliable everyday tasks.",
+      },
+    ],
+  },
+  {
     version: "0.3.1",
     date: "2026-12-10",
     headline: "Graphics card support built in, and fewer mistakes",
@@ -173,8 +227,7 @@ function removeStorage(key: string): void {
 }
 
 export function currentReleaseVersion(coreVersion?: string | null): string {
-  const clean = (coreVersion ?? "").trim();
-  return clean || LATEST_RELEASE.version;
+  return LATEST_RELEASE.version || (coreVersion ?? "").trim();
 }
 
 export function seenWhatsNewVersion(): string | null {

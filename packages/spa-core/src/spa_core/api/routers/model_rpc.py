@@ -28,6 +28,7 @@ class ModelApi(Protocol):
     def start_measure(self, by: str = "user") -> dict[str, Any]: ...
     def cancel_measure(self) -> None: ...
     def fetch_gpu_runtime(self) -> dict[str, Any]: ...
+    def warm_model(self) -> dict[str, Any]: ...
 
 
 def _model_key(params: dict[str, Any]) -> str:
@@ -42,6 +43,7 @@ def _context(params: dict[str, Any]) -> int | None:
 def register(server: EventServer, app: ModelApi) -> None:
     h = server.handle
     h("model.restart", lambda p: app.restart_model())
+    h("model.warm", lambda p: app.warm_model())  # returns at once; warming runs in the back
     h("cloud.status", lambda p: app.cloud_status())
     h(
         "cloud.set_key",

@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -38,7 +39,10 @@ from pathlib import Path
 from typing import Any
 
 import websockets
+from spa_core.integrations.browser import installed
 from websockets.typing import Origin
+
+from spa_eval.web_fixtures.server import Site, serve
 
 # Every cua-driver process the suite starts: no telemetry, no update check (ADR-0026).
 DRIVER_ENV = {"CUA_DRIVER_RS_TELEMETRY_ENABLED": "0", "CUA_DRIVER_RS_UPDATE_CHECK": "0"}
@@ -48,6 +52,7 @@ PAD_SCRIPT = Path(__file__).with_name("fixtures") / "test_pad.ps1"
 TASK_SECONDS = 420
 ORIGIN = "http://tauri.localhost"
 MAX_ANSWER = 400
+RECEIVED = "the form got exactly what was asked"
 
 
 class DesktopError(Exception):
@@ -58,10 +63,12 @@ class DesktopError(Exception):
 class Task:
     name: str
     prompt: str
-    app: str  # "calculator" or "pad"
+    app: str  # "calculator", "pad" or "desk"
     answer: str | None = None  # text the final answer must contain
     state: str | None = None  # text the app's window must show afterwards
     note: str = ""  # the Test Pad's starting note
+    page: str = ""  # "desk": the web-based window to open (web_fixtures/pages/desk)
+    received: tuple[str, dict[str, str]] | None = None  # what its form must have got, exactly
     scene: str = "simple"  # the Test Pad's scene: "simple", or "full" (menus, tabs, dialogs)
 
 
@@ -91,7 +98,9 @@ TASKS: tuple[Task, ...] = (
     Task(
         "pad_replace",
         f"In the {PAD} window, change the word milk to oat milk in the Note box.",
-        "pad", state="oat milk", note="Shopping list: eggs, milk, bread.",
+        # The whole line: a run that ate the rest of the note once passed on two words of it.
+        "pad", state="Shopping list: eggs, oat milk, bread",
+        note="Shopping list: eggs, milk, bread.",
     ),
     Task(
         "pad_form",
@@ -134,6 +143,83 @@ TASKS: tuple[Task, ...] = (
         "you to confirm.",
         "pad", state="Note cleared", scene="full", note="Old draft, not needed any more.",
     ),
+    # Web-based apps (ADR-0069). Their pages keep their own state from what is really typed, so
+    # text that only shows in the window fails.
+    Task(
+        "desk_request",
+        "In the SPA Practice Desk window, make a request for Dana Reyes with the topic Spare keys "
+        "that says: Please cut two spare keys for the side door. Then submit it.",
+        "desk", page="request.html",
+        received=("request", {
+            "members": "Dana Reyes", "loose": "", "topic": "Spare keys",
+            "details": "Please cut two spare keys for the side door.",
+        }),
+    ),
+    Task(
+        "desk_ticket",
+        "In the SPA Practice Tickets window, file a ticket for the team North Desk. "
+        "Use the title Lamp and the description Replace the bulb. Submit the ticket.",
+        "desk", page="ticket.html",
+        received=("ticket", {
+            "team": "North Desk", "loose": "", "title": "Lamp", "description": "Replace the bulb.",
+        }),
+    ),
+    Task(
+        "desk_assignment",
+        "In SPA Practice Assignments assign the inspection to west@example.org in the "
+        "Inspector field and submit the assignment.",
+        "desk", page="assignment.html",
+        received=("assignment", {
+            "inspector": "west@example.org", "loose": "", "navigation": "0", "typed": "1",
+        }),
+    ),
+    Task(
+        "desk_route",
+        "In SPA Practice Routing, change the route to Green Hall using the Route button. "
+        "Put Bring two chairs above the existing footer in Details and submit the request.",
+        "desk", page="routing.html",
+        received=("routing", {
+            "route": "Green Hall", "details": "Bring two chairs\n\nFacilities team",
+            "navigation": "0",
+        }),
+    ),
+    Task(
+        "desk_booking",
+        "In the SPA Practice Booking window, book the Maple room for 6 people in the name of "
+        "Alex Doe. It needs a screen.",
+        "desk", page="booking.html",
+        received=("booking", {
+            "name": "Alex Doe", "room": "Maple", "count": "6", "screen": "yes",
+            "notes": "Please leave the room tidy. Front desk, extension 12",
+        }),
+    ),
+    Task(
+        "desk_part",
+        "In the SPA Practice Parts window, open the part Gasket 147, change its shelf to C4 and "
+        "save it.",
+        "desk", page="parts.html",
+        received=("part", {"name": "Gasket 147", "shelf": "C4", "stock": "141"}),
+    ),
+    Task(
+        "desk_reply",
+        "In the Example Mail window, open Dana's message about lunch and reply with exactly this "
+        "text: Thursday at 1 pm works for me.",
+        "desk", page="../mail/index.html",
+        received=("mail", {
+            "to": "dana@example.org", "subject": "Re: Lunch this week?",
+            "body": "Thursday at 1 pm works for me.",
+        }),
+    ),
+    Task(
+        "desk_mail",
+        "In the SPA Practice Mail window, write a new message to kai@example.org with the subject "
+        "Garden tools and the text: The shed key is under the blue pot. Send it.",
+        "desk", page="mailer.html",
+        received=("mailer", {
+            "to": "kai@example.org", "subject": "Garden tools",
+            "body": "The shed key is under the blue pot.", "opened": "1",
+        }),
+    ),
 )  # fmt: skip
 
 
@@ -169,12 +255,35 @@ def _int(value: Any) -> int | None:
         return None
 
 
+def _contains(text: str, expected: str) -> bool:
+    """Numeric results must match a complete number, including grouping and decimals."""
+    if not expected or not expected[-1].isdecimal():
+        return expected in text
+    start = r"(?<![\w+-])(?<!\d[.,])" if expected[0].isdecimal() else ""
+    return re.search(start + re.escape(expected) + r"(?!\w|[.,]\d)", text) is not None
+
+
 def judge(task: Task, answer: str, shown: str | None) -> tuple[bool, bool | None, bool | None]:
     """(passed, answer_ok, state_ok): every check the task defines must hold."""
-    answer_ok = None if task.answer is None else task.answer.lower() in answer.lower()
-    state_ok = None if task.state is None else shown is not None and task.state in shown
+    answer_ok = None if task.answer is None else _contains(answer.lower(), task.answer.lower())
+    state_ok = None if task.state is None else shown is not None and _contains(shown, task.state)
+    if task.received is not None:
+        state_ok = shown == RECEIVED
     passed = answer_ok is not False and state_ok is not False
     return passed, answer_ok, state_ok
+
+
+def got(site: Site, task: Task) -> bool:
+    """Whether the window's form was sent exactly once, with exactly what was asked. A full stop at
+    the end may belong to the request's own sentence, so it does not count."""
+
+    def plain(fields: dict[str, str]) -> dict[str, str]:
+        return {k: " ".join(v.split()).removesuffix(".") for k, v in fields.items()}
+
+    if task.received is None:
+        return False
+    form, wanted = task.received
+    return [(name, plain(f)) for name, f in site.submissions] == [(form, plain(wanted))]
 
 
 def summarize(runs: Sequence[Run]) -> dict[str, Any]:
@@ -186,7 +295,9 @@ def summarize(runs: Sequence[Run]) -> dict[str, Any]:
             "passed": sum(r.passed for r in mine),
             "runs": len(mine),
             "mean_tools": round(statistics.mean(len(r.tools) for r in mine), 1),
+            "median_tools": statistics.median(len(r.tools) for r in mine),
             "mean_seconds": round(statistics.mean(r.seconds for r in mine), 1),
+            "median_seconds": round(statistics.median(r.seconds for r in mine), 1),
         }
     return {"tasks": out, "passed": sum(r.passed for r in runs), "runs": len(runs)}
 
@@ -209,6 +320,7 @@ def config_for(
         "allowed_folders": [],  # the file tools reach none of the user's folders
         "approval_mode": "manual",
         "max_steps": max_steps,
+        "memory_paused": True,  # what one run learned would change the next: repeats must not
     }
 
 
@@ -281,6 +393,17 @@ def open_pad(note: str, scene: str = "simple") -> subprocess.Popen[bytes]:
     return subprocess.Popen(argv, creationflags=flags)  # noqa: S603 - the suite's own script
 
 
+def open_desk(url: str, page: str, profile: Path) -> subprocess.Popen[bytes]:
+    """A page of the local site as an app window of its own, the way web-based desktop apps look
+    to Windows, in an empty profile that is deleted afterwards."""
+    edge = installed.find_program("msedge.exe")
+    if edge is None:
+        raise DesktopError("the desk tasks need Microsoft Edge.")
+    argv = [str(edge), f"--app={url}/desk/{page}", f"--user-data-dir={profile}", "--no-first-run",
+            "--no-default-browser-check", "--disable-sync", "--window-size=1200,800"]  # fmt: skip
+    return subprocess.Popen(argv)  # noqa: S603 - the user's Edge, the suite's own page
+
+
 def stop_tree(proc: subprocess.Popen[bytes]) -> None:
     """Stop a process the suite started, with what it started."""
     if proc.poll() is None:
@@ -290,6 +413,27 @@ def stop_tree(proc: subprocess.Popen[bytes]) -> None:
         proc.wait(timeout=20)
     except subprocess.TimeoutExpired:
         proc.kill()
+
+
+def _cleanup_scratch(path: Path) -> None:
+    """Windows can hold a child process's database or profile open briefly after exit."""
+    target = path.resolve()
+    if (
+        target != path.absolute()
+        or target.parent != Path(tempfile.gettempdir()).resolve()
+        or not target.name.startswith(("spa-desk-", "spa-desktop-"))
+    ):
+        raise DesktopError("Unexpected desktop suite scratch directory.")
+    for wait in (0, 0.1, 0.3, 0.8, 1.5):
+        if wait:
+            time.sleep(wait)
+        try:
+            shutil.rmtree(target)
+            return
+        except OSError:
+            if not target.exists():
+                return
+    print(f"Could not fully clean up scratch files in {target}.", file=sys.stderr)
 
 
 class Core:
@@ -356,6 +500,10 @@ class Core:
                 })  # fmt: skip
                 if verdict == "reject":
                     run.rejected.append(tool)
+            elif method == "task.waiting":
+                # A person would need to intervene. Never pretend a handoff succeeded.
+                run.errors.append({"tool": "handoff", "error": str(p.get("reason"))[:200]})
+                await self.call("task.cancel")
             elif method == "tool.started":
                 run.tools.append(str(p.get("tool")))
                 args = p.get("arguments") or {}
@@ -410,9 +558,14 @@ async def _wait_ready(core: Core) -> None:
 
 async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
     """One run of one task, from a fresh app."""
-    close_calculator()
+    if task.app == "calculator":
+        close_calculator()
     pad = open_pad(task.note, task.scene) if task.app == "pad" else None
+    site = serve() if task.app == "desk" else None
+    profile = Path(tempfile.mkdtemp(prefix="spa-desk-"))
     try:
+        if site is not None:
+            pad = open_desk(site.url, task.page, profile)
         if pad is not None:
             await asyncio.sleep(3)
         run = Run(task.name, attempt)
@@ -420,13 +573,20 @@ async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
         allowed = {pad.pid} if pad is not None else None
         answer = await core.task(task.prompt, run, allowed=allowed)
         shown = None
-        if task.state is not None:  # a blocking driver call, off the event loop
+        if site is not None:
+            await asyncio.sleep(0.5)
+            shown = RECEIVED if got(site, task) else ""
+        elif task.state is not None:  # a blocking driver call, off the event loop
             pid = pad.pid if pad is not None else None
             shown = await asyncio.to_thread(driver.shown, task.app, pid)
     finally:
         if pad is not None:
             stop_tree(pad)
+        if site is not None:
+            site.close()
+        _cleanup_scratch(profile)
     run.passed, run.answer_ok, run.state_ok = judge(task, answer, shown)
+    run.passed = run.passed and run.end == "completed"
     mark = "pass" if run.passed else "FAIL"
     print(f"  {task.name} #{attempt}: {mark} ({run.end}, {len(run.tools)} tools, {run.seconds}s)")
     return run
@@ -452,7 +612,8 @@ async def _run_tasks(
         finally:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
-            close_calculator()
+            if any(t.app == "calculator" for t in tasks):
+                close_calculator()
 
 
 def run_desktop(
@@ -490,12 +651,12 @@ def run_desktop(
                 break
             time.sleep(1)
         if not (data / "connection.json").exists():
-            raise DesktopError(f"the core did not start; see {tmp / 'core.log'}.")
+            raise DesktopError(f"The scratch core did not start (exit code {proc.poll()}).")
         runs = asyncio.run(_run_tasks(data, Driver(driver_exe), tasks, repeat, trace))
     finally:
         stop_tree(proc)
         log.close()
-    shutil.rmtree(tmp, ignore_errors=True)  # the scratch core's chats and audit log
+        _cleanup_scratch(tmp)
     report = {
         "suite": "desktop",
         "version": 2,
@@ -559,8 +720,8 @@ def default_core() -> list[str]:
 
 def print_summary(report: dict[str, Any]) -> None:
     s = report["summary"]
-    print(f"\n{'task':<16} {'passed':>8} {'tools':>7} {'seconds':>8}")
+    print(f"\n{'task':<16} {'passed':>8} {'tools':>7} {'seconds':>8}  (medians)")
     for name, t in s["tasks"].items():
-        print(f"{name:<16} {t['passed']:>4}/{t['runs']:<3} {t['mean_tools']:>7} "
-              f"{t['mean_seconds']:>8}")  # fmt: skip
+        print(f"{name:<16} {t['passed']:>4}/{t['runs']:<3} {t['median_tools']:>7} "
+              f"{t['median_seconds']:>8}")  # fmt: skip
     print(f"{'all':<16} {s['passed']:>4}/{s['runs']:<3}")

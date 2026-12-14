@@ -1,11 +1,17 @@
 <script lang="ts">
-  // The message box. Enter sends, Shift+Enter adds a line; it grows up to 120px. Typing "/"
-  // suggests the skills that are turned on (ADR-0032); Tab or a click picks one. Images and
+  // The message box. Enter sends and Shift+Enter adds a line, or Ctrl+Enter sends and Enter adds
+  // a line, as the user chose in Settings › Shortcuts (ADR-0062); it grows up to 120px. Typing "/"
+  // suggests the skills that are turned on (ADR-0032); the Complete key (Tab) or a click picks one. Images and
   // files attach with the paper clip, Ctrl+V or a drop on the chat (ADR-0049).
+  // Supports sending while the local model is in RAM-saving standby (ADR-0058) and triggers
+  // speculative `core.warmModel()` on focus/first keystroke.
   import { onDestroy, onMount, tick } from "svelte";
   import { core } from "../../core/client.svelte";
+  import type { SelectionAttachment } from "../../core/types";
+  import { matchesCombo, shortcutLabel, shortcuts } from "../../platform/shortcuts.svelte";
   import { pickAttachments, readImage } from "../../platform/window";
   import Icon from "../../ui/Icon.svelte";
+  import SelectionChip from "../hud/SelectionChip.svelte";
   import { MODE_TEXT } from "../settings/format";
   import { MAX_FILES, MAX_IMAGES, baseName, fileDraft, isImageFile, release, shrinkImage, toWire, type Draft } from "./attachments";
 
@@ -14,10 +20,31 @@
   let reading = $state(0); // images still being shrunk
   let notice = $state("");
   // Files are being dragged over the chat (the companion window watches drops, ADR-0049).
-  let { dropping = false }: { dropping?: boolean } = $props();
+  let {
+    dropping = false,
+    selection = $bindable<SelectionAttachment | null>(null),
+  }: {
+    dropping?: boolean;
+    selection?: SelectionAttachment | null;
+  } = $props();
   let sees: boolean | null = null; // whether the model in use can see images; asked when needed
+  let warmedForStandby = false;
+
+  const ctrlSends = $derived(shortcuts.map.send_with === "ctrl_enter");
+  const completeKeys = $derived(shortcutLabel("complete_command"));
 
   const NO_VISION = "This model can't see images. Turn on “Let SPA see screenshots” in Settings › Model.";
+
+  $effect(() => {
+    if (core.model.state !== "standby") warmedForStandby = false;
+  });
+
+  function maybeWarm(): void {
+    if (core.connected && core.model.state === "standby" && !warmedForStandby) {
+      warmedForStandby = true;
+      void core.warmModel().catch(() => {});
+    }
+  }
 
   async function canSee(): Promise<boolean> {
     if (sees === null) sees = await core.request("model.vision").then((v: any) => v?.ready === true, () => false);
@@ -130,9 +157,20 @@
     }
   }
 
-  const ready = $derived(core.connected && core.model.state === "ready");
+  // Allow typing and clicking Send when model is in "standby" or "warming" (ADR-0058).
+  // Only disable when disconnected, stopped, missing, error, or measuring speed.
+  const usable = $derived(
+    core.connected &&
+      !core.stopped &&
+      !["missing", "error", "measuring", "unknown"].includes(core.model.state),
+  );
   const placeholder = $derived(
-    core.stopped ? "Stopped" : core.busy ? "Working on it…" : !ready ? "Waiting for the model…" : "Ask SPA anything",
+    core.stopped ? "Stopped"
+    : core.busy ? "Working on it…"
+    : core.model.state === "standby" ? "Ask SPA anything (wakes model)"
+    : core.model.state === "warming" ? "Warming local model…"
+    : !usable ? "Waiting for the model…"
+    : "Ask SPA anything",
   );
 
   export function focus() {
@@ -149,24 +187,28 @@
   /** Send ``value`` (the box's text by default) as a new instruction. */
   export async function send(value = text) {
     const t = value.trim();
-    if ((!t && !drafts.length) || reading || core.busy || !core.connected) return;
+    const sel = selection;
+    if ((!t && !drafts.length && !sel) || reading || core.busy || !usable) return;
     const sent = drafts;
     text = "";
     drafts = [];
+    selection = null;
     notice = "";
     await tick();
     autosize();
-    await core.submit(t, sent.map(toWire));
+    await core.submit(t, sent.map(toWire), sel);
     sent.forEach(release);
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Tab" && matches.length) {
+    if (matches.length && matchesCombo(e, shortcuts.value("complete_command"))) {
       e.preventDefault();
       pickSkill(matches[0].name);
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    // The other Enter adds a line, which the textarea does by itself.
+    if (e.key !== "Enter" || e.isComposing || e.altKey || e.metaKey) return;
+    if (ctrlSends ? e.ctrlKey && !e.shiftKey : !e.shiftKey) {
       e.preventDefault();
       send();
     }
@@ -181,7 +223,7 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === "Escape" && modeOpen) {
+    if (modeOpen && matchesCombo(e, shortcuts.value("close_panel"))) {
       e.stopPropagation();
       modeOpen = false;
     }
@@ -201,10 +243,15 @@
           <b>/{k.name}</b><span>{k.description}</span>
         </button>
       {/each}
-      <p class="hint"><kbd>Tab</kbd> picks the first</p>
+      {#if completeKeys}<p class="hint"><kbd>{completeKeys}</kbd> picks the first</p>{/if}
     </div>
   {/if}
-  <form class="composer" class:disabled={!ready || core.busy} class:dropping onsubmit={(e) => { e.preventDefault(); send(); }}>
+  <form class="composer" class:disabled={!usable || core.busy} class:dropping onsubmit={(e) => { e.preventDefault(); send(); }}>
+    {#if selection}
+      <div class="sel-wrap">
+        <SelectionChip {selection} onremove={() => (selection = null)} />
+      </div>
+    {/if}
     {#if drafts.length || reading}
       <ul class="drafts" aria-label="Attached">
         {#each drafts as d (d.id)}
@@ -220,7 +267,7 @@
     <div class="row">
       <button
         type="button" class="attach" aria-label="Attach images or files" title="Attach images or files (or paste, or drop)"
-        disabled={!ready || core.busy} onclick={pick}
+        disabled={!usable || core.busy} onclick={pick}
       >
         <Icon name="clip" size={14} />
       </button>
@@ -230,12 +277,13 @@
         rows="1"
         placeholder={dropping ? "Drop to attach" : placeholder}
         aria-label="Message to SPA"
-        disabled={!ready || core.busy}
+        disabled={!usable || core.busy}
+        onfocus={maybeWarm}
         onkeydown={onKey}
-        oninput={autosize}
+        oninput={() => { maybeWarm(); autosize(); }}
         onpaste={onPaste}
       ></textarea>
-      <button class="send" aria-label="Send" disabled={!ready || core.busy || reading > 0 || (!text.trim() && !drafts.length)}>
+      <button class="send" aria-label="Send" disabled={!usable || core.busy || reading > 0 || (!text.trim() && !drafts.length && !selection)}>
         <Icon name="send" size={14} />
       </button>
     </div>
@@ -248,7 +296,11 @@
     >
       <Icon name="shield" size={11} />{core.approvalMode === "auto" ? "Auto" : "Manual"}<Icon name="chevron" size={9} />
     </button>
-    <p class="keys"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</p>
+    {#if ctrlSends}
+      <p class="keys"><kbd>Ctrl+Enter</kbd> to send · <kbd>Enter</kbd> for a new line</p>
+    {:else}
+      <p class="keys"><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line</p>
+    {/if}
   </div>
   {#if modeOpen}
     <div class="modes" role="menu" aria-label="Approvals">
@@ -269,6 +321,7 @@
   .composer { display: flex; flex-direction: column; border: 2px solid var(--navy); background: var(--surface-raised); transition: box-shadow 120ms ease-out, border-color 120ms ease-out; }
   .composer.disabled { border-color: var(--line); background: var(--surface); }
   .composer.dropping { border-style: dashed; border-color: var(--gold); background: var(--gold-soft); }
+  .sel-wrap { padding: 6px 6px 0; display: flex; flex-wrap: wrap; gap: 5px; }
   .row { display: flex; align-items: flex-end; }
   .attach {
     width: 34px; height: 36px; padding: 0; margin: 2px 0 2px 2px; display: grid; place-items: center; flex: none;

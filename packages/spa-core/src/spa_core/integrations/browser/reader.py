@@ -15,6 +15,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error, Frame, Locator, Page
 
+from spa_core.shared.text import NO_CHANGE_MARK
 from spa_core.shared.urls import redact
 
 SCRIPT = (Path(__file__).with_name("reader.js")).read_text(encoding="utf-8")
@@ -52,6 +53,8 @@ class Element:
     twins: int = 1
     frame_url: str = ""  # the frame's address; "" for the page itself
     match: str = ""  # its HTML name, id and placeholder: searched by a read, never shown
+    near: str = field(default="", compare=False)  # the rest of the row or list entry it is in
+    off: bool = False  # disabled: the page waits for something before it can be used
 
 
 @dataclass
@@ -161,7 +164,9 @@ def only(view: PageView, query: str) -> PageView:
     """The elements and text lines that mention ``query``."""
     q = query.casefold()
     elements = [
-        e for e in view.elements if q in f"{e.role} {e.name} {e.value} {e.match}".casefold()
+        e
+        for e in view.elements
+        if q in f"{e.role} {e.name} {e.value} {e.match} {e.near}".casefold()
     ]
     lines = [line for line in view.text.splitlines() if q in line.casefold()]
     return PageView(
@@ -273,6 +278,10 @@ def line(e: Element) -> str:
     out = f'[{e.n}] {e.role} "{e.name}"'
     if e.value:
         out += f" = {e.value}"
+    if e.near:
+        out += f" (beside: {e.near})"
+    if e.off:
+        out += " (disabled)"
     if e.kind:
         out += f" ({e.kind} field: the user fills this in)"
     if e.frame:
@@ -301,7 +310,7 @@ def format_view(view: PageView, since: PageView | None = None) -> str:
         if added:
             out.append("New text:\n" + "\n".join(added[:40]))
     if not out:
-        return f"{head}\nNothing on the page changed."
+        return f"{head}\n{NO_CHANGE_MARK} on the page."
     if view.url != since.url:  # a new page: list it in full
         return format_view(view)
     return head + "\n" + "\n".join(out)

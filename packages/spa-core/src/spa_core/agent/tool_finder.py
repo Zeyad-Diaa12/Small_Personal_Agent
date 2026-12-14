@@ -8,25 +8,30 @@ changes nothing about permissions: each loaded tool still goes through the polic
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
 from typing import Any
 
 from spa_model import ToolSpec
 
+from spa_core.shared.text import fuzzy_score
 from spa_core.tools.base import Tool
 
 NAME = "find_tools"
 MAX_CATALOG_CHARS = 3500
 DESCRIPTION = (
-    "List more tools you can load (computer use: browser, screen, clipboard, sessions and more). "
-    "No arguments lists them; query searches them; load: [names] makes them usable from the next "
-    "step, for the rest of this chat."
+    "Discover tools for connected services, apps, websites and other tasks. "
+    "Use query to search, or omit it to list deferred tools. Use load with full names to "
+    "get their schemas on the next step. Loading never runs the tool."
 )
 SCHEMA = {
     "type": "object",
     "properties": {
         "query": {"type": "string", "description": "Words to search names and descriptions."},
+        "offset": {"type": "integer", "minimum": 0, "description": "Next offset from a listing."},
         "load": {
             "type": "array",
+            "maxItems": 16,
             "items": {"type": "string"},
             "description": "Tool names to load for this task.",
         },
@@ -39,6 +44,99 @@ def _short(name: str) -> str:
     return name.split("__", 1)[-1]
 
 
+def _terms(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).casefold()))
+
+
+def _keywords(text: str) -> set[str]:
+    words = _terms(text)
+    return {
+        w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is")) else w
+        for w in words
+    }
+
+
+def parameters(schema: dict[str, Any], *, required_only: bool = False) -> str:
+    """Bounded schema hints. Never include defaults, examples or supplied values."""
+    props = schema.get("properties", {})
+    required = schema.get("required", [])
+    names = list(required)
+    if not required_only:
+        names.extend(n for n in props if n not in required)
+    parts = []
+    for name in names[:12]:
+        spec = props.get(name)
+        kind = spec.get("type") if isinstance(spec, dict) else None
+        label = str(name)[:60]
+        if not required_only and name in required:
+            label += " (required)"
+        if isinstance(kind, str):
+            label += ": " + kind
+        parts.append(label)
+    return ", ".join(parts)[:360]
+
+
+def rank(query: str, tools: dict[str, Tool]) -> list[str]:
+    """Rank exact names first, then matching action and service words, then descriptions."""
+    words = _keywords(query) - {
+        "a",
+        "an",
+        "the",
+        "to",
+        "for",
+        "in",
+        "on",
+        "and",
+        "with",
+        "my",
+        "please",
+    }
+    if not words:
+        return list(tools) if not query.strip() else []
+    scores = {}
+    for name, tool in tools.items():
+        names = _keywords(name)
+        group = _keywords(tool.group)
+        service = _keywords(name.split("__", 1)[0]) if tool.server_identity else set()
+        description = _keywords(tool.spec.description[:600])
+        hits = words & (names | group | description)
+        if hits:
+            scores[name] = (
+                query.strip().casefold() in (name.casefold(), _short(name).casefold()),
+                bool(service and service <= words),
+                len(words & names),
+                len(hits),
+                len(words & group),
+            )
+    if scores:
+        return sorted(scores, key=scores.__getitem__, reverse=True)
+    fuzzy: dict[str, float] = {}
+    for name, tool in tools.items():
+        haystack = f"{name.replace('_', ' ')} {tool.group} {tool.spec.description[:200]}"
+        score = fuzzy_score(query, haystack)
+        if score >= 0.78:
+            fuzzy[name] = score
+    return sorted(fuzzy, key=lambda n: (-round(fuzzy[n], 3), n))
+
+
+def defer_large_catalog(tools: dict[str, Tool], words: str) -> dict[str, Tool]:
+    """Keep a small connected catalog inline. Larger catalogs remain searchable in full."""
+    external = {
+        n: t
+        for n, t in tools.items()
+        if t.server_identity and t.source != "computer" and not t.deferred
+    }
+    if len(external) <= 12:
+        return tools
+    relevant = set(rank(words, external)[:4])
+    return {
+        n: replace(t, deferred=True, group=n.partition("__")[0])
+        if n in external and n not in relevant
+        else t
+        for n, t in tools.items()
+    }
+
+
 def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16) -> Tool:
     """The ``find_tools`` tool over the deferred ones in ``tools``. Loading adds to ``loaded``
     (kept in load order); past ``limit`` the oldest loaded tool is dropped."""
@@ -46,42 +144,69 @@ def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16
 
     def resolve(wanted: str) -> str | None:
         wanted = wanted.strip()
-        if wanted in deferred:
+        if wanted in tools:
             return wanted
-        return next((n for n in deferred if _short(n) == _short(wanted)), None)
+        if "__" in wanted:
+            return None
+        matches = [n for n in tools if _short(n) == wanted]
+        return matches[0] if len(matches) == 1 else None
 
     def run(args: dict[str, Any]) -> str:
         load = [str(x) for x in args.get("load") or []]
         if load:
-            found = [n for w in load if (n := resolve(w))]
+            found = list(dict.fromkeys(n for w in load if (n := resolve(w))))
             missing = [w for w in load if not resolve(w)]
             for n in found:
-                loaded.setdefault(n, None)
+                if n in deferred:
+                    loaded.setdefault(n, None)
             while len(loaded) > limit:
                 del loaded[next(iter(loaded))]
+            found = [n for n in found if n not in deferred or n in loaded]
             lines = [f"Loaded: {', '.join(found) or 'nothing'}."]
-            lines += [f"- {n}: {deferred[n].spec.description}" for n in found]
+            lines += [f"- {n}: {tools[n].spec.description[:200]}" for n in found]
             if missing:
                 lines.append(f"Not found: {', '.join(missing)}. Call find_tools to see the names.")
-            return "\n".join(lines)
-        words = str(args.get("query") or "").lower().split()
-        groups: dict[str, list[str]] = {}
-        for n, t in deferred.items():
-            text = f"{n} {t.group} {t.spec.description}".lower()
-            if all(w in text for w in words):
-                mark = " (loaded)" if n in loaded else ""
-                groups.setdefault(t.group or "other", []).append(
-                    f"  {n}{mark}: {t.spec.description}"
-                )
-        if not groups:
-            return "No tools match. Call find_tools with no arguments to see them all."
-        out = "\n".join(f"{g}:\n" + "\n".join(items) for g, items in groups.items())
-        if len(out) > MAX_CATALOG_CHARS:
-            out = out[:MAX_CATALOG_CHARS] + "\n... (use query to narrow the list)"
-        return out + "\nLoad with find_tools(load=[names])."
+                for wanted in missing[:4]:
+                    choices = rank(wanted, tools)[:4]
+                    if choices:
+                        lines.append("Use a full name: " + ", ".join(choices))
+            return "\n".join(lines)[:MAX_CATALOG_CHARS]
+        query = str(args.get("query") or "")
+        # A search spans inline tools too. Keep global rank order so a large
+        # first service cannot push the second-best result past the cutoff.
+        matches = rank(query, tools if query.strip() else deferred)
+        if not matches:
+            return "No tools match. Try fewer words or call find_tools with no arguments."
+        offset = int(args.get("offset", 0))
+        if offset >= len(matches):
+            return f"Only {len(matches)} matches. Restart with offset 0."
+        out, previous = "", ""
+        for at, n in enumerate(matches[offset:], start=offset):
+            t = tools[n]
+            mark = " (loaded)" if n in loaded or not t.deferred else ""
+            group = "Matches" if query.strip() else t.group or "other"
+            row = f"{group[:80]}:\n" if group != previous else ""
+            params = parameters(t.spec.input_schema, required_only=True)
+            need = f" [needs {params[:120]}]" if params else ""
+            desc = " ".join(t.spec.description[:180].split())
+            row += f"  {n}{mark}{need}: {desc}\n"
+            if len(out) + len(row) > MAX_CATALOG_CHARS - 160:
+                out += f"More results: repeat find_tools with the same query and offset {at}.\n"
+                break
+            out += row
+            previous = group
+        return out + "Load with find_tools(load=[names])."
 
+    sources = sorted(
+        {
+            n.partition("__")[0]
+            for n, t in deferred.items()
+            if t.server_identity and t.source != "computer"
+        }
+    )
+    extra = " Connected services: " + ", ".join(sources)[:300] if sources else ""
     return Tool(
-        spec=ToolSpec(NAME, DESCRIPTION, SCHEMA),
+        spec=ToolSpec(NAME, DESCRIPTION + extra, SCHEMA),
         risk="read_only",
         run=run,
         companion_state="thinking",

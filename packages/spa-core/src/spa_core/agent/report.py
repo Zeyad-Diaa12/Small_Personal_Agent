@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Protocol
 
 from spa_core.tools.base import Tool
 from spa_core.tools.changes import Journal
@@ -11,7 +12,9 @@ from spa_core.tools.changes import Journal
 MAX_ROWS = 30  # the report lists this many changes; the rest are counted
 
 # Side effects that change something on this computer or elsewhere that SPA cannot record.
-CHANGING = frozenset({"apps", "computer", "system", "external", "filesystem", "clipboard"})
+CHANGING = frozenset({
+    "apps", "computer", "system", "external", "filesystem", "clipboard", "watches",
+})  # fmt: skip
 
 
 def changes_untracked(tool: Tool, args: dict[str, Any], risk: str) -> bool:
@@ -26,6 +29,27 @@ def changes_untracked(tool: Tool, args: dict[str, Any], risk: str) -> bool:
         return True
     # Acting on a web page (clicking, typing), not just going to one.
     return tool.group == "browser" and risk == "sensitive" and "network" not in tool.side_effects
+
+
+class Escalated(Protocol):
+    """One step's trace as the report reads it (``state.StepTrace``)."""
+
+    tool: str
+    rung: int
+    effort_reason: str
+
+
+def escalations(steps: Sequence[Escalated]) -> dict[str, Any] | None:
+    """The steps the model was asked to think harder for (ADR-0056), or None when none was."""
+    raised = [s for s in steps if s.rung > 0]
+    if not raised:
+        return None
+    return {
+        "count": len(raised),
+        "steps": [
+            {"tool": s.tool, "rung": s.rung, "reason": s.effort_reason} for s in raised[:MAX_ROWS]
+        ],
+    }
 
 
 class Untracked:
@@ -46,16 +70,23 @@ class Untracked:
         return list(self._calls.values())
 
 
-def task_report(key: str, journal: Journal, untracked: Untracked) -> dict[str, Any] | None:
+def task_report(
+    key: str, journal: Journal, untracked: Untracked, steps: Sequence[Escalated] = ()
+) -> dict[str, Any] | None:
     """The ``task.report`` event's payload, or None when the task changed no files: the user
-    chose a report only then. The actions SPA could not track are listed in it."""
+    chose a report only then. The actions SPA could not track are listed in it, and the steps
+    it thought harder for, when there were any."""
     changes, others = journal.changes, untracked.entries()
     if not changes:
         return None
-    return {
+    report: dict[str, Any] = {
         "undo_key": key,
         "changes": [c.summary() for c in changes[:MAX_ROWS]],
         "more": max(0, len(changes) - MAX_ROWS),
         "undoable": journal.undoable,
         "untracked": others,
     }
+    escalated = escalations(steps)
+    if escalated is not None:
+        report["escalated"] = escalated
+    return report

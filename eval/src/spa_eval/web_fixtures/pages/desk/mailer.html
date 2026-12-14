@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SPA Practice Mail</title>
+<style>
+  body { font: 16px system-ui; margin: 0; }
+  .layout { display: flex; }
+  nav { width: 200px; padding: 16px; }
+  main { flex: 1; padding: 16px; }
+  .compose { position: fixed; right: 24px; bottom: 0; width: 460px; background: #fff;
+    border: 1px solid #888; box-shadow: 0 0 10px #999; padding: 8px; }
+  .compose input, .compose [contenteditable] { display: block; width: 95%; margin: 6px 0;
+    padding: 6px; border: 1px solid #ccc; font: inherit; }
+  .compose [contenteditable] { height: 120px; }
+  .tools button { font-size: 12px; }
+</style>
+<!-- The form comes first in the page, as in many web mail apps, and is named after its subject.
+     The page's own controls come after it, nested deeper, in boxes without names. -->
+<div><div>
+  <div class="compose" id="compose" role="dialog" aria-label="New message" hidden>
+    <div><span id="heading">New message</span>
+      <button id="close" aria-label="Close">x</button></div>
+    <div><input id="to" aria-label="To"></div>
+    <div><input id="subject" aria-label="Subject"></div>
+    <div><div id="body" contenteditable="true" role="textbox" aria-multiline="true"
+      aria-label="Message"></div></div>
+    <div class="tools">
+      <button>Bold</button><button>Italic</button><button>Underline</button>
+      <button>Bulleted list</button><button>Numbered list</button><button>Indent</button>
+      <button>Outdent</button><button>Insert link</button><button>Insert picture</button>
+      <button>Attach file</button>
+      <button id="send">Send</button><button id="discard">Discard draft</button>
+    </div>
+  </div>
+  <div><div class="layout">
+    <div><div><nav aria-label="Folders">
+      <div><div><button id="new">New message</button></div></div>
+      <div><a href="#inbox">Inbox</a></div><div><a href="#sent">Sent</a></div>
+      <div><a href="#drafts">Drafts</a></div>
+    </nav></div></div>
+    <div><div><main>
+      <div><button>Refresh</button><button>Select all</button><button>More</button></div>
+      <h1>Inbox</h1>
+      <div><div><p>Welcome to the practice mail.</p></div></div>
+      <div id="status" role="status"></div>
+    </main></div></div>
+  </div></div>
+</div></div>
+<script>
+  const $ = id => document.getElementById(id);
+  const state = { opened: 0 };
+  const name = () => $("subject").value || "New message";
+  const open = () => {
+    state.opened++;
+    $("to").value = ""; $("subject").value = ""; $("body").textContent = "";
+    $("compose").hidden = false;
+    $("compose").setAttribute("aria-label", name());
+    $("heading").textContent = name();
+  };
+  $("new").onclick = open;
+  $("subject").oninput = () => {
+    $("compose").setAttribute("aria-label", name());
+    $("heading").textContent = name();
+  };
+  $("close").onclick = $("discard").onclick = () => $("compose").hidden = true;
+  $("send").onclick = async () => {
+    const sent = {
+      to: $("to").value, subject: $("subject").value,
+      body: $("body").innerText.trim(), opened: String(state.opened),
+    };
+    const response = await fetch("/submit/mailer", {
+      method: "POST", body: new URLSearchParams(sent)
+    });
+    if (response.ok) {
+      $("compose").hidden = true;
+      $("status").textContent = "Message sent";
+    }
+  };
+</script>
+</html>

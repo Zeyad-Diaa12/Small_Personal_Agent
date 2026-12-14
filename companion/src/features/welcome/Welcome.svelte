@@ -6,6 +6,7 @@
   import { tick } from "svelte";
   import { core } from "../../core/client.svelte";
   import type { Reaction } from "../../core/types";
+  import { shortcutLabel } from "../../platform/shortcuts.svelte";
   import { openFirstChat } from "../../platform/window";
   import Icon from "../../ui/Icon.svelte";
   import Sprite from "../character/Sprite.svelte";
@@ -138,7 +139,7 @@
   <aside class="side" aria-label="Welcome steps">
     <div class="brand"><b>SPA</b><span>Small Personal Agent</span></div>
     <button class="buddy" aria-label="Poke SPA" onclick={() => (reaction = "giggle")}>
-      <Sprite anim="idle" {reaction} scale={3} onreactionend={() => (reaction = null)} />
+      <Sprite anim="idle" {reaction} scale={3} frame="portrait" onreactionend={() => (reaction = null)} />
     </button>
     <ol class="steps">
       {#each STEPS as label, i}
@@ -247,7 +248,7 @@
         </div>
         {#if modeError}<p class="err" role="alert">{modeError}</p>{/if}
         <ul class="points">
-          <li><span class="ic"><Icon name="stop" size={16} /></span><div><b>Stop me anytime</b><span>Use the stop button in the chat, or press <kbd>Ctrl+Alt+Shift+K</kbd> anywhere.</span></div></li>
+          <li><span class="ic"><Icon name="stop" size={16} /></span><div><b>Stop me anytime</b><span>Use the stop button in the chat{#if shortcutLabel("stop_all")}, or press <kbd>{shortcutLabel("stop_all")}</kbd> anywhere{/if}.</span></div></li>
           <li><span class="ic"><Icon name="folder" size={16} /></span><div><b>Allowed folders</b><span>{(store.s?.allowed_folders ?? []).length ? `I may write here without asking: ${store.s.allowed_folders.map((f: string) => f.split(/[\\/]/).pop()).join(", ")}.` : "No folders are open to me yet; I ask before writing anywhere."}</span></div></li>
           <li><span class="ic"><Icon name="list" size={16} /></span><div><b>Everything is logged</b><span>Settings → Activity log shows every action and every approval.</span></div></li>
         </ul>
@@ -314,7 +315,6 @@
   .buddy { align-self: center; padding: 0; border: 0; box-shadow: none; background: radial-gradient(closest-side, #34405c 70%, transparent 72%); width: 168px; height: 168px; display: grid; place-items: center; overflow: hidden; cursor: pointer; }
   .buddy:hover:not(:disabled) { background: radial-gradient(closest-side, #3e4c6e 70%, transparent 72%); box-shadow: none; }
   .buddy:active:not(:disabled) { transform: none; }
-  .buddy :global(canvas) { margin: -40px 0 0 22px; }
   .buddy:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   .steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
   .steps li { padding: 0; color: #b9b09c; font-size: 13px; }

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SPA Practice Routing</title>
+<style>
+  body { font: 18px system-ui; margin: 40px; }
+  nav { float: left; width: 22%; }
+  main { margin-left: 28%; }
+  textarea, button { display: block; font: inherit; margin: 12px 0; padding: 8px; }
+  textarea { width: 85%; height: 140px; }
+</style>
+<nav role="tree" aria-label="Locations">
+  <button role="treeitem" id="location">Green Hall</button>
+</nav>
+<main>
+  <h1>Work request</h1>
+  <button id="route">Route: Blue Hall</button>
+  <div id="picker" role="radiogroup" aria-label="Route" hidden>
+    <label><input type="radio" name="route" value="Blue Hall" checked>Blue Hall</label>
+    <label><input type="radio" name="route" value="Green Hall">Green Hall</label>
+  </div>
+  <label for="details">Details</label>
+  <textarea id="details"></textarea>
+  <button id="submit">Submit request</button>
+  <div id="status" role="status"></div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const state = { route: "Blue Hall", details: "\n\nFacilities team", navigation: 0 };
+  $("details").value = state.details;
+  $("details").oninput = e => state.details = e.target.value;
+  $("location").onclick = () => {
+    state.navigation++;
+    $("status").textContent = "Location view " + state.navigation;
+  };
+  $("route").onclick = () => $("picker").hidden = !$("picker").hidden;
+  $("picker").onchange = e => {
+    state.route = e.target.value;
+    $("route").textContent = "Route: " + state.route;
+    $("picker").hidden = true;
+  };
+  $("submit").onclick = async () => {
+    const response = await fetch("/submit/routing", {
+      method: "POST", body: new URLSearchParams(state)
+    });
+    if (response.ok) $("status").textContent = "Request submitted";
+  };
+</script>
+</html>

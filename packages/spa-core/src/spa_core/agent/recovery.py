@@ -14,6 +14,40 @@ from spa_core.storage.memory import Memory
 
 _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
+        "NEEDS_SELECTION",
+        re.compile(
+            r"(?i)^Stopped at .*?: (?:text is pending|a previous entry|typed .*?not confirmed)"
+        ),
+        "Choose the exact matching item once, then check the field. Do not retype pending text.",
+    ),
+    (
+        "FORM_SCOPE",
+        re.compile(
+            r"(?i)^(?:Stopped at .*?: no field has this name|Control outside the active dialog)"
+        ),
+        "Check the active fields. Query the missing name. Keep the working form open.",
+    ),
+    (
+        "STALE_STATE",
+        re.compile(
+            r"(?i)^(?:Missing required integer field (?:pid|window_id)|No window with window_id)"
+        ),
+        "Use computer__list_windows for the matching pid and window_id before reading.",
+    ),
+    (
+        "VERIFICATION_FAILED",
+        re.compile(
+            r"(?i)^Stopped at .*?: (?:the window does not show|the field now holds|"
+            r"the field could not be focused)"
+        ),
+        "Check the current value before making another change. Never submit until it is correct.",
+    ),
+    (
+        "STALE_STATE",
+        re.compile(r"(?i)^\[\d+\].*? is disabled, so nothing was pressed"),
+        "Check for missing inputs or an active dialog. Do not press a disabled control again.",
+    ),
+    (
         # First: the page's own words come with this error and must not set the category.
         "COVERED",
         re.compile(r"(?i)^error: the element did not take the action"),
@@ -72,12 +106,20 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "EXTERNAL_RATE_OR_BLOCK",
         re.compile(
-            r"(?i)(http\s*(?:401|403|429|500|502|503)|rate limit|timed out|timeout|"
+            r"(?i)(http\s*(?:401|403|429|50[0-4])|rate limit|timed out|timeout|"
             r"connection refused|captcha|sign in required)"
         ),
         (
             "The external service rejected or timed out; "
             "try a different source or tell the user clearly."
+        ),
+    ),
+    (
+        "NOT_FOUND",
+        re.compile(r"(?i)no (control|text field) (in this window )?is labelled"),
+        (
+            "Use a name from the list in this error, or read the window with a query for the "
+            "word you need."
         ),
     ),
     (
@@ -162,8 +204,42 @@ def classify_error(tool_name: str, error_text: str) -> ClassifiedError:
     )
 
 
+_ESCALATIONS: dict[str, str] = {
+    "STALE_STATE": (
+        "This UI target failed repeatedly. Switch strategy: read the window/page with a focused "
+        "query, use fill or keyboard navigation, take a screenshot if vision is on, or call "
+        "ask_user instead of retrying the same control."
+    ),
+    "COVERED": (
+        "The control is still covered. Close the overlay/dialog first, switch to keyboard "
+        "navigation, or ask the user for help."
+    ),
+    "FORM_SCOPE": (
+        "The form scope mismatched repeatedly. Read the full active window/dialog, check its "
+        "actual field names, or ask the user."
+    ),
+    "NOT_FOUND": (
+        "The expected target was not found repeatedly. List the parent folder, open windows, "
+        "or available tools to inspect real names, or ask the user."
+    ),
+    "VERIFICATION_FAILED": (
+        "Verification failed repeatedly. Read the current state in full and change approach "
+        "instead of repeating the same edit."
+    ),
+    "EXTERNAL_RATE_OR_BLOCK": (
+        "The external service failed repeatedly. Switch to an alternative tool/source or report "
+        "the outage to the user."
+    ),
+    "INVALID_ARGS": (
+        "Arguments failed validation repeatedly. Check the tool's exact required parameter names "
+        "and types before calling again."
+    ),
+}
+
+
 class RecoveryAdvisor:
-    """Enriches tool errors with a recovery hint and any matching past fix from ``memory.db``."""
+    """Enriches tool errors with a recovery hint, strategy escalation on repeats (ADR-0072),
+    and any matching past fix from ``memory.db``."""
 
     def __init__(self, memory: Memory) -> None:
         self._memory = memory
@@ -174,10 +250,18 @@ class RecoveryAdvisor:
         error_text: str,
         *,
         memory_paused: bool,
+        repeat_count: int = 1,
     ) -> tuple[ClassifiedError, str, int | None]:
         """Return ``(classified, enriched_error_text, applied_episode_id)``."""
         classified = classify_error(tool_name, error_text)
         extra: list[str] = [f"[Recovery hint ({classified.category}): {classified.hint}]"]
+        if repeat_count >= 2:
+            escalation = _ESCALATIONS.get(
+                classified.category,
+                "This approach failed repeatedly. Switch strategy or ask the user instead of "
+                "retrying the same call.",
+            )
+            extra.append(f"[Strategy escalation: {escalation}]")
         episode_id: int | None = None
         if not memory_paused:
             past = self._memory.episodes.find_fix(tool_name, classified.signature, error_text)

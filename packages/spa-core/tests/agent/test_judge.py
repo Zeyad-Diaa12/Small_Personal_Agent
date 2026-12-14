@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 from spa_core.agent import judge
-from spa_model import ModelResponse, ScriptedBackend
+from spa_core.tools.base import ToolFailed, object_schema, tool
+from spa_model import ModelResponse, ScriptedBackend, ToolCall
 
 UNSURE = "SPA is not sure this is finished"
 
@@ -68,6 +69,31 @@ def test_a_task_that_worked_is_answered_as_it_is(harness, tmp_path: Path) -> Non
     h, answer = _run(harness, backend)
     assert answer == "Saved."
     assert [r["doubted"] for r in _audited(h, "outcome_check")] == [False]
+
+
+def test_the_executor_decides_which_calls_ran_even_if_the_judge_is_optimistic(harness):
+    def fail(args):
+        raise ToolFailed("Stopped at 'Floor': no field has this name.")
+
+    fill = tool("update", "Update.", object_schema([]), risk="read_only", run=fail)
+    batch = ModelResponse(tool_calls=(ToolCall("update", {}), ToolCall("get_time", {})))
+    backend = Judging([batch, ModelResponse.of_text("Done.")], done=[0.99])
+    h = harness([], extra=[fill])
+    h.agent._backend = lambda: backend
+    h.agent.submit("update the record")
+    result = h.wait_for("task.completed")
+    steps = backend.questions[0]["evidence"]["steps"]
+    assert [(s["status"], s["ok"]) for s in steps] == [("failed", False), ("skipped", False)]
+    assert result["outcome"] == "unsure" and not result["saveable"]
+
+
+def test_reading_error_text_is_success_and_nested_payloads_are_bounded():
+    failed = judge.Step("edit", {}, "refused", "not_run")
+    lookup = judge.Step("find_tools", {}, "Found tools.", "ok")
+    read = judge.Step("read", {"rows": [{"body": "a" * 4000}]}, "Error log", "ok")
+    assert read.record()["ok"] is True and len(str(read.record()["arguments"])) <= 601
+    assert judge.unresolved([failed, lookup]) is failed
+    assert judge.unresolved([failed, lookup, read]) is None
 
 
 def test_the_check_sees_what_the_user_typed_the_steps_and_the_files(

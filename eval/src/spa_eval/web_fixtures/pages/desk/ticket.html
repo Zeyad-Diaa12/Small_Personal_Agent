@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SPA Practice Tickets</title>
+<style>
+  body { font: 16px system-ui; margin: 2rem; max-width: 42rem; }
+  #team, input, textarea { display: block; border: 1px solid #888; padding: 8px; width: 90%; min-height: 24px; }
+  button, label { display: block; margin: 12px 0 4px; }
+  textarea { height: 120px; }
+</style>
+<h1>New ticket</h1>
+<div>Team</div>
+<div id="team" role="group" tabindex="0" aria-label="Team"></div>
+<div id="choices" role="list" aria-label="Suggested teams" hidden></div>
+<label for="title">Title</label>
+<input id="title">
+<label for="description">Description</label>
+<textarea id="description"></textarea>
+<button id="submit" disabled>Submit ticket</button>
+<div role="status" id="status"></div>
+<!-- This optional side panel must not take focus or hide the form. -->
+<div role="dialog" aria-modal="false" aria-label="Tips"></div>
+<script>
+  const $ = id => document.getElementById(id);
+  const teams = ["North Desk Annex", "North Desk", "East Desk"];
+  const state = { team: "", loose: "", title: "", description: "" };
+  function draw() {
+    $("team").replaceChildren();
+    if (state.team) {
+      const chip = document.createElement("button");
+      chip.textContent = state.team;
+      chip.onclick = () => { state.team = ""; draw(); };
+      $("team").append(chip);
+    }
+    $("team").append(state.loose);
+    $("choices").replaceChildren();
+    for (const name of teams) {
+      if (!state.loose || !name.toLowerCase().startsWith(state.loose.toLowerCase())) continue;
+      const button = document.createElement("button");
+      button.textContent = name;
+      button.onclick = () => { state.team = name; state.loose = ""; draw(); };
+      $("choices").append(button);
+    }
+    $("choices").hidden = !$("choices").childElementCount;
+    $("submit").disabled = !state.team || !!state.loose;
+  }
+  $("team").onkeydown = event => {
+    if (event.target !== $("team") || event.ctrlKey || event.altKey) return;
+    if (event.key === "Backspace") state.loose = state.loose.slice(0, -1);
+    else if (event.key.length === 1) state.loose += event.key;
+    else return;
+    event.preventDefault();
+    draw();
+  };
+  for (const field of ["title", "description"]) {
+    $(field).oninput = () => { state[field] = $(field).value; };
+  }
+  $("submit").onclick = async () => {
+    const response = await fetch("/submit/ticket", {method: "POST", body: new URLSearchParams(state)});
+    if (response.ok) $("status").textContent = "Ticket submitted";
+  };
+</script>
+</html>

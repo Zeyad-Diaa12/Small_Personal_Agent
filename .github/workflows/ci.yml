@@ -48,7 +48,8 @@ jobs:
           fi
           files=$(git diff --name-only "$BASE" HEAD)
           printf '%s\n' "$files"
-          match() { if printf '%s\n' "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
+          # A short-circuiting grep can leave printf with SIGPIPE under pipefail on large diffs.
+          match() { if grep -Eq "$1" <<< "$files"; then echo true; else echo false; fi; }
           echo "python=$(match '^(packages/|eval/|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "companion=$(match '^(companion/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
 
@@ -112,30 +113,38 @@ jobs:
           cache-dependency-path: companion/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: pnpm test
       # Tauri's generate_context! embeds dist/, so build the web view before any cargo step.
       - run: pnpm exec vite build
       - run: cargo fmt --check
         working-directory: companion/src-tauri
       - run: cargo clippy --locked -- -D warnings
         working-directory: companion/src-tauri
+      - run: cargo test --locked
+        working-directory: companion/src-tauri
 
   # Single always-run summary check so branch rulesets can require "CI gate" without
   # hanging on docs-only, Python-only, or companion-only pull requests.
   gate:
     name: CI gate
-    needs: [lint, test, companion]
+    needs: [changes, lint, test, companion]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check required jobs
         env:
+          CHANGES: ${{ needs.changes.result }}
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
           COMPANION: ${{ needs.companion.result }}
         run: |
-          echo "lint=$LINT test=$TEST companion=$COMPANION"
-          for res in "$LINT" "$TEST" "$COMPANION"; do
+          echo "changes=$CHANGES lint=$LINT test=$TEST companion=$COMPANION"
+          if [ "$CHANGES" != success ] || [ "$LINT" != success ]; then
+            echo "CI gate failed: change detection and lint must both succeed."
+            exit 1
+          fi
+          for res in "$TEST" "$COMPANION"; do
             if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
               echo "CI gate failed: one or more jobs did not pass."
               exit 1

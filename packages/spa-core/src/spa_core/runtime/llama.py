@@ -11,12 +11,14 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
+from spa_core.runtime.gguf import GgufError, read_gguf
 from spa_core.runtime.setup import available_runtime, is_gpu_build, is_vulkan
 from spa_core.shared.urls import is_loopback_url
 
@@ -25,6 +27,16 @@ ON_CPU = (
     "Running on the processor: the graphics card could not load the model "
     "(details in llama-server-gpu.log). A newer graphics driver may help."
 )
+LOAD_DEADLINE_S = 180.0
+"""How long one llama-server start may take to load the model before SPA gives up."""
+WARM_WAIT_S = 2 * LOAD_DEADLINE_S + 15.0
+"""The longest a task waits for the model to wake: a graphics-card attempt, the processor
+fallback after it, and the connection check (ADR-0058)."""
+_WAIT_SLICE_S = 0.25
+MAX_IMAGE_TOKENS = 640
+"""Without Flash Attention the vision encoder needs memory for every pair of image patches. Past
+about 900 tokens that left the graphics card: 19 s for one screenshot instead of 0.7 s (measured
+2026-12-12, ADR-0033 note)."""
 
 
 class _LoadFailed(RuntimeError):
@@ -35,6 +47,17 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _any_image_size(projector: Path) -> bool:
+    """Whether this projector turns a larger image into more tokens (Qwen). Others use a fixed
+    number, which is already small."""
+    try:
+        return str(read_gguf(projector).metadata.get("clip.projector_type") or "").startswith(
+            "qwen"
+        )
+    except (GgufError, OSError):
+        return False
 
 
 def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
@@ -58,6 +81,8 @@ def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
         args += ["-t", str(m.threads)]
     if m.sees_images():
         args += ["--mmproj", str(Path(m.projector()).absolute())]
+        if is_vulkan(binary) and _any_image_size(Path(m.projector())):
+            args += ["--image-max-tokens", str(MAX_IMAGE_TOKENS)]
     return args
 
 
@@ -79,24 +104,71 @@ class LlamaServer:
         self._log_dir = log_dir
         self._on_status = on_status
         self._proc: subprocess.Popen[bytes] | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._changed = threading.Condition(self._lock)
         self._generation = 0
+        self._settings: ModelSettings | None = None
         self.backend: OpenAICompatBackend | None = None
         self.status: Status = {"state": "stopped", "alias": None, "detail": ""}
 
-    def _set(self, state: str, alias: str | None, detail: str = "") -> None:
+    @property
+    def pid(self) -> int | None:
+        """PID of the live managed child, when there is one."""
+        with self._lock:
+            return self._proc.pid if self._proc and self._proc.poll() is None else None
+
+    def _set(self, state: str, alias: str | None, detail: str = "", *, reason: str = "") -> None:
         self.status = {"state": state, "alias": alias, "detail": detail}
+        if reason:
+            self.status["reason"] = reason
+        self._changed.notify_all()
         self._on_status(dict(self.status))
 
     def start(self, settings: ModelSettings) -> None:
         """Release the model lock during health checks and server startup."""
         with self._lock:
-            self._generation += 1
-            generation = self._generation
-            old, self._proc = self._proc, None
-            self.backend = None
-            self._set("starting", settings.alias, "Loading the model")
+            self._settings = deepcopy(settings)
+            self._launch(self._settings)
+
+    def _launch(self, settings: ModelSettings, *, warming: bool = False) -> None:
+        self._generation += 1
+        generation = self._generation
+        old, self._proc = self._proc, None
+        self.backend = None
+        self._set("warming" if warming else "starting", settings.alias, "Loading the model")
         threading.Thread(target=self._start, args=(settings, generation, old), daemon=True).start()
+
+    def unload(self, reason: str = "idle") -> None:
+        """Release a managed model while retaining the settings needed to wake it."""
+        with self._lock:
+            settings = self._settings
+            if settings is None or settings.external_url or self.status["state"] != "ready":
+                return
+            self._generation += 1
+            child, self._proc = self._proc, None
+            self.backend = None
+            self._set("standby", settings.alias, reason=reason)
+        # Outside the lock, as in stop(): status and pid reads don't wait on the process.
+        self._terminate(child)
+
+    def ensure_warm(
+        self, timeout_s: float = WARM_WAIT_S, cancelled: Callable[[], bool] | None = None
+    ) -> bool:
+        """Join an existing startup or wake the managed server from standby. The wait ends
+        early when ``cancelled`` turns true (Stop or the kill switch); loading goes on."""
+        with self._changed:
+            if self.status["state"] == "standby" and self._settings is not None:
+                self._launch(self._settings, warming=True)
+            generation = self._generation
+            deadline = time.monotonic() + timeout_s
+            while (
+                self.status["state"] in {"starting", "warming"} and self._generation == generation
+            ):
+                left = deadline - time.monotonic()
+                if left <= 0 or (cancelled is not None and cancelled()):
+                    break
+                self._changed.wait(min(_WAIT_SLICE_S, left))
+            return self._generation == generation and self.status["state"] == "ready"
 
     def _start(
         self,
@@ -129,7 +201,10 @@ class LlamaServer:
                 # The GPU could not load the model (an old or broken driver, too little GPU
                 # memory): keep its log and run on the processor (2026-12-05).
                 log = self._log_dir / "llama-server.log"
-                log.replace(self._log_dir / "llama-server-gpu.log")
+                with self._lock:
+                    if self._generation != generation:
+                        return
+                    log.replace(self._log_dir / "llama-server-gpu.log")
                 cpu = available_runtime(self._log_dir, "") or binary
                 on_cpu = dataclasses.replace(m, gpu_layers=0, device="", llama_server=str(cpu))
                 try:
@@ -158,7 +233,7 @@ class LlamaServer:
                     )  # fmt: skip
                 self._proc = proc
 
-            deadline = time.monotonic() + 180
+            deadline = time.monotonic() + LOAD_DEADLINE_S
             while self._generation == generation and time.monotonic() < deadline:
                 if proc.poll() is not None:
                     raise _LoadFailed
@@ -187,7 +262,9 @@ class LlamaServer:
         note: str = "",
     ) -> None:
         try:
-            backend = OpenAICompatBackend(m.alias, base_url, api_key=key, engine="llama.cpp")
+            backend = OpenAICompatBackend(
+                m.alias, base_url, api_key=key, engine="llama.cpp", supports_thinking=True
+            )
             backend.check(timeout_s=5)
         except Exception as exc:
             raise RuntimeError(f"Cannot reach the local model server: {exc}") from exc

@@ -31,7 +31,6 @@
 
   let { store, guided = false }: { store: SettingsStore; guided?: boolean } = $props();
   const s = $derived(store.s);
-  const dirty = $derived(store.dirty);
 
   let cat = $state<Catalog>();
   let setupState = $state<Setup>({ state: "idle" });
@@ -49,7 +48,7 @@
   const sight = $derived(visionRows.find((r) => r.current));
   const downloading = $derived(["downloading", "verifying", "configuring"].includes(setupState.state));
   const measuring = $derived(core.model.state === "measuring");
-  const blocked = $derived(dirty || !core.connected || measuring || switching !== "");
+  const blocked = $derived(!core.connected || measuring || switching !== "");
 
   const WHERE: Record<Runs, string> = { gpu: "on the GPU", partial: "partly on the GPU", cpu: "on the CPU", too_big: "on the CPU" };
   const RUNS: Record<Runs, string> = { gpu: "Runs on the GPU", partial: "Partly on the GPU", cpu: "Runs on the CPU", too_big: "Too big for this computer" };
@@ -216,7 +215,7 @@
 
   {#if current?.better && core.model.state !== "missing"}
     <div class="tip">
-      <span><b>Your graphics card can run this model{current.better === "partial" ? ", partly," : ""} much faster.</b> SPA sizes it for the GPU and restarts it.</span>
+      <span><b>Your GPU can run {current.better === "partial" ? "part of this model" : "this model"}.</b> Switching restarts the model. Use the speed test below to compare performance.</span>
       <button class="primary" onclick={() => current && use(current)} disabled={blocked || downloading}>Use the GPU</button>
     </div>
   {/if}
@@ -254,7 +253,6 @@
     </div>
   {/if}
 
-  {#if dirty}<p class="note">Save or discard your changes first; switching models saves right away.</p>{/if}
   {#if error}<p class="note err" role="alert">{error}</p>{/if}
 </section>
 

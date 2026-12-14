@@ -89,6 +89,9 @@ def mcp_url_problem(url: str) -> str | None:
     """Why SPA won't connect to this MCP server URL, or None (ADR-0031)."""
     try:
         parts = urlsplit(url.strip())
+        # urlsplit defers numeric and range validation until the port is read.
+        if parts.port == 0:
+            return "use a port from 1 to 65535"
     except ValueError:
         return "this is not a valid URL"
     if parts.scheme not in ("http", "https") or not parts.hostname:

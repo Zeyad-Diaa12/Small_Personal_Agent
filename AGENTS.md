@@ -94,7 +94,43 @@ with Undo, asks before an unrequested clipboard use and lets watching tools repe
 the loaded local model itself deciding the route and whether a task worked, with one automatic
 retry only where nothing can happen twice (ADR-0054), and sending to an email address or phone
 number that neither the user nor anything SPA read ever gave stopped, first to be looked up and
-then asked about (ADR-0055).
+then asked about (ADR-0055), and code, not the model, deciding per step when the model thinks
+harder, raised by real failures, lowered by verified steps, measured per model and surface and
+never returning thinking text (ADR-0056), and after outside text a copy or move the user did not
+name asking once, before per-tool overrides and Auto mode, with every task recording who started
+it (`user`, `summon`, `watch`) (ADR-0057), and the local model unloaded after an idle time with
+SPA under 200 MB in standby and one priority arbiter for it (user, then proactive, then learning)
+(ADR-0058), and the companion as a control center with a HUD, a Summon hotkey whose selection
+read is opt-in, text-only and never stored, and one presence reducer driven by real events
+(ADR-0059), and proactive watches checked by code first with an inbox, quiet hours and a
+`limit_watch_runs` firewall no override can open, amended with generic revocable MCP read grants,
+a `propose_watch` tool, a reminder lane, display minimization and click-only digests (ADR-0060), and approved local routines rehearsed by a dry run and reflexes for proven skills (ADR-0061), and every SPA
+shortcut changeable in one `companion.shortcuts` block, where the stop key can't be turned off,
+a new global key is registered before the old one is released, and the stop key is cached so it
+works at startup (ADR-0062), and a Windows app catalog combining Start-menu shortcuts with
+packaged Shell AppsFolder apps via ctypes COM, a read-only `find_app` search tool, and
+`launch_app` focusing an already-open window instead of starting a second copy (ADR-0063),
+and one Automations UI with structured routines stored separately from Markdown skills,
+rehearsed same-volume no-overwrite Act file moves, and a frozen-argument Ask-later approval queue (ADR-0064),
+and reviewed automation edits, acknowledged notices, scoped local tasks and conversation
+invitations from approved connected reads (ADR-0065),
+and one approval that lets SPA work in an app for a task while sending, deleting and paying still
+ask, an `ask_user` tool that ends the task with a question, and computer use that refuses a label
+it cannot find and never reports text it could not see go in (ADR-0066),
+and one real click when a background press changed nothing, never repeating what pays, deletes or
+sends (ADR-0067),
+and an offline-first curated MCP marketplace of verified remote streamable-HTTP servers plus
+opt-in official MCP Registry search, with atomic one-click OAuth or key-based Connect (ADR-0068),
+and windows read as data with control numbers that stay, whole forms filled in one checked call
+(`computer__fill`, `browser_fill`) that never presses Enter or a button, real keys or a refusal in
+web-based apps, and UI Automation only to find, focus, scroll and tell where a web dialog ends
+(ADR-0069), and task evidence,
+short-lived visual grounding and isolated practice environments (ADR-0070), and SPA's own
+pixel-art pointer that shows where it acts without ever moving the user's mouse, never focused,
+click-through and left out of screenshots, with "Use my mouse" removed (ADR-0071), and anchored
+structured compaction, task working ledgers, evidence-based finish hooks, tool circuit breakers,
+cross-step schema learning, strategy escalation, exact-action approval digest binding, and
+incident-to-eval / consequence-coverage gates (ADR-0072).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

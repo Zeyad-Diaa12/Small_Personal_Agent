@@ -6,7 +6,10 @@ from collections.abc import Callable
 from typing import Any
 
 from spa_core.integrations import code_hosts, local_apps, private_windows
+from spa_core.integrations.cua.constants import COORDS
 from spa_core.integrations.cua.schema import as_int, step_actions
+from spa_core.integrations.cua_grounding import Row
+from spa_core.shared import page_signals
 
 
 def not_answering(text: str, structured: dict[str, Any]) -> bool:
@@ -49,6 +52,92 @@ def runs_code(tool: str, t: dict[str, Any], outer: dict[str, Any]) -> bool:
     pid = as_int(t.get("pid", outer.get("pid")))
     window = as_int(t.get("window_id", outer.get("window_id")))
     return code_hosts.window_runs_code(pid, window)
+
+
+# Controls that act when pressed; a longer name on anything else (a list row, a paragraph) that
+# happens to hold "send" or "delete" is only text.
+_ACTING = ("Button", "SplitButton", "MenuItem", "Hyperlink")
+_SHORT_NAME = 3
+# Fields where Enter looks something up instead of sending it.
+_LOOKUP = ("search", "find", "filter", "address", "url", "go to", "بحث", "ابحث", "عنوان")
+
+
+def focus_denied(message: str) -> bool:
+    """Driver failures that explicitly confirm focus was refused before delivery."""
+    message = message.casefold()
+    return (
+        message.startswith("bring_to_front:") and "foreground activation failed" in message
+    ) or (message.startswith("foreground_unavailable:") and "no input was sent" in message)
+
+
+def is_lookup(name: str) -> bool:
+    """Whether a field is for looking something up, not part of what is sent."""
+    return page_signals.mentions(name, _LOOKUP)
+
+
+def finishes(name: str) -> bool:
+    """Whether a press of a control named ``name`` must never be repeated by SPA (ADR-0067):
+    it may pay, delete, send or share, or it has no name to tell."""
+    return (
+        not name.strip()
+        or page_signals.kind(name) is not None
+        or page_signals.sends(name)
+        or page_signals.grants(name)
+    )
+
+
+def _pressed_kind(name: str, *, local: bool) -> str | None:
+    kind = page_signals.kind(name)
+    if kind is not None:
+        return kind
+    return "send" if not local and page_signals.sends(name) else None
+
+
+def commits(
+    remote: str,
+    args: dict[str, Any],
+    row: Row | None,
+    *,
+    local: bool,
+    cursor: tuple[str, str, str] | None = None,
+) -> str | None:
+    """What a call would finish that an app-wide answer does not cover (ADR-0066): "payment",
+    "delete", "send", or "point" for a press SPA cannot name. ``cursor`` is the field the cursor
+    is in (role, name, id), when SPA knows it. A false alarm only asks once more."""
+    if remote in ("click", "double_click", "right_click"):
+        if row is None:
+            # A point of a screenshot: it may be the Send button of an app that sends.
+            return "point" if not local and any(k in args for k in COORDS) else None
+        acts = row.role in _ACTING or 0 < len(row.name.split()) <= _SHORT_NAME
+        return _pressed_kind(row.name or row.ident, local=local) if acts else None
+    if remote == "invoke_menu":
+        path = args.get("path")
+        last = str(path[-1]) if isinstance(path, list) and path else str(path or "")
+        return _pressed_kind(last, local=local)
+    if remote == "type_text":
+        text = str(args.get("text") or "")
+        # A line break sends a message in many chat boxes; a document only gets a new line.
+        breaks = "\n" in text or "\r" in text
+        return "send" if breaks and not local and (row is None or row.role != "Document") else None
+    if remote not in ("press_key", "hotkey"):
+        return None
+    raw = args.get("keys", args.get("key"))
+    keys = {str(k).strip().casefold() for k in (raw if isinstance(raw, list) else [raw]) if k}
+    if len(keys) == 1:
+        keys = {k for k in next(iter(keys)).split("+") if k}
+    held = {str(k).casefold() for k in args.get("modifiers") or []}
+    keys |= held
+    if keys & {"delete", "del"} and cursor is None:
+        return "delete"
+    if local:
+        return None
+    if keys & {"enter", "return"}:
+        plain = not keys & {"ctrl", "control", "alt", "cmd", "win"}
+        looked_up = cursor is not None and is_lookup(f"{cursor[1]} {cursor[2]}")
+        return None if plain and looked_up else "send"
+    if "alt" in keys and any(len(k) == 1 and k.isalpha() for k in keys):
+        return "point"  # Alt and a letter presses whatever control has that letter
+    return None
 
 
 def typed_into(remote: str, args: dict[str, Any], extra: list[str]) -> list[str]:

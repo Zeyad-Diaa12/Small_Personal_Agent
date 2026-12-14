@@ -87,3 +87,10 @@ view gets no updater permission. It brings `reqwest` with `rustls` (Apache-2.0 o
 Mozilla's root certificates (CDLA-Permissive-2.0), and `zip`, `tar` and `tempfile` (MIT or
 Apache-2.0). All are permissive and compatible with Apache-2.0; the build lists them in
 `THIRD_PARTY_NOTICES.txt`.
+
+**Note (2026-12-10): `windows` Win32 UIA/COM features in the companion.** `windows` 0.62 (MIT or
+Apache-2.0, already present for Win32 windowing) enables `Win32_Foundation`, `Win32_System_Com`,
+`Win32_System_Threading`, `Win32_UI_Accessibility`, and `Win32_UI_WindowsAndMessaging` in
+`companion/src-tauri/Cargo.toml` for the opt-in Summon selection reader ([ADR-0059](0059-control-center-summon-and-presence.md)).
+It is called strictly from Rust inside the global-shortcut handler; the web view gets no
+accessibility or clipboard permissions.

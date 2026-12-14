@@ -66,18 +66,13 @@
     });
   });
 
-  /** Save a change to the cloud settings at once, like other choices on this page. */
+  /** Save a change to the cloud settings at once via `settings.patch`, never deadlocking on
+   * unrelated unsaved edits in other tabs. */
   async function apply(patch: Record<string, unknown>): Promise<boolean> {
-    if (store.dirty) {
-      error = "Save or discard your other changes first.";
-      return false;
-    }
     error = "";
-    Object.assign(s.cloud, patch);
-    await store.save();
-    if (store.error) {
-      error = store.error;
-      store.discard(); // nothing else was being edited, so this only drops the refused change
+    const ok = await store.patch({ cloud: patch }, "Cloud settings saved");
+    if (!ok) {
+      error = store.error || "Could not save cloud settings.";
       return false;
     }
     return true;

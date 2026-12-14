@@ -117,10 +117,25 @@ _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 APPROVAL_MODES = ("manual", "auto")
 TOOL_APPROVAL_CHOICES = ("ask", "never")  # ADR-0051 (omitted = default)
 LEARNING_MODES = ("auto", "suggest", "off")  # ADR-0047
-OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 60, 200
+OLD_DEFAULT_STEPS, DEFAULT_STEPS, MAX_STEPS = 12, 50, 200
 BROWSERS = ("auto", "edge", "chrome", "brave")  # ADR-0042
 MAX_LOCAL_APPS = 50
 MAX_USER_SITES = 200
+EFFORT_MODES = ("off", "auto", "always")  # ADR-0056
+PROACTIVITY_LEVELS = ("off", "notice", "suggest", "act")  # ADR-0060, ADR-0061
+DEFAULT_IDLE_UNLOAD, MAX_IDLE_UNLOAD = 15, 24 * 60  # minutes; 0 = stay loaded (ADR-0058)
+_CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def clock_time(value: Any, default: str) -> str:
+    """A time of day as ``HH:MM`` (24 hours), or ``default``."""
+    if isinstance(value, str):
+        text = value.strip()
+        if re.fullmatch(r"\d:[0-5]\d", text):
+            text = "0" + text
+        if _CLOCK.fullmatch(text):
+            return text
+    return default
 
 
 def app_key(name: str) -> str:
@@ -166,6 +181,8 @@ class Settings:
     mcp_servers: list[McpServerSettings] = field(default_factory=list)
     computer_use: bool = False
     computer_foreground: bool = True
+    # ADR-0071: SPA's own pointer shows where it acts; the user's mouse is never moved.
+    computer_pointer: bool = True
     local_apps: list[str] = field(default_factory=list)
     browser_use: bool = False
     browser: str = "auto"
@@ -182,15 +199,38 @@ class Settings:
     routing: bool = False
     # ADR-0052: the companion checks for a new version at most once a day; the user can turn it off.
     update_check: bool = True
+    # ADR-0056: whether SPA lets the model think harder on a hard step ("auto"), never, or always.
+    effort_mode: str = "auto"
+    # ADR-0058: minutes without use before the local model is unloaded to free memory; 0 = never.
+    idle_unload_minutes: int = DEFAULT_IDLE_UNLOAD
+    # ADR-0060, ADR-0061: what watches may do on their own. Off until the user chooses.
+    proactivity_level: str = "off"
+    # ADR-0060: no notices between these times (local clock, may pass midnight).
+    quiet_hours_enabled: bool = True
+    quiet_hours_start: str = "22:00"
+    quiet_hours_end: str = "08:00"
 
     def __post_init__(self) -> None:
         self.max_steps = max(1, min(int(self.max_steps), MAX_STEPS))
         self.memory_paused = self.memory_paused is True
         self.computer_use = self.computer_use is True
         self.computer_foreground = self.computer_foreground is not False
+        self.computer_pointer = self.computer_pointer is not False
         self.update_check = self.update_check is not False
         self.outcome_check = self.outcome_check is not False
         self.routing = self.routing is True
+        if self.effort_mode not in EFFORT_MODES:
+            self.effort_mode = "auto"
+        try:
+            minutes = int(self.idle_unload_minutes)
+        except (TypeError, ValueError):
+            minutes = DEFAULT_IDLE_UNLOAD
+        self.idle_unload_minutes = max(0, min(minutes, MAX_IDLE_UNLOAD))
+        if self.proactivity_level not in PROACTIVITY_LEVELS:
+            self.proactivity_level = "off"
+        self.quiet_hours_enabled = self.quiet_hours_enabled is not False
+        self.quiet_hours_start = clock_time(self.quiet_hours_start, "22:00")
+        self.quiet_hours_end = clock_time(self.quiet_hours_end, "08:00")
         self.local_apps = clean_app_names(self.local_apps)
         self.browser_use = self.browser_use is True
         if self.browser not in BROWSERS:
@@ -233,7 +273,7 @@ class Settings:
     def from_dict(cls, data: dict[str, Any]) -> Settings:
         model = ModelSettings(**known_fields(ModelSettings, data.get("model", {})))
         cloud = CloudSettings(**known_fields(CloudSettings, data.get("cloud", {})))
-        companion = CompanionSettings(**known_fields(CompanionSettings, data.get("companion", {})))
+        companion = CompanionSettings.from_dict(data.get("companion", {}))
         servers = [
             McpServerSettings(**known_fields(McpServerSettings, s))
             for s in data.get("mcp_servers", [])

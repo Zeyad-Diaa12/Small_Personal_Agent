@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,9 +17,17 @@ from spa_model import Image, ToolSpec
 
 RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
 
+# Set around managed calls. Only the immediately preceding model decision can
+# use a point, and only on the same image object sent in that request.
+decision_image: ContextVar[Image | None] = ContextVar("decision_image")
+
 
 class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
+
+
+class EffectUnknown(ToolFailed):
+    """The operation was dispatched, but the adapter lost confirmation."""
 
 
 class NeedsUser(Exception):
@@ -43,19 +52,28 @@ class NeedsUser(Exception):
 
 
 class ToolText(str):
-    """A tool result with images attached (ADR-0030). Everywhere else it is just its text, so
-    the audit log, events and saved chats never see the images."""
+    """A tool result with optional images (ADR-0030) and adapter-verified commit confirmation
+    (ADR-0070). Everywhere else it is just its text, so logs and saved chats never see images."""
 
     images: tuple[Image, ...]
+    confirmed: bool
 
-    def __new__(cls, text: str, images: tuple[Image, ...] = ()) -> ToolText:
+    def __new__(
+        cls, text: str, images: tuple[Image, ...] = (), *, confirmed: bool = False
+    ) -> ToolText:
         obj = super().__new__(cls, text)
         obj.images = tuple(images)
+        obj.confirmed = bool(confirmed)
         return obj
 
 
 def images_of(result: str) -> tuple[Image, ...]:
     return result.images if isinstance(result, ToolText) else ()
+
+
+def is_confirmed(result: str) -> bool:
+    """Whether a trusted adapter structurally observed a commit action complete."""
+    return bool(isinstance(result, ToolText) and result.confirmed)
 
 
 @dataclass
@@ -71,6 +89,8 @@ class Tool:
     source: str = "builtin"  # Display name
     server_identity: str = ""
     remote_name: str = ""
+    # Used only for task feedback. Server hints never lower risk or grant access.
+    declared_read: bool = False
 
     @property
     def permission_key(self) -> str:
@@ -87,7 +107,8 @@ class Tool:
     # A one-time hint from the user's own words, as (message, key), when the call likely is
     # not what they meant; the same call again goes ahead (ADR-0042 note). It gets everything
     # the user typed in the chat (with their default apps), and their latest message alone.
-    steer: Callable[[dict[str, Any], str, str], tuple[str, str] | None] = field(
+    # A third item is the reason for a card when the model insists without asking (ADR-0066).
+    steer: Callable[[dict[str, Any], str, str], tuple[str, ...] | None] = field(
         default=lambda a, words, latest: None
     )
     # Whether the tool is sent with every request, from what the user wrote in this chat. When
@@ -124,11 +145,20 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # Whether the result returns text read from a file on this computer (even inside an allowed
+    # folder, a saved attachment or shared document can plant copy/move instructions; ADR-0057).
+    reads_text: bool = False
     # Whether the result can carry the user's own data (the clipboard, recall, an MCP server
     # reaching the user's accounts, a page of the user's own sites). A call that reads files
     # counts without this (``reads``). Once a chat read both this and outside text, sending
     # data off the computer asks (ADR-0041).
     private: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
+    # The one app (by its program) a call works in, when one answer may cover that app for the
+    # rest of a task (ADR-0066); None = the answer covers only this tool.
+    app: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # What the call would finish that such an answer never covers: "send", "delete", "payment",
+    # or "point" for a press SPA cannot name.
+    commits: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
     # Internal arguments resolved once, before policy and approval.
     prepare: Callable[[dict[str, Any]], dict[str, Any]] = field(default=lambda a: a)
     # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so

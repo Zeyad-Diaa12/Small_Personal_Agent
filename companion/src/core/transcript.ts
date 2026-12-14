@@ -12,15 +12,35 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "user", text: p.text ?? "", ...(p.attachments?.length ? { attachments: p.attachments } : {}) });
       break;
     case "agent.message":
-      add({ kind: "agent", text: p.text });
+      add({ kind: "agent", text: p.text, ...(p.notice_source ? { noticeSource: p.notice_source } : {}) });
       break;
     case "tool.started":
       // recall_chat shows as its "Looked back" step (agent.recalled), with what it found; a
-      // memory change as its own step with Undo (memory.changed). A refusal still shows, as a
-      // failed step.
-      if (p.tool === RECALL_TOOL || MEMORY_TOOLS.has(p.tool)) break;
-      add({ kind: "tool", text: p.tool, detail: summarize(p.arguments), status: "running" });
+      // memory change as its own step with Undo (memory.changed), and a question as SPA's
+      // message. A refusal still shows, as a failed step.
+      if (p.tool === RECALL_TOOL || p.tool === ASK_TOOL || MEMORY_TOOLS.has(p.tool)) break;
+      add({
+        kind: "tool",
+        text: p.tool,
+        detail: summarize(p.arguments),
+        status: "running",
+        ...(typeof p.effort_rung === "number" && p.effort_rung > 0 ? { effort_rung: p.effort_rung } : {}),
+      });
       break;
+    case "agent.effort": {
+      const rung = Number(p.rung ?? 0);
+      if (rung > 0) {
+        for (let i = chat.length - 1; i >= 0; i--) {
+          const c = chat[i];
+          if (c.kind === "tool" && c.status === "running") {
+            c.effort_rung = Math.max(c.effort_rung ?? 0, rung);
+            break;
+          }
+          if (c.kind === "user" || c.kind === "agent") break;
+        }
+      }
+      break;
+    }
     case "tool.finished":
       finishTool(chat, p.tool, "ok", p.preview);
       break;
@@ -34,7 +54,16 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       if (p.answer === "reject") add({ kind: "info", text: "You rejected the action." });
       break;
     case "task.completed":
-      add({ kind: "agent", text: p.answer, task_id: p.task_id ?? undefined, saveable: Boolean(p.saveable) });
+      add({
+        kind: "agent",
+        text: p.answer,
+        task_id: p.task_id ?? undefined,
+        saveable: Boolean(p.saveable),
+        outcome: p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done",
+        // Old chat events can contain model-invented buttons, including a literal "Other".
+        ...(p.outcome === "asked" && p.choices_grounded === true && p.choices?.length
+          ? { choices: p.choices.map(String) } : {}),
+      });
       break;
     case "task.failed": {
       const why = explain(p.error);
@@ -95,6 +124,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
   }
 }
 
+/** SPA's tool for asking the user a question (ADR-0066). */
+const ASK_TOOL = "ask_user";
+
 /** SPA's memory tools (ADR-0036); their changes show through memory.changed. */
 export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile", "set_default_app"]);
 
@@ -143,8 +175,12 @@ function finishTool(chat: ChatItem[], tool: string, status: "ok" | "failed", pre
   return false;
 }
 
-function summarize(args: Record<string, unknown>): string {
+export function summarizeArgs(args: Record<string, unknown> | undefined): string {
   const v = Object.values(args ?? {}).filter((x) => typeof x === "string") as string[];
-  const s = v[0] ?? JSON.stringify(args);
+  const s = v[0] ?? (args ? JSON.stringify(args) : "");
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
+}
+
+function summarize(args: Record<string, unknown>): string {
+  return summarizeArgs(args);
 }

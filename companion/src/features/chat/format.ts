@@ -24,6 +24,17 @@ export const label = (tool: string) => tool.replace(/^[^_]+__/, "").replaceAll("
 /** The end of a long value (paths are most telling at the end). */
 export const tailOf = (s: string, n = 34) => (s.length > n ? `…${s.slice(-n)}` : s);
 
+/** The start of the first line (error messages are most telling at the start). */
+export const headOf = (s: string, n = 80) => {
+  const first = s.split(/\r?\n/, 1)[0].trim();
+  return first.length > n ? `${first.slice(0, n)}…` : first;
+};
+
+/** The button for one scope of an approval, naming the app or site it covers. */
+export function scopeLabel(scope: string, forWhat?: string): string {
+  return scope === "task" && forWhat ? `Allow ${forWhat} for this task` : (SCOPE[scope] ?? scope);
+}
+
 /** Who wrote a recalled excerpt (ADR-0034). A tool result may hold text written by others. */
 export function speakerLabel(speaker: string): string {
   if (speaker === "user") return "You";
@@ -42,5 +53,6 @@ export function when(ms: number): string {
 
 /** An approval's arguments as [name, value] rows. */
 export function argRows(args: Record<string, unknown>): [string, string][] {
-  return Object.entries(args).map(([k, v]) => [k.replaceAll("_", " "), typeof v === "string" ? v : JSON.stringify(v)]);
+  return Object.entries(args).filter(([key]) => !key.startsWith("_"))
+    .map(([k, v]) => [k.replaceAll("_", " "), typeof v === "string" ? v : JSON.stringify(v)]);
 }

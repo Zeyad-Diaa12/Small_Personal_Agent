@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -13,6 +14,7 @@ from spa_core.integrations.browser.session import BrowserUnavailable
 from spa_core.shared.text import shield
 from spa_core.shared.urls import host_of, redact
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
+from spa_core.tools.builtin.apps import own_browser_steer
 from spa_core.tools.builtin.browser.runner import (
     MAX_WAIT_S,
     NOT_INSTRUCTIONS,
@@ -20,9 +22,14 @@ from spa_core.tools.builtin.browser.runner import (
     number_param,
     url_domain,
 )
+from spa_core.tools.builtin.browser.vision import visual_read
 
 
-def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
+def navigation_tools(
+    b: BrowserRunner, common: dict[str, Any], spa_browser: Callable[[], str | None] = lambda: None
+) -> list[Tool]:
+    """``spa_browser`` gives the id of SPA's browser."""
+
     def _url(a: dict[str, Any]) -> str:
         url = str(a.get("url", "")).strip()
         if urlparse(url).scheme not in ("http", "https"):
@@ -60,6 +67,7 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
     def read(a: dict[str, Any]) -> str:
         query = a.get("query") or None
         out = b.run(lambda page: None, diff=False)
+        explicit = a.get("include_screenshot") is True
         if query and b.current:
             found = reader.only(b.current, str(query))
             if found.elements:
@@ -70,7 +78,12 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                     + reader.format_view(b.current)
                 )
             url = redact(b.current.url)
-            return f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
+            out = f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
+            if explicit or len(found.elements) != 1:
+                return visual_read(b, out, [e.n for e in found.elements])
+            return out
+        if explicit or (b.current and not b.current.elements):
+            return visual_read(b, out)
         return out
 
     def scroll(a: dict[str, Any]) -> str:
@@ -135,6 +148,7 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             ),
             risk="sensitive",
             run=open_url,
+            steer=lambda a, words, latest: own_browser_steer(latest, spa_browser()),
             side_effects=("network",),
             sends=lambda a: not is_link_here(a),
             sends_to=lambda a: f"site:{host_of(str(a.get('url', '')))}",
@@ -146,7 +160,14 @@ def navigation_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         tool(
             "browser_read",
             "Read the page in SPA's browser: numbered elements and text.",
-            object_schema([], query=text_param("Only elements and lines mentioning this.")),
+            object_schema(
+                [],
+                query=text_param("Only elements and lines mentioning this."),
+                include_screenshot={
+                    "type": "boolean",
+                    "description": "Request a visual hint if text is insufficient.",
+                },
+            ),
             risk="read_only",
             run=read,
             supersedes=lambda a: "browser:read",

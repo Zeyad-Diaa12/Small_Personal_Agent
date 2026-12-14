@@ -1,0 +1,66 @@
+# ADR-0070 — Task evidence, visual grounding and isolated practice
+
+- Accepted on 2026-12-14 for the first three phases of the [harness review](../research/2026-12-14-small-model-harness.md).
+
+## Context
+
+An unrelated successful read could clear a pending operation. Alternating selections
+escape consecutive repeat checks. Busy interfaces can still hide the relevant target.
+
+## Decision
+
+1. Keep bounded task evidence in RAM through folding. Use adapter observations and tool
+   risk to preserve unresolved effects and break cycles. Derive checks in code, keep the
+   existing permission and audit path and start fresh on each new task.
+2. Prefer structured targets. Use the active model and existing image permissions for
+   short-lived numbered visual hints. Keep original window coordinates and expire image
+   access after the next decision. Windows can draw marks in memory via GDI+. Keep the
+   structured observation when visual evidence is missing or unsafe.
+3. Build offline practice fixtures under eval with synthetic temporary state and independent
+   graders. Separate them from evaluation cases. No training, export or live accounts.
+
+## Alternatives and consequences
+
+Persistent history risks stale identifiers. Another resident model adds memory pressure.
+Model-written checks can validate the wrong goal. Adapter evidence is narrower and testable.
+Generic operations without a receipt can remain uncertain. No new dependencies. See
+ADR-0015, ADR-0017, ADR-0019, ADR-0030, ADR-0046 and ADR-0069.
+
+## Amendment (2026-12-14): a claim of done that no step backs
+
+The 4B model pressed the button that opens a new message, then answered that the message was
+sent. The judging model (ADR-0054) agreed with a chance of 0.79. Code now checks this kind of
+claim:
+
+- Each step records whether it could commit something: a press SPA marked as sending, paying
+  or deleting (`commit_scope`), or any other tool that is not read-only.
+- When the user's message asked SPA to send, reply, pay, order, book or post (a request, not a
+  question such as "what did Dana send me?"), the final answer says it was done (English and
+  Arabic words in `shared/intents.py`, negations excluded), and no step of the task could have
+  done it, the model is told so once and continues. An answer that still says so
+  starts with a line telling the user SPA did not send or submit anything in this task.
+- A task without any tool step is only talk and is not checked.
+
+## Amendment (2026-12-14): observing commit outcomes instead of always reporting unsure
+
+Marking every finishing click (`send`, `delete`, `payment`) unconditionally `unconfirmed` caused
+two opposite errors in practice: a rejected form submission (validation error shown while the
+submit button stayed active) was left ambiguous instead of failing, while a completed submission
+that briefly showed a disabled progress state still ended with stacked "not sure" warnings.
+
+- Desktop (`cua/driver.py`, `cua/diffing.py`) and browser (`browser/interaction.py`) adapters now
+  observe structural post-commit transitions after a finishing click (settling briefly when the
+  button becomes disabled or a transient progress state is shown, without ever repeating the
+  click).
+- When a new validation error appears while the commit button remains enabled, the adapter raises
+  `ToolFailed` with the observed error so the model can fix the problem instead of claiming
+  success.
+- When the adapter structurally observes completion without error (window or dialog closed, URL
+  navigated, or commit button disappeared with filled fields cleared or confirmation text shown),
+  it marks the result with `ToolText(..., confirmed=True)`. `StepExecutor` clears `uncertain_effect`
+  only for adapter-confirmed results; unverified tools, timeouts, and generic MCP writes stay
+  unconfirmed.
+- When an unconfirmed desktop or browser action has not yet been followed by a read-only
+  observation, the controller nudges the model once to read the window or page before answering.
+- The companion chat view avoids stacking a second fallback uncertainty banner when SPA's reply
+  already carries an uncertainty or unbacked-claim notice.

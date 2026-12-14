@@ -1,6 +1,6 @@
 # ADR-0053: Fewer limits on the model
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (an app the user did not name)
 - **Date:** 2026-12-10
 - **Deciders:** maintainer
 - **Related:** [harness review](../research/2026-12-10-harness-review.md),
@@ -61,3 +61,9 @@ step ceiling, and the one-time note when a model says it cannot.
   rows get tests of the rule itself, and the `desktop` and `browser` suites show that nothing
   got worse.
 - **Revisit** a row if reports show SPA acting on a guess the user would not have made.
+
+## Note (2026-12-11)
+
+[ADR-0063](0063-windows-app-catalog.md) amends the first row: when exactly one running app
+fits a request that named none, the one-time unnamed-app launch hint is skipped and
+`launch_app` brings that existing window to the front instead of asking first.

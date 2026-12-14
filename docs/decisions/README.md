@@ -47,7 +47,7 @@ Every significant technical or design decision is recorded here as an
 | [0028](0028-chat-compaction.md) | Summarizing long chats | Accepted |
 | [0029](0029-deferred-tools.md) | Large tool sets, loaded on demand | Accepted |
 | [0030](0030-vision.md) | Letting the model see screenshots | Accepted |
-| [0031](0031-remote-mcp-servers-and-secrets.md) | Remote MCP servers, their keys, and signing in | Accepted |
+| [0031](0031-remote-mcp-servers-and-secrets.md) | Remote MCP servers, their keys, and signing in | Accepted (amended by 0068) |
 | [0032](0032-skills.md) | Skills the user installs | Accepted |
 | [0033](0033-hardware-aware-performance.md) | Hardware-aware model performance | Accepted |
 | [0034](0034-long-chat-recall.md) | Rolling summaries and recall for long chats | Accepted |
@@ -72,5 +72,22 @@ Every significant technical or design decision is recorded here as an
 | [0053](0053-fewer-limits-on-the-model.md) | Fewer limits on the model | Accepted |
 | [0054](0054-routing-and-outcome-check.md) | Routing and an outcome check by the loaded model | Accepted |
 | [0055](0055-unseen-addresses.md) | Ask before sending to an address SPA has not seen | Accepted |
+| [0056](0056-adaptive-effort.md) | Adaptive effort: code decides when the model thinks harder | Accepted |
+| [0057](0057-unrequested-copy-and-initiator.md) | Ask before an unrequested copy after outside text; who started a task | Accepted |
+| [0058](0058-model-standby-and-inference-arbiter.md) | Model standby when idle, and one arbiter for the model | Accepted |
+| [0059](0059-control-center-summon-and-presence.md) | The companion as control center: HUD, Summon and honest presence | Accepted |
+| [0060](0060-proactive-watches-and-inbox.md) | Proactive watches and an inbox, with a firewall for watch runs | Accepted |
+| [0061](0061-approved-local-routines-and-reflex.md) | Approved local routines, and a reflex path for proven skills | Accepted |
+| [0062](0062-customizable-shortcuts.md) | Customizable shortcuts | Accepted |
+| [0063](0063-windows-app-catalog.md) | Windows app catalog: packaged apps, app search, and focusing running apps | Accepted |
+| [0064](0064-automations-and-ask-later-queue.md) | Unified Automations view, structured routines, and the Ask-later queue | Accepted |
+| [0065](0065-automation-authoring-and-scheduled-tasks.md) | Automation authoring, scheduled tasks and conversation invitations | Accepted |
+| [0066](0066-one-approval-per-app-and-asking-the-user.md) | One approval per app, asking the user, and computer use that notices when nothing happened | Accepted |
+| [0067](0067-using-the-real-mouse.md) | Using the real mouse: one real click when nothing happened, and "Use my mouse" (removed by ADR-0071) | Accepted |
+| [0068](0068-mcp-marketplace.md) | MCP marketplace and one-click connection | Accepted |
+| [0069](0069-windows-as-data-and-filling-forms.md) | Reading windows as data, and filling forms in one step | Accepted |
+| [0070](0070-verified-actions-and-practice.md) | Task evidence, visual grounding and isolated practice | Accepted |
+| [0071](0071-spas-own-pointer.md) | SPA's own pointer for computer use | Accepted |
+| [0072](0072-resilient-recovery-anchored-context-and-verified-gates.md) | Resilient recovery, anchored context compaction, and verified gates | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

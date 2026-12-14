@@ -13,6 +13,9 @@ from spa_core.tools.base import Tool
 Action = Literal["allow", "ask", "deny"]
 Scope = Literal["once", "task", "always"]
 ToolApproval = Literal["default", "ask", "never"]
+# Who started the task (ADR-0057, ADR-0060): the user typing, the user's summon hotkey with a
+# selection, or a watch the user set up. Anything else counts as a watch, the strictest.
+INITIATORS = ("user", "summon", "watch")
 
 NEVER_ALWAYS = ("destructive",)  # §2: "always allow" is never offered for these
 # Side effects whose grants last one task at most: driving app windows can reach anything the
@@ -32,6 +35,9 @@ class Decision:
     # it the first time, and shows the card if the same call comes back (ADR-0027 note).
     clarify: str | None = None
     clarify_key: str | None = None
+    # Why a card asks when the same call comes back after ``clarify``, even for a tool the user
+    # always allows: the model was told to ask and did not (ADR-0066). "" = it goes ahead.
+    insist: str = ""
     # Name of the policy rule that produced this decision (for audit logs and debugging).
     rule: str = ""
 
@@ -60,6 +66,10 @@ class PolicyContext:
     latest_words: str = ""  # the user's latest message alone
     # Addresses SPA has seen besides those in ``user_words`` (``policy.addresses`` keys).
     seen_addresses: frozenset[str] = frozenset()
+    initiator: str = "user"
+    read_text: bool = False
+    approved_routine: bool = False
+    rehearsal_source: Path | None = None
 
 
 PolicyRule = Callable[[PolicyContext], Decision | None]

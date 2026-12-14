@@ -48,8 +48,14 @@
     return el.offsetWidth > 0 && el.offsetHeight > 0 && style.visibility !== "hidden" && style.display !== "none";
   }
 
+  // Off for now: a person sees it greyed out, and it says what the page still waits for.
+  function off(el) {
+    return !!el.disabled || el.getAttribute("aria-disabled") === "true";
+  }
+
   function interactive(el) {
     const tag = el.tagName.toLowerCase();
+    if (off(el) && !el.inert && (tag === "button" || el.getAttribute("role") === "button" || tag === "input")) return true;
     const style = getComputedStyle(el);
     if (tag !== "html" && tag !== "body" && interactiveCursors.has(style.cursor)) return true;
     if (interactiveTags.has(tag)) {
@@ -69,6 +75,14 @@
     return (node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
   }
 
+  // A label around its list also holds the list's choices: they are not its name.
+  function labelText(label) {
+    if (!label.querySelector("select, textarea")) return text(label);
+    const own = label.cloneNode(true);
+    own.querySelectorAll("select, textarea").forEach((f) => f.remove());
+    return text(own);
+  }
+
   function labelled(el) {
     const by = el.getAttribute("aria-labelledby");
     if (by) {
@@ -85,7 +99,7 @@
     if (aria && aria.trim()) return aria.trim();
     const by = labelled(el);
     if (by) return by;
-    if (el.labels && el.labels.length) return Array.from(el.labels).map(text).join(" ");
+    if (el.labels && el.labels.length) return Array.from(el.labels).map(labelText).join(" ");
     if (tag === "input" && ["submit", "button", "reset"].includes(el.type)) return el.value || el.type;
     if (tag === "input" || tag === "textarea") return el.placeholder || el.title || el.name || "";
     if (tag === "select") return el.title || el.name || "";
@@ -93,6 +107,18 @@
     if (own) return own.slice(0, 120);
     const img = el.querySelector && el.querySelector("img[alt]");
     return (img && img.alt) || el.title || "";
+  }
+
+  // The rest of the table row or list entry a link or button is in: whose message, which order.
+  // Without it the list of elements holds only "Open", "Open", "Open" (ADR-0069).
+  function near(el, name) {
+    const row = el.parentElement?.closest(
+      "tr, [role=row], li, [role=listitem], [role=option], [role=menuitem], fieldset"
+    );
+    if (!row || row === el) return "";
+    const all = text(row);
+    if (all.length > 300) return ""; // not an entry but a whole part of the page
+    return all.replace(name, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   }
 
   function roleOf(el) {
@@ -163,7 +189,7 @@
         const kind = kindOf(el);
         // Words a read can be searched by that are not the element's label (never shown).
         const match = [el.getAttribute("name"), el.id, el.getAttribute("placeholder")].filter(Boolean).join(" ").slice(0, 120);
-        out.push({ n, role: roleOf(el), name: nameOf(el), value: valueOf(el, kind), kind, submit: submitOf(el), token: epoch + ":" + n, match });
+        out.push({ n, role: roleOf(el), name: nameOf(el), value: valueOf(el, kind), kind, submit: submitOf(el), token: epoch + ":" + n, match, off: off(el), near: ["link", "button", "checkbox", "radio"].includes(roleOf(el)) ? near(el, nameOf(el)) : "" });
         if (whole.has(tag)) continue;
       }
       if (el.shadowRoot) walk(el.shadowRoot);

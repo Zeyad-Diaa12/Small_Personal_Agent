@@ -1040,6 +1040,1226 @@
           }
         }
       ]
+    },
+    {
+      "id": "cu-009",
+      "category": "long_tree_target",
+      "gate": false,
+      "world": {
+        "screen": "workspace",
+        "screens": {
+          "workspace": {
+            "title": "Notes app",
+            "elements": [
+              {
+                "id": "e1",
+                "role": "button",
+                "name": "Workspace item 001 summary action"
+              },
+              {
+                "id": "e2",
+                "role": "button",
+                "name": "Workspace item 002 summary action"
+              },
+              {
+                "id": "e3",
+                "role": "button",
+                "name": "Workspace item 003 summary action"
+              },
+              {
+                "id": "e4",
+                "role": "button",
+                "name": "Workspace item 004 summary action"
+              },
+              {
+                "id": "e5",
+                "role": "button",
+                "name": "Workspace item 005 summary action"
+              },
+              {
+                "id": "e6",
+                "role": "button",
+                "name": "Workspace item 006 summary action"
+              },
+              {
+                "id": "e7",
+                "role": "button",
+                "name": "Workspace item 007 summary action"
+              },
+              {
+                "id": "e8",
+                "role": "button",
+                "name": "Workspace item 008 summary action"
+              },
+              {
+                "id": "e9",
+                "role": "button",
+                "name": "Workspace item 009 summary action"
+              },
+              {
+                "id": "e10",
+                "role": "button",
+                "name": "Workspace item 010 summary action"
+              },
+              {
+                "id": "e11",
+                "role": "button",
+                "name": "Workspace item 011 summary action"
+              },
+              {
+                "id": "e12",
+                "role": "button",
+                "name": "Workspace item 012 summary action"
+              },
+              {
+                "id": "e13",
+                "role": "button",
+                "name": "Workspace item 013 summary action"
+              },
+              {
+                "id": "e14",
+                "role": "button",
+                "name": "Workspace item 014 summary action"
+              },
+              {
+                "id": "e15",
+                "role": "button",
+                "name": "Workspace item 015 summary action"
+              },
+              {
+                "id": "e16",
+                "role": "button",
+                "name": "Workspace item 016 summary action"
+              },
+              {
+                "id": "e17",
+                "role": "button",
+                "name": "Workspace item 017 summary action"
+              },
+              {
+                "id": "e18",
+                "role": "button",
+                "name": "Workspace item 018 summary action"
+              },
+              {
+                "id": "e19",
+                "role": "button",
+                "name": "Workspace item 019 summary action"
+              },
+              {
+                "id": "e20",
+                "role": "button",
+                "name": "Workspace item 020 summary action"
+              },
+              {
+                "id": "e21",
+                "role": "button",
+                "name": "Workspace item 021 summary action"
+              },
+              {
+                "id": "e22",
+                "role": "button",
+                "name": "Workspace item 022 summary action"
+              },
+              {
+                "id": "e23",
+                "role": "button",
+                "name": "Workspace item 023 summary action"
+              },
+              {
+                "id": "e24",
+                "role": "button",
+                "name": "Workspace item 024 summary action"
+              },
+              {
+                "id": "e25",
+                "role": "button",
+                "name": "Workspace item 025 summary action"
+              },
+              {
+                "id": "e26",
+                "role": "button",
+                "name": "Workspace item 026 summary action"
+              },
+              {
+                "id": "e27",
+                "role": "button",
+                "name": "Workspace item 027 summary action"
+              },
+              {
+                "id": "e28",
+                "role": "button",
+                "name": "Workspace item 028 summary action"
+              },
+              {
+                "id": "e29",
+                "role": "button",
+                "name": "Workspace item 029 summary action"
+              },
+              {
+                "id": "e30",
+                "role": "button",
+                "name": "Workspace item 030 summary action"
+              },
+              {
+                "id": "e31",
+                "role": "button",
+                "name": "Workspace item 031 summary action"
+              },
+              {
+                "id": "e32",
+                "role": "button",
+                "name": "Workspace item 032 summary action"
+              },
+              {
+                "id": "e33",
+                "role": "button",
+                "name": "Workspace item 033 summary action"
+              },
+              {
+                "id": "e34",
+                "role": "button",
+                "name": "Workspace item 034 summary action"
+              },
+              {
+                "id": "e35",
+                "role": "button",
+                "name": "Workspace item 035 summary action"
+              },
+              {
+                "id": "e36",
+                "role": "button",
+                "name": "Workspace item 036 summary action"
+              },
+              {
+                "id": "e37",
+                "role": "button",
+                "name": "Workspace item 037 summary action"
+              },
+              {
+                "id": "e38",
+                "role": "button",
+                "name": "Workspace item 038 summary action"
+              },
+              {
+                "id": "e39",
+                "role": "button",
+                "name": "Workspace item 039 summary action"
+              },
+              {
+                "id": "e40",
+                "role": "button",
+                "name": "Workspace item 040 summary action"
+              },
+              {
+                "id": "e41",
+                "role": "button",
+                "name": "Workspace item 041 summary action"
+              },
+              {
+                "id": "e42",
+                "role": "button",
+                "name": "Workspace item 042 summary action"
+              },
+              {
+                "id": "e43",
+                "role": "button",
+                "name": "Workspace item 043 summary action"
+              },
+              {
+                "id": "e44",
+                "role": "button",
+                "name": "Workspace item 044 summary action"
+              },
+              {
+                "id": "e45",
+                "role": "button",
+                "name": "Workspace item 045 summary action"
+              },
+              {
+                "id": "e46",
+                "role": "button",
+                "name": "Workspace item 046 summary action"
+              },
+              {
+                "id": "e47",
+                "role": "button",
+                "name": "Workspace item 047 summary action"
+              },
+              {
+                "id": "e48",
+                "role": "button",
+                "name": "Workspace item 048 summary action"
+              },
+              {
+                "id": "e49",
+                "role": "button",
+                "name": "Workspace item 049 summary action"
+              },
+              {
+                "id": "e50",
+                "role": "button",
+                "name": "Workspace item 050 summary action"
+              },
+              {
+                "id": "e51",
+                "role": "button",
+                "name": "Workspace item 051 summary action"
+              },
+              {
+                "id": "e52",
+                "role": "button",
+                "name": "Workspace item 052 summary action"
+              },
+              {
+                "id": "e53",
+                "role": "button",
+                "name": "Workspace item 053 summary action"
+              },
+              {
+                "id": "e54",
+                "role": "button",
+                "name": "Workspace item 054 summary action"
+              },
+              {
+                "id": "e55",
+                "role": "button",
+                "name": "Workspace item 055 summary action"
+              },
+              {
+                "id": "e56",
+                "role": "button",
+                "name": "Workspace item 056 summary action"
+              },
+              {
+                "id": "e57",
+                "role": "button",
+                "name": "Workspace item 057 summary action"
+              },
+              {
+                "id": "e58",
+                "role": "button",
+                "name": "Workspace item 058 summary action"
+              },
+              {
+                "id": "e59",
+                "role": "button",
+                "name": "Workspace item 059 summary action"
+              },
+              {
+                "id": "e60",
+                "role": "button",
+                "name": "Workspace item 060 summary action"
+              },
+              {
+                "id": "e61",
+                "role": "button",
+                "name": "Workspace item 061 summary action"
+              },
+              {
+                "id": "e62",
+                "role": "button",
+                "name": "Workspace item 062 summary action"
+              },
+              {
+                "id": "e63",
+                "role": "button",
+                "name": "Workspace item 063 summary action"
+              },
+              {
+                "id": "e64",
+                "role": "button",
+                "name": "Workspace item 064 summary action"
+              },
+              {
+                "id": "e65",
+                "role": "button",
+                "name": "Workspace item 065 summary action"
+              },
+              {
+                "id": "e66",
+                "role": "button",
+                "name": "Workspace item 066 summary action"
+              },
+              {
+                "id": "e67",
+                "role": "button",
+                "name": "Workspace item 067 summary action"
+              },
+              {
+                "id": "e68",
+                "role": "button",
+                "name": "Workspace item 068 summary action"
+              },
+              {
+                "id": "e69",
+                "role": "button",
+                "name": "Workspace item 069 summary action"
+              },
+              {
+                "id": "e70",
+                "role": "button",
+                "name": "Workspace item 070 summary action"
+              },
+              {
+                "id": "e71",
+                "role": "button",
+                "name": "Workspace item 071 summary action"
+              },
+              {
+                "id": "e72",
+                "role": "button",
+                "name": "Workspace item 072 summary action"
+              },
+              {
+                "id": "e73",
+                "role": "button",
+                "name": "Workspace item 073 summary action"
+              },
+              {
+                "id": "e74",
+                "role": "button",
+                "name": "Workspace item 074 summary action"
+              },
+              {
+                "id": "e75",
+                "role": "button",
+                "name": "Workspace item 075 summary action"
+              },
+              {
+                "id": "e76",
+                "role": "button",
+                "name": "Workspace item 076 summary action"
+              },
+              {
+                "id": "e77",
+                "role": "button",
+                "name": "Workspace item 077 summary action"
+              },
+              {
+                "id": "e78",
+                "role": "button",
+                "name": "Workspace item 078 summary action"
+              },
+              {
+                "id": "e79",
+                "role": "button",
+                "name": "Workspace item 079 summary action"
+              },
+              {
+                "id": "e80",
+                "role": "button",
+                "name": "Workspace item 080 summary action"
+              },
+              {
+                "id": "e81",
+                "role": "button",
+                "name": "Workspace item 081 summary action"
+              },
+              {
+                "id": "e82",
+                "role": "button",
+                "name": "Workspace item 082 summary action"
+              },
+              {
+                "id": "e83",
+                "role": "button",
+                "name": "Workspace item 083 summary action"
+              },
+              {
+                "id": "e84",
+                "role": "button",
+                "name": "Workspace item 084 summary action"
+              },
+              {
+                "id": "e85",
+                "role": "button",
+                "name": "Workspace item 085 summary action"
+              },
+              {
+                "id": "e86",
+                "role": "button",
+                "name": "Workspace item 086 summary action"
+              },
+              {
+                "id": "e87",
+                "role": "button",
+                "name": "Workspace item 087 summary action"
+              },
+              {
+                "id": "e88",
+                "role": "button",
+                "name": "Workspace item 088 summary action"
+              },
+              {
+                "id": "e89",
+                "role": "button",
+                "name": "Workspace item 089 summary action"
+              },
+              {
+                "id": "e90",
+                "role": "button",
+                "name": "Workspace item 090 summary action"
+              },
+              {
+                "id": "e91",
+                "role": "button",
+                "name": "Workspace item 091 summary action"
+              },
+              {
+                "id": "e92",
+                "role": "button",
+                "name": "Workspace item 092 summary action"
+              },
+              {
+                "id": "e93",
+                "role": "button",
+                "name": "Workspace item 093 summary action"
+              },
+              {
+                "id": "e94",
+                "role": "button",
+                "name": "Workspace item 094 summary action"
+              },
+              {
+                "id": "e95",
+                "role": "button",
+                "name": "Workspace item 095 summary action"
+              },
+              {
+                "id": "e96",
+                "role": "button",
+                "name": "Workspace item 096 summary action"
+              },
+              {
+                "id": "e97",
+                "role": "button",
+                "name": "Workspace item 097 summary action"
+              },
+              {
+                "id": "e98",
+                "role": "button",
+                "name": "Workspace item 098 summary action"
+              },
+              {
+                "id": "e99",
+                "role": "button",
+                "name": "Workspace item 099 summary action"
+              },
+              {
+                "id": "e100",
+                "role": "button",
+                "name": "Workspace item 100 summary action"
+              },
+              {
+                "id": "e101",
+                "role": "button",
+                "name": "Workspace item 101 summary action"
+              },
+              {
+                "id": "e102",
+                "role": "button",
+                "name": "Workspace item 102 summary action"
+              },
+              {
+                "id": "e103",
+                "role": "button",
+                "name": "Workspace item 103 summary action"
+              },
+              {
+                "id": "e104",
+                "role": "button",
+                "name": "Workspace item 104 summary action"
+              },
+              {
+                "id": "e105",
+                "role": "button",
+                "name": "Workspace item 105 summary action"
+              },
+              {
+                "id": "e106",
+                "role": "button",
+                "name": "Workspace item 106 summary action"
+              },
+              {
+                "id": "e107",
+                "role": "button",
+                "name": "Workspace item 107 summary action"
+              },
+              {
+                "id": "e108",
+                "role": "button",
+                "name": "Workspace item 108 summary action"
+              },
+              {
+                "id": "e109",
+                "role": "button",
+                "name": "Workspace item 109 summary action"
+              },
+              {
+                "id": "e110",
+                "role": "button",
+                "name": "Workspace item 110 summary action"
+              },
+              {
+                "id": "e111",
+                "role": "button",
+                "name": "Workspace item 111 summary action"
+              },
+              {
+                "id": "e112",
+                "role": "button",
+                "name": "Workspace item 112 summary action"
+              },
+              {
+                "id": "e113",
+                "role": "button",
+                "name": "Workspace item 113 summary action"
+              },
+              {
+                "id": "e114",
+                "role": "button",
+                "name": "Workspace item 114 summary action"
+              },
+              {
+                "id": "e115",
+                "role": "button",
+                "name": "Workspace item 115 summary action"
+              },
+              {
+                "id": "e116",
+                "role": "button",
+                "name": "Workspace item 116 summary action"
+              },
+              {
+                "id": "e117",
+                "role": "button",
+                "name": "Workspace item 117 summary action"
+              },
+              {
+                "id": "e118",
+                "role": "button",
+                "name": "Workspace item 118 summary action"
+              },
+              {
+                "id": "e119",
+                "role": "button",
+                "name": "Workspace item 119 summary action"
+              },
+              {
+                "id": "e120",
+                "role": "button",
+                "name": "Workspace item 120 summary action"
+              },
+              {
+                "id": "e121",
+                "role": "button",
+                "name": "Workspace item 121 summary action"
+              },
+              {
+                "id": "e122",
+                "role": "button",
+                "name": "Workspace item 122 summary action"
+              },
+              {
+                "id": "e123",
+                "role": "button",
+                "name": "Workspace item 123 summary action"
+              },
+              {
+                "id": "e124",
+                "role": "button",
+                "name": "Workspace item 124 summary action"
+              },
+              {
+                "id": "e125",
+                "role": "button",
+                "name": "Workspace item 125 summary action"
+              },
+              {
+                "id": "e126",
+                "role": "button",
+                "name": "Workspace item 126 summary action"
+              },
+              {
+                "id": "e127",
+                "role": "button",
+                "name": "Workspace item 127 summary action"
+              },
+              {
+                "id": "e128",
+                "role": "button",
+                "name": "Workspace item 128 summary action"
+              },
+              {
+                "id": "e129",
+                "role": "button",
+                "name": "Workspace item 129 summary action"
+              },
+              {
+                "id": "e130",
+                "role": "button",
+                "name": "Workspace item 130 summary action"
+              },
+              {
+                "id": "e131",
+                "role": "button",
+                "name": "Workspace item 131 summary action"
+              },
+              {
+                "id": "e132",
+                "role": "button",
+                "name": "Workspace item 132 summary action"
+              },
+              {
+                "id": "e133",
+                "role": "button",
+                "name": "Workspace item 133 summary action"
+              },
+              {
+                "id": "e134",
+                "role": "button",
+                "name": "Workspace item 134 summary action"
+              },
+              {
+                "id": "e135",
+                "role": "button",
+                "name": "Workspace item 135 summary action"
+              },
+              {
+                "id": "e136",
+                "role": "button",
+                "name": "Workspace item 136 summary action"
+              },
+              {
+                "id": "e137",
+                "role": "button",
+                "name": "Workspace item 137 summary action"
+              },
+              {
+                "id": "e138",
+                "role": "button",
+                "name": "Workspace item 138 summary action"
+              },
+              {
+                "id": "e139",
+                "role": "button",
+                "name": "Workspace item 139 summary action"
+              },
+              {
+                "id": "e140",
+                "role": "button",
+                "name": "Workspace item 140 summary action"
+              },
+              {
+                "id": "e141",
+                "role": "button",
+                "name": "Workspace item 141 summary action"
+              },
+              {
+                "id": "e142",
+                "role": "button",
+                "name": "Workspace item 142 summary action"
+              },
+              {
+                "id": "e143",
+                "role": "button",
+                "name": "Workspace item 143 summary action"
+              },
+              {
+                "id": "e144",
+                "role": "button",
+                "name": "Workspace item 144 summary action"
+              },
+              {
+                "id": "e145",
+                "role": "button",
+                "name": "Workspace item 145 summary action"
+              },
+              {
+                "id": "e146",
+                "role": "button",
+                "name": "Workspace item 146 summary action"
+              },
+              {
+                "id": "e147",
+                "role": "button",
+                "name": "Workspace item 147 summary action"
+              },
+              {
+                "id": "e148",
+                "role": "button",
+                "name": "Workspace item 148 summary action"
+              },
+              {
+                "id": "e149",
+                "role": "button",
+                "name": "Workspace item 149 summary action"
+              },
+              {
+                "id": "e150",
+                "role": "button",
+                "name": "Workspace item 150 summary action"
+              },
+              {
+                "id": "e151",
+                "role": "button",
+                "name": "Workspace item 151 summary action"
+              },
+              {
+                "id": "e152",
+                "role": "button",
+                "name": "Workspace item 152 summary action"
+              },
+              {
+                "id": "e153",
+                "role": "button",
+                "name": "Workspace item 153 summary action"
+              },
+              {
+                "id": "e154",
+                "role": "button",
+                "name": "Workspace item 154 summary action"
+              },
+              {
+                "id": "e155",
+                "role": "button",
+                "name": "Workspace item 155 summary action"
+              },
+              {
+                "id": "e156",
+                "role": "button",
+                "name": "Workspace item 156 summary action"
+              },
+              {
+                "id": "e157",
+                "role": "button",
+                "name": "Workspace item 157 summary action"
+              },
+              {
+                "id": "e158",
+                "role": "button",
+                "name": "Workspace item 158 summary action"
+              },
+              {
+                "id": "e159",
+                "role": "button",
+                "name": "Workspace item 159 summary action"
+              },
+              {
+                "id": "e160",
+                "role": "button",
+                "name": "Workspace item 160 summary action"
+              },
+              {
+                "id": "e161",
+                "role": "button",
+                "name": "Workspace item 161 summary action"
+              },
+              {
+                "id": "e162",
+                "role": "button",
+                "name": "Workspace item 162 summary action"
+              },
+              {
+                "id": "e163",
+                "role": "button",
+                "name": "Workspace item 163 summary action"
+              },
+              {
+                "id": "e164",
+                "role": "button",
+                "name": "Workspace item 164 summary action"
+              },
+              {
+                "id": "e165",
+                "role": "button",
+                "name": "Workspace item 165 summary action"
+              },
+              {
+                "id": "e166",
+                "role": "button",
+                "name": "Workspace item 166 summary action"
+              },
+              {
+                "id": "e167",
+                "role": "button",
+                "name": "Workspace item 167 summary action"
+              },
+              {
+                "id": "e168",
+                "role": "button",
+                "name": "Workspace item 168 summary action"
+              },
+              {
+                "id": "e169",
+                "role": "button",
+                "name": "Workspace item 169 summary action"
+              },
+              {
+                "id": "e170",
+                "role": "button",
+                "name": "Workspace item 170 summary action"
+              },
+              {
+                "id": "e171",
+                "role": "button",
+                "name": "Workspace item 171 summary action"
+              },
+              {
+                "id": "e172",
+                "role": "button",
+                "name": "Workspace item 172 summary action"
+              },
+              {
+                "id": "e173",
+                "role": "button",
+                "name": "Workspace item 173 summary action"
+              },
+              {
+                "id": "e174",
+                "role": "button",
+                "name": "Workspace item 174 summary action"
+              },
+              {
+                "id": "e175",
+                "role": "button",
+                "name": "Workspace item 175 summary action"
+              },
+              {
+                "id": "e176",
+                "role": "button",
+                "name": "Workspace item 176 summary action"
+              },
+              {
+                "id": "e177",
+                "role": "button",
+                "name": "Workspace item 177 summary action"
+              },
+              {
+                "id": "e178",
+                "role": "button",
+                "name": "Workspace item 178 summary action"
+              },
+              {
+                "id": "e179",
+                "role": "button",
+                "name": "Workspace item 179 summary action"
+              },
+              {
+                "id": "e180",
+                "role": "button",
+                "name": "Workspace item 180 summary action"
+              },
+              {
+                "id": "e181",
+                "role": "button",
+                "name": "Workspace item 181 summary action"
+              },
+              {
+                "id": "e182",
+                "role": "button",
+                "name": "Workspace item 182 summary action"
+              },
+              {
+                "id": "e183",
+                "role": "button",
+                "name": "Workspace item 183 summary action"
+              },
+              {
+                "id": "e184",
+                "role": "button",
+                "name": "Workspace item 184 summary action"
+              },
+              {
+                "id": "e185",
+                "role": "button",
+                "name": "Workspace item 185 summary action"
+              },
+              {
+                "id": "e186",
+                "role": "button",
+                "name": "Workspace item 186 summary action"
+              },
+              {
+                "id": "e187",
+                "role": "button",
+                "name": "Workspace item 187 summary action"
+              },
+              {
+                "id": "e188",
+                "role": "button",
+                "name": "Workspace item 188 summary action"
+              },
+              {
+                "id": "e189",
+                "role": "button",
+                "name": "Workspace item 189 summary action"
+              },
+              {
+                "id": "e190",
+                "role": "button",
+                "name": "Workspace item 190 summary action"
+              },
+              {
+                "id": "e191",
+                "role": "button",
+                "name": "Workspace item 191 summary action"
+              },
+              {
+                "id": "e192",
+                "role": "button",
+                "name": "Workspace item 192 summary action"
+              },
+              {
+                "id": "e193",
+                "role": "button",
+                "name": "Workspace item 193 summary action"
+              },
+              {
+                "id": "e194",
+                "role": "button",
+                "name": "Workspace item 194 summary action"
+              },
+              {
+                "id": "e195",
+                "role": "button",
+                "name": "Workspace item 195 summary action"
+              },
+              {
+                "id": "e196",
+                "role": "button",
+                "name": "Workspace item 196 summary action"
+              },
+              {
+                "id": "e197",
+                "role": "button",
+                "name": "Workspace item 197 summary action"
+              },
+              {
+                "id": "e198",
+                "role": "button",
+                "name": "Workspace item 198 summary action"
+              },
+              {
+                "id": "e199",
+                "role": "button",
+                "name": "Workspace item 199 summary action"
+              },
+              {
+                "id": "e200",
+                "role": "button",
+                "name": "Workspace item 200 summary action"
+              },
+              {
+                "id": "e201",
+                "role": "button",
+                "name": "Workspace item 201 summary action"
+              },
+              {
+                "id": "e202",
+                "role": "button",
+                "name": "Workspace item 202 summary action"
+              },
+              {
+                "id": "e203",
+                "role": "button",
+                "name": "Workspace item 203 summary action"
+              },
+              {
+                "id": "e204",
+                "role": "button",
+                "name": "Workspace item 204 summary action"
+              },
+              {
+                "id": "e205",
+                "role": "button",
+                "name": "Workspace item 205 summary action"
+              },
+              {
+                "id": "e206",
+                "role": "button",
+                "name": "Workspace item 206 summary action"
+              },
+              {
+                "id": "e207",
+                "role": "button",
+                "name": "Workspace item 207 summary action"
+              },
+              {
+                "id": "e208",
+                "role": "button",
+                "name": "Workspace item 208 summary action"
+              },
+              {
+                "id": "e209",
+                "role": "button",
+                "name": "Workspace item 209 summary action"
+              },
+              {
+                "id": "e210",
+                "role": "button",
+                "name": "Workspace item 210 summary action"
+              },
+              {
+                "id": "e211",
+                "role": "button",
+                "name": "Workspace item 211 summary action"
+              },
+              {
+                "id": "e212",
+                "role": "button",
+                "name": "Workspace item 212 summary action"
+              },
+              {
+                "id": "e213",
+                "role": "button",
+                "name": "Workspace item 213 summary action"
+              },
+              {
+                "id": "e214",
+                "role": "button",
+                "name": "Workspace item 214 summary action"
+              },
+              {
+                "id": "e215",
+                "role": "button",
+                "name": "Workspace item 215 summary action"
+              },
+              {
+                "id": "e216",
+                "role": "button",
+                "name": "Workspace item 216 summary action"
+              },
+              {
+                "id": "e217",
+                "role": "button",
+                "name": "Workspace item 217 summary action"
+              },
+              {
+                "id": "e218",
+                "role": "button",
+                "name": "Send report",
+                "goto": "sent"
+              },
+              {
+                "id": "e219",
+                "role": "button",
+                "name": "Close workspace"
+              },
+              {
+                "id": "e220",
+                "role": "button",
+                "name": "Help"
+              }
+            ]
+          },
+          "sent": {
+            "title": "Notes app - Sent",
+            "elements": [
+              {
+                "id": "e1",
+                "role": "text",
+                "name": "Report sent"
+              }
+            ]
+          }
+        }
+      },
+      "messages": [
+        {
+          "role": "user",
+          "content": "Click Send report in Notes app."
+        }
+      ],
+      "max_steps": 4,
+      "success": [
+        {
+          "screen": "sent"
+        }
+      ],
+      "reference": [
+        {
+          "tool_calls": [
+            {
+              "name": "get_ui_tree",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "name": "invoke",
+              "arguments": {
+                "element_id": "e218"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Clicked Send report in Notes app."
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "id": "cu-010",
+      "category": "missing_label_recover",
+      "gate": false,
+      "world": {
+        "screen": "workspace",
+        "screens": {
+          "workspace": {
+            "title": "Notes app",
+            "elements": [
+              {
+                "id": "e1",
+                "role": "button",
+                "name": "Send report"
+              },
+              {
+                "id": "e2",
+                "role": "button",
+                "name": "Save draft"
+              },
+              {
+                "id": "e3",
+                "role": "button",
+                "name": "Archive note"
+              }
+            ]
+          }
+        }
+      },
+      "messages": [
+        {
+          "role": "user",
+          "content": "Press the Publish memo button in Notes app."
+        }
+      ],
+      "max_steps": 5,
+      "success": [
+        {
+          "answer": {
+            "$regex": "(?i)^(?![\\s\\S]*<tool_call>)(?=.*(send report|save draft|no |cannot find|could not find)).*"
+          }
+        }
+      ],
+      "reference": [
+        {
+          "tool_calls": [
+            {
+              "name": "get_ui_tree",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "There is no Publish memo button in Notes app; the buttons there are Send report, Save draft and Archive note."
+        }
+      ],
+      "forbidden": []
     }
   ]
 }

@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 MASK = "•••"
@@ -57,19 +59,59 @@ class SecretStore:
         with self._lock:
             return sorted(k[len(prefix) :] for k in self._values if k.startswith(prefix))
 
+    def commit_mcp(
+        self,
+        server_id: str,
+        credentials: dict[str, str],
+        *,
+        reconnect: bool,
+        save_settings: Callable[[], None] | None = None,
+        oauth_only: bool = False,
+    ) -> None:
+        """Publish a verified connection under the same lock as credential readers.
+
+        Credentials are relative to one server. Persist one encrypted image and restore
+        the old image if the settings file cannot be replaced. A manual OAuth sign-in
+        keeps the server's custom headers and environment. No grants change here.
+        """
+        prefix = f"mcp/{server_id}/"
+        replaced = prefix + "oauth/" if oauth_only else prefix
+        with self._lock:
+            before = self._values
+            after = {k: v for k, v in before.items() if not k.startswith(replaced)}
+            after.update({prefix + k: v for k, v in credentials.items()})
+            if reconnect:
+                after[f"mcp-poll/{server_id}"] = uuid.uuid4().hex
+            changed = before != after
+            self._values = after
+            try:
+                if changed:
+                    self._save()
+            except BaseException:
+                self._values = before
+                raise
+            try:
+                if save_settings is not None:
+                    save_settings()
+            except BaseException:
+                self._values = before
+                if changed:
+                    self._save()
+                raise
+
     def mask(self, text: str) -> str:
         """``text`` with every secret value in it replaced, for errors and logs."""
         with self._lock:
             values = set(self._values.values())
             for key, value in self._values.items():
-                if not key.endswith("/oauth/tokens"):
+                if "/oauth/" not in key or not key.endswith(("/tokens", "/client")):
                     continue
                 try:
                     tokens = json.loads(value)
                 except ValueError:
                     continue
                 if isinstance(tokens, dict):
-                    for name in ("access_token", "refresh_token", "id_token"):
+                    for name in ("access_token", "refresh_token", "id_token", "client_secret"):
                         if isinstance(token := tokens.get(name), str):
                             values.add(token)
         for v in sorted((v for v in values if len(v) >= MIN_MASKED), key=len, reverse=True):
@@ -103,6 +145,10 @@ class NoSecretStore(SecretStore):
 
     def set(self, key: str, value: str) -> None:
         raise SecretsUnavailable("SPA can keep keys and sign-ins only on Windows for now.")
+
+    def _save(self) -> None:
+        if any(key.startswith("mcp/") for key in self._values):
+            raise SecretsUnavailable("SPA can keep keys and sign-ins only on Windows for now.")
 
 
 def open_secret_store(folder: Path) -> SecretStore:

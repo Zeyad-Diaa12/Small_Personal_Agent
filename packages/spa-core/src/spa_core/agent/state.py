@@ -56,6 +56,15 @@ class StepTrace:
     error_preview: str = ""
     verified: bool = True
     applied_fix_id: int | None = None
+    # How hard the model was asked to think for the reply that made this call (ADR-0056):
+    # 0 = as usual; the trigger that raised it; the thinking tokens that reply spent.
+    rung: int = 0
+    effort_reason: str = ""
+    think_tokens: int = 0
+    # A remote mutation could have landed even when its transport failed.
+    uncertain_effect: bool = False
+    # It could send, submit, pay or change something outside SPA (a commit, ADR-0070).
+    commit: bool = False
 
 
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
@@ -81,9 +90,11 @@ class SessionState:
     """State that lives across tasks in one open chat."""
 
     history: list[Message] = field(default_factory=list)
-    # Whether this chat read text written by others (ADR-0027) or the user's own data (ADR-0041).
+    # Whether this chat read text written by others (ADR-0027) or the user's own data (ADR-0041),
+    # or read text from a file on this computer (ADR-0057).
     tainted: bool = False
     private: bool = False
+    read_text: bool = False
     # The user's own instructions in this chat (ADR-0041 own words).
     said: list[str] = field(default_factory=list)
     # Addresses tools returned in this chat (``said`` covers the user's own), and those the
@@ -111,6 +122,7 @@ class SessionState:
         self.history = list(messages)
         self.tainted = may_hold_untrusted(messages) if tainted is None else tainted
         self.private = may_hold_untrusted(messages) if private is None else private
+        self.read_text = False
         self.loaded = {}
         self.said = []
         self.addresses, self.guessed = _addresses_in(messages)
@@ -148,6 +160,8 @@ class TaskRun:
         *,
         deadline: float,
         record_change: Callable[[str, dict[str, Any]], None],
+        chat_id: str | None = None,
+        initiator: str = "user",
     ) -> None:
         self.info: dict[str, Any] = {
             "id": task_id,
@@ -167,10 +181,45 @@ class TaskRun:
         # False once the task did something that must not happen twice (ADR-0054).
         self.repeatable: bool = True
         self.doubted: bool = False  # the check found the task not done
+        # It ended with a question for the user, and the answers offered with it (ADR-0066).
+        self.asked: bool = False
+        self.choices: list[str] = []
         self.answer: str = ""
         self.tainted_at_end: bool = False
         self.completed: bool = False
         self.cancelled: bool = False
+        self.chat_id = chat_id
+        # Who started it: "user", "summon" (the hotkey, with a selection) or "watch" (ADR-0060).
+        self.initiator = initiator
+        # Task-local working ledger (ADR-0072): exact artifacts, cross-step schema reminders,
+        # and per-category failure counts so long tasks survive folding and escalate cleanly.
+        self.artifacts: list[str] = []
+        self.schema_mistakes: dict[str, str] = {}
+        self.category_failures: dict[tuple[str, str], int] = {}
+
+    def note_artifact(self, item: str, *, limit: int = 8) -> None:
+        clean = " ".join(item.split()).strip(".,;:)")[:140]
+        if clean and clean not in self.artifacts:
+            self.artifacts.append(clean)
+            if len(self.artifacts) > limit:
+                del self.artifacts[:-limit]
+
+    def note_schema_mistake(self, tool_name: str, error_line: str) -> None:
+        clean = " ".join(error_line.split())[:160]
+        if clean:
+            self.schema_mistakes[tool_name] = clean
+            if len(self.schema_mistakes) > 4:
+                oldest = next(iter(self.schema_mistakes))
+                self.schema_mistakes.pop(oldest, None)
+
+    def clear_schema_mistake(self, tool_name: str) -> None:
+        self.schema_mistakes.pop(tool_name, None)
+
+    def note_category_failure(self, tool_name: str, category: str) -> int:
+        key = (tool_name, category)
+        count = self.category_failures.get(key, 0) + 1
+        self.category_failures[key] = count
+        return count
 
     @property
     def id(self) -> str:

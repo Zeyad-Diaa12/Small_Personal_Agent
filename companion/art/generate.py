@@ -208,6 +208,7 @@ def appearance_json() -> bytes:
             for style in face.BROWS[1:]
         },
         "accessories": accessories.ACCESSORIES,
+        "indicators": accessories.INDICATORS,
         "exclusive": accessories.EXCLUSIVE,
         # the bed (ADR-0021 note, 2026-12-06): a headboard, a quilt pattern and four colours
         "bed_styles": bed.BED_STYLES,
@@ -228,6 +229,71 @@ def appearance_json() -> bytes:
         },
     }
     return (json.dumps(data, indent=2) + "\n").encode()
+
+
+MIN_DURATION_MS = 60
+MAX_DURATION_MS = 2000
+
+
+def validate_states() -> None:
+    """Validate every state and prop: strictly within 48x48 (24x24 for props), frame 0
+    non-empty (reduced-motion safe, ADR-0021), and frame durations within 60-2000 ms."""
+    for state, make in character.STATES.items():
+        frames = make()
+        if not frames:
+            raise ValueError(f"state {state}: has no frames")
+        if len(frames) > COLUMNS:
+            raise ValueError(f"state {state}: {len(frames)} frames, max {COLUMNS}")
+        for i, (pose, duration) in enumerate(frames):
+            if not (MIN_DURATION_MS <= duration <= MAX_DURATION_MS):
+                raise ValueError(
+                    f"state {state} frame {i}: duration {duration}ms outside "
+                    f"[{MIN_DURATION_MS}, {MAX_DURATION_MS}]"
+                )
+            canvas = character.build(pose)
+            if (canvas.width, canvas.height) != (character.SIZE, character.SIZE):
+                raise ValueError(
+                    f"state {state} frame {i}: size {canvas.width}x{canvas.height} != "
+                    f"{character.SIZE}x{character.SIZE}"
+                )
+            if canvas.clipped:
+                x, y, key = canvas.clipped[0]
+                raise ValueError(
+                    f"state {state} frame {i}: pixel {key!r} at ({x}, {y}) outside "
+                    f"{character.SIZE}x{character.SIZE}"
+                )
+            if i == 0 and not any(k is not None for k in canvas.keys):
+                raise ValueError(f"state {state}: frame 0 is empty (invalid for reduced motion)")
+            for layer_name, layer_cv in (
+                accessories.layers(pose) | face.layers(pose) | bed.layers(pose)
+            ).items():
+                if layer_cv.clipped:
+                    x, y, key = layer_cv.clipped[0]
+                    raise ValueError(
+                        f"state {state} frame {i} layer {layer_name}: pixel {key!r} at "
+                        f"({x}, {y}) outside {character.SIZE}x{character.SIZE}"
+                    )
+
+    if not (MIN_DURATION_MS <= props.DURATION_MS <= MAX_DURATION_MS):
+        raise ValueError(
+            f"props duration {props.DURATION_MS}ms outside [{MIN_DURATION_MS}, {MAX_DURATION_MS}]"
+        )
+    for name, make in props.PROPS.items():
+        for i in range(props.FRAMES_PER_PROP):
+            canvas = make(i)
+            if (canvas.width, canvas.height) != (props.SIZE, props.SIZE):
+                raise ValueError(
+                    f"prop {name} frame {i}: size {canvas.width}x{canvas.height} != "
+                    f"{props.SIZE}x{props.SIZE}"
+                )
+            if canvas.clipped:
+                x, y, key = canvas.clipped[0]
+                raise ValueError(
+                    f"prop {name} frame {i}: pixel {key!r} at ({x}, {y}) outside "
+                    f"{props.SIZE}x{props.SIZE}"
+                )
+            if i == 0 and not any(k is not None for k in canvas.keys):
+                raise ValueError(f"prop {name}: frame 0 is empty (invalid for reduced motion)")
 
 
 def validate_looks() -> None:
@@ -338,6 +404,7 @@ def main() -> int:
     args = parser.parse_args()
 
     validate_looks()
+    validate_states()
     preview = [character_sheet(), props_sheet()]
     looks = body_sheets() + layer_sheets()
     if args.check:

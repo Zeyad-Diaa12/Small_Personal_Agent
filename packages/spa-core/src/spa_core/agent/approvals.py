@@ -6,12 +6,40 @@ companion's approval card. There is no timeout: without an answer, nothing runs.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 from spa_core.policy import Decision
+
+
+def action_digest(
+    tool: str,
+    permission_key: str,
+    arguments: dict[str, Any],
+    risk: str,
+    policy_mode: str = "",
+) -> str:
+    """Canonical SHA-256 digest binding an approval card to the exact action (ADR-0072).
+
+    Recomputed at the acting boundary right before ``tool.run()`` to prevent TOCTOU drift.
+    """
+    public_args = {k: v for k, v in arguments.items() if not str(k).startswith("_")}
+    payload = {
+        "profile": "spa.action-binding/v1",
+        "tool": tool,
+        "permission_key": permission_key,
+        "risk": risk,
+        "policy_mode": policy_mode,
+        "arguments": public_args,
+    }
+    raw = json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+    )
+    return "v1:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 @dataclass
@@ -21,13 +49,14 @@ class PendingApproval:
     arguments: dict[str, Any]
     decision: Decision
     details: dict[str, Any] = field(default_factory=dict)
+    digest: str = ""
     event: threading.Event = field(default_factory=threading.Event)
     answer: str = ""  # approve | reject
     scope: str = "once"
 
     def describe(self) -> dict[str, Any]:
         """The card's content, as sent to the companion."""
-        return {
+        out = {
             "approval_id": self.id,
             "tool": self.tool,
             "arguments": self.arguments,
@@ -36,6 +65,9 @@ class PendingApproval:
             "scopes": list(self.decision.scopes),
             **self.details,
         }
+        if self.digest:
+            out["action_digest"] = self.digest
+        return out
 
 
 class ApprovalBroker:
@@ -46,9 +78,17 @@ class ApprovalBroker:
         self._lock = threading.Lock()
 
     def open(
-        self, tool: str, arguments: dict[str, Any], decision: Decision, details: dict[str, Any]
+        self,
+        tool: str,
+        arguments: dict[str, Any],
+        decision: Decision,
+        details: dict[str, Any],
+        *,
+        digest: str = "",
     ) -> PendingApproval:
-        pending = PendingApproval(uuid.uuid4().hex, tool, arguments, decision, details)
+        pending = PendingApproval(
+            uuid.uuid4().hex, tool, arguments, decision, details, digest=digest
+        )
         with self._lock:
             self._pending[pending.id] = pending
         return pending

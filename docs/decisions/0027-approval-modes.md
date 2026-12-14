@@ -1,6 +1,7 @@
 # ADR-0027: Manual and Auto approval modes
 
 - **Status:** Accepted; amended by [ADR-0041](0041-fewer-approvals.md) (deleting asks in Auto; the outside-text guard narrowed)
+  and [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (one answer per app)
 - **Date:** 2026-12-02
 - **Related:** amends [ADR-0012](0012-permission-approval-policy.md) (permission policy) and
   principle 3 of [AGENTS.md](../../AGENTS.md) (approval gates);

@@ -14,6 +14,8 @@ from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.tools.base import Tool, ToolFailed, images_of
 from spa_model import ToolSpec
 
+from .window_reads import parsed
+
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -56,7 +58,10 @@ def remote(name: str, schema: dict | None = None, images: int = 0) -> Tool:
 
     def run(args: dict) -> str:
         SENT.setdefault(name, []).append(json.loads(json.dumps(args)))
-        structured = {"snapshot_id": "s00000007", **args} if name == "get_window_state" else None
+        structured = None
+        if name == "get_window_state":
+            five = {"element_index": 5, "role": "Button", "label": "Open", "actions": ["invoke"]}
+            structured = {"snapshot_id": "s00000007", "elements": [five], **args}
         text = json.dumps(args, sort_keys=True)
         shots = [{"mime": "image/png", "data": PNG}] * images + [{"mime": "text/html", "data": PNG}]
         return json.dumps({"text": text, "structured": structured, "images": shots})
@@ -328,14 +333,16 @@ def test_run_steps_turns_element_numbers_in_steps_into_tokens(driver: cua.CuaDri
             {
                 "steps": [
                     {"click": {"pid": 1, "window_id": 2, "element_index": 5}},
-                    {"tool": "type_text", "args": {"pid": 1, "element_index": 6, "text": "x"}},
+                    {"tool": "type_text", "args": {"pid": 1, "element_index": 5, "text": "x"}},
                 ]
             }
         )
     )
     first, second = sent["steps"][0]["click"], sent["steps"][1]["args"]
     assert first["element_token"] == "s00000007:5" and "element_index" not in first  # noqa: S105
-    assert second["element_token"] == "s00000007:6"  # noqa: S105
+    assert second["element_token"] == "s00000007:5"  # noqa: S105
+    with pytest.raises(ToolFailed, match="not in this window"):  # never passed on as it is
+        steps.run({"steps": [{"click": {"pid": 1, "window_id": 2, "element_index": 6}}]})
 
 
 def test_run_steps_refuses_private_targets_named_in_steps(
@@ -485,3 +492,101 @@ def test_clipboard_and_watching_tools_are_marked(driver: cua.CuaDriver) -> None:
     assert clipboard == {"clipboard_read", "clipboard_write"}
     watching = {n for n, t in tools.items() if t and t.watches}
     assert watching == {"list_windows", "get_window_state", "get_desktop_state", "verify_state"}
+
+
+def test_computer_use_hides_sign_in_secrets_in_reads_diffs_errors_and_audit(
+    harness, tmp_path: Path
+) -> None:
+    """A sign-in callback code in an address bar never reaches the model, events or audit
+    (ADR-0050 §3)."""
+    from spa_model import ModelResponse
+
+    tree_val = "TOK_TREE_9988"
+    diff_val = "TOK_DIFF_7766"
+    tree = (
+        "window_id=2 pid=1 elements=4 snapshot_id=s00000001\n\n"
+        f'- [1] Edit "Address bar" [value="app.example.org/cb#code={tree_val}" '
+        "actions=[set_value]]\n"
+        f'- [2] Button "Open link app.example.org/cb?state={tree_val}" '
+        "[actions=[invoke]]\n"
+        f'- [3] Button "Open link backup app.example.org/cb?state={tree_val}" '
+        "[actions=[invoke]]\n"
+        '- [4] Button "Continue" [actions=[invoke]]\n'
+    )
+    diff = (
+        "window_id=2 pid=1 elements=1 snapshot_id=s00000002\n\n"
+        f'- [1] Edit "Address bar" [value="app.example.org/mail/#code={diff_val}&x=1" '
+        "actions=[set_value]]\n"
+        '- [4] Button "Continue" [actions=[invoke]]\n'
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "pid": {"type": "integer"},
+            "window_id": {"type": "integer"},
+            "element_token": {"type": "string"},
+            "since": {"type": "string"},
+            "include_screenshot": {"type": "boolean"},
+            "include_accessibility_tree": {"type": "boolean"},
+            "max_elements": {"type": "integer"},
+            "max_depth": {"type": "integer"},
+        },
+        "required": ["pid", "window_id"],
+    }
+    reads = 0
+
+    def fake_read(args: dict) -> str:
+        nonlocal reads
+        reads += 1
+        snap = f"s{reads:08d}"
+        structured = {"snapshot_id": snap, "pid": 1, "window_id": 2}
+        text = diff if clicked else tree
+        return json.dumps({"text": text, "structured": structured | parsed(text)})
+
+    clicked: list[bool] = []
+
+    def fake_click(args: dict) -> str:
+        clicked.append(True)
+        return json.dumps({"text": "Sent: Performed UIA Invoke"})
+
+    drv = cua.CuaDriver(Path("cua-driver.exe"), run=lambda a: "", settle=0)
+    get_state = drv.adapt(Tool(ToolSpec("computer__get_window_state", "r", schema), "u", fake_read))
+    click = drv.adapt(Tool(ToolSpec("computer__click", "c", schema), "u", fake_click))
+    assert get_state is not None and click is not None
+
+    # Direct checks: read, click diff, and ambiguous-label error all hide secrets.
+    read_out = str(get_state.run({"pid": 1, "window_id": 2}))
+    assert tree_val not in read_out and "#code=•••" in read_out
+    with pytest.raises(ToolFailed) as exc_info:
+        click.run({"pid": 1, "window_id": 2, "label": "Open link"})
+    assert tree_val not in str(exc_info.value) and "state=•••" in str(exc_info.value)
+    click_out = str(click.run({"pid": 1, "window_id": 2, "label": "Continue"}))
+    assert diff_val not in click_out and "#code=•••&x=1" in click_out
+
+    clicked.clear()
+    # Through the agent controller: events and audit log also never hold either secret.
+    drv2 = cua.CuaDriver(Path("cua-driver.exe"), run=lambda a: "", settle=0)
+    g2 = drv2.adapt(Tool(ToolSpec("computer__get_window_state", "r", schema), "u", fake_read))
+    c2 = drv2.adapt(Tool(ToolSpec("computer__click", "c", schema), "u", fake_click))
+    assert g2 is not None and c2 is not None
+    replies = iter(
+        [
+            ModelResponse.of_call("computer__get_window_state", {"pid": 1, "window_id": 2}),
+            ModelResponse.of_call(
+                "computer__click", {"pid": 1, "window_id": 2, "label": "Open link"}
+            ),
+            ModelResponse.of_call(
+                "computer__click", {"pid": 1, "window_id": 2, "label": "Continue"}
+            ),
+            ModelResponse.of_text("Done."),
+        ]
+    )
+    h = harness(lambda msgs, specs: next(replies), extra=[g2, c2])
+    h.settings.approval_mode = "auto"
+    h.agent.submit("check the window")
+    h.wait_for("task.completed")
+    event_blob = json.dumps(h.events)
+    audit_blob = json.dumps(h.audit.tail(50))
+    for marker in (tree_val, diff_val):
+        assert marker not in event_blob
+        assert marker not in audit_blob

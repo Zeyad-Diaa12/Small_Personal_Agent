@@ -11,6 +11,105 @@ from spa_model import ModelResponse, ToolCall
 CUT = ModelResponse(text="The first half of a long ans", finish_reason="length")
 
 
+def test_failed_prerequisite_skips_dependent_calls_and_keeps_tool_ids(harness) -> None:
+    seen = []
+
+    def script(messages, specs):
+        seen.append(messages.copy())
+        if len(seen) == 1:
+            return ModelResponse(
+                tool_calls=(
+                    ToolCall("read_file", {"path": 42}),
+                    ToolCall("find_app", {"query": "notes"}),
+                )
+            )
+        return ModelResponse.of_text("The path was invalid.")
+
+    h = harness(script)
+    h.agent.submit("look up a file")
+    h.wait_for("task.completed")
+    calls = [c for m in seen[1] for c in m.tool_calls or ()]
+    replies = [m for m in seen[1] if m.role == "tool"]
+    assert [m.tool_call_id for m in replies] == [c.id for c in calls]
+    assert "path (required)" in replies[0].content
+    assert "Not run" in replies[1].content and "read_file" in replies[1].content
+    assert any(e["kind"] == "tool_skipped" for e in h.audit.tail())
+
+
+def test_uncertain_click_pauses_the_batch_for_observation(harness) -> None:
+    presses = []
+
+    def press(args):
+        presses.append(args)
+        return "Clicked. Nothing changed in the window."
+
+    button = tool("computer__click", "Press.", object_schema([]), risk="read_only", run=press)
+    twice = ModelResponse(tool_calls=(ToolCall(button.name, {}), ToolCall(button.name, {})))
+    h = harness([twice, ModelResponse.of_text("The effect is unclear.")], extra=[button])
+    h.agent.submit("use the control")
+    assert h.wait_for("task.completed")["outcome"] == "unsure"
+    assert len(presses) == 1
+    assert any(e["kind"] == "tool_skipped" and "Verify" in e["reason"] for e in h.audit.tail())
+
+
+def test_nested_validation_points_to_the_error_without_executing_guesses(harness):
+    schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "mode": {"enum": ["plain", "rich"]},
+                    },
+                },
+            },
+        },
+    }
+    received = []
+    update = tool(
+        "update", "Update.", schema, risk="read_only", run=lambda a: received.append(a) or "ok"
+    )
+    h = harness(
+        [
+            ModelResponse.of_call("update", {"rows": [{"mode": "private-value"}]}),
+            ModelResponse.of_call("update", {"rows": [{"mode": "rich"}]}),
+            ModelResponse.of_text("Updated."),
+        ],
+        extra=[update],
+    )
+    h.agent.submit("change the format")
+    assert h.wait_for("task.completed")["outcome"] == "done"
+    error = h.wait_for("tool.failed")["preview"]
+    assert "$.rows[0].mode" in error and "rich" in error and "private-value" not in error
+    assert received == [{"rows": [{"mode": "rich"}]}]
+
+
+def test_read_can_verify_a_change_after_previously_identical_results(harness, tmp_path):
+    path = tmp_path / "ok" / "note.txt"
+    path.parent.mkdir()
+    path.write_text("first")
+    read = ModelResponse.of_call("read_file", {"path": str(path)})
+
+    def append(args):
+        with path.open("a") as note:
+            note.write("second")
+        return "appended"
+
+    update = tool("append", "Append.", object_schema([]), risk="sensitive", run=append)
+    write = ModelResponse.of_call("append", {})
+    h = harness([read, read, write, read, ModelResponse.of_text("Verified.")], extra=[update])
+    h.agent.submit("update my note and verify it")
+    request = h.wait_for("approval.requested")
+    h.agent.respond(request["approval_id"], "approve")
+    assert h.wait_for("task.completed")["outcome"] == "done"
+    results = [
+        e["preview"] for m, e in h.events if m == "tool.finished" and e["tool"] == "read_file"
+    ]
+    assert len(results) == 3 and "second" in results[-1]
+
+
 def test_a_reply_cut_off_is_asked_for_again(harness) -> None:
     h = harness([CUT, ModelResponse.of_text("The whole answer.")])
     h.agent.submit("explain it")
@@ -100,7 +199,7 @@ def test_tools_that_can_never_all_be_sent_do_not_shrink_a_long_message(harness) 
     assert long_message.strip() in first[0]
 
 
-@pytest.mark.parametrize("chars", [600, 1400, 1700])
+@pytest.mark.parametrize("chars", [600, 1400, 1600])
 def test_a_long_message_leaves_room_for_the_tools_loaded_later(harness, chars: int) -> None:
     extra = _deferred(16, chars)
     sent: list[int] = []

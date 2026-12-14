@@ -33,6 +33,31 @@ def backend(fake_server: Any) -> ResponsesBackend:
     return ResponsesBackend("gpt-test", lambda: "token-123", base_url=fake_server.base_url)
 
 
+@pytest.mark.parametrize("raw", [False, 0, [], None, "", '{"value":NaN}', '{"x":0,"x":1}'])
+def test_invalid_tool_input_does_not_become_a_valid_call(raw: Any) -> None:
+    from spa_model.responses import _call
+
+    call = _call({"name": "sample", "arguments": raw})
+    assert call.arguments is None
+    assert call.raw_arguments == (raw if isinstance(raw, str) else json.dumps(raw))
+
+
+def test_stream_latency_includes_model_generation(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from spa_model import responses
+
+    clock = SimpleNamespace(now=1.0)
+    monkeypatch.setattr(responses, "time", SimpleNamespace(perf_counter=lambda: clock.now))
+
+    def events():
+        clock.now += 3
+        yield done()
+
+    response = responses._read_stream(events(), clock.now)
+    assert response.latency_s == 3
+
+
 def test_text_reply_and_usage(fake_server) -> None:
     message = {"type": "message", "role": "assistant",
                "content": [{"type": "output_text", "text": "Hello!"}]}  # fmt: skip

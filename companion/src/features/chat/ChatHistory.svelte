@@ -3,6 +3,7 @@
   // menu per chat (open, rename, delete). Chats are kept by the core, on this computer only.
   import { onMount, tick } from "svelte";
   import { core } from "../../core/client.svelte";
+  import { matchesCombo, shortcuts } from "../../platform/shortcuts.svelte";
   import Icon from "../../ui/Icon.svelte";
 
   let { onback }: { onback: () => void } = $props();
@@ -100,7 +101,7 @@
 </script>
 
 <svelte:window
-  onkeydown={(e) => { if (e.key === "Escape" && (menuFor || renaming || confirming)) { e.stopPropagation(); menuFor = renaming = confirming = null; } }}
+  onkeydown={(e) => { if (matchesCombo(e, shortcuts.value("close_panel")) && (menuFor || renaming || confirming)) { e.stopPropagation(); menuFor = renaming = confirming = null; } }}
   onclick={(e) => { if (menuFor && !(e.target as HTMLElement | null)?.closest(".ic, .menu")) menuFor = null; }}
 />
 

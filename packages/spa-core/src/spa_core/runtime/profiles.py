@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,13 @@ class Model:
     rank: int  # 1 small, 2 medium, 3 large
     label: str = ""  # as the Model page names it
     blurb: str = ""  # what it is good for, in one line
+    # Measured effort profile (ADR-0056): whether thinking on a hard step helped this model,
+    # per surface ("tools", "screen"); the most thinking tokens one step may spend; and the
+    # larger model to step up to. Empty until measured: an unmeasured model never thinks on
+    # its own (Auto), only when the user sets effort to Always.
+    think_helps: dict[str, bool] = field(default_factory=dict, hash=False, compare=False)
+    think_max_tokens: int = 0
+    step_up: str | None = None
 
 
 CATALOG = (
@@ -69,6 +76,51 @@ PROJECTORS = {
         "mmproj-gemma-4-E4B-it-Q8_0.gguf",
     ),
 }  # fmt: skip
+
+
+def effort_of(alias: str) -> dict[str, Any]:
+    """The catalog model's measured effort profile as plain data, for the agent's effort ladder
+    (ADR-0056); empty values for a model SPA does not know or has not measured."""
+    m = next((m for m in CATALOG if m.alias == alias), None)
+    if m is None:
+        return {"think_helps": {}, "think_max_tokens": 0, "step_up": None}
+    return {
+        "think_helps": dict(m.think_helps),
+        "think_max_tokens": m.think_max_tokens,
+        "step_up": m.step_up,
+    }
+
+
+def next_local_model(
+    current: ModelSettings, hw: Hardware, data_folder: Path
+) -> tuple[Model, Path] | None:
+    """Next higher-rank local catalog model that is already installed on disk and fits this
+    computer (ADR-0056, ADR-0072). Prefers the same model family; never downloads or uses cloud."""
+    in_use = Path(current.gguf_path).name.lower() if current.gguf_path else ""
+    active = next(
+        (m for m in CATALOG if m.alias == current.alias or (in_use and m.file.lower() == in_use)),
+        None,
+    )
+    if active is None:
+        return None
+    folders = model_folders(current, data_folder)
+    vulkan = setup.available_vulkan(data_folder)
+    plain = setup.available_runtime(data_folder, current.llama_server)
+    gpu_capable = vulkan is not None or (
+        plain is not None and (sys.platform != "win32" or setup.is_gpu_build(plain))
+    )
+    candidates = sorted(
+        (m for m in CATALOG if m.rank > active.rank),
+        key=lambda m: (m.family != active.family, m.rank),
+    )
+    for entry in candidates:
+        path = find_file(entry, folders)
+        if path is None:
+            continue
+        sized = setup_for(entry, path, current.context or 16384, hw, current, data_folder)
+        if _runs(entry, sized, hw, sees=False, gpu_capable=gpu_capable) != "too_big":
+            return entry, path
+    return None
 
 
 # ---- one model's setup on this computer ---------------------------------------------------------

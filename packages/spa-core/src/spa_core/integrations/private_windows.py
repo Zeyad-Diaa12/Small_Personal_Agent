@@ -32,6 +32,9 @@ PRIVATE_APPS = frozenset(
 )
 PRIVATE_TITLES = re.compile(r"\b(InPrivate|Incognito|Private Browsing|Private window)\b", re.I)
 _LIST_LINE = re.compile(r"^\s*-\s+(?P<exe>[^(\n]+?)\s+\(pid \d+\)")
+# SPA's own pointer (ADR-0071) is only shown, never a window to work in. Its title is set in
+# companion/src-tauri/src/pointer.rs.
+_POINTER_LINE = re.compile(r'^\s*-\s+spa-companion(?:\.exe)?\s+\(pid \d+\)\s+"SPA pointer"', re.I)
 
 
 _STEMS = frozenset(name.removesuffix(".exe") for name in PRIVATE_APPS)
@@ -57,9 +60,12 @@ def is_private_target(name: str) -> bool:
 
 
 def hide_private_lines(text: str) -> str:
-    """A window or app list without the lines for private programs and windows."""
+    """A window or app list without the lines for private programs and windows, or SPA's own
+    pointer."""
     kept = []
     for line in text.splitlines():
+        if _POINTER_LINE.match(line):
+            continue
         m = _LIST_LINE.match(line)
         if m and (is_private_name(m["exe"]) or is_private_title(line)):
             continue

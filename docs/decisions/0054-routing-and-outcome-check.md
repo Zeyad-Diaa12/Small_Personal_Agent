@@ -57,6 +57,14 @@ Before the first step, one question about the user's message: chat, files, web o
 
 ### Outcome check
 
+**Amendment 2026-12-13.** Use the executor's actual status for each call. Text prefixes
+cannot distinguish a failed operation from a successful read of an error message. Include
+skipped calls and unconfirmed clicks, and bound nested arguments. A task ending on a failed,
+refused, skipped or unconfirmed step stays unsure even when the optional judge is unavailable
+or optimistic. Searching the tool catalog alone supplies no evidence of recovery. A later
+successful step can supply fresh evidence. Preserve the question path and existing retry
+limits. Do not promote unsure runs to successful examples.
+
 When a task used tools and ends with an answer that is not a question, once per task.
 
 - The question is the tested yes/no one: was the request completed, judging from what the

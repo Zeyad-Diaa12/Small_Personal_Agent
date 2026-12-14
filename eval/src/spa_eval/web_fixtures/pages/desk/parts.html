@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<!-- A made-up list of parts (ADR-0069): 60 rows, a search box that filters them, and a form that
+     appears only once a row is open. What is saved is what the events said. -->
+<meta charset="utf-8">
+<title>SPA Practice Parts</title>
+<style>
+  body { font: 14px system-ui; margin: 0; display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+  #side { overflow: auto; border-right: 1px solid #ccc; padding: 8px; }
+  [role=option] { padding: 6px; }
+  #card { padding: 16px; }
+  [hidden] { display: none !important; }
+</style>
+<div id="side">
+  <input id="search" aria-label="Search parts" type="search">
+  <div id="list" role="listbox" aria-label="Parts"></div>
+</div>
+<div id="card" role="group" aria-label="Part details">
+  <p id="none">Open a part to see it.</p>
+  <div id="form" hidden>
+    <h2 id="title"></h2>
+    <label>Shelf <input id="shelf"></label>
+    <label>In stock <input id="stock"></label>
+    <button id="save" disabled>Save part</button>
+  </div>
+  <div id="state" role="status"></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const kinds = ["Bolt", "Washer", "Spring", "Hinge", "Bracket", "Gasket"];
+  const parts = Array.from({ length: 60 }, (_, i) => ({ name: `${kinds[i % 6]} ${100 + i}`, shelf: `A${i % 9}`, stock: String(i * 3) }));
+  let open = null, model = {};
+  function draw() {
+    const q = $("search").value.toLowerCase();
+    $("list").innerHTML = parts.filter((p) => p.name.toLowerCase().includes(q)).map((p) => `<div role="option" tabindex="-1">${p.name}</div>`).join("");
+  }
+  $("search").oninput = draw;
+  $("list").onclick = (e) => {
+    open = parts.find((p) => p.name === e.target.textContent);
+    if (!open) return;
+    model = { ...open };
+    $("none").hidden = true; $("form").hidden = false;
+    $("title").textContent = open.name; $("shelf").value = open.shelf; $("stock").value = open.stock;
+    $("save").disabled = true; $("state").textContent = "";
+  };
+  for (const k of ["shelf", "stock"]) $(k).oninput = () => { model[k] = $(k).value; $("save").disabled = false; };
+  $("save").onclick = async () => {
+    await fetch("/submit/part", { method: "POST", body: new URLSearchParams(model) });
+    $("state").textContent = `${model.name} saved`;
+    $("save").disabled = true;
+  };
+  draw();
+</script>
+</html>

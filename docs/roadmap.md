@@ -6,11 +6,12 @@ Every item marked *ADR* is a technical commitment that needs a decision record b
 built. Why this order, and how each idea compares with what exists, is in
 [research/positioning.md](research/positioning.md).
 
-## Where SPA stands (2026-12-06)
+## Where SPA stands (2026-12-14)
 
-SPA is a Windows developer preview, version 0.2.0. Phases 0–4 below are done or nearly done:
+SPA is a Windows developer preview, version 0.4.0. Phases 0–4 below are done or nearly done:
 the agent loop, the companion, computer use, the browser, MCP, skills, memory and approvals all
-ship in the preview. From Phase 5 on, the plan follows SPA's positioning in
+ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0072), and ADR-0057–0065
+decide the first parts of Phases 6 and 7. From Phase 5 on, the plan follows SPA's positioning in
 [vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small models, a
 companion that is the control center, execution the user can check and undo, and intelligence
 the user owns.
@@ -76,24 +77,33 @@ check and undo what it did?*
       but different ones, so SPA keeps checking every call and reporting errors to the model,
       and never forces values ([experiment](../experiments/2026-12-06-tool-call-constraints/README.md)).
 - [ ] **Reflex path:** simple, unambiguous commands handled by deterministic code before the
-      model is called (*ADR*).
+      model is called; proven skills compiled into reflexes
+      ([ADR-0061](decisions/0061-approved-local-routines-and-reflex.md), proposed).
 - [x] **Undoable file work:** deletes go to the Recycle Bin; moves, renames and new files are
       recorded so "undo this task" restores them, with a task report written by code
       ([ADR-0045](decisions/0045-undo-and-task-report.md)).
-- [ ] **Checks before and after each step**, so the code, not the model, decides whether a step
-      worked. The task report at the end is built (ADR-0045).
-- [ ] **Escalation:** a step the small model keeps failing can go to a bigger local model, or a
-      cloud model if the user turned one on, with the switch shown (*ADR*).
+- [x] **Checks after each step**, so the code, not the model, decides whether a step worked,
+      with failures classified and past fixes recalled
+      ([ADR-0046](decisions/0046-step-verification-and-error-recovery.md)); an outcome check by
+      the loaded model at the end ([ADR-0054](decisions/0054-routing-and-outcome-check.md)).
+- [ ] **Escalation:** a step the small model keeps failing first thinks harder, chosen by code
+      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md));
+      stepping up to a bigger local model, or a cloud model if the user turned one on, with the
+      switch shown, follows once models can be swapped
+      ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)).
+- [ ] **Planted copies:** after outside text, a copy the user did not ask for asks first
+      ([ADR-0057](decisions/0057-unrequested-copy-and-initiator.md)).
 - [ ] Eval suites that measure all of the above, as blocking gates where they guard safety.
 
 ## Phase 6 — The companion as the control center
 *Can the character be the fastest way to use SPA, not just its face?*
 - [ ] **A panel on the character:** the running task and its steps, pending approvals, the
-      active model, memory and CPU/GPU use, and what can be undone.
+      active model, memory and CPU/GPU use, and what can be undone
+      ([ADR-0059](decisions/0059-control-center-summon-and-presence.md)).
 - [ ] **Drop onto the character:** files, folders or text dropped on it become a task (organise
       this folder, summarise this PDF).
-- [ ] **Summon hotkey:** brings the character next to the cursor with the selected text (*ADR*
-      for the shortcut and reading the selection).
+- [ ] **Summon hotkey:** brings the character next to the cursor, with the selected text when
+      the user turned that on ([ADR-0059](decisions/0059-control-center-summon-and-presence.md)).
 - [ ] **Zero-setup:** the welcome picks the model that fits the PC and sets it up after one
       confirmation.
 - [ ] **Voice:** local speech in and out, push-to-talk first (*ADR*).
@@ -106,10 +116,19 @@ without draining the battery?*
       read only while the user allows it; accessibility tree first, vision only on demand;
       sensitive apps excluded by default; nothing stored unless the user asks (*ADR*).
 - [ ] **Proactivity levels:** Off (default) → Notice (understands, stays quiet) → Suggest →
-      Act on routines the user approved; SPA learns which suggestions help and when to stay
-      silent (*ADR*).
-- [ ] **Resource manager:** unload the model when idle, gaming or on battery; reload on demand;
-      an idle memory budget; prefer deterministic code over the model when it can (*ADR*).
+      Act on routines the user approved; deterministic watches, an inbox, quiet hours and a
+      firewall for what watch runs may do
+      ([ADR-0060](decisions/0060-proactive-watches-and-inbox.md),
+      [ADR-0061](decisions/0061-approved-local-routines-and-reflex.md)).
+- [ ] **Automations follow-up:** guided editing, approval in chat, reminder delivery and the
+      local task pilot are in the developer preview. Qualify production read connectors and
+      verify invitations, wake cost and mixed-DPI placement on supported machines
+      ([ADR-0065](decisions/0065-automation-authoring-and-scheduled-tasks.md),
+      [implementation plan](plans/2026-12-12-automations.md)).
+- [ ] **Resource manager:** unload the model when idle and reload on demand, with an idle memory
+      budget under 200 MB and one priority arbiter for the model
+      ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)); gaming and battery
+      next.
 
 ## Phase 8 — Learning from the user
 *Can SPA learn a task from being shown once, and get better without retraining?*

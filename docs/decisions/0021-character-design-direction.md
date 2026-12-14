@@ -132,6 +132,10 @@ answer the user, a quieter way to sit on the desktop, and a bed the user can cha
   front layers. All are drawn only in bed frames, and each frame knows its place in the loop,
   so lights, flags, the mobile and the effects move. They show only during sleep, which is real
   idleness.
+  Updated 2026-12-12: the walk to bed takes 0.35 to 1.3 seconds and the walk back 0.25 to 0.7,
+  whatever the distance (it was up to 4 seconds each way). Nobody waits for the scene: only a
+  click on the sleeping character gets the yawn, and Summon brings it straight to the cursor
+  instead of to its old spot first.
 - **Accessories:** five more, cat ears, a flower clip, a bow tie, a necklace and wings. Cat ears
   join the hat group. Scarf, bow tie and necklace form a second group, since they sit at the
   neck.

@@ -108,9 +108,11 @@ def prepare(
         args |= {
             "include_screenshot": shot,
             "include_accessibility_tree": True,
-            "max_elements": min(int(args.get("max_elements") or MAX_ELEMENTS), MAX_ELEMENTS),
+            "max_elements": MAX_ELEMENTS,
             "max_depth": MAX_DEPTH,
         }
+        if "tree_format" in driver_props:
+            args["tree_format"] = "both"
     if remote == "get_desktop_state" and "max_image_dimension" in driver_props:
         side = as_int(args.get("max_image_dimension")) or MAX_IMAGE_SIDE
         args["max_image_dimension"] = max(256, min(side, MAX_IMAGE_SIDE))
@@ -159,8 +161,8 @@ def slim_schema(schema: dict[str, Any], allowed: tuple[str, ...]) -> dict[str, A
     return {"type": "object", "properties": props, "required": required}
 
 
-def clip(text: str) -> str:
+def clip(text: str, limit: int = MAX_RESULT_CHARS) -> str:
     """Cut long cua-driver responses to fit the small-model context budget."""
-    if len(text) <= MAX_RESULT_CHARS:
+    if len(text) <= limit:
         return text
-    return text[:MAX_RESULT_CHARS] + f"\n... [{len(text) - MAX_RESULT_CHARS} characters cut]"
+    return text[:limit] + f"\n... [{len(text) - limit} characters cut]"

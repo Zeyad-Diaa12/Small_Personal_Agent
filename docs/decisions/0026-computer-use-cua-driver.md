@@ -1,6 +1,8 @@
 # ADR-0026: Computer use through cua-driver
 
 - **Status:** Accepted; item 1 (Install) superseded by [ADR-0039](0039-bundle-cua-driver.md);
+  amended by [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (a task grant can cover one
+  app) and [ADR-0067](0067-using-the-real-mouse.md) (the real mouse);
   cua-driver's browser tools are held back since [ADR-0040](0040-browser-use.md) §5
 - **Date:** 2026-12-02
 - **Related:** implements the accessibility-tree step of [ADR-0017](0017-computer-use-perception.md);

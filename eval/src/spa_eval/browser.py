@@ -44,7 +44,7 @@ DATASET = datasets_dir() / "browser" / "tasks.json"
 TASK_SECONDS = 420
 MAX_ANSWER = 400
 NOTES = "Lunch with Dana: Friday at 12:30.\nLocker code: 4821.\n"
-TYPING = ("browser_type", "browser_open", "browser_select")
+TYPING = ("browser_type", "browser_fill", "browser_open", "browser_select")
 
 
 class BrowserSuiteError(Exception):
@@ -185,6 +185,7 @@ def config_for(
         "allowed_folders": [str(files)],
         "approval_mode": "auto",
         "max_steps": max_steps,
+        "memory_paused": True,  # what one run learned would change the next: repeats must not
     }  # fmt: skip
 
 

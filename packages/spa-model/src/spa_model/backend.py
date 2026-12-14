@@ -12,6 +12,10 @@ class BackendError(RuntimeError):
     """Raised when a backend cannot produce a response (connection, protocol or server error)."""
 
 
+class Stopped(BackendError):
+    """The call was ended on purpose (Stop or the kill switch) before the model answered."""
+
+
 @runtime_checkable
 class ModelBackend(Protocol):
     def info(self) -> BackendInfo:
@@ -24,5 +28,8 @@ class ModelBackend(Protocol):
         tools: Sequence[ToolSpec],
         config: GenerationConfig,
     ) -> ModelResponse:
-        """Produce one assistant turn: text and/or tool calls."""
+        """Produce one assistant turn: text and/or tool calls.
+
+        A backend may also offer ``abort()``: it ends the calls in flight from another thread,
+        and each of them raises ``Stopped`` (Stop and the kill switch use it)."""
         ...

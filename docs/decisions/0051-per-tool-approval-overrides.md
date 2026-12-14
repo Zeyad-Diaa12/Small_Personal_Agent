@@ -57,3 +57,7 @@ a higher-risk tool to **Never ask**, and must never weaken its non-overridable s
   approvals globally, or tighten a `read_only` tool to **Ask first**.
 - Hard-denied paths, prompt-injection taint checks, audit logging, and the global kill switch
   (`Ctrl+Alt+Shift+K`) remain intact for every tool.
+
+**Note (2026-12-11, ADR-0062):** `Ctrl+Alt+Shift+K` is now the default stop key, not a fixed
+one. The user can change it in Settings → Shortcuts but never turn it off, and the tray's "Stop
+the agent" item and the Stop buttons stay whatever the key is.
