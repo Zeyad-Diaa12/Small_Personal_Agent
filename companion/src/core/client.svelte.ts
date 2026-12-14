@@ -16,16 +16,22 @@ import { RpcTransport, type QueuedEvent } from "./transport";
 import type {
   Anim,
   Approval,
+  AskLaterItem,
   AttachmentInfo,
   AttachmentWire,
+  AutomationsSnapshot,
   ChatItem,
   EffortState,
   EgressSummary,
+  McpReadGrant,
+  McpWatchTool,
   ProactiveItem,
   ProactivityLevel,
   Prop,
   ReflexItem,
+  RehearsalResult,
   ResourceSnapshot,
+  RoutineStep,
   SelectionAttachment,
   SettingsPatchResult,
   StepSummary,
@@ -100,11 +106,39 @@ class CoreClient {
   /** Current adaptive effort state (ADR-0056). */
   effort = $state<EffortState | null>(null);
   /** Honest outcome of the most recent completed task (ADR-0054). */
-  lastOutcome = $state<"done" | "unsure" | null>(null);
+  lastOutcome = $state<"done" | "unsure" | "asked" | null>(null);
   /** Count of unread proactive inbox notices (ADR-0060). */
   unreadNotices = $state(0);
+  pendingActions = $state(0);
+  #attentionRunning = false;
+  #attentionDirty = false;
+  async refreshAttention(): Promise<void> {
+    // Pausing all automations can emit many events at once. Keep one request in flight.
+    this.#attentionDirty = true;
+    if (this.#attentionRunning) return;
+    this.#attentionRunning = true;
+    try {
+      while (this.#attentionDirty) {
+        this.#attentionDirty = false;
+        const result = await this.request<{
+          pending_actions: number; active: boolean; paused: boolean; proactivity_level: ProactivityLevel;
+        }>("proactive.attention", {}).catch(() => null);
+        if (!result || this.#attentionDirty) continue;
+        this.pendingActions = result.pending_actions;
+        this.watchesPaused = result.paused;
+        this.watchesActive = result.active && result.proactivity_level !== "off";
+        if (result.paused || result.proactivity_level === "off" || result.proactivity_level === "notice") {
+          this.#waitingNotices = [];
+          this.activeNotice = null;
+        }
+      }
+    } finally {
+      this.#attentionRunning = false;
+    }
+  }
   /** Currently interrupting Suggest-level notice shown in NoticeBubble. */
   activeNotice = $state<ProactiveItem | null>(null);
+  #waitingNotices: ProactiveItem[] = [];
   /** Whether at least one proactive watch is enabled. */
   watchesActive = $state(false);
   /** Whether proactive watches are globally paused. */
@@ -438,7 +472,7 @@ class CoreClient {
         this.status = "Thinking";
         break;
       case "task.completed": {
-        const outcome: "done" | "unsure" = p.outcome === "unsure" ? "unsure" : "done";
+        const outcome = p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done";
         this.busy = false;
         this.paused = false;
         this.stopping = false;
@@ -451,7 +485,8 @@ class CoreClient {
         this.#toolName = null;
         this.#errorActive = false;
         this.#errorLabel = null;
-        this.#transientOutcome = outcome === "unsure" ? "unsure" : "success";
+        // A question is not a finished task: nothing to celebrate yet (ADR-0066).
+        this.#transientOutcome = outcome === "unsure" ? "unsure" : outcome === "asked" ? null : "success";
         this.status = "";
         this.#after(2400);
         break;
@@ -510,12 +545,40 @@ class CoreClient {
       case "notice.created":
         if (typeof p.unread_count === "number") this.unreadNotices = p.unread_count;
         else this.unreadNotices += 1;
-        if (p.interrupt && p.item) this.activeNotice = p.item as ProactiveItem;
+        if (p.interrupt && p.item && (p.item as { level?: string }).level !== "notice") {
+          const item = p.item as ProactiveItem;
+          // Keep the most recent occurrence while the panel hides bubbles.
+          // Earlier occurrences remain in Inbox and do not flood the desktop on return.
+          const sameSource = (n: ProactiveItem) => n.id === item.id ||
+            Boolean(item.watch_id && n.watch_id === item.watch_id);
+          if (!this.activeNotice || sameSource(this.activeNotice)) {
+            if (this.activeNotice?.id !== item.id) this.activeNotice = item;
+          } else {
+            const slot = this.#waitingNotices.findIndex(sameSource);
+            if (slot < 0) this.#waitingNotices.push(item);
+            else this.#waitingNotices[slot] = item;
+          }
+        }
         break;
       case "inbox.changed":
+        void this.refreshAttention();
         if (typeof p.unread_count === "number") this.unreadNotices = p.unread_count;
         break;
+      case "settings.changed":
+      case "watch.proposed":
+        void this.refreshAttention();
+        break;
       case "watch.status":
+        void this.refreshAttention();
+        if (p.paused === true || p.paused_reason === "kill_switch") {
+          this.#waitingNotices = [];
+          this.activeNotice = null;
+        } else if (p.watch_id && p.paused_reason !== "completed") {
+          const stale = (n: ProactiveItem) => n.watch_id === p.watch_id &&
+            (p.status !== "active" || (p.revision !== undefined && n.watch_revision !== p.revision));
+          this.#waitingNotices = this.#waitingNotices.filter(n => !stale(n));
+          if (this.activeNotice && stale(this.activeNotice)) this.clearActiveNotice();
+        }
         if (typeof p.paused === "boolean") this.watchesPaused = p.paused;
         else if (p.paused_reason === "kill_switch") this.watchesPaused = true;
         else if (p.status === "active" || p.status === "running") {
@@ -543,8 +606,9 @@ class CoreClient {
   }
 
   clearActiveNotice(itemId?: string): void {
+    if (itemId) this.#waitingNotices = this.#waitingNotices.filter(n => n.id !== itemId);
     if (!itemId || this.activeNotice?.id === itemId) {
-      this.activeNotice = null;
+      this.activeNotice = this.#waitingNotices.shift() ?? null;
     }
   }
 
@@ -634,20 +698,103 @@ class CoreClient {
       paused: boolean;
     }>("watches.list");
     this.watchesPaused = Boolean(res.paused);
-    this.watchesActive = (res.watches ?? []).some((w) => w.enabled && !w.proposed);
+    this.watchesActive = res.proactivity_level !== "off" &&
+      (res.watches ?? []).some((w) => w.enabled && !w.proposed);
     return res;
   }
 
-  createWatch(params: Record<string, unknown>): Promise<any> {
+  async createWatch(params: Record<string, unknown>): Promise<any> {
+    const preview = await this.request<{ok: boolean; hint?: string}>("watches.preview", params);
+    if (!preview.ok) throw new Error(preview.hint || "Review this automation before saving.");
     return this.request("watches.create", params);
+  }
+
+  listMcpWatchTools(): Promise<{ tools: McpWatchTool[] }> {
+    return this.request<{ tools: McpWatchTool[] }>("watches.mcp_tools");
+  }
+
+  listMcpReadGrants(): Promise<{ grants: McpReadGrant[] }> {
+    return this.request<{ grants: McpReadGrant[] }>("watches.mcp_grants");
+  }
+
+  grantMcpRead(params: {
+    tool: string;
+    arguments?: Record<string, unknown>;
+    watch_id?: string;
+  }): Promise<{ grant: McpReadGrant }> {
+    return this.request<{ grant: McpReadGrant }>("watches.grant_mcp_read", params);
+  }
+
+  revokeMcpReadGrant(grantId: string): Promise<{ revoked: boolean }> {
+    return this.request<{ revoked: boolean }>("watches.revoke_mcp_grant", { grant_id: grantId });
+  }
+
+  summarizeNotice(itemId: string): Promise<{ summarized: boolean; summary: string; why?: string }> {
+    return this.request<{ summarized: boolean; summary: string; why?: string }>(
+      "proactive.summarize",
+      { item_id: itemId },
+    );
+  }
+
+  listAutomations(): Promise<AutomationsSnapshot> {
+    return this.request<AutomationsSnapshot>("automations.list");
+  }
+
+  saveWatchRoutine(
+    watchId: string,
+    steps: RoutineStep[],
+    version?: number,
+  ): Promise<{ watch: WatchItem; rehearsal: RehearsalResult }> {
+    return this.request<{ watch: WatchItem; rehearsal: RehearsalResult }>("watches.save_routine", {
+      watch_id: watchId,
+      expected_version: version,
+      steps,
+    });
+  }
+
+  saveSkillAsRoutine(params: {
+    skill: string;
+    name?: string;
+    kind?: "folder" | "time";
+    target: Record<string, unknown>;
+    steps: RoutineStep[];
+  }): Promise<{ watch: WatchItem; rehearsal: RehearsalResult }> {
+    return this.request<{ watch: WatchItem; rehearsal: RehearsalResult }>(
+      "skills.save_as_routine",
+      params,
+    );
+  }
+
+  listAskLater(): Promise<{ items: AskLaterItem[] }> {
+    return this.request<{ items: AskLaterItem[] }>("proactive.ask_later_list");
+  }
+
+  runAskLater(askLaterId: string): Promise<{
+    ran: boolean;
+    chat_id?: string;
+    undo_key?: string | null;
+    ok?: boolean;
+    why?: string;
+    result?: string;
+  }> {
+    return this.request("proactive.ask_later_run", {
+      ask_later_id: askLaterId,
+      confirm: true,
+    });
+  }
+
+  dismissAskLater(askLaterId: string): Promise<{ dismissed: boolean }> {
+    return this.request<{ dismissed: boolean }>("proactive.ask_later_dismiss", {
+      ask_later_id: askLaterId,
+    });
   }
 
   updateWatch(params: Record<string, unknown>): Promise<any> {
     return this.request("watches.update", params);
   }
 
-  deleteWatch(watchId: string): Promise<any> {
-    return this.request("watches.delete", { watch_id: watchId });
+  deleteWatch(watchId: string, version?: number): Promise<any> {
+    return this.request("watches.delete", { watch_id: watchId, expected_version: version });
   }
 
   testWatch(params: Record<string, unknown>): Promise<any> {
@@ -660,7 +807,8 @@ class CoreClient {
     return res;
   }
 
-  async getInbox(opts: { include_read?: boolean; limit?: number } = {}): Promise<{
+  async getInbox(opts: { include_read?: boolean; limit?: number; before?: string } = {}): Promise<{
+    next_before?: string | null;
     items: ProactiveItem[];
     proposals?: WatchItem[];
     unread_count: number;
@@ -668,20 +816,23 @@ class CoreClient {
     const res = await this.request<{
       items: ProactiveItem[];
       proposals?: WatchItem[];
+      next_before?: string | null;
       unread_count: number;
     }>("proactive.inbox", opts);
     if (typeof res.unread_count === "number") this.unreadNotices = res.unread_count;
     return res;
   }
 
-  async openNotice(itemId: string): Promise<{ chat_id: string; chat?: any }> {
-    const res = await this.request<{ chat_id: string; chat?: any }>("proactive.open", { item_id: itemId });
+  async openNotice(itemId: string): Promise<{ chat_id: string; opened: boolean }> {
+    const res = await this.request<{ chat_id: string; opened: boolean }>("proactive.open", { item_id: itemId });
+    if (!res.opened) throw new Error("SPA is busy. This update will stay unread until you open it.");
     this.clearActiveNotice(itemId);
     return res;
   }
 
   async snoozeNotice(itemId: string, minutes = 60): Promise<any> {
-    const res = await this.request("proactive.snooze", { item_id: itemId, minutes });
+    const res = await this.request<{snoozed: boolean}>("proactive.snooze", { item_id: itemId, minutes });
+    if (!res.snoozed) throw new Error("This notice can no longer be snoozed. Refresh the Inbox.");
     this.clearActiveNotice(itemId);
     return res;
   }
@@ -692,8 +843,39 @@ class CoreClient {
     return res;
   }
 
-  approveWatchProposal(watchId: string): Promise<any> {
-    return this.request("proactive.approve_proposal", { watch_id: watchId });
+  approveWatchProposal(watch: WatchItem, level: "notice" | "suggest"): Promise<{watch: WatchItem}> {
+    return this.request("proactive.approve_proposal", {
+      watch_id: watch.id, level, review_token: watch.review_token,
+      expected_version: watch.version, mcp_binding: watch.mcp_approval?.binding,
+      allow_local_task: Boolean(watch.analysis),
+    });
+  }
+
+  declineWatchProposal(watch: WatchItem): Promise<{declined: boolean}> {
+    return this.request("proactive.decline_proposal", {
+      watch_id: watch.id, review_token: watch.review_token,
+    });
+  }
+
+  rehearseWatch(watchId: string): Promise<any> {
+    return this.request("proactive.approve_proposal", {
+      watch_id: watchId,
+      level: "act",
+      confirm: false,
+    });
+  }
+
+  approveWatchAct(
+    watchId: string,
+    opts: { revision?: number; dry_run_hash?: string } = {},
+  ): Promise<any> {
+    return this.request("proactive.approve_proposal", {
+      watch_id: watchId,
+      level: "act",
+      confirm: true,
+      ...(typeof opts.revision === "number" ? { revision: opts.revision } : {}),
+      ...(opts.dry_run_hash ? { dry_run_hash: opts.dry_run_hash } : {}),
+    });
   }
 
   getEgressSummary(): Promise<EgressSummary> {

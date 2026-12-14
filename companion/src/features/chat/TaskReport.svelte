@@ -12,6 +12,7 @@
   const undo = $derived(item.undo);
   let working = $state(false);
   let watching = $state<"idle" | "working" | "done">("idle");
+  let checkingBack = $state<"idle" | "working" | "done">("idle");
   let error = $state("");
 
   const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -83,6 +84,27 @@
       watching = "idle";
     }
   }
+  async function checkBackInTenMin(): Promise<void> {
+    if (checkingBack !== "idle") return;
+    checkingBack = "working";
+    error = "";
+    try {
+      const labelText = core.chatTitle ? `Check back: ${core.chatTitle}`.slice(0, 80) : "Check back on task";
+      await core.createWatch({
+        name: labelText,
+        kind: "time",
+        target: { in_minutes: 10, label: labelText },
+        instruction: "Follow up on this task",
+        level: "suggest",
+        status: "proposed",
+      });
+      checkingBack = "done";
+      void core.listWatches().catch(() => {});
+    } catch (e) {
+      error = String((e as Error).message ?? e);
+      checkingBack = "idle";
+    }
+  }
 </script>
 
 <section class="report" class:undone={!!undo} aria-label="What this task changed">
@@ -131,7 +153,7 @@
         {/each}
       </ul>
     {/if}
-  {:else if report.undoable || watchFolder}
+  {:else}
     <div class="actions">
       {#if watchFolder}
         <button
@@ -143,6 +165,17 @@
         >
           <Icon name={watching === "done" ? "check" : "bell"} size={10} />
           {watching === "working" ? "Adding…" : watching === "done" ? "Watching folder" : "Watch this folder"}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="ghost watch-btn"
+          onclick={checkBackInTenMin}
+          disabled={checkingBack !== "idle" || core.busy}
+          title="Propose a one-time 10-minute reminder in your Inbox"
+        >
+          <Icon name={checkingBack === "done" ? "check" : "bell"} size={10} />
+          {checkingBack === "working" ? "Adding…" : checkingBack === "done" ? "Reminder proposed" : "Check back in 10 min"}
         </button>
       {/if}
       <span class="spacer"></span>

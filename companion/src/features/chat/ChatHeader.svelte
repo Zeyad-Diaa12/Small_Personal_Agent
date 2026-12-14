@@ -17,6 +17,7 @@
     onnew,
     onhistory,
     historyOpen = false,
+    pendingActions = 0,
     onclose,
   }: {
     confirmQuit?: boolean;
@@ -29,8 +30,17 @@
     onnew: () => void;
     onhistory: () => void;
     historyOpen?: boolean;
+    pendingActions?: number;
     onclose: () => void;
   } = $props();
+
+  const inboxTotal = $derived(core.unreadNotices + pendingActions);
+  const inboxLabel = $derived.by(() => {
+    const parts: string[] = [];
+    if (pendingActions > 0) parts.push(`${pendingActions} pending action${pendingActions === 1 ? "" : "s"}`);
+    if (core.unreadNotices > 0) parts.push(`${core.unreadNotices} unread notice${core.unreadNotices === 1 ? "" : "s"}`);
+    return parts.join(", ");
+  });
 
   const connecting = $derived(!core.connected);
   const ready = $derived(core.connected && core.model.state === "ready");
@@ -63,7 +73,7 @@
 </script>
 
 <header data-tauri-drag-region>
-  <span class="avatar" aria-hidden="true"><Sprite anim={core.anim} scale={1} /></span>
+  <span class="avatar" aria-hidden="true"><Sprite anim={core.anim} scale={1} frame="portrait" /></span>
   <span class="who" data-tauri-drag-region>
     <b data-tauri-drag-region>SPA <span class="dot" class:ready class:busy={core.busy} class:off={connecting || core.stopped || core.standby}></span></b>
     <small data-tauri-drag-region title={core.model.detail ? `${statusLine} · ${core.model.detail}` : statusLine}>{statusLine}</small>
@@ -103,11 +113,12 @@
       role="tab"
       aria-selected={activeTab === "inbox"}
       class:on={activeTab === "inbox"}
+      title={inboxLabel ? `Inbox (${inboxLabel})` : "Inbox"}
       onclick={() => ontab("inbox")}
     >
       <Icon name="bell" size={11} /> Inbox
-      {#if core.unreadNotices > 0}
-        <span class="pip" aria-label={`${core.unreadNotices} unread`}>{core.unreadNotices > 9 ? "9+" : core.unreadNotices}</span>
+      {#if inboxTotal > 0}
+        <span class="pip" aria-label={inboxLabel || `${inboxTotal} unread`}>{inboxTotal > 9 ? "9+" : inboxTotal}</span>
       {/if}
     </button>
   </div>
@@ -136,8 +147,8 @@
     display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 6px 0 10px; flex: none;
     background: var(--navy); color: var(--cream);
   }
-  .avatar { width: 32px; height: 32px; flex: none; overflow: hidden; background: var(--navy-2); border: 2px solid var(--navy-border); position: relative; }
-  .avatar :global(canvas) { position: absolute; left: -10px; top: -27px; }
+  .avatar { width: 32px; height: 32px; flex: none; overflow: hidden; background: var(--navy-2); border: 2px solid var(--navy-border); display: flex; align-items: flex-start; justify-content: center; }
+  .avatar :global(canvas) { flex: none; margin-top: -1px; }
   .who { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; gap: 1px; }
   .who b { font-size: 13.5px; letter-spacing: 0.06em; display: flex; align-items: center; gap: 6px; }
   .who small { font-size: 11px; color: #cbc2af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

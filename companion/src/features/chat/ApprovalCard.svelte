@@ -2,15 +2,9 @@
   // One action waiting for the user's answer (ADR-0012 §4): what, why, the risk, and the
   // scopes the policy offers. Nothing runs until the user picks one.
   import { core } from "../../core/client.svelte";
-  import type { Approval } from "../../core/types";
+  import type { Approval, ApprovalPreviewDiff } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
-  import { argRows, label, RISK, SCOPE } from "./format";
-
-  interface ApprovalPreviewDiff {
-    summary?: string;
-    files?: { path: string; kind?: string; detail?: string }[];
-    lines?: string[];
-  }
+  import { argRows, label, RISK, scopeLabel } from "./format";
 
   type ApprovalWithMeta = Approval & {
     model_label?: string | null;
@@ -31,6 +25,9 @@
   let sending = $state(false);
   const r = $derived(RISK[a.risk] ?? RISK.unknown);
   const rows = $derived(argRows(a.arguments));
+  // The last button is the main one: usually the smallest allowance. For working in an app it is
+  // the whole task, because asking again for every click was what users gave up on (ADR-0066).
+  const scopes = $derived(a.app_session ? a.scopes : [...a.scopes].reverse());
   const effectiveModelLabel = $derived(a.model_label ?? modelLabel ?? null);
   const effectiveIsCloud = $derived(Boolean(a.is_cloud || a.cloud || (!a.model_label && isCloud)));
   const modelBadge = $derived.by(() => {
@@ -45,7 +42,7 @@
     }
     return null;
   });
-  const preview = $derived.by<{ summary: string | null; files: { path: string; kind?: string; detail?: string }[]; lines: string[] } | null>(() => {
+  const preview = $derived.by<{ title?: string; summary: string | null; files: { path: string; kind?: string; detail?: string }[]; lines: string[] } | null>(() => {
     const raw = a.preview;
     if (!raw) return null;
     if (typeof raw === "string") {
@@ -59,7 +56,7 @@
     const files = Array.isArray(raw.files) ? raw.files : [];
     const lines = Array.isArray(raw.lines) ? raw.lines.map(String) : [];
     const summary = raw.summary ? String(raw.summary) : null;
-    return summary || files.length || lines.length ? { summary, files, lines } : null;
+    return summary || files.length || lines.length ? { title: raw.title, summary, files, lines } : null;
   });
   // The policy writes reasons in lower case to fit inside its own sentences.
   const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".") : "");
@@ -79,7 +76,9 @@
 <div class="approval tone-{r.tone}" role="group" aria-label="Approval needed">
   <div class="ahead">
     <Icon name="shield" size={14} />
-    <span class="title">Allow <b>{label(a.tool)}</b>?</span>
+    <span class="title">
+      {#if a.app_session}Let SPA work in <b>{a.for_app}</b>?{:else}Allow <b>{label(a.tool)}</b>?{/if}
+    </span>
     <span class="risk">{r.label}</span>
   </div>
   <div class="abody">
@@ -90,14 +89,16 @@
       </p>
     {/if}
     <!-- Why it asks, then on its own line what would leave this PC (ADR-0012 §4, principle 4). -->
-    <p class="why">{sentence(a.reason)}</p>
+    <p class="why">
+      {sentence(a.reason)}{#if a.app_session}{" "}It still asks before it sends, deletes or pays.{/if}
+    </p>
     {#if a.data_egress}
       <p class="egress"><Icon name="globe" size={12} /><span><b>Leaves this PC:</b> {a.data_egress}</span></p>
     {/if}
     {#if preview}
-      <div class="preview" aria-label="Planned changes preview">
+      <div class="preview" aria-label={preview.title ?? "Planned changes preview"}>
         <div class="preview-head">
-          <span>Planned changes</span>
+          <span>{preview.title ?? "Planned changes"}</span>
           {#if preview.summary}<span class="preview-sum">{preview.summary}</span>{/if}
         </div>
         {#if preview.files.length}
@@ -112,31 +113,34 @@
           </ul>
         {/if}
         {#if preview.lines.length}
-          <pre class="preview-diff">{#each preview.lines as line}<span class="dline" class:add={line.startsWith("+") && !line.startsWith("+++")} class:del={line.startsWith("-") && !line.startsWith("---")}>{line}</span>
-{/each}</pre>
+          <pre class="preview-diff">{#each preview.lines as line}<span class="dline" class:add={line.startsWith("+") && !line.startsWith("+++")} class:del={line.startsWith("-") && !line.startsWith("---")}>{line}</span>{/each}</pre>
         {/if}
       </div>
     {/if}
-    {#if rows.length}
+    {#if rows.length || a.app_session}
       <dl>
-        {#each rows as [k, v]}
-          <dt>{k}</dt><dd>{v}</dd>
-        {/each}
+        {#if a.app_session}
+          <dt>First step</dt><dd>{[label(a.tool), ...rows.map(([k, v]) => `${k}: ${v}`)].join(" · ")}</dd>
+        {:else}
+          {#each rows as [k, v]}
+            <dt>{k}</dt><dd>{v}</dd>
+          {/each}
+        {/if}
       </dl>
     {/if}
     <div class="actions">
       <button class="ghost" disabled={sending} onclick={() => respond("reject")}>Reject</button>
       <!-- The allow answers stay together: wrapped, "Allow once" sat alone under Reject. -->
       <div class="allow">
-        {#each [...a.scopes].reverse() as s, i}
-          {@const isPrimary = i === a.scopes.length - 1}
+        {#each scopes as s, i}
+          {@const isPrimary = i === scopes.length - 1}
           <button
             class:primary={isPrimary && r.tone !== "dest"}
             class:danger={isPrimary && r.tone === "dest"}
             disabled={sending}
             onclick={() => respond("approve", s)}
           >
-            {s === "task" && (a.for_app || a.for_site) ? `Allow ${a.for_app || a.for_site} for this task` : (SCOPE[s] ?? s)}
+            {scopeLabel(s, a.app_session ? undefined : a.for_app || a.for_site)}
           </button>
         {/each}
       </div>

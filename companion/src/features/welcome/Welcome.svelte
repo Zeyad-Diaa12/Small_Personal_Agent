@@ -139,7 +139,7 @@
   <aside class="side" aria-label="Welcome steps">
     <div class="brand"><b>SPA</b><span>Small Personal Agent</span></div>
     <button class="buddy" aria-label="Poke SPA" onclick={() => (reaction = "giggle")}>
-      <Sprite anim="idle" {reaction} scale={3} onreactionend={() => (reaction = null)} />
+      <Sprite anim="idle" {reaction} scale={3} frame="portrait" onreactionend={() => (reaction = null)} />
     </button>
     <ol class="steps">
       {#each STEPS as label, i}
@@ -315,7 +315,6 @@
   .buddy { align-self: center; padding: 0; border: 0; box-shadow: none; background: radial-gradient(closest-side, #34405c 70%, transparent 72%); width: 168px; height: 168px; display: grid; place-items: center; overflow: hidden; cursor: pointer; }
   .buddy:hover:not(:disabled) { background: radial-gradient(closest-side, #3e4c6e 70%, transparent 72%); box-shadow: none; }
   .buddy:active:not(:disabled) { transform: none; }
-  .buddy :global(canvas) { margin: -40px 0 0 22px; }
   .buddy:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   .steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
   .steps li { padding: 0; color: #b9b09c; font-size: 13px; }

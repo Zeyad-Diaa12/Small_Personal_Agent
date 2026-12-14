@@ -21,6 +21,16 @@
   import DropHint from "../features/character/DropHint.svelte";
   import { look } from "../features/character/look.svelte";
   import NoticeBubble, { type ProactiveNotice } from "../features/character/NoticeBubble.svelte";
+  import {
+    MENU_ROOM_W,
+    NOTICE_DEFAULT_H,
+    NOTICE_ROOM_W,
+    SHORTCUT_DEFAULT_H,
+    computeSideCardVertical,
+    computeSideRoomRequest,
+    headCenterFromBottom,
+    shouldStackOverlay,
+  } from "../features/character/overlayLayout";
   import { isBackgroundEvent, SleepController } from "../features/character/sleep.svelte";
   import ShortcutNotice, { type ShortcutProblem } from "../features/character/ShortcutNotice.svelte";
   import { SpeechController } from "../features/character/speech.svelte";
@@ -48,6 +58,7 @@
   import {
     followDrag,
     openSettings,
+    pointerEvent,
     primaryButtonDown,
     quitApp,
     setSummonOptions,
@@ -59,10 +70,6 @@
   const CHAT_H = 540;
   const HUD_W = 336;
   const HUD_H = 380;
-  /** Room beside the character for the shortcut notice: the window is only as big as the
-   * character, so the card gets its own side, like the HUD (ADR-0062 §4.9). */
-  const NOTICE_W = 236;
-  const NOTICE_H = 176;
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -94,6 +101,10 @@
   let hud: ControlHud | undefined = $state();
   let confirmQuit = $state(false);
   let menu = $state(false);
+  let menuHeight = $state(0);
+  let noticeHeight = $state(0);
+  let shortcutHeight = $state(0);
+  let viewportW = $state(typeof innerWidth === "number" ? innerWidth : 0);
   let unread = $state(0);
   let reaction = $state<Reaction | null>(null);
   let bump = $state(0);
@@ -113,10 +124,28 @@
     bump += 1;
   }
 
-  async function placeFor(nextMode: LayoutMode): Promise<void> {
+  async function placeFor(
+    nextMode: LayoutMode,
+    overlayOverride?: "menu" | "shortcut" | "notice" | null,
+  ): Promise<void> {
     if (nextMode === "closed") {
-      const room = noticeRoom;
-      await placement.place({ chat: room, stageW, stageH, chatW: room ? NOTICE_W : chatW, chatH: room ? Math.max(stageH, NOTICE_H) : CHAT_H });
+      const overlay = overlayOverride !== undefined ? overlayOverride : sideOverlay;
+      const measuredH =
+        overlay === "menu"
+          ? menuHeight
+          : overlay === "shortcut"
+            ? shortcutHeight
+            : overlay === "notice"
+              ? noticeHeight
+              : 0;
+      const req = computeSideRoomRequest({
+        overlay,
+        stageH,
+        measuredH,
+        fallbackChatW: chatW,
+        fallbackChatH: CHAT_H,
+      });
+      await placement.place({ chat: req.chat, stageW, stageH, chatW: req.chatW, chatH: req.chatH });
     } else if (nextMode === "hud") {
       await placement.place({ chat: true, stageW, stageH, chatW: HUD_W, chatH: HUD_H });
     } else {
@@ -124,10 +153,23 @@
     }
   }
 
+  async function closeMenu(restoreFocus = false): Promise<void> {
+    if (!menu) return;
+    menu = false;
+    menuHeight = 0;
+    if (mode === "closed" && !dragging && sleepCtrl.phase !== "walk") {
+      await placeFor("closed");
+    }
+    if (restoreFocus) {
+      await tick();
+      stageEl?.querySelector<HTMLElement>(".character")?.focus({ preventScroll: true });
+    }
+  }
+
   // The text read at a Summon keypress belongs to that Summon only (ADR-0059 §2): any other
   // way of opening a panel, and closing one, drops it.
   async function openHud(focus = true): Promise<void> {
-    if (sleepCtrl.sleeping) await sleepCtrl.wake(false);
+    if (sleepCtrl.sleeping) await sleepCtrl.wake(false, true);
     menu = false;
     if (mode !== "hud") {
       selection = null;
@@ -138,7 +180,7 @@
   }
 
   async function openChat(focus = true, tab?: "chat" | "inbox"): Promise<void> {
-    if (sleepCtrl.sleeping) await sleepCtrl.wake(false);
+    if (sleepCtrl.sleeping) await sleepCtrl.wake(false, true);
     menu = false;
     unread = 0;
     if (mode === "closed") selection = null; // expanding the Summon HUD keeps it
@@ -169,8 +211,7 @@
   }
 
   async function handleSummon(payload: SummonEventPayload): Promise<void> {
-    sleepCtrl.touch();
-    if (sleepCtrl.sleeping) await sleepCtrl.wake(false);
+    sleepCtrl.rise(); // straight to the cursor, not back to its old spot first
     menu = false;
     const allowSelection = prefs.summon_read_selection === true;
     if (allowSelection && payload.selection) {
@@ -198,9 +239,6 @@
       panelH: HUD_H,
     });
     mode = "hud";
-    if (core.connected && core.model.state === "standby") {
-      void core.warmModel().catch(() => {});
-    }
     try {
       const win = getCurrentWindow();
       await win.show();
@@ -242,7 +280,7 @@
   async function filesDropped(paths: string[], onChat: boolean): Promise<void> {
     sleepCtrl.touch();
     if (onChat) return void chat?.attach(paths);
-    if (sleepCtrl.sleeping) await sleepCtrl.wake();
+    if (sleepCtrl.sleeping) await sleepCtrl.wake(false, true);
     react(pickNew("drop", DROP));
     speak("catch", true);
     if (core.connected && !core.busy) await core.request("chats.new").catch(() => {});
@@ -256,10 +294,13 @@
     isChatOpen: () => chatOpen,
     closeChat: async () => {
       await closePanel();
-      if (noticeRoom) await placement.place({ chat: false, stageW, stageH, chatW, chatH: CHAT_H });
+      if (sideOverlay !== null) await placement.place({ chat: false, stageW, stageH, chatW, chatH: CHAT_H });
     },
     openChat: (focus = true) => openChat(focus),
-    clearMenu: () => (menu = false),
+    clearMenu: () => {
+      menu = false;
+      menuHeight = 0;
+    },
     clearReaction: () => (reaction = null),
     react,
     speak,
@@ -327,6 +368,11 @@
         chat?.showExample(FIRST_CHAT_EXAMPLE);
       }, { target: "main" }),
     ];
+    offs.push(
+      core.onEvent((method, params) => {
+        if (method === "computer.pointer") void pointerEvent(params).catch(() => {});
+      }),
+    );
     offs.push(
       core.onEvent((method) => {
         if (isBackgroundEvent(method)) return;
@@ -405,15 +451,38 @@
     };
     planRemark();
     const touch = () => sleepCtrl.touch();
+    const onResize = () => {
+      viewportW = innerWidth;
+    };
+    const onOutsidePointer = (e: PointerEvent) => {
+      if (!menu) return;
+      const target = e.target as Element | null;
+      if (target?.closest(".menu") || target?.closest(".character")) return;
+      void closeMenu();
+    };
+    const onOutsideContext = (e: MouseEvent) => {
+      if (!menu) return;
+      const target = e.target as Element | null;
+      if (target?.closest(".menu") || target?.closest(".character")) return;
+      e.preventDefault();
+      void closeMenu();
+    };
+    const onWindowBlur = () => {
+      if (menu) void closeMenu();
+    };
     const key = (e: KeyboardEvent) => {
       touch();
       if (!matchesCombo(e, shortcuts.value("close_panel"))) return;
-      if (menu) menu = false;
+      if (menu) void closeMenu(true);
       else if (confirmQuit) confirmQuit = false;
       else void closePanel();
     };
     addEventListener("keydown", key);
     addEventListener("pointermove", touch, { passive: true });
+    addEventListener("pointerdown", onOutsidePointer, true);
+    addEventListener("contextmenu", onOutsideContext, true);
+    addEventListener("blur", onWindowBlur);
+    addEventListener("resize", onResize, { passive: true });
     return () => {
       un.forEach((p) => p.then((f) => f()));
       offs.forEach((f) => f());
@@ -423,11 +492,19 @@
       speech.dispose();
       removeEventListener("keydown", key);
       removeEventListener("pointermove", touch);
+      removeEventListener("pointerdown", onOutsidePointer, true);
+      removeEventListener("contextmenu", onOutsideContext, true);
+      removeEventListener("blur", onWindowBlur);
+      removeEventListener("resize", onResize);
     };
   });
 
   $effect(() => {
-    if (core.connected) void loadPrefs();
+    if (core.connected) {
+      void loadPrefs();
+      void core.refreshAttention();
+      void core.request("proactive.redeliver", {}).catch(() => {});
+    }
   });
 
   $effect(() => {
@@ -447,7 +524,7 @@
   let chatTimer: ReturnType<typeof setTimeout> | null = null;
 
   function onDown(e: PointerEvent) {
-    menu = false;
+    if (menu) void closeMenu();
     if (e.button !== 0) return;
     sleepCtrl.touch();
     down = { x: e.screenX, y: e.screenY };
@@ -508,28 +585,52 @@
     if (!sleepCtrl.sleeping && !reaction && Date.now() - sleepCtrl.lastActive > 20_000) react("wave");
     sleepCtrl.touch();
   }
-  function onContext(e: MouseEvent) {
+  async function onContext(e: MouseEvent): Promise<void> {
     e.preventDefault();
     sleepCtrl.touch();
-    menu = !menu;
+    if (sleepCtrl.phase === "walk") return;
+    if (menu) {
+      await closeMenu();
+      return;
+    }
+    if (mode === "closed") {
+      await placeFor("closed", "menu");
+    }
+    menu = true;
   }
 
   // ---- Proactive notice bubble mapping & actions (ADR-0060) -------------------------------
   function toBubbleNotice(item: ProactiveItem | null): ProactiveNotice | null {
     if (!item) return null;
+    // Display minimization (ADR-0060 Wave 2): for MCP/email notices, never flash message bodies
+    // on the desktop bubble — show only the minimized HUD title/subtitle until opened.
+    let displayText: string;
+    if (item.invitation) {
+      displayText = item.invitation;
+    } else if (item.source_kind === "mcp" && item.hud_subtitle) {
+      displayText = item.hud_subtitle;
+    } else if (item.hud_title || item.hud_subtitle) {
+      displayText = item.hud_subtitle
+        ? `${item.hud_title || item.title || ""}: ${item.hud_subtitle}`.replace(/^:\s*/, "")
+        : (item.hud_title ?? item.title ?? "Proactive update");
+    } else if (item.source_kind === "mcp") {
+      displayText = item.title || item.source_label || "New MCP update";
+    } else {
+      displayText = item.text || item.summary || item.title || "Proactive update";
+    }
     return {
       id: item.id,
-      text: item.text || item.summary || item.title || "Proactive update",
+      text: displayText,
       sourceKind: item.source_kind ?? "local",
       sourceDomain: item.source_domain ?? null,
       sourceLabel: item.source_label ?? null,
     };
   }
 
-  const bubbleNotice = $derived(!panelOpen && !menu ? toBubbleNotice(core.activeNotice) : null);
+  const bubbleNotice = $derived(!panelOpen && !menu && !sleepCtrl.sleeping ? toBubbleNotice(core.activeNotice) : null);
 
   // ---- Global keys that didn't work at startup (ADR-0062 §4.9) -----------------------------
-  // A card above the character, never a chat message. Stop everything shows first; × hides an
+  // A card beside the character, never a chat message. Stop everything shows first; × hides an
   // action's card until the next launch.
   const SHORT_NAME: Record<GlobalAction, string> = { summon: "Summon", stop_all: "Stop everything" };
   let hiddenProblems = $state<GlobalAction[]>([]);
@@ -547,14 +648,50 @@
     const saved = shortcuts.value(problemEntry.action);
     return { entry: problemEntry, saved, suggestion: probeResults[`${problemEntry.action}:${saved}`] ?? null };
   });
-  // The room stays while the menu is open (the card hides, the window keeps its size); going
-  // to sleep gives it back first (see closeChat below), so the walk moves a character-sized window.
-  const noticeRoom = $derived(Boolean(shortcutProblem) && mode === "closed" && !sleepCtrl.sleeping);
 
-  // Make room for the card when it shows, and give it back when it closes.
+  // One reserved side-room slot when closed: menu (even while sleeping in bed), shortcut
+  // notice, or proactive notice. Keeps the character stationary and unclipped.
+  const sideOverlay = $derived<"menu" | "shortcut" | "notice" | null>(
+    mode !== "closed" || sleepCtrl.phase === "walk"
+      ? null
+      : menu
+        ? "menu"
+        : shortcutProblem && !sleepCtrl.sleeping
+          ? "shortcut"
+          : bubbleNotice && !sleepCtrl.sleeping
+            ? "notice"
+            : null,
+  );
+  const sideRoomReq = $derived(
+    computeSideRoomRequest({
+      overlay: sideOverlay,
+      stageH,
+      measuredH:
+        sideOverlay === "menu"
+          ? menuHeight
+          : sideOverlay === "shortcut"
+            ? shortcutHeight
+            : sideOverlay === "notice"
+              ? noticeHeight
+              : 0,
+      fallbackChatW: chatW,
+      fallbackChatH: CHAT_H,
+    }),
+  );
+  const stackOverlay = $derived(
+    sideOverlay !== null &&
+      shouldStackOverlay(viewportW, stageW, sideOverlay === "menu" ? MENU_ROOM_W : NOTICE_ROOM_W),
+  );
+
+  // Reserve side room when an overlay appears or changes height, and give it back when cleared.
+  let lastSidePlace = "";
   $effect(() => {
-    noticeRoom;
-    if (untrack(() => mode === "closed" && !dragging && !sleepCtrl.sleeping)) void placeFor("closed");
+    const key = `${sideOverlay ?? "none"}:${sideRoomReq.chatW}:${sideRoomReq.chatH}:${stageW}:${stageH}`;
+    if (key === lastSidePlace) return;
+    lastSidePlace = key;
+    if (untrack(() => mode === "closed" && !dragging && sleepCtrl.phase !== "walk")) {
+      void placeFor("closed");
+    }
   });
 
   $effect(() => {
@@ -607,31 +744,72 @@
     }
   }
 
+  function noticeIds(id: string): string[] {
+    const item = core.activeNotice;
+    return item?.id !== id ? [] : item.bundled ? item.item_ids ?? [] : [id];
+  }
+
+  $effect(() => {
+    if (!core.connected || sideOverlay !== "notice" || !bubbleNotice || !noticeHeight) return;
+    const id = bubbleNotice.id;
+    let frame = 0;
+    function acknowledge() {
+      cancelAnimationFrame(frame);
+      if (document.hidden) return;
+      frame = requestAnimationFrame(() => {
+        const ids = noticeIds(id);
+        if (ids.length && !document.hidden && sideOverlay === "notice") {
+          void core.request("proactive.presented", { item_ids: ids }).catch(() => {});
+        }
+      });
+    }
+    document.addEventListener("visibilitychange", acknowledge);
+    acknowledge();
+    return () => {
+      document.removeEventListener("visibilitychange", acknowledge);
+      cancelAnimationFrame(frame);
+    };
+  });
+
   async function onNoticeOpen(n: ProactiveNotice): Promise<void> {
-    await core.openNotice(n.id).catch(() => {});
-    await openChat(true, "chat");
+    if (core.activeNotice?.bundled) {
+      await openChat(true, "inbox");
+      core.clearActiveNotice(n.id);
+      return;
+    }
+    try {
+      await core.openNotice(n.id);
+      await openChat(true, "chat");
+    } catch {
+      // Preserve the current conversation and unread item if activation was refused.
+      return;
+    }
   }
   async function onNoticeSnooze(n: ProactiveNotice, minutes: number): Promise<void> {
-    await core.snoozeNotice(n.id, minutes).catch(() => {});
+    await Promise.all(noticeIds(n.id).map(id => core.snoozeNotice(id, minutes)))
+      .then(() => core.clearActiveNotice(n.id)).catch(() => {});
   }
   async function onNoticeMute(n: ProactiveNotice): Promise<void> {
-    const watchId = core.activeNotice?.watch_id;
-    if (watchId) {
-      await core.updateWatch({ watch_id: watchId, enabled: false }).catch(() => {});
-    } else {
-      await core.setWatchesPaused(true).catch(() => {});
+    const item = core.activeNotice;
+    if (item?.id !== n.id || !item.watch_id) return;
+    try {
+      await core.updateWatch({ watch_id: item.watch_id, revision: item.watch_revision, enabled: false });
+      await core.dismissNotice(n.id);
+    } catch {
+      // A changed automation needs a fresh decision. Keep the update in Inbox.
+      await openChat(true, "inbox");
     }
-    await core.dismissNotice(n.id).catch(() => {});
   }
   function onNoticeCollapse(n: ProactiveNotice): void {
     core.clearActiveNotice(n.id);
   }
   async function onNoticeDismiss(n: ProactiveNotice): Promise<void> {
-    await core.dismissNotice(n.id).catch(() => {});
+    await Promise.all(noticeIds(n.id).map(id => core.dismissNotice(id)))
+      .then(() => core.clearActiveNotice(n.id)).catch(() => {});
   }
 
   async function toggleWatches(): Promise<void> {
-    menu = false;
+    await closeMenu();
     await core.setWatchesPaused(!core.watchesPaused).catch(() => {});
   }
 
@@ -645,88 +823,133 @@
   );
   const inBed = $derived(sleepCtrl.phase === "bed");
   const sayTop = $derived(inBed ? stageH - 36 * scale : headTop);
+  const headFromBottom = $derived(headCenterFromBottom(scale, inBed));
+  const noticeLayout = $derived(
+    computeSideCardVertical({
+      roomH: sideRoomReq.chatH,
+      cardH:
+        sideOverlay === "shortcut"
+          ? shortcutHeight || SHORTCUT_DEFAULT_H
+          : noticeHeight || NOTICE_DEFAULT_H,
+      headFromBottom,
+    }),
+  );
   const showPeek = $derived(!panelOpen && !sleepCtrl.sleeping && !menu && !dragging && !speech.said && !bubbleNotice);
   const menuWatches = $derived(core.watchesActive ? !core.watchesPaused : null);
 </script>
 
+{#snippet characterMenu()}
+  <CharacterMenu
+    chatOpen={chatOpen}
+    canSleep={!core.busy && core.approvals.length === 0 && core.waiting === null}
+    status={presence.label}
+    tone={presence.badgeTone}
+    busy={core.busy && !core.stopped}
+    modelLabel={core.model.label ?? core.model.alias}
+    isCloud={Boolean(core.model.cloud)}
+    standby={core.standby}
+    watchesActive={menuWatches}
+    onToggleWatches={menuWatches !== null ? toggleWatches : null}
+    onchat={() => { void closeMenu(); void toggleChat(); }}
+    onsleep={() => { void closeMenu(); void sleepCtrl.sleep(); }}
+    onstop={() => { void closeMenu(); void core.control("agent.stop"); }}
+    onsettings={() => { void closeMenu(); void openSettings(); }}
+    onquit={() => { void closeMenu(); chatOpen ? (confirmQuit = true) : void quitApp(); }}
+    onclose={() => void closeMenu(true)}
+    onheight={(h) => { if (Math.abs(h - menuHeight) > 1) menuHeight = h; }}
+  />
+{/snippet}
+
 <main
   class:chat-left={placement.chatLeft}
-  style="--stage-w:{stageW}px; --stage-h:{stageH}px; --chat-w:{chatW}px; --chat-h:{CHAT_H}px; --hud-w:{HUD_W}px; --hud-h:{HUD_H}px; --body-x:{bodyX}px; --head-top:{headTop}px; --say-top:{sayTop}px"
+  class:stack-overlay={stackOverlay}
+  style="--stage-w:{stageW}px; --stage-h:{stageH}px; --chat-w:{chatW}px; --chat-h:{CHAT_H}px; --hud-w:{HUD_W}px; --hud-h:{HUD_H}px; --body-x:{bodyX}px; --head-top:{headTop}px; --say-top:{sayTop}px; --head-bottom:{headFromBottom}px; --side-w:{sideRoomReq.chatW}px; --side-h:{sideRoomReq.chatH}px"
 >
-  {#if chatOpen}
-    <ChatPanel
-      bind:this={chat}
-      bind:confirmQuit
-      bind:selection
-      left={placement.chatLeft}
-      dropping={dropOnChat}
-      wide={wideChat}
-      onwidth={toggleChatWidth}
-      onclose={closePanel}
-    />
-  {:else if noticeRoom && shortcutProblem}
-    <div class="notice-room" class:hidden={menu}>
+  {#if panelOpen}
+    <div class="side-slot" class:left={placement.chatLeft}>
+      {#if chatOpen}
+        <ChatPanel
+          bind:this={chat}
+          bind:confirmQuit
+          bind:selection
+          left={placement.chatLeft}
+          dropping={dropOnChat}
+          wide={wideChat}
+          onwidth={toggleChatWidth}
+          onclose={closePanel}
+        />
+      {:else if hudOpen}
+        <ControlHud
+          pendingActions={core.pendingActions}
+          bind:this={hud}
+          bind:selection
+          left={placement.chatLeft}
+          blockedReason={summonBlocked}
+          onexpand={(opts) => void openChat(true, opts?.tab ?? "chat")}
+          onclose={closePanel}
+        />
+      {/if}
+      {#if menu}
+        <div class="menu-overlay" class:left={placement.chatLeft}>
+          {@render characterMenu()}
+        </div>
+      {/if}
+    </div>
+  {:else if sideOverlay === "menu"}
+    <div class="menu-room" class:left={placement.chatLeft} class:stacked={stackOverlay}>
+      {@render characterMenu()}
+    </div>
+  {:else if sideOverlay === "shortcut" && shortcutProblem}
+    <div
+      class="notice-room"
+      class:left={placement.chatLeft}
+      style="padding-bottom:{noticeLayout.cardBottom}px"
+    >
       <ShortcutNotice
         problem={shortcutProblem}
         tail={placement.chatLeft ? "right" : "left"}
+        tailBottom={noticeLayout.tailFromCardBottom}
         done={noticeDone?.text ?? null}
         working={noticeWorking}
         onuse={(combo) => void useShortcut(shortcutProblem!, combo)}
         onchoose={() => chooseShortcutKeys(shortcutProblem!.entry.action)}
         onclose={() => (hiddenProblems = [...hiddenProblems, shortcutProblem!.entry.action])}
+        onheight={(h) => { if (Math.abs(h - shortcutHeight) > 1) shortcutHeight = h; }}
       />
     </div>
-  {:else if hudOpen}
-    <ControlHud
-      bind:this={hud}
-      bind:selection
-      left={placement.chatLeft}
-      blockedReason={summonBlocked}
-      onexpand={(opts) => void openChat(true, opts?.tab ?? "chat")}
-      onclose={closePanel}
-    />
+  {:else if sideOverlay === "notice" && bubbleNotice}
+    <div
+      class="notice-room"
+      class:left={placement.chatLeft}
+      style="padding-bottom:{noticeLayout.cardBottom}px"
+    >
+      <NoticeBubble
+        notice={bubbleNotice}
+        tail={placement.chatLeft ? "right" : "left"}
+        tailBottom={noticeLayout.tailFromCardBottom}
+        onopen={onNoticeOpen}
+        onsnooze={onNoticeSnooze}
+        onmute={core.activeNotice?.bundled ? undefined : onNoticeMute}
+        oncollapse={onNoticeCollapse}
+        ondismiss={onNoticeDismiss}
+        onheight={(h) => { if (Math.abs(h - noticeHeight) > 1) noticeHeight = h; }}
+      />
+    </div>
   {/if}
 
   <div class="stage" class:asleep={inBed} class:walking={sleepCtrl.phase === "walk"} bind:this={stageEl}>
     {#if dragOver && !dragOver.onChat}
       <DropHint count={dragOver.count} images={dragOver.images} {scale} {inBed} {bodyX} {stageW} />
     {/if}
-    {#if menu}
-      <CharacterMenu
-        chatOpen={chatOpen}
-        canSleep={!core.busy && core.approvals.length === 0 && core.waiting === null}
-        status={presence.label}
-        tone={presence.badgeTone}
-        busy={core.busy && !core.stopped}
-        modelLabel={core.model.label ?? core.model.alias}
-        isCloud={Boolean(core.model.cloud)}
-        standby={core.standby}
-        watchesActive={menuWatches}
-        onToggleWatches={menuWatches !== null ? toggleWatches : null}
-        onchat={() => { menu = false; void toggleChat(); }}
-        onsleep={() => { menu = false; void sleepCtrl.sleep(); }}
-        onstop={() => { menu = false; void core.control("agent.stop"); }}
-        onsettings={() => { menu = false; void openSettings(); }}
-        onquit={() => { menu = false; chatOpen ? (confirmQuit = true) : void quitApp(); }}
-      />
-    {/if}
-    {#if bubbleNotice && !noticeRoom}
-      <NoticeBubble
-        notice={bubbleNotice}
-        onopen={onNoticeOpen}
-        onsnooze={onNoticeSnooze}
-        onmute={onNoticeMute}
-        oncollapse={onNoticeCollapse}
-        ondismiss={onNoticeDismiss}
-      />
-    {:else}
-      <SpeechBubble said={dragOver && !dragOver.onChat ? null : speech.said} />
+    {#if !bubbleNotice && !menu}
+      <SpeechBubble said={dragOver && !dragOver.onChat ? null : speech.said} {bodyX} {stageW} {sayTop} />
     {/if}
     {#if showPeek}
       <ChatBadge
         alert={core.approvals.length > 0 || core.waiting !== null}
         {unread}
         noticeCount={core.unreadNotices}
+        pendingActions={core.pendingActions}
         onclick={() => void openChat()}
       />
     {/if}
@@ -766,11 +989,62 @@
     flex-direction: row-reverse; /* panel on the right of the character */
   }
   main.chat-left { flex-direction: row; }
-  .notice-room {
-    flex: none; width: 236px; height: max(var(--stage-h), 176px); padding: 6px 4px;
-    display: flex; align-items: center;
+  main.stack-overlay {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
   }
-  .notice-room.hidden { visibility: hidden; }
+
+  .side-slot {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: flex-end;
+  }
+  .menu-overlay {
+    position: absolute;
+    z-index: 20;
+    bottom: 8px;
+    left: 10px;
+    width: 224px;
+    max-width: calc(100% - 16px);
+  }
+  .menu-overlay.left {
+    left: auto;
+    right: 10px;
+  }
+
+  .menu-room {
+    flex: none;
+    width: var(--side-w, 240px);
+    max-height: 100vh;
+    padding: 6px 6px 6px 10px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-start;
+  }
+  .menu-room.left {
+    padding: 6px 10px 6px 6px;
+    justify-content: flex-end;
+  }
+  .menu-room.stacked {
+    width: min(236px, calc(100vw - 12px));
+    padding: 6px;
+    justify-content: center;
+  }
+
+  .notice-room {
+    flex: none;
+    width: var(--side-w, 264px);
+    height: var(--side-h, var(--stage-h));
+    max-height: 100vh;
+    padding: 6px 6px 6px 10px;
+    display: flex;
+    align-items: flex-end;
+  }
+  .notice-room.left {
+    padding: 6px 10px 6px 6px;
+  }
 
   .stage {
     position: relative; flex: none; width: var(--stage-w); height: var(--stage-h);

@@ -13,6 +13,8 @@ export type Reaction =
 export type Prop = PresenceProp;
 
 export interface ApprovalPreviewDiff {
+  /** What the lines are, when not planned changes (ADR-0066). */
+  title?: string;
   summary?: string;
   files?: { path: string; kind?: string; detail?: string }[];
   lines?: string[];
@@ -28,6 +30,8 @@ export interface Approval {
   /** The one app a "task" answer covers (typing into it, ADR-0027 note). */
   for_app?: string;
   for_site?: string;
+  /** The "task" answer covers working in ``for_app`` with every computer-use tool (ADR-0066). */
+  app_session?: boolean;
   data_egress?: string | null;
   description?: string;
   model_label?: string | null;
@@ -125,6 +129,27 @@ export type ProactivityLevel = "off" | "notice" | "suggest" | "act";
 
 /** One configured proactive watch (ADR-0060). */
 export interface WatchItem {
+  next_due_at?: string | null;
+  time_zone?: string;
+  analysis?: {objective: string; input_file?: string; report_folder?: string};
+  review_token?: string;
+  review_chat?: string | null;
+  review_error?: string;
+  before?: WatchItem;
+  version?: number;
+  global_level?: ProactivityLevel;
+  effective_level?: ProactivityLevel;
+  globally_paused?: boolean;
+  next_check_at?: string | null;
+  mcp_approval?: {
+    available: boolean;
+    binding?: string;
+    reason?: string;
+    destination?: string;
+    account?: string;
+    tool?: string;
+    arguments?: Record<string, unknown>;
+  };
   id: string;
   name: string;
   kind: "folder" | "page" | "time" | "mcp" | "spa" | string;
@@ -140,21 +165,128 @@ export interface WatchItem {
   paused?: boolean;
   status?: string;
   paused_reason?: string | null;
+  /** A time watch's schedule in plain words, with any quiet-hours hold (empty otherwise). */
+  schedule?: string;
+  revision?: number;
+  approved_revision?: number | null;
+  approved_dry_run_hash?: string | null;
   last_checked_at?: string | null;
   last_checked?: string | null;
   last_matched_at?: string | null;
   last_triggered?: string | null;
   proposed?: boolean;
   source_task_id?: string | null;
+  metrics?: { opens: number; dismissals: number; snoozes: number };
 }
 
-/** One proactive inbox notice or quarantined watch proposal (ADR-0060, ADR-0061). */
+/** One typed step in a structured watch/Act routine (ADR-0061, ADR-0064). */
+export interface RoutineStep {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+/** Preview object returned on a rehearsed routine step (ADR-0061, ADR-0064). */
+export interface RehearsalPreview {
+  path?: string;
+  summary?: string;
+  diff_lines?: string[];
+}
+
+/** One checked step in a dry-run rehearsal response. */
+export interface RehearsalStep {
+  tool: string;
+  args?: Record<string, unknown>;
+  action?: string;
+  decision?: string;
+  risk?: string;
+  reason?: string;
+  preview?: RehearsalPreview | string | null;
+}
+
+/** Dry-run rehearsal result returned before an Act routine can be approved (ADR-0061). */
+export interface RehearsalResult {
+  watch_id?: string;
+  revision?: number;
+  approvable: boolean;
+  dry_run_hash: string;
+  steps?: RehearsalStep[];
+  problems?: string[];
+}
+
+/** Frozen-argument "Ask later" approval queued in watches.db (ADR-0064). */
+export interface AskLaterItem {
+  id: string;
+  item_id?: string | null;
+  watch_id: string;
+  watch_revision: number;
+  tool: string;
+  arguments: Record<string, unknown>;
+  preview: string;
+  risk: string;
+  reason: string;
+  expires_at: string;
+  status: "pending" | "ran" | "dismissed" | "expired" | string;
+}
+
+/** Connected non-CUA MCP tool eligible for an explicit background read grant (ADR-0060). */
+export interface McpWatchTool {
+  pollable?: boolean;
+  importance_fields?: string[];
+  reason?: string;
+  account?: string;
+  minimum_interval_s?: number;
+  battery_multiplier?: number;
+  key: string;
+  name: string;
+  source: string;
+  server_identity: string;
+  destination: string;
+  input_schema?: Record<string, unknown>;
+  read_only_hint?: boolean;
+}
+
+/** Named, revocable MCP read grant bound to server identity, tool, schema, and fixed args. */
+export interface McpReadGrant {
+  id: string;
+  watch_id?: string | null;
+  server_identity: string;
+  tool_name: string;
+  destination: string;
+  arguments: Record<string, unknown>;
+  created_at: string;
+}
+
+/** Unified Automations snapshot (ADR-0064). */
+export interface AutomationsSnapshot {
+  watches: WatchItem[];
+  mcp_grants: McpReadGrant[];
+  reflexes: ReflexItem[];
+  ask_later: AskLaterItem[];
+  paused: boolean;
+  proactivity_level: ProactivityLevel;
+}
+
+/** One proactive inbox notice or quarantined watch proposal (ADR-0060, ADR-0061, ADR-0064). */
 export interface ProactiveItem {
+  watch_revision?: number;
+  analysis_pending?: boolean;
+  task_result?: boolean;
+  wait_reason?: string;
+  invitation?: string;
+  match_reason?: string;
   id: string;
   kind?: "notice" | "proposal" | string;
   title?: string;
   text: string;
   summary?: string;
+  hud_title?: string;
+  hud_subtitle?: string;
+  bundled?: boolean;
+  bundled_count?: number;
+  item_ids?: string[];
+  suggested_action?: string;
+  undo_key?: string | null;
+  ask_later?: AskLaterItem | null;
   source_kind?: "local" | "online" | "mcp";
   source_domain?: string | null;
   source_label?: string | null;
@@ -239,6 +371,7 @@ export interface SkillDraft {
 }
 
 export interface ChatItem {
+  noticeSource?: string;
   kind:
     | "user"
     | "agent"
@@ -258,7 +391,9 @@ export interface ChatItem {
   /** Adaptive effort rung active on this step (ADR-0056). */
   effort_rung?: number;
   /** Outcome reported by `task.completed` (ADR-0054). */
-  outcome?: "done" | "unsure";
+  outcome?: "done" | "unsure" | "asked";
+  /** Answers SPA offered with its question (ADR-0066). */
+  choices?: string[];
   excerpts?: Excerpt[];
   /** A memory change SPA made (ADR-0036): what Undo reverts, and whether it was undone. */
   change_id?: string;

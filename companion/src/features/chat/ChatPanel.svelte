@@ -11,6 +11,7 @@
   import { requestSettingsTab, updates } from "../updates/updates.svelte";
   import { hasUnseenWhatsNew, LATEST_RELEASE, markWhatsNewSeen, requestOpenWhatsNew } from "../whatsnew/releases";
   import ChatHeader from "./ChatHeader.svelte";
+  import AutomationReview from "./AutomationReview.svelte";
   import ChatHistory from "./ChatHistory.svelte";
   import Composer from "./Composer.svelte";
   import MessageList from "./MessageList.svelte";
@@ -91,6 +92,7 @@
 <div class="bubble" class:left>
   <section class="panel" aria-label="SPA chat">
     <ChatHeader
+      pendingActions={core.pendingActions}
       bind:confirmQuit
       {activeTab}
       ontab={(t) => {
@@ -146,6 +148,13 @@
       <ChatHistory onback={() => { showHistory = false; composer?.focus(); }} />
     {:else}
       <MessageList onsuggest={(s) => composer?.send(s)} />
+      {#if core.chatId}
+        {#key core.chatId}
+          <AutomationReview chatId={core.chatId}
+            canOpen={!core.approvals.length && !core.waiting && !confirmQuit && !showUndo && !core.stopped}
+            restoreFocus={() => composer?.focus()} />
+        {/key}
+      {/if}
       <TaskBar />
       {#if !core.stopped}
         <Composer bind:this={composer} bind:selection {dropping} />

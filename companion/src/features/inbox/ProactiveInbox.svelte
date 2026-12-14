@@ -4,9 +4,11 @@
   import { onMount } from "svelte";
   import { core } from "../../core/client.svelte";
   import type { ProactiveItem } from "../../core/types";
+  import { proposalItem } from "./proposal";
   import Icon from "../../ui/Icon.svelte";
   import { openSettings } from "../../platform/window";
   import { requestSettingsTab } from "../updates/updates.svelte";
+  import AskLaterReviewCard from "./AskLaterReviewCard.svelte";
   import WatchProposalCard from "./WatchProposalCard.svelte";
 
   let {
@@ -16,34 +18,33 @@
   } = $props();
 
   let items = $state<ProactiveItem[]>([]);
+  let bundleBanner = $state<{ title: string; count: number; item_ids: string[] } | null>(null);
   let showRead = $state(false);
   let loading = $state(false);
   let busyId = $state("");
+  let summarizingId = $state("");
+  let summaryNote = $state<Record<string, string>>({});
+  let reviewOpenId = $state("");
+  let actionNote = $state<Record<string, string>>({});
   let error = $state("");
 
-  async function load(): Promise<void> {
+  let nextBefore = $state<string | null>(null);
+  let generation = 0;
+  async function load(before?: string): Promise<void> {
     if (!core.connected) return;
+    const current = ++generation;
     loading = true;
     error = "";
     try {
-      const res = await core.getInbox({ include_read: showRead, limit: 50 });
-      const proposals: ProactiveItem[] = (res.proposals ?? []).map((w) => ({
-        id: `proposal:${w.id}`,
-        kind: "proposal",
-        title: w.name,
-        text: w.instruction || `Watch ${w.name}`,
-        summary: w.instruction || `Proposed ${w.kind} watch`,
-        watch_id: w.id,
-        watch_name: w.name,
-        watch: { ...w, proposed: true },
-        level: w.level,
-        read: false,
-      }));
-      items = [...proposals, ...(res.items ?? [])];
+      const res = await core.getInbox({ include_read: showRead, limit: 50, before });
+      if (generation !== current) return;
+      nextBefore = res.next_before ?? null;
+      const proposals = (res.proposals ?? []).map(proposalItem);
+      items = [...(before ? items : proposals), ...(res.items ?? [])];
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
-      loading = false;
+      if (current === generation) loading = false;
     }
   }
 
@@ -53,10 +54,45 @@
   });
 
   onMount(() =>
-    core.onEvent((m) => {
-      if (m === "notice.created" || m === "inbox.changed") void load();
+    core.onEvent((m, p) => {
+      if (m === "notice.created" && (p as { item?: { bundled?: boolean; title?: string; bundled_count?: number; item_ids?: string[] } })?.item?.bundled) {
+        const b = (p as { item: { title?: string; bundled_count?: number; item_ids?: string[] } }).item;
+        bundleBanner = {
+          title: b.title || `${b.bundled_count ?? 2} updates while you were away`,
+          count: b.bundled_count ?? (b.item_ids?.length ?? 2),
+          item_ids: Array.isArray(b.item_ids) ? b.item_ids : [],
+        };
+      }
+      if (m === "notice.created" || m === "inbox.changed" || m === "watch.proposed") void load();
     }),
   );
+
+  async function dismissBundle(): Promise<void> {
+    if (!bundleBanner || busyId) return;
+    const ids = bundleBanner.item_ids;
+    busyId = "bundle";
+    error = "";
+    try {
+      for (const id of ids) {
+        await core.dismissNotice(id).catch(() => {});
+      }
+      bundleBanner = null;
+      await load();
+    } catch (e) {
+      error = String((e as Error).message ?? e);
+    } finally {
+      busyId = "";
+    }
+  }
+
+  function previewBody(item: ProactiveItem): string {
+    // Display minimization (ADR-0060 Wave 2): never expose raw MCP/email excerpts before Open.
+    if (item.source_kind === "mcp") {
+      return [item.invitation, item.hud_subtitle || item.source_label, item.match_reason]
+        .filter(Boolean).join(" · ") || "New MCP update (open to read)";
+    }
+    return item.text || item.summary || "";
+  }
 
   function sourceLabel(item: ProactiveItem): string {
     if (item.source_label) return item.source_label;
@@ -126,6 +162,54 @@
     }
   }
 
+  async function summarize(item: ProactiveItem): Promise<void> {
+    if (busyId || summarizingId) return;
+    summarizingId = item.id;
+    error = "";
+    try {
+      const res = await core.summarizeNotice(item.id);
+      if (res.summarized && res.summary) {
+        items = items.map((x) =>
+          x.id === item.id ? { ...x, summary: res.summary, text: res.summary } : x,
+        );
+        summaryNote = { ...summaryNote, [item.id]: item.source_kind === "mcp"
+          ? `Local summary · ${res.summary}` : "Summarized locally." };
+      } else {
+        summaryNote = {
+          ...summaryNote,
+          [item.id]: res.why || "Model is in standby — open in chat to wake it.",
+        };
+      }
+    } catch (e) {
+      error = String((e as Error).message ?? e);
+    } finally {
+      summarizingId = "";
+    }
+  }
+
+  async function undoStoppedItem(item: ProactiveItem): Promise<void> {
+    if (!item.undo_key || !item.chat_id || busyId) return;
+    busyId = item.id;
+    error = "";
+    try {
+      const res = await core.undoTask(item.undo_key, item.chat_id);
+      const skipped = res.skipped?.length
+        ? ` Skipped: ${res.skipped.map((s) => `${s.path} (${s.why})`).join("; ")}.`
+        : "";
+      actionNote = {
+        ...actionNote,
+        [item.id]: `Reversed ${res.undone} change${res.undone === 1 ? "" : "s"}.${skipped}`,
+      };
+      if (!res.skipped?.length) {
+        items = items.map((x) => (x.id === item.id ? { ...x, undo_key: null } : x));
+      }
+    } catch (e) {
+      error = String((e as Error).message ?? e);
+    } finally {
+      busyId = "";
+    }
+  }
+
   function openWatchSettings(): void {
     requestSettingsTab("watches");
     void openSettings();
@@ -142,10 +226,10 @@
         All
       </button>
     </div>
-    <button type="button" class="ghost sm" title="Manage watches in Settings" onclick={openWatchSettings}>
-      <Icon name="bell" size={11} /> Watches
+    <button type="button" class="ghost sm" title="Manage automations in Settings" onclick={openWatchSettings}>
+      <Icon name="bell" size={11} /> Automations
     </button>
-    <button type="button" class="icon-btn" title="Refresh inbox" aria-label="Refresh inbox" onclick={load} disabled={loading}>
+    <button type="button" class="icon-btn" title="Refresh inbox" aria-label="Refresh inbox" onclick={() => load()} disabled={loading}>
       <Icon name="refresh" size={11} />
     </button>
   </div>
@@ -155,14 +239,33 @@
   {/if}
 
   <div class="list" role="region" aria-label="Proactive notices">
+    {#if bundleBanner}
+      <article class="card bundle-banner" aria-label="Quiet hours summary">
+        <header class="chead">
+          <span class="bundled-pill">{bundleBanner.count} grouped</span>
+          <span class="when">Quiet hours summary</span>
+        </header>
+        <b class="title">{bundleBanner.title}</b>
+        <div class="actions">
+          {#if bundleBanner.item_ids.length > 0}
+            <button type="button" class="ghost sm" disabled={busyId !== ""} onclick={dismissBundle}>
+              Dismiss all ({bundleBanner.item_ids.length})
+            </button>
+          {/if}
+          <button type="button" class="ghost sm" onclick={() => (bundleBanner = null)}>
+            Hide summary
+          </button>
+        </div>
+      </article>
+    {/if}
     {#if loading && items.length === 0}
       <p class="empty">Loading inbox…</p>
     {:else if items.length === 0}
       <div class="empty-card">
         <Icon name="bell" size={18} />
         <b>All caught up</b>
-        <p>Updates from your local folders, pages, and watches appear here quietly without interrupting you.</p>
-        <button type="button" class="ghost sm" onclick={openWatchSettings}>Configure watches</button>
+        <p>Reminders, updates and proposals from your automations appear here.</p>
+        <button type="button" class="ghost sm" onclick={openWatchSettings}>Manage automations</button>
       </div>
     {:else}
       {#each items as item (item.id)}
@@ -182,6 +285,9 @@
                 <Icon name={sourceIcon(item)} size={10} />
                 <span>{sourceLabel(item)}</span>
               </span>
+              {#if item.bundled}
+                <span class="bundled-pill">{item.bundled_count ?? 2} grouped</span>
+              {/if}
               {#if item.watch_name}
                 <span class="wname" title={item.watch_name}>{item.watch_name}</span>
               {/if}
@@ -190,20 +296,69 @@
             {#if item.title}
               <b class="title">{item.title}</b>
             {/if}
-            <p class="body">{item.text || item.summary}</p>
+            <p class="body">{previewBody(item)}</p>
+            {#if item.wait_reason}
+              <p class="sum-note">Delivery · {item.wait_reason.replaceAll("_", " ").replaceAll(",", ", ")}</p>
+            {/if}
+            {#if summaryNote[item.id]}
+              <p class="sum-note" role="status">{summaryNote[item.id]}</p>
+            {/if}
+            {#if actionNote[item.id]}
+              <p class="sum-note" role="status">{actionNote[item.id]}</p>
+            {/if}
+            {#if item.ask_later && item.ask_later.status === "pending" && reviewOpenId === item.id}
+              <AskLaterReviewCard
+                item={item.ask_later}
+                onresolved={() => {
+                  reviewOpenId = "";
+                  void load();
+                }}
+              />
+            {/if}
             <div class="actions">
+              {#if item.ask_later && item.ask_later.status === "pending"}
+                <button
+                  type="button"
+                  class="primary sm"
+                  disabled={busyId !== "" || summarizingId !== ""}
+                  onclick={() => (reviewOpenId = reviewOpenId === item.id ? "" : item.id)}
+                >
+                  {reviewOpenId === item.id ? "Hide review" : "Review & Run"}
+                </button>
+              {/if}
+              {#if item.undo_key && item.chat_id}
+                <button
+                  type="button"
+                  class="ghost sm"
+                  disabled={busyId !== "" || summarizingId !== ""}
+                  onclick={() => undoStoppedItem(item)}
+                >
+                  Undo changes
+                </button>
+              {/if}
               <button
                 type="button"
-                class="primary sm"
-                disabled={busyId !== ""}
+                class={item.ask_later?.status === "pending" ? "ghost sm" : "primary sm"}
+                disabled={busyId !== "" || summarizingId !== "" || item.analysis_pending}
                 onclick={() => discuss(item)}
               >
-                Discuss in new chat
+                {item.analysis_pending ? "Awaiting result" : item.chat_id ? "Open chat" : "Discuss in new chat"}
               </button>
+              {#if !item.bundled && !item.task_result && item.analysis_pending === undefined}
+                <button
+                  type="button"
+                  class="ghost sm"
+                  disabled={busyId !== "" || summarizingId !== ""}
+                  title="Summarize with the warm local model (never wakes standby)"
+                  onclick={() => summarize(item)}
+                >
+                  {summarizingId === item.id ? "Summarizing…" : "Summarize"}
+                </button>
+              {/if}
               <button
                 type="button"
                 class="ghost sm"
-                disabled={busyId !== ""}
+                disabled={busyId !== "" || summarizingId !== "" || item.analysis_pending}
                 onclick={() => snooze(item)}
               >
                 Snooze 1h
@@ -211,7 +366,7 @@
               <button
                 type="button"
                 class="ghost sm"
-                disabled={busyId !== ""}
+                disabled={busyId !== "" || summarizingId !== ""}
                 onclick={() => dismiss(item)}
               >
                 Dismiss
@@ -220,6 +375,9 @@
           </article>
         {/if}
       {/each}
+      {#if nextBefore}
+        <button type="button" class="ghost" disabled={loading} onclick={() => load(nextBefore ?? undefined)}>Load older updates</button>
+      {/if}
     {/if}
   </div>
 </div>
@@ -411,5 +569,18 @@
     color: var(--dest-ink);
     background: var(--dest-soft);
     border-bottom: 2px solid var(--dest);
+  }
+  .bundled-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    background: var(--cream);
+    border: 1px solid var(--navy);
+    color: var(--navy);
+  }
+  .sum-note {
+    margin: 4px 0 0;
+    font-size: 11px;
+    color: var(--muted);
   }
 </style>

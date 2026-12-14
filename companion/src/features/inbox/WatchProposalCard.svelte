@@ -1,158 +1,134 @@
 <script lang="ts">
-  // Quarantined Routine-to-Watch proposal card (ADR-0061).
-  // Nothing activates until the user explicitly clicks "Create watch".
   import { core } from "../../core/client.svelte";
-  import type { ProactiveItem } from "../../core/types";
+  import type { ProactiveItem, WatchItem } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
+  import { approvalResult, description } from "./proposal";
 
-  let {
-    item,
-    onresolved,
-  }: {
+  let { item, onresolved, onlater, onbusy }: {
     item: ProactiveItem;
-    onresolved?: (itemId: string) => void;
+    onresolved?: (itemId: string, result: string) => void;
+    onlater?: () => void;
+    onbusy?: (busy: boolean) => void;
   } = $props();
 
-  let busy = $state(false);
+  // The caller keys each card by the reviewed version. Never approve unseen changes.
+  const watch = $derived(item.watch as WatchItem);
+  const grant = $derived(watch.mcp_approval);
+  let choice = $state<"notice" | "suggest" | null>(null);
+  const level = $derived(choice ?? (watch.level === "suggest" ? "suggest" : "notice"));
+  const blocked = $derived(watch.review_error || (watch.kind === "mcp" && !grant?.available
+    ? grant?.reason || "This operation cannot run in the background." : ""));
+  let busy = $state<"approve" | "decline" | null>(null);
   let error = $state("");
 
-  function formatTarget(raw: string | Record<string, unknown> | undefined): string {
-    if (!raw) return "";
-    if (typeof raw === "string") return raw;
-    for (const k of ["path", "url", "at", "tool", "event", "value"]) {
-      if (raw[k]) return String(raw[k]);
-    }
-    return JSON.stringify(raw);
-  }
-
-  const watchId = $derived(item.watch_id ?? item.watch?.id ?? item.id);
-  const watchTarget = $derived(formatTarget(item.watch?.target));
-  const watchKind = $derived(item.watch?.kind ?? "watch");
-  const watchLevel = $derived(item.watch?.level ?? item.level ?? "notice");
-
-  async function approve(): Promise<void> {
+  async function decide(action: "approve" | "decline") {
     if (busy) return;
-    busy = true;
+    busy = action;
+    onbusy?.(true);
     error = "";
     try {
-      await core.approveWatchProposal(watchId);
-      onresolved?.(item.id);
+      if (action === "approve") {
+        const result = await core.approveWatchProposal(watch, level);
+        onresolved?.(item.id, approvalResult(result.watch));
+      } else {
+        await core.declineWatchProposal(watch);
+        onresolved?.(item.id, watch.before ? "Change declined. Original kept." : "Proposal declined.");
+      }
     } catch (e) {
       error = String((e as Error).message ?? e);
     } finally {
-      busy = false;
-    }
-  }
-
-  async function decline(): Promise<void> {
-    if (busy) return;
-    busy = true;
-    error = "";
-    try {
-      await core.deleteWatch(watchId);
-      onresolved?.(item.id);
-    } catch (e) {
-      error = String((e as Error).message ?? e);
-    } finally {
-      busy = false;
+      busy = null;
+      onbusy?.(false);
     }
   }
 </script>
 
-<article class="proposal" aria-label="Proposed watch">
-  <header class="phead">
-    <span class="tag"><Icon name="bell" size={10} /> Proposed watch</span>
-    <span class="level">{watchKind} · {watchLevel}</span>
+<article class="proposal" aria-label="Review automation">
+  <header>
+    <span class="tag"><Icon name="bell" size={11} /> {watch.before ? "Review change" : "New automation"}</span>
+    {#if onlater}
+      <button type="button" class="ghost close" aria-label="Review later" disabled={!!busy} onclick={onlater}>
+        <Icon name="close" size={11} />
+      </button>
+    {/if}
   </header>
-  <b class="title">{item.title || item.watch?.name || "Suggested watch"}</b>
-  <p class="body">{item.summary || item.text}</p>
-  {#if watchTarget}
-    <code class="target" title={watchTarget}>{watchTarget}</code>
-  {/if}
-  {#if error}
-    <p class="err" role="alert">{error}</p>
-  {/if}
+  <div class="details">
+    {#if watch.before}
+      <p class="prior"><strong>Current · {watch.before.name}</strong><br />
+        {description(watch.before)} · {watch.before.level === "suggest" ? "Notify me" : "Inbox only"}
+        {watch.before.instruction ?? ""}</p>
+    {/if}
+    <h3>{watch.name}</h3>
+    <p>{description(watch)}</p>
+    {#if watch.next_due_at}
+      <p>Next · {new Date(watch.next_due_at).toLocaleString()}</p>
+    {/if}
+    {#if watch.predicate?.urgent}<p class="warning">Can interrupt quiet hours</p>{/if}
+    {#if watch.instruction}<p>Follow-up note · {watch.instruction}</p>{/if}
+    {#if grant}
+      <p>Background read · {grant.tool} · {grant.destination} {grant.account ?? ""}</p>
+      {#each Object.entries(grant.arguments ?? {}) as [key, value]}
+        <p><strong>{key}</strong> · {typeof value === "string" ? value : JSON.stringify(value)}</p>
+      {/each}
+    {/if}
+    {#if watch.analysis}
+      <p><strong>Local task</strong> · {watch.analysis.objective}</p>
+      {#if watch.analysis.input_file}<p>Read · {watch.analysis.input_file}</p>{/if}
+      {#if watch.analysis.report_folder}
+        <p>Create a new SPA-report-…txt in {watch.analysis.report_folder} with Undo</p>
+      {/if}
+      <p>Inbox only · May wake the local model on AC power. One generation per run,
+        at most hourly, up to 512 output tokens and 2 minutes. The task and its input
+        must fit a 3,800-byte prompt, including SPA’s instructions.</p>
+      {#if watch.global_level !== "act"}<p class="warning">Requires Act in Settings → Automations.</p>{/if}
+    {:else if watch.kind !== "mcp"}
+      <fieldset disabled={!!busy}>
+        <legend>Delivery</legend>
+        <button type="button" aria-pressed={level === "notice"} onclick={() => choice = "notice"}>Inbox only</button>
+        <button type="button" aria-pressed={level === "suggest"} onclick={() => choice = "suggest"}>Notify me</button>
+      </fieldset>
+    {:else}
+      <p>{level === "suggest" ? "Notify me" : "Inbox only"}</p>
+    {/if}
+    {#if watch.global_level === "off" || watch.globally_paused}
+      <p class="warning">Saved automations wait until you turn them on in Settings → Automations.</p>
+    {:else if watch.global_level === "notice" && level === "suggest"}
+      <p class="warning">Your global setting limits delivery to Inbox only.</p>
+    {/if}
+    {#if blocked || error}<p class="err" role="alert">{error || blocked}</p>{/if}
+  </div>
   <div class="actions">
-    <button type="button" class="primary sm" disabled={busy} onclick={approve}>
-      <Icon name="check" size={10} /> {busy ? "Creating…" : "Create watch"}
+    <button type="button" class="primary" disabled={!!busy || !!blocked || !watch.review_token} onclick={() => decide("approve")}>
+      {busy === "approve" ? "Saving…" : watch.analysis ? "Approve task & wake" : grant ? "Approve & allow read" : watch.before ? "Apply change" : "Approve"}
     </button>
-    <button type="button" class="ghost sm" disabled={busy} onclick={decline}>
-      Not now
+    <button type="button" class="ghost" disabled={!!busy} onclick={() => decide("decline")}>
+      {busy === "decline" ? "Declining…" : "Decline"}
     </button>
+    {#if onlater}<button type="button" class="ghost later" disabled={!!busy} onclick={onlater}>Later</button>{/if}
   </div>
 </article>
 
 <style>
   .proposal {
-    background: var(--warn-soft);
-    border: 2px solid var(--navy);
-    box-shadow: var(--shadow-sm);
-    padding: 9px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    background: var(--paper); border: 2px solid var(--navy); box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column; max-height: inherit; min-height: 0;
+    color: var(--navy); font-size: 12px; line-height: 1.45;
   }
-  .phead {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 6px;
-    font-size: 10px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    background: var(--gold);
-    color: var(--navy);
-    border: 1px solid var(--navy);
-  }
-  .level {
-    font-size: 10.5px;
-    font-weight: 700;
-    color: var(--warn-ink);
-    text-transform: capitalize;
-  }
-  .title {
-    font-size: 12.5px;
-    color: var(--navy);
-  }
-  .body {
-    margin: 0;
-    font-size: 12px;
-    line-height: 1.45;
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-  .target {
-    display: block;
-    padding: 3px 6px;
-    font-size: 11px;
-    background: var(--surface-raised);
-    border: 1px solid var(--line-strong);
-    color: var(--navy);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 2px;
-  }
-  .sm {
-    min-height: 26px;
-    padding: 3px 9px;
-    font-size: 11.5px;
-  }
-  .err {
-    margin: 0;
-    font-size: 11px;
-    color: var(--dest-ink);
-  }
+  header, .actions, .tag, fieldset { display: flex; align-items: center; gap: 6px; }
+  header { justify-content: space-between; background: var(--navy); padding: 7px 10px; }
+  .tag { color: var(--gold); text-transform: uppercase; letter-spacing: .06em; font-size: 11px; font-weight: 800; }
+  .details { padding: 12px; overflow-y: auto; overflow-wrap: anywhere; }
+  h3, p { margin: 0; }
+  h3 { font-size: 16px; }
+  p { margin-top: 4px; }
+  .prior { padding: 7px; background: var(--cream); margin: 0 0 8px; }
+  fieldset { margin: 10px 0 0; padding: 0; border: 0; flex-wrap: wrap; }
+  legend { font-weight: 700; font-size: 11px; margin-bottom: 3px; }
+  button { min-height: 30px; padding: 4px 9px; font-size: 12px; }
+  button[aria-pressed="true"] { background: var(--navy); color: var(--cream); }
+  .close { padding: 4px; min-height: 24px; width: 24px; color: var(--cream); background: var(--navy); }
+  .actions { padding: 9px 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .later { margin-left: auto; }
+  .warning { color: var(--warn-ink); background: var(--warn-soft); padding: 5px; }
+  .err { color: var(--dest-ink); }
 </style>

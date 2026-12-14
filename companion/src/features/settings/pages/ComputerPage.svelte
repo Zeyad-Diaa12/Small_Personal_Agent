@@ -84,6 +84,13 @@
       </div>
       <Switch on={s.computer_foreground !== false} set={(v) => (s.computer_foreground = v)} label="Bring a window forward when needed" />
     </div>
+    <div class="field">
+      <div class="lbl">
+        <b>Show SPA's pointer</b>
+        <small>A small gold arrow glides to each control SPA clicks or types in, so you can follow along. It never moves your mouse or takes a click, and screenshots leave it out.</small>
+      </div>
+      <Switch on={s.computer_pointer !== false} set={(v) => (s.computer_pointer = v)} label="Show SPA's pointer" />
+    </div>
   {/if}
   <div class="field">
     <div class="lbl"><b>cua-driver</b><small>The open-source program that reads and drives windows.</small></div>

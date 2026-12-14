@@ -20,22 +20,38 @@
   let {
     problem,
     tail = "left",
+    tailBottom = null,
     done = null,
     working = false,
     onuse,
     onchoose,
     onclose,
+    onheight,
   }: {
     problem: ShortcutProblem;
     /** The side the character is on, where the card's little tail points. */
     tail?: "left" | "right";
+    /** Distance in px from the card's bottom edge to the tail center (aligns with head). */
+    tailBottom?: number | null;
     /** After "Use …" worked: "{Action} is now {keys}." */
     done?: string | null;
     working?: boolean;
     onuse: (combo: string) => void;
     onchoose: () => void;
     onclose: () => void;
+    onheight?: (height: number) => void;
   } = $props();
+
+  let cardEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    const el = cardEl;
+    if (!el || !onheight) return;
+    const report = () => onheight(Math.ceil(el.offsetHeight));
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   const NAME = { summon: "Summon", stop_all: "Stop everything" } as const;
   const name = $derived(NAME[problem.entry.action]);
@@ -63,7 +79,14 @@
   );
 </script>
 
-<section class="sc-card tail-{tail}" role="status" aria-live="polite" aria-label={done ?? title}>
+<section
+  bind:this={cardEl}
+  class="sc-card tail-{tail}"
+  style={tailBottom !== null ? `--tail-bottom:${tailBottom - 5}px` : undefined}
+  role="status"
+  aria-live="polite"
+  aria-label={done ?? title}
+>
   {#if done}
     <p class="done">{done}</p>
   {:else}
@@ -99,7 +122,7 @@
   }
   /* A little pixel tail toward the character. */
   .sc-card::after {
-    content: ""; position: absolute; top: calc(50% - 5px); width: 6px; height: 10px; background: var(--navy);
+    content: ""; position: absolute; bottom: var(--tail-bottom, calc(50% - 5px)); width: 6px; height: 10px; background: var(--navy);
   }
   .tail-left::after { left: -8px; clip-path: polygon(100% 0, 100% 100%, 0 50%); }
   .tail-right::after { right: -8px; clip-path: polygon(0 0, 0 100%, 100% 50%); }

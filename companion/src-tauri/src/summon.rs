@@ -4,16 +4,21 @@
 //! (never exposed as a pull-style JS command). Before reading any text, checks the foreground
 //! window against the private-window blocklist matching
 //! `packages/spa-core/src/spa_core/integrations/private_windows.py` plus user-configured
-//! `excluded_apps`. Bounded UIA `TextPattern::GetSelection` capture runs on a worker thread with
-//! a hard 150 ms timeout and fails closed on password fields, private windows, stale handles, or
-//! timeouts. Never touches the clipboard or sends synthetic `Ctrl+C`.
+//! `excluded_apps`. Bounded UIA `TextPattern::GetSelection` capture (the focused control, then a
+//! few of its parents in the same app) runs on a worker thread with a hard timeout and fails
+//! closed on password fields, private windows, stale handles, or timeouts. Never touches the
+//! clipboard or sends synthetic `Ctrl+C`.
 
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Hard upper bound for foreground inspection + UIA selection capture.
-pub(crate) const CAPTURE_TIMEOUT: Duration = Duration::from_millis(150);
+/// Hard upper bound for foreground inspection + UIA selection capture. Chromium-based apps
+/// build their accessibility tree on the first request, which can take a few hundred ms, so
+/// this stays short enough to feel instant but long enough for that first read.
+pub(crate) const CAPTURE_TIMEOUT: Duration = Duration::from_millis(600);
+/// How many parents of the focused control are checked for the selection.
+const MAX_SELECTION_ANCESTORS: usize = 12;
 /// Maximum characters retained for captured text selection.
 pub(crate) const MAX_SELECTION_CHARS: usize = 2000;
 /// Maximum characters retained for a window title.
@@ -285,7 +290,7 @@ pub(crate) fn cursor_only_payload() -> SummonPayload {
 }
 
 /// One-shot foreground window inspection + bounded UIA `TextPattern::GetSelection` capture
-/// on a worker thread with a hard 150 ms timeout.
+/// on a worker thread with a hard `CAPTURE_TIMEOUT`.
 pub(crate) fn capture_foreground_context(excluded_apps: Vec<String>) -> SummonPayload {
     let cursor = crate::input::cursor_position();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -329,7 +334,8 @@ fn capture_inner(cursor: Option<(i32, i32)>, excluded_apps: &[String]) -> Summon
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern,
+        UIA_TextPatternId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW,
@@ -538,42 +544,89 @@ fn capture_inner(cursor: Option<(i32, i32)>, excluded_apps: &[String]) -> Summon
     }
 
     // Bounded UIA TextPattern::GetSelection only — never touches clipboard or sends Ctrl+C.
-    let selection = unsafe {
-        focused
-            .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-            .ok()
-            .and_then(|tp| tp.GetSelection().ok())
-            .and_then(|ranges| {
-                let count = ranges.Length().ok()?.clamp(0, 16);
-                let mut combined = String::new();
-                for i in 0..count {
-                    if let Ok(range) = ranges.GetElement(i) {
-                        let remaining =
-                            MAX_SELECTION_CHARS.saturating_sub(combined.chars().count());
-                        if remaining == 0 {
-                            break;
-                        }
-                        if let Ok(bstr) = range.GetText(remaining as i32) {
-                            let part = bstr.to_string();
-                            if !part.is_empty() {
-                                if !combined.is_empty() {
-                                    combined.push('\n');
-                                }
-                                combined.push_str(&part);
-                            }
-                        }
+    // `None`: the element offers no text pattern; `Some(None)`: it does, but nothing is selected.
+    let read_selection = |el: &IUIAutomationElement| -> Option<Option<String>> {
+        let ranges = unsafe {
+            let pattern = el
+                .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .ok()?;
+            match pattern.GetSelection() {
+                Ok(ranges) => ranges,
+                Err(_) => return Some(None),
+            }
+        };
+        let count = unsafe { ranges.Length() }.unwrap_or(0).clamp(0, 16);
+        let mut combined = String::new();
+        for i in 0..count {
+            let remaining = MAX_SELECTION_CHARS.saturating_sub(combined.chars().count());
+            if remaining == 0 {
+                break;
+            }
+            let Ok(range) = (unsafe { ranges.GetElement(i) }) else {
+                continue;
+            };
+            if let Ok(bstr) = unsafe { range.GetText(remaining as i32) } {
+                let part = bstr.to_string();
+                if !part.is_empty() {
+                    if !combined.is_empty() {
+                        combined.push('\n');
                     }
+                    combined.push_str(&part);
                 }
-                sanitize_selection(&combined, MAX_SELECTION_CHARS)
-            })
+            }
+        }
+        Some(sanitize_selection(&combined, MAX_SELECTION_CHARS))
     };
+
+    // The focused control often is not the one that owns the selection: in a browser or a
+    // document app, keyboard focus sits on a link, a cell or a pane while the selected text
+    // belongs to the document around it. Walk up a bounded number of parents in the same
+    // process and use the first selection found. Every parent is password-checked too.
+    let walker = unsafe { automation.ControlViewWalker() }.ok();
+    let mut element = Some(focused);
+    let mut saw_text_pattern = false;
+    let mut selection: Option<String> = None;
+    for _ in 0..=MAX_SELECTION_ANCESTORS {
+        let Some(el) = element.take() else {
+            break;
+        };
+        match unsafe { el.CurrentIsPassword() } {
+            Ok(b) if b.as_bool() => {
+                return SummonPayload {
+                    cursor,
+                    app: exe_name,
+                    title: safe_title,
+                    selection: None,
+                    blocked_reason: Some("password_field".to_string()),
+                };
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        if let Some(found) = read_selection(&el) {
+            saw_text_pattern = true;
+            if found.is_some() {
+                selection = found;
+                break;
+            }
+        }
+        element = walker
+            .as_ref()
+            .and_then(|w| unsafe { w.GetParentElement(&el) }.ok())
+            .filter(
+                |parent| matches!(unsafe { parent.CurrentProcessId() }, Ok(p) if p as u32 == pid),
+            );
+    }
 
     SummonPayload {
         cursor,
         app: exe_name,
         title: safe_title,
         selection,
-        blocked_reason: None,
+        // Say so when nothing around the focus shares its text with Windows accessibility, so
+        // the user is not left guessing; an app that can share it but has nothing selected
+        // stays silent.
+        blocked_reason: (!saw_text_pattern).then(|| "no_text_access".to_string()),
     }
 }
 

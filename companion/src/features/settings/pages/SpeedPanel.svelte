@@ -93,7 +93,7 @@
       {#each results as r (r.label)}
         <li class:chosen={r.label === perf?.measured?.chosen} class:failed={!r.ok}>
           <span class="who">
-            <b>{r.label}{#if r.label === perf?.measured?.chosen}<span class="tag">In use</span>{/if}</b>
+            <b>{r.label}{#if r.label === perf?.measured?.chosen}<span class="tag">Test winner</span>{/if}</b>
             <small>{r.ok
               ? `${r.gpu_layers ? `${r.gpu_layers} layers on the GPU` : `${r.threads ?? "auto"} CPU threads`} · reads ${rate(r.prompt_tps)} tokens/s`
               : `Did not work: ${r.error || "no reply"}`}</small>
@@ -107,7 +107,7 @@
         </li>
       {/each}
     </ul>
-    <p class="note">Measured {day(perf?.measured?.measured)} with {perf?.measured?.model} at {(perf?.measured?.context ?? 0) / 1024}k context. Writing speed decides; reading speed breaks a close tie.</p>
+    <p class="note">Measured {day(perf?.measured?.measured)} with {perf?.measured?.model} at {(perf?.measured?.context ?? 0) / 1024}k context. SPA picks the fastest writer and uses reading speed to break close ties. Other models or graphics-heavy apps can affect the result.</p>
     {#if perf?.stale}<p class="note attn">This computer, the model or its context changed since then. Measure again to pick the fastest setup.</p>{/if}
     {#if slow}<p class="note attn">Even the fastest setup writes under {perf?.min_generate} tokens a second. A smaller model will feel quicker.</p>{/if}
   {:else}

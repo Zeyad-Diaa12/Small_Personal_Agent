@@ -265,13 +265,48 @@ pub(crate) async fn place_near_cursor(
     .map_err(|e| e.to_string())?
 }
 
-/// Walk the window to `to` at a steady pace (the character plays its walk cycle meanwhile), or
-/// jump when `animate` is false (reduced motion). Stops early if a newer glide starts.
+/// How fast the character walks: logical pixels a second, and the shortest and longest walk in
+/// seconds whatever the distance.
+#[derive(Clone, Copy)]
+pub(crate) struct Pace {
+    speed: f64,
+    shortest: f64,
+    longest: f64,
+}
+
+/// Strolling off to bed, and back at a trot: someone is waiting for it then.
+const TO_BED: Pace = Pace {
+    speed: 900.0,
+    shortest: 0.35,
+    longest: 1.3,
+};
+const BACK: Pace = Pace {
+    speed: 1500.0,
+    shortest: 0.25,
+    longest: 0.7,
+};
+
+impl Pace {
+    fn seconds(self, distance: f64) -> f64 {
+        (distance / self.speed).clamp(self.shortest, self.longest)
+    }
+}
+
+/// How far along a walk is (0 to 1) after `elapsed` of `seconds`: a gentle start and stop.
+fn progress(elapsed: f64, seconds: f64) -> f64 {
+    let t = (elapsed / seconds).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Walk the window to `to` (the character plays its walk cycle meanwhile), or jump when
+/// `animate` is false (reduced motion). Follows the clock, so a slow frame never makes the walk
+/// longer. Stops early if a newer glide starts.
 pub(crate) fn glide(
     win: &WebviewWindow,
     from: PhysicalPosition<i32>,
     to: (i32, i32),
     animate: bool,
+    pace: Pace,
 ) {
     use std::sync::atomic::Ordering;
     let me = GLIDE.fetch_add(1, Ordering::SeqCst) + 1;
@@ -282,18 +317,27 @@ pub(crate) fn glide(
     let scale = win.scale_factor().unwrap_or(1.0);
     let (dx, dy) = (f64::from(to.0 - from.x), f64::from(to.1 - from.y));
     let distance = (dx * dx + dy * dy).sqrt() / scale; // logical pixels
-    let seconds = (distance / 280.0).clamp(0.9, 4.0);
-    let steps = (seconds * 60.0) as u32;
-    for i in 1..=steps {
-        if GLIDE.load(Ordering::SeqCst) != me {
+    if distance < 1.0 {
+        return;
+    }
+    let seconds = pace.seconds(distance);
+    let start = std::time::Instant::now();
+    let mut at = (from.x, from.y);
+    while GLIDE.load(Ordering::SeqCst) == me {
+        let elapsed = start.elapsed().as_secs_f64();
+        let e = progress(elapsed, seconds);
+        let next = (
+            (f64::from(from.x) + dx * e).round() as i32,
+            (f64::from(from.y) + dy * e).round() as i32,
+        );
+        if next != at {
+            let _ = win.set_position(PhysicalPosition::new(next.0, next.1));
+            at = next;
+        }
+        if elapsed >= seconds {
             return;
         }
-        let t = f64::from(i) / f64::from(steps);
-        let e = t * t * (3.0 - 2.0 * t); // gentle start and stop, steady in the middle
-        let x = f64::from(from.x) + dx * e;
-        let y = f64::from(from.y) + dy * e;
-        let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
-        std::thread::sleep(Duration::from_millis(16));
+        std::thread::sleep(Duration::from_millis(8));
     }
 }
 
@@ -327,7 +371,7 @@ pub(crate) async fn sleep_move(
         } else {
             ay + ah - h
         };
-        glide(&win, pos, (x, y), animate);
+        glide(&win, pos, (x, y), animate, TO_BED);
         Ok(())
     })
     .await
@@ -358,7 +402,7 @@ pub(crate) async fn wake_move(app: AppHandle, animate: bool) -> Result<(), Strin
             size.height as i32,
             work_area(&win)?,
         );
-        glide(&win, pos, to, animate);
+        glide(&win, pos, to, animate, BACK);
         Ok(())
     })
     .await
@@ -418,7 +462,26 @@ pub(crate) fn home(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_into, compute_near_cursor, follow, LayoutDims, LayoutMode};
+    use super::{
+        clamp_into, compute_near_cursor, follow, progress, LayoutDims, LayoutMode, BACK, TO_BED,
+    };
+
+    #[test]
+    fn a_walk_is_short_at_any_distance_and_quicker_on_the_way_back() {
+        assert_eq!(TO_BED.seconds(10.0), 0.35);
+        assert_eq!(BACK.seconds(5_000.0), 0.7);
+        for distance in [50.0, 600.0, 1_500.0, 5_000.0] {
+            assert!(BACK.seconds(distance) < TO_BED.seconds(distance));
+        }
+    }
+
+    #[test]
+    fn a_walk_starts_and_stops_gently_and_ends_on_the_spot() {
+        assert_eq!(progress(0.0, 0.7), 0.0);
+        assert_eq!(progress(0.35, 0.7), 0.5);
+        assert_eq!(progress(2.0, 0.7), 1.0); // a late frame lands, it does not overshoot
+        assert!(progress(0.07, 0.7) < 0.1);
+    }
 
     #[test]
     fn the_window_keeps_its_offset_from_the_cursor() {

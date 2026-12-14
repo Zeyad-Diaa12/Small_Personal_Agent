@@ -12,13 +12,13 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "user", text: p.text ?? "", ...(p.attachments?.length ? { attachments: p.attachments } : {}) });
       break;
     case "agent.message":
-      add({ kind: "agent", text: p.text });
+      add({ kind: "agent", text: p.text, ...(p.notice_source ? { noticeSource: p.notice_source } : {}) });
       break;
     case "tool.started":
       // recall_chat shows as its "Looked back" step (agent.recalled), with what it found; a
-      // memory change as its own step with Undo (memory.changed). A refusal still shows, as a
-      // failed step.
-      if (p.tool === RECALL_TOOL || MEMORY_TOOLS.has(p.tool)) break;
+      // memory change as its own step with Undo (memory.changed), and a question as SPA's
+      // message. A refusal still shows, as a failed step.
+      if (p.tool === RECALL_TOOL || p.tool === ASK_TOOL || MEMORY_TOOLS.has(p.tool)) break;
       add({
         kind: "tool",
         text: p.tool,
@@ -59,7 +59,10 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
         text: p.answer,
         task_id: p.task_id ?? undefined,
         saveable: Boolean(p.saveable),
-        ...(p.outcome === "unsure" ? { outcome: "unsure" } : { outcome: "done" }),
+        outcome: p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done",
+        // Old chat events can contain model-invented buttons, including a literal "Other".
+        ...(p.outcome === "asked" && p.choices_grounded === true && p.choices?.length
+          ? { choices: p.choices.map(String) } : {}),
       });
       break;
     case "task.failed": {
@@ -120,6 +123,9 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       break;
   }
 }
+
+/** SPA's tool for asking the user a question (ADR-0066). */
+const ASK_TOOL = "ask_user";
 
 /** SPA's memory tools (ADR-0036); their changes show through memory.changed. */
 export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile", "set_default_app"]);

@@ -228,7 +228,7 @@
     <button type="button" class="floor {backdrop}" title="Click to poke SPA and test a reaction!" aria-label="Preview stage — click to test a reaction" onclick={() => playReaction(pickNew("studio-poke", CLICK))}>
       <span class="state-pill" aria-hidden="true">{previewReaction ? previewReaction : SHOW[shown][1]}</span>
       {#key reactionBump}
-        <Sprite anim={SHOW[shown][0]} reaction={previewReaction} scale={4} look={preview} onreactionend={() => (previewReaction = null)} />
+        <Sprite anim={SHOW[shown][0]} reaction={previewReaction} scale={4} frame="portrait" look={preview} onreactionend={() => (previewReaction = null)} />
       {/key}
       <span class="poke-tip" aria-hidden="true">Click to poke</span>
     </button>
@@ -274,7 +274,7 @@
         {#each PRESET_LOOKS as [label, p]}
           {@const on = current === key(p)}
           <button class="preset" class:on aria-pressed={on} onclick={() => change(p)}>
-            <span class="mini" aria-hidden="true"><Sprite anim="idle" scale={2} look={p} /></span>
+            <span class="mini" aria-hidden="true"><Sprite anim="idle" scale={2} frame="portrait" look={p} /></span>
             <span class="pname">{label}</span>
           </button>
         {/each}
@@ -421,7 +421,7 @@
   .floor {
     position: relative;
     --wall: var(--paper); --ground: var(--cream); --edge: var(--line);
-    width: 100%; display: grid; place-items: center; padding: 10px 0 0; overflow: hidden;
+    width: 100%; display: grid; place-items: center; padding: 30px 0 18px; overflow: hidden;
     background:
       repeating-linear-gradient(90deg, transparent 0 22px, rgba(0, 0, 0, 0.045) 22px 24px) bottom / 100% 22% no-repeat,
       linear-gradient(to bottom, var(--wall) 0 78%, var(--edge) 78% 79.5%, var(--ground) 79.5% 100%);
@@ -471,7 +471,7 @@
   .floor.desktop {
     background: repeating-conic-gradient(#e9e6df 0 25%, #fff 0 50%) 0 0 / 16px 16px;
   }
-  .floor :global(canvas) { margin-top: -40px; }
+  .floor :global(canvas) { display: block; }
   .stage-bar { display: flex; }
   .stage-bar .seg { flex: 1; min-width: 0; flex-wrap: nowrap; }
   .stage-bar .seg button { flex: 1; min-width: 0; padding: 5px 2px; font-size: 11px; }
@@ -507,8 +507,8 @@
   .preset:hover:not(.on) { border-color: var(--navy); background: var(--paper); box-shadow: 2px 2px 0 var(--cream); }
   .preset.on { border-color: var(--navy); background: var(--gold-soft); box-shadow: 2px 2px 0 var(--navy); }
   .preset:active:not(:disabled) { transform: none; }
-  .mini { display: flex; justify-content: center; width: 100%; height: 52px; overflow: hidden; }
-  .mini :global(canvas) { flex: none; margin-top: -2px; }
+  .mini { display: flex; align-items: flex-start; justify-content: center; width: 100%; height: 54px; overflow: hidden; }
+  .mini :global(canvas) { flex: none; margin-top: 2px; }
   .pname { font-size: 11.5px; font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
   /* The editor: tabs over the parts of the look. */

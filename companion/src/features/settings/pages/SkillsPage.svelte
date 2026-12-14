@@ -4,11 +4,17 @@
   // deletes them, here; changes apply right away, without the Save bar.
   import { onMount } from "svelte";
   import { core } from "../../../core/client.svelte";
+  import type { RoutineStep } from "../../../core/types";
   import Icon from "../../../ui/Icon.svelte";
+  import { requestSettingsTab } from "../../updates/updates.svelte";
   import Switch from "../controls/Switch.svelte";
   import type { SettingsStore } from "../store.svelte";
+  import { normalizeFolderGlob } from "../watchDraft";
 
   let { store }: { store: SettingsStore } = $props();
+  const allowedFolders = $derived<string[]>(
+    Array.isArray(store.s?.allowed_folders) ? (store.s.allowed_folders as string[]) : [],
+  );
 
   type Skill = {
     name: string; description: string; source: string; files: string[]; scripts: string[];
@@ -44,6 +50,100 @@ Steps for SPA to follow, in your own words.
   let editing = $state<{ old: string | null; text: string; files: string[]; scripts: string[] } | null>(null);
   let saving = $state(false);
   let deleting = $state("");
+  let routineForSkill = $state("");
+  let routineFolder = $state("");
+  let routineGlob = $state("");
+  let routineDest = $state("");
+  let routineStepsJson = $state("");
+  let routineSaving = $state(false);
+  let routineError = $state("");
+
+  function openSaveAsRoutine(skillName: string): void {
+    if (routineForSkill === skillName) {
+      routineForSkill = "";
+      routineError = "";
+      return;
+    }
+    routineForSkill = skillName;
+    routineFolder = allowedFolders[0] ?? "";
+    routineGlob = "";
+    routineDest = "";
+    routineError = "";
+    routineStepsJson = JSON.stringify(
+      [{ tool: "list_files", args: { path: "{path}" } }],
+      null,
+      2,
+    );
+  }
+
+  function fillRoutineMovePreset(): void {
+    const dest = routineDest.trim().replace(/[\\/]+$/, "");
+    if (!dest) return;
+    routineStepsJson = JSON.stringify(
+      [{ tool: "move_file", args: { source: "{path}", destination: `${dest}\\{filename}` } }],
+      null,
+      2,
+    );
+    routineError = "";
+  }
+
+  async function submitSkillRoutine(skillName: string): Promise<void> {
+    if (routineSaving) return;
+    const folder = routineFolder.trim();
+    if (!folder) {
+      routineError = "Choose or enter a folder inside your allowed folders.";
+      return;
+    }
+    let steps: RoutineStep[];
+    try {
+      const parsed: unknown = JSON.parse(routineStepsJson.trim() || "[]");
+      if (
+        !Array.isArray(parsed) ||
+        parsed.length === 0 ||
+        parsed.some(
+          (st) =>
+            !st ||
+            typeof st !== "object" ||
+            typeof (st as Record<string, unknown>).tool !== "string" ||
+            !(st as Record<string, unknown>).tool ||
+            typeof (st as Record<string, unknown>).args !== "object" ||
+            (st as Record<string, unknown>).args === null ||
+            Array.isArray((st as Record<string, unknown>).args),
+        )
+      ) {
+        throw new Error('Steps must be a non-empty JSON array of {"tool": "...", "args": {...}} objects.');
+      }
+      steps = parsed as RoutineStep[];
+    } catch (e) {
+      routineError = String((e as Error).message ?? e);
+      return;
+    }
+    routineSaving = true;
+    routineError = "";
+    error = "";
+    try {
+      const glob = normalizeFolderGlob(routineGlob);
+      const target: Record<string, unknown> = glob ? { path: folder, glob } : { path: folder };
+      const res = await core.saveSkillAsRoutine({
+        skill: skillName,
+        name: `${skillName} routine`,
+        kind: "folder",
+        target,
+        steps,
+      });
+      routineForSkill = "";
+      store.flash(
+        res.rehearsal.approvable
+          ? `Proposed routine "${res.watch.name}" ready to review in Automations`
+          : `Proposed routine saved (${res.rehearsal.problems?.join("; ") || "review in Automations"})`,
+      );
+      requestSettingsTab("watches");
+    } catch (e) {
+      routineError = String((e as Error).message ?? e);
+    } finally {
+      routineSaving = false;
+    }
+  }
 
   async function load(): Promise<void> {
     try {
@@ -309,6 +409,16 @@ Steps for SPA to follow, in your own words.
         <p class="desc">{k.description}</p>
       </div>
       <div class="btns">
+        {#if k.enabled}
+          <button
+            class="ghost"
+            onclick={() => openSaveAsRoutine(k.name)}
+            disabled={!!editing}
+            title="Create a separate structured routine proposal from this enabled skill"
+          >
+            {routineForSkill === k.name ? "Close routine" : "Save as routine"}
+          </button>
+        {/if}
         {#if historyByName[k.name]}
           <button class="ghost" onclick={() => revertSkill(k.name)} title="Revert to previous version before patch">Revert</button>
         {/if}
@@ -321,6 +431,77 @@ Steps for SPA to follow, in your own words.
         {/if}
       </div>
     </div>
+    {#if routineForSkill === k.name}
+      <div class="routine-bridge">
+        <p class="note top">
+          Creates a separate structured routine proposal in Automations. Skills stay Markdown prompts; this routine only runs after dry-run rehearsal and explicit Act approval.
+        </p>
+        {#if allowedFolders.length > 0}
+          <div class="folder-picks" role="group" aria-label="Allowed folders">
+            {#each allowedFolders as dir (dir)}
+              <button
+                type="button"
+                class="fchip"
+                class:on={routineFolder.trim() === dir}
+                onclick={() => (routineFolder = dir)}
+                title={dir}
+              >
+                {dir.split(/[\\/]/).filter(Boolean).pop() || dir}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="rb-grid">
+          <label>
+            <span>Watched folder</span>
+            <input
+              bind:value={routineFolder}
+              placeholder="Folder inside allowed folders, e.g. C:\Users\you\Downloads"
+              aria-label="Watched folder path"
+            />
+          </label>
+          <label>
+            <span>File pattern <small>(optional)</small></span>
+            <input
+              bind:value={routineGlob}
+              placeholder="*.pdf"
+              aria-label="Optional file pattern"
+            />
+          </label>
+        </div>
+        <div class="rb-preset">
+          <input
+            bind:value={routineDest}
+            placeholder="Same-volume move destination inside allowed folders"
+            aria-label="Move destination folder"
+          />
+          <button type="button" class="ghost" disabled={!routineDest.trim()} onclick={fillRoutineMovePreset}>
+            Fill move step
+          </button>
+        </div>
+        <details class="rb-adv">
+          <summary>Advanced: routine steps JSON</summary>
+          <textarea
+            rows="4"
+            class="md"
+            bind:value={routineStepsJson}
+            aria-label="Routine steps JSON"
+          ></textarea>
+        </details>
+        {#if routineError}<p class="note err" role="alert">{routineError}</p>{/if}
+        <div class="row-end gap">
+          <button type="button" class="ghost" onclick={() => { routineForSkill = ""; routineError = ""; }}>Cancel</button>
+          <button
+            type="button"
+            class="primary"
+            disabled={routineSaving || !routineFolder.trim()}
+            onclick={() => submitSkillRoutine(k.name)}
+          >
+            {routineSaving ? "Creating…" : "Create routine proposal"}
+          </button>
+        </div>
+      </div>
+    {/if}
   </section>
 {:else}
   {#if loaded && !editing}<section class="panel empty">No skills yet. Write one with <b>New skill</b>, or import a folder.</section>{/if}
@@ -350,8 +531,19 @@ Steps for SPA to follow, in your own words.
   .draft-card { display: flex; flex-direction: column; gap: 7px; padding: 12px; background: var(--paper); border: 2px solid var(--line); }
   .draft-preview summary { cursor: pointer; font-weight: 700; font-size: 12px; color: var(--navy); }
   .draft-preview pre { margin: 6px 0 0; padding: 8px 10px; background: var(--surface-raised); border: 2px solid var(--line); font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; white-space: pre-wrap; max-height: 200px; overflow: auto; }
+  .routine-bridge { margin-top: 10px; padding: 12px; background: var(--paper); border: 2px solid var(--navy); display: flex; flex-direction: column; gap: 8px; }
+  .routine-bridge .md { min-height: 90px; margin-top: 6px; }
+  .folder-picks { display: flex; flex-wrap: wrap; gap: 5px; }
+  .fchip { min-height: 24px !important; padding: 2px 8px; font-size: 11.5px; font-weight: 650; background: var(--surface-raised); border: 1.5px solid var(--line-strong); color: var(--navy); box-shadow: none; }
+  .fchip.on { background: var(--navy); border-color: var(--navy); color: var(--cream); }
+  .rb-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 180px); gap: 8px; }
+  .rb-preset { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .rb-preset input { flex: 1 1 220px; min-width: 0; }
+  .rb-adv { border: 1.5px solid var(--line); background: var(--surface-raised); padding: 6px 10px; }
+  .rb-adv summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--navy); }
   @container page (max-width: 600px) {
     .skill .row { grid-template-columns: auto minmax(0, 1fr); }
     .btns { grid-column: 2; justify-content: flex-start; }
+    .rb-grid { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

@@ -232,7 +232,7 @@
   <div class="field stack">
     <div class="lbl"><b>Opacity · {opacity}%</b><small>See-through so it stays out of the way. Solid while your mouse is on it.</small></div>
     <div class="fade">
-      <span class="peek" aria-hidden="true"><span style="opacity:{opacity / 100}"><Sprite anim="idle" scale={1} look={s.companion.appearance} /></span></span>
+      <span class="peek" aria-hidden="true"><span style="opacity:{opacity / 100}"><Sprite anim="idle" scale={1} frame="portrait" look={s.companion.appearance} /></span></span>
       <input type="range" min="30" max="100" step="5" value={opacity} disabled={offline}
         oninput={(e) => (opacityDraft = Number(e.currentTarget.value))}
         onchange={async (e) => { await save("opacity", { opacity: Number(e.currentTarget.value) }); opacityDraft = null; }}
@@ -289,7 +289,7 @@
   .fade { display: flex; align-items: center; gap: 14px; }
   .fade input { flex: 1; }
   .peek {
-    flex: none; width: 64px; height: 56px; display: grid; place-items: end center; overflow: hidden;
+    flex: none; width: 64px; height: 56px; display: grid; place-items: center; overflow: hidden;
     border: 2px solid var(--navy);
     background: repeating-linear-gradient(135deg, #2f6f7d 0 8px, #2a3858 8px 16px);
   }

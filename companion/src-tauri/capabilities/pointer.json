@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pointer",
+  "description": "SPA's pointer window (ADR-0071) only listens for where to point: no window, dialog or other core permission.",
+  "windows": ["pointer"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

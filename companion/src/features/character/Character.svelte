@@ -59,7 +59,7 @@
 >
   {#key bump}
     <div class="motion m-{reaction ?? 'none'}" class:carried={dragging}>
-      <Sprite {anim} {prop} {reaction} {scale} loop={looping} {onreactionend} />
+      <Sprite {anim} {prop} {reaction} {scale} pace={reaction === "yawn" ? 2 : anim === "walk" ? 1.7 : 1} loop={looping} {onreactionend} />
     </div>
   {/key}
   <span class="shadow" class:far={dragging} aria-hidden="true" style="left:{7 * scale}px; width:{34 * scale}px"></span>
@@ -99,7 +99,7 @@
   }
   :global(.stage.asleep) .character::before { opacity: 1; animation: moonglow 3600ms ease-in-out infinite; }
   @keyframes moonglow { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
-  :global(.stage.walking) .motion { animation: stroll 480ms steps(4) infinite; }
+  :global(.stage.walking) .motion { animation: stroll 280ms steps(4) infinite; }
   @keyframes stroll { 0%, 100% { translate: 0 0; } 25% { translate: 0 -3px; } 50% { translate: 0 0; } 75% { translate: 0 -3px; } }
 
   /* Reactions move in whole art pixels (3px at x3), so they stay pixel-crisp. */
@@ -110,7 +110,7 @@
   .m-held.carried { animation: dangle 880ms steps(8) infinite; }
   .m-land { animation: squash 420ms steps(5) both; }
   .m-wave { animation: bob 700ms steps(6) both; }
-  .m-yawn { animation: stretch 900ms steps(6) both; }
+  .m-yawn { animation: stretch 580ms steps(6) both; }
   .m-surprised { animation: startle 640ms steps(7) both; }
   .m-laugh { animation: rattle 880ms steps(8) both; }
   .m-love { animation: float 1200ms steps(8) both; }

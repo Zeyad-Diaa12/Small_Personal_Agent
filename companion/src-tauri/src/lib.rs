@@ -6,12 +6,14 @@
 //! `core_process` (the agent core), `placement` (where the window is), `input` (mouse state),
 //! `windows` (settings, show/hide, quit), `tray` (tray menu), `shortcuts` (Summon and Stop
 //! everything keys, ADR-0062), `summon` (what Summon reads, ADR-0059), `attach`
-//! (picking and reading what the user attaches to a message) and `updater` (new versions, ADR-0052).
+//! (picking and reading what the user attaches to a message), `pointer` (SPA's own pointer
+//! during computer use, ADR-0071) and `updater` (new versions, ADR-0052).
 
 mod attach;
 mod core_process;
 mod input;
 mod placement;
+mod pointer;
 mod shortcuts;
 mod summon;
 mod tray;
@@ -61,6 +63,7 @@ pub fn run() {
             shortcuts::shortcut_apply_saved,
             shortcuts::shortcut_status,
             input::primary_button_down,
+            pointer::pointer_event,
             attach::pick_attachments,
             attach::read_image,
             updater::update_check,

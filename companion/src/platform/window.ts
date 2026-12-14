@@ -57,6 +57,9 @@ export const wakeMove = (animate: boolean) => invoke<void>("wake_move", { animat
 export const primaryButtonDown = () => invoke<boolean>("primary_button_down");
 /** Move the window with the cursor until the left button is released (the user's drag). */
 export const followDrag = () => invoke<void>("follow_drag");
+
+/** Where SPA is about to act or that it acted (ADR-0071); the pointer window draws it. */
+export const pointerEvent = (event: unknown) => invoke<void>("pointer_event", { event });
 /** The Windows Open dialog over the companion; full paths, none if cancelled (ADR-0049). */
 export const pickAttachments = () => invoke<string[]>("pick_attachments");
 /** The bytes of an image file the user picked or dropped, to shrink before sending. */

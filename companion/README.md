@@ -57,7 +57,10 @@ stages a frozen core, llama.cpp and WebView2 in a single NSIS setup executable. 
   High setups for Qwen 3.5 or Gemma 4.
 - The core keeps its files in `%LOCALAPPDATA%\SPA` (settings, audit log, memory).
 
-Checks: `pnpm check` (svelte-check), `cargo fmt --check` and `cargo clippy` in `src-tauri/`.
+From `companion/`, run `pnpm check` for Svelte diagnostics and `pnpm test` for the TypeScript
+tests. CI uses Node 22. Run `pnpm build` before the Rust checks in `src-tauri/` so Tauri can
+embed the web assets. Run `cargo fmt --check`, `cargo clippy --locked -- -D warnings` and
+`cargo test --locked` there.
 
 ## Front-end dependencies
 

@@ -37,7 +37,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="whatsnew-title">
     <header class="mhead">
       <div class="hero-sprite" aria-hidden="true">
-        <Sprite anim="idle" reaction="wave" scale={1} />
+        <Sprite anim="idle" reaction="wave" scale={1} frame="portrait" />
       </div>
       <div class="htext">
         <div class="badges">
@@ -124,8 +124,8 @@
     border-bottom: 2px solid var(--gold);
   }
   .hero-sprite {
-    width: 54px; height: 54px; flex: none; overflow: hidden;
-    display: flex; align-items: flex-end; justify-content: center;
+    width: 56px; height: 56px; flex: none; overflow: hidden;
+    display: grid; place-items: center;
     background: var(--paper); border: 2px solid var(--gold);
   }
   .htext { flex: 1; min-width: 0; }

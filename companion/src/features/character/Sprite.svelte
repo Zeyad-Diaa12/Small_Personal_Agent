@@ -9,13 +9,16 @@
   import type { Anim, Prop, Reaction } from "../../core/types";
   import { sheetFor, type Appearance } from "./appearance";
   import { look as saved } from "./look.svelte";
+  import { spriteCanvasMetrics, type SpriteFrameMode } from "./spriteFrame";
 
   let {
     anim,
     prop = null,
     reaction = null,
     scale = 3,
+    frame = "stage",
     loop = false,
+    pace = 1,
     hidden = false,
     look,
     onreactionend,
@@ -24,11 +27,16 @@
     prop?: Prop | PresenceProp;
     reaction?: Reaction | null;
     scale?: number;
+    /** "stage" reserves the desktop prop space (64x72); "portrait" draws the centered 48x48 artwork. */
+    frame?: SpriteFrameMode;
     loop?: boolean; // repeat the reaction until it is cleared (e.g. while being dragged)
+    pace?: number; // how much faster than drawn the frames play (legs keep up with a brisk walk)
     hidden?: boolean; // pause timers when the component or host surface is hidden
     look?: Appearance; // a look to show instead of the saved one (the settings preview)
     onreactionend?: () => void;
   } = $props();
+
+  const metrics = $derived(spriteCanvasMetrics(scale, frame));
 
   type Sheet = typeof sheet;
   type Frame = Sheet["frames"][number];
@@ -72,19 +80,20 @@
   $effect(() => {
     const oneShot = reaction;
     const repeat = loop;
+    const speed = pace;
     const isHidden = hidden;
     const isReduced = reduced;
     const src = img;
     // Track propReady so frame 0 redraws once the prop sheet image finishes loading.
     const hasPropImg = propReady || (propImg.complete && propImg.naturalWidth > 0);
     if (!src) return;
+    const m = metrics;
     const settle = oneShot ? undefined : SETTLES_INTO[anim];
     // Reduced motion shows the calm pose straight away instead of a frozen greeting frame.
     let body = frames(sheet, oneShot ?? (settle && isReduced ? settle : anim));
-    const extra = prop && !oneShot ? frames(propSheet as Sheet, prop) : [];
+    const extra = m.showProp && prop && !oneShot ? frames(propSheet as Sheet, prop) : [];
     const ctx = canvas.getContext("2d")!;
     ctx.imageSmoothingEnabled = false;
-    const S = 48 * scale;
     let i = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -96,12 +105,13 @@
     };
 
     const draw = (n: number) => {
+      ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const f = body[n % body.length].frame;
-      ctx.drawImage(src, f.x, f.y, f.w, f.h, 0, 24 * scale, S, S);
+      ctx.drawImage(src, f.x, f.y, f.w, f.h, m.bodyX, m.bodyY, m.bodySize, m.bodySize);
       if (extra.length && hasPropImg) {
         const p = extra[n % extra.length].frame;
-        ctx.drawImage(propImg, p.x, p.y, p.w, p.h, 36 * scale, 8 * scale, 24 * scale, 24 * scale);
+        ctx.drawImage(propImg, p.x, p.y, p.w, p.h, m.propX, m.propY, m.propSize, m.propSize);
       }
     };
 
@@ -120,7 +130,7 @@
         i = 0;
       }
       draw(i);
-      const d = body[i % body.length].duration ?? 200;
+      const d = (body[i % body.length].duration ?? 200) / speed;
       i += 1;
       // Reduced motion (ADR-0021): hold frame 0 cleanly for agent states; reactions play once.
       if (isReduced && !oneShot) return;
@@ -158,8 +168,8 @@
 
 <canvas
   bind:this={canvas}
-  width={64 * scale}
-  height={72 * scale}
+  width={metrics.width}
+  height={metrics.height}
   class="sprite"
 ></canvas>
 

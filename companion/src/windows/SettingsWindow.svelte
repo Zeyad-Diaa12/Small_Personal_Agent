@@ -284,7 +284,7 @@
 <div class="settings">
   <aside class="rail">
     <div class="brand">
-      <div class="mascot" aria-hidden="true"><Sprite anim="idle" scale={1} /></div>
+      <div class="mascot" aria-hidden="true"><Sprite anim="idle" scale={1} frame="portrait" /></div>
       <div><b>SPA</b><small>Settings</small></div>
     </div>
 
@@ -534,10 +534,10 @@
     padding: 0 4px;
   }
   .mascot {
-    width: 44px; height: 44px; overflow: hidden; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    width: 52px; height: 52px; overflow: hidden; flex: none;
     background: var(--navy-2); border: 2px solid var(--navy-border);
   }
-  .mascot :global(canvas) { margin: -26px 0 0 -4px; }
   .brand b { display: block; color: var(--gold-soft); font-size: 17px; letter-spacing: .1em; line-height: 1.15; }
   .brand small { display: block; color: #d7ccaf; font-size: 12px; }
 

@@ -10,31 +10,41 @@
 </script>
 
 <script lang="ts">
-  // Dedicated interactive proactive notice card (separate from cosmetic SpeechBubble/chatter).
+  // Dedicated interactive proactive notice card rendered in the companion's reserved side
+  // room (separate from cosmetic SpeechBubble/chatter and never clipping inside the stage).
   // Wraps up to 2 lines, pauses auto-collapse on hover/focus, shows the honest source label
   // (Local / Online · domain / MCP), and exposes fixed code buttons only.
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Icon from "../../ui/Icon.svelte";
 
   let {
     notice,
+    tail = "right",
+    tailBottom = null,
     autoCollapseMs = 12_000,
     onopen,
     onsnooze,
     onmute,
     oncollapse,
     ondismiss,
+    onheight,
   }: {
     notice: ProactiveNotice | null;
+    /** The side the character is on, where the card's pixel tail points. */
+    tail?: "left" | "right";
+    /** Distance in px from the card's bottom edge to the tail center (aligns with head). */
+    tailBottom?: number | null;
     autoCollapseMs?: number;
     onopen?: (n: ProactiveNotice) => void;
     onsnooze?: (n: ProactiveNotice, minutes: number) => void;
     onmute?: (n: ProactiveNotice) => void;
     oncollapse?: (n: ProactiveNotice) => void;
     ondismiss?: (n: ProactiveNotice) => void;
+    onheight?: (height: number) => void;
   } = $props();
 
   let paused = $state(false);
+  let cardEl: HTMLElement | undefined = $state();
 
   const sourceText = $derived.by(() => {
     if (!notice) return "";
@@ -51,6 +61,17 @@
   const sourceIcon = $derived(
     notice?.sourceKind === "online" ? "globe" : notice?.sourceKind === "mcp" ? "plug" : "cpu",
   );
+
+  // Report rendered height so CompanionWindow reserves exact room beside the character.
+  $effect(() => {
+    const el = cardEl;
+    if (!el || !onheight) return;
+    const report = () => onheight(Math.ceil(el.offsetHeight));
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   // Auto-collapse timer that pauses while hovered, focused, or when the window is hidden.
   // The timer effect runs once per notice; hovering only pauses and resumes it (below).
@@ -110,12 +131,18 @@
     if (paused) control?.pause();
     else control?.resume();
   });
+
+  onMount(() => {
+    if (cardEl && onheight) onheight(Math.ceil(cardEl.offsetHeight));
+  });
 </script>
 
 {#if notice}
   {#key notice.id}
     <section
-      class="notice-card"
+      bind:this={cardEl}
+      class="notice-card tail-{tail}"
+      style={tailBottom !== null ? `--tail-bottom:${tailBottom - 5}px` : undefined}
       role="status"
       aria-live="polite"
       aria-label="Proactive notice"
@@ -143,7 +170,7 @@
       <div class="nactions">
         <button type="button" class="btn-open" onclick={() => onopen?.(notice)}>Open</button>
         <button type="button" class="btn-sub" onclick={() => onsnooze?.(notice, 60)}>Snooze 1h</button>
-        <button type="button" class="btn-sub" onclick={() => onmute?.(notice)}>Mute</button>
+        {#if onmute}<button type="button" class="btn-sub" title="Pause this automation" onclick={() => onmute?.(notice)}>Pause</button>{/if}
       </div>
     </section>
   {/key}
@@ -151,31 +178,33 @@
 
 <style>
   .notice-card {
-    position: absolute;
-    z-index: 6;
-    left: var(--body-x, 50%);
-    top: calc(var(--say-top, 56px) - 96px);
-    translate: -50% 0;
-    width: min(230px, calc(var(--stage-w, 240px) - 8px));
+    position: relative;
+    width: 100%;
     background: var(--surface-raised);
     border: 2px solid var(--navy);
     box-shadow: var(--shadow-float);
-    padding: 6px 8px 7px;
+    padding: 7px 9px 8px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     color: var(--ink);
     animation: notice-in 200ms steps(4) both;
   }
   .notice-card::after {
     content: "";
     position: absolute;
-    left: calc(50% - 5px);
-    bottom: -8px;
-    width: 10px;
-    height: 6px;
+    bottom: var(--tail-bottom, calc(50% - 5px));
+    width: 6px;
+    height: 10px;
     background: var(--navy);
-    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+  .tail-left::after {
+    left: -8px;
+    clip-path: polygon(100% 0, 100% 100%, 0 50%);
+  }
+  .tail-right::after {
+    right: -8px;
+    clip-path: polygon(0 0, 0 100%, 100% 50%);
   }
   .nhead {
     display: flex;
@@ -215,6 +244,7 @@
     margin-left: auto;
     width: 18px;
     height: 18px;
+    min-height: 18px;
     padding: 0;
     border: 1px solid transparent;
     background: transparent;
@@ -256,7 +286,7 @@
   .nactions button {
     font-size: 10.5px;
     font-weight: 750;
-    padding: 2px 6px;
+    padding: 2px 7px;
     min-height: 22px;
     border: 2px solid var(--navy);
     cursor: pointer;
@@ -281,13 +311,13 @@
     outline: none;
   }
   @keyframes notice-in {
-    0% {
+    from {
       opacity: 0;
-      translate: -50% 6px;
+      translate: 0 6px;
     }
-    100% {
+    to {
       opacity: 1;
-      translate: -50% 0;
+      translate: 0 0;
     }
   }
   @media (prefers-reduced-motion: reduce) {

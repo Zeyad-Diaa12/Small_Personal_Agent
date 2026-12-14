@@ -215,7 +215,7 @@
 
   {#if current?.better && core.model.state !== "missing"}
     <div class="tip">
-      <span><b>Your graphics card can run this model{current.better === "partial" ? ", partly," : ""} much faster.</b> SPA sizes it for the GPU and restarts it.</span>
+      <span><b>Your GPU can run {current.better === "partial" ? "part of this model" : "this model"}.</b> Switching restarts the model. Use the speed test below to compare performance.</span>
       <button class="primary" onclick={() => current && use(current)} disabled={blocked || downloading}>Use the GPU</button>
     </div>
   {/if}
