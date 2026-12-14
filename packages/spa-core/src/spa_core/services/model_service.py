@@ -27,6 +27,7 @@ from spa_core.runtime.profiles import (
     catalog,
     find_file,
     model_folders,
+    next_local_model,
     setup_for,
     vision_report,
 )
@@ -131,6 +132,67 @@ class ModelService:
         settings = self._get_settings()
         if not settings.cloud.provider:
             self._get_model().start(settings.model)
+
+    def available_step_up(self) -> str | None:
+        """Next higher-rank local catalog model installed on disk and fitting hardware, or None
+        (ADR-0056 Rung 2, ADR-0072). Strictly local-to-local; never downloads or uses cloud."""
+        settings = self._get_settings()
+        if settings.cloud.provider or settings.model.external_url:
+            return None
+        if setup.available_runtime(self._folder, settings.model.llama_server) is None:
+            return None
+        nxt = next_local_model(settings.model, detect(), self._folder)
+        return nxt[0].alias if nxt is not None else None
+
+    def step_up_local(
+        self, target_alias: str, *, cancelled: Callable[[], bool] | None = None
+    ) -> Any | None:
+        """Temporarily load a higher local catalog model for Rung 2 without changing saved
+        settings (ADR-0056, ADR-0072). Returns the ready backend, or None on any refusal/failure."""
+        settings = self._get_settings()
+        if settings.cloud.provider or settings.model.external_url:
+            return None
+        entry = next((m for m in CATALOG if m.alias == target_alias), None)
+        if entry is None:
+            return None
+        current = settings.model
+        path = find_file(entry, model_folders(current, self._folder))
+        if path is None or setup.available_runtime(self._folder, current.llama_server) is None:
+            return None
+        sized = self.sized_settings(entry, path, current.context or 16384, detect())
+        stepped = dataclasses.replace(
+            current,
+            alias=sized["alias"],
+            gguf_path=sized["gguf_path"],
+            llama_server=sized["llama_server"],
+            device=sized["device"],
+            gpu_layers=sized["gpu_layers"],
+            cache_type=sized["cache_type"],
+            context=sized["context"],
+            threads=sized["threads"],
+            external_url="",
+        )
+        llama = self._get_model()
+        self._audit.write(
+            "model_step_up",
+            from_model=current.alias,
+            to_model=entry.alias,
+            by="effort_ladder",
+        )
+        llama.start(stepped)
+        if llama.ensure_warm(cancelled=cancelled) and llama.backend is not None:
+            return llama.backend
+        llama.start(current)
+        return None
+
+    def restore_configured_local(self) -> None:
+        """Return llama-server to the user's configured local model after a Rung 2 step-up."""
+        settings = self._get_settings()
+        if settings.cloud.provider or settings.model.external_url or not settings.model.gguf_path:
+            return
+        llama = self._get_model()
+        if llama.status.get("alias") != settings.model.alias:
+            llama.start(settings.model)
 
     def sized_settings(
         self, entry: Model, path: Path, context: int, hw: Hardware, runtime: Path | None = None

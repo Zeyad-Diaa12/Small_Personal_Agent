@@ -5,10 +5,12 @@ the policy can check.
 
 | File | What it does |
 |---|---|
+| `visual_marks.py` | Draws control numbers in memory on eligible browser and desktop captures with Windows GDI+. Retains the original image if annotation is unavailable (ADR-0070). |
 | `mcp.py` | `McpManager`: the user's MCP servers (programs, URLs on this computer, remote `https` URLs, with their keys and headers), plus `ManagedServer`s that SPA runs itself (ADR-0031), which can start again after a call hangs (ADR-0038) |
-| `mcp_oauth.py` | Signing in to an MCP server through the browser (OAuth), started only by the user; tokens kept in the secret store (ADR-0031) |
-| `cua.py` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots; buttons pressed with Space, classic tabs clicked in front, and a dialog that blocks the driver described from the window manager (ADR-0038) |
-| `cua_grounding.py` | What SPA knows of a window it read (ADR-0035): its rows, finding a control by label, and the report of what an action changed |
+| `mcp_oauth.py` | Signing in to an MCP server through the browser (OAuth), started only by the user; tokens kept in the secret store (ADR-0031, ADR-0068) |
+| `mcp_catalog.py`, `mcp_catalog.json` | Bundled offline curated catalog of verified remote MCP servers and opt-in official MCP Registry search with strict validation (ADR-0068) |
+| `cua/` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots; buttons pressed with Space, classic tabs clicked in front, and a dialog that blocks the driver described from the window manager (ADR-0038) |
+| `cua_grounding.py` | What SPA knows of a window it read (ADR-0035): its rows, and finding a control by label |
 | `cua_tools.py` | The catalog of cua-driver tools (ADR-0029): risk, short description, arguments, group, core or deferred, and the held-back list |
 | `code_hosts.py` | Programs that run what they are given (shells, interpreters, Run, Start search, File Explorer): typing into them counts as running code (ADR-0027, ADR-0029) |
 | `local_apps.py` | Apps that keep what is typed into them on this computer, and which app keyboard input goes to: typing anywhere else counts as sending data off (ADR-0027 note) |
@@ -16,3 +18,4 @@ the policy can check.
 | `private_windows.py` | Windows SPA never reads or controls: password managers, sign-in prompts, private browsing (ADR-0017 §3) |
 | `recycle_bin.py` | The Windows Recycle Bin (ADR-0045): whether a drive has one, moving a file there, and restoring it from its `$I` record; on other systems every delete is for good |
 | `win32_ui.py` | What the window manager itself says about a window's classic controls (text, focus, default button, classic tabs), read without UI Automation, never input (ADR-0038) |
+| `win32_uia.py` | Windows UI Automation through `ctypes` (ADR-0069): where the cursor is, putting it in a named box the driver cannot address, scrolling a control into sight, and what a web dialog really holds; never a press or a key |

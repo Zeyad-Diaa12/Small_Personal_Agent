@@ -179,6 +179,8 @@ def test_windows_app_catalog_packaged_apps_find_app_and_focus(
     found = tools["find_app"].run({"query": "notes"})
     assert "Notes (classic)" in found and "Notes (new)" in found
     assert "No running or installed" in tools["find_app"].run({"query": "terminal"})
+    # No app has both words: the ones with either are listed.
+    assert "Notes (new)" in tools["find_app"].run({"query": "quick notes"})
 
     # Two variants (one shortcut, one packaged) listed by P1-5 without starting either.
     ambiguous = tools["launch_app"].run({"name": "Notes"})
@@ -203,7 +205,9 @@ def test_windows_app_catalog_packaged_apps_find_app_and_focus(
         )
     )
     assert "(running)" in tools["find_app"].run({"query": "Notes (new)"})
-    assert tools["launch_app"].run({"name": "Notes (new)"}) == "Brought Notes (new) to the front."
+    hosted = tools["launch_app"].run({"name": "Notes (new)"})
+    assert hosted.startswith("Brought Notes (new) to the front. Its window_id is 4242.")
+    assert "computer__list_windows" in hosted and "pid" in hosted
     assert focused_hwnds == [4242]
     assert len(opened) == 1  # no second copy started
 
@@ -407,3 +411,45 @@ def test_clipboard_tools_are_sent_when_the_user_talks_about_the_clipboard(tools)
         assert not offered("open the news site and search for rain")
         assert offered("copy this address") and offered("Paste it into the note")
         assert offered("انسخ الرابط") and offered("what is on my clipboard?")
+
+
+def test_fuzzy_find_app_and_launch_app_hint(
+    tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    from spa_core.integrations import windows_apps
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(apps, "BUILTIN_APPS", {})
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: {"compass": Path("Compass.lnk")})
+    monkeypatch.setattr(
+        windows_apps,
+        "packaged_apps",
+        lambda: [windows_apps.AppEntry("Beacon Mail", "packaged", "Contoso.Beacon_1!App")],
+    )
+    monkeypatch.setattr(windows_apps, "running_windows", lambda: [])
+
+    close = tools["find_app"].run({"query": "compasss"})
+    assert "Closest apps:" in close and "- Compass (installed)" in close
+    with_filler = tools["find_app"].run({"query": "compasss desktop app"})
+    assert "- Compass (installed)" in with_filler
+    assert "No running or installed app matches" in tools["find_app"].run({"query": "xyzzy"})
+    with pytest.raises(ToolFailed, match="Similar: Compass"):
+        tools["launch_app"].run({"name": "compasss"})
+    assert not opened
+
+
+def test_fuzzy_search_files_falls_back_only_when_exact_misses(tmp_path: Path) -> None:
+    from spa_core.storage import Memory
+    from spa_core.tools import builtin_tools
+
+    ok = tmp_path / "ok"
+    ok.mkdir()
+    (ok / "receipt-2026.pdf").write_text("x")
+    (ok / "notes.txt").write_text("y")
+    tools = {t.name: t for t in builtin_tools(Memory(tmp_path / "m.db"), lambda: [str(ok)])}
+
+    exact = tools["search_files"].run({"query": "receipt"})
+    assert "receipt-2026.pdf" in exact and "Closest files" not in exact
+    typo = tools["search_files"].run({"query": "reciept"})
+    assert "Closest files:" in typo and "receipt-2026.pdf" in typo
+    assert tools["search_files"].run({"query": "xyzzy"}) == "No matching files."

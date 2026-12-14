@@ -2,16 +2,30 @@
 
 The agent controller loop (ADR-0016) and its collaborators:
 - `controller.py` — `Agent` lifecycle (`submit`, pause/resume/cancel/kill switch, approval waits)
-  and top-level turn loop.
+  and top-level turn loop. On failure, handoff or an unconfirmed click, later calls from the
+  same response get explicit skipped results with their original tool-call IDs. A skipped
+  call consumes no execution slot.
+- `tool_finder.py` — ranks connected tools against the current instruction. Above 12 external
+  tools, up to four matches stay inline. Search covers inline and deferred tools, and a short
+  name must identify one tool across all services. Bounded pages list required inputs and a
+  continuation offset. Loading never grants permission.
 - `state.py` — `SessionState` (chat-scoped history, taint, loaded tools, pieces) and `TaskRun`
   (fresh per-task journal, grants, rejections, deadline).
 - `guards.py` — `LoopGuard` (step/call budgets, repeated-error and repeated-result stoppers).
+  Repeated selection cycles and potentially committed writes are tracked per task.
+  The latter survive reads, unrelated writes and changed submit control numbers.
+  A successful change allows a new verification read without clearing duplicate action checks.
+- Under ADR-0070, `judge.progress` adds a bounded status note to the next decision.
+  Its source survives context folding. An unconfirmed effect makes the outcome unsure,
+  including when the model ends with a question. A generic external call may lack
+  enough independent evidence for certification. Screenshot access lasts one decision.
 - `step_executor.py` — `StepExecutor` (schema validation → policy → approval → journaled run →
   post-step verification, recovery hints, tag shielding, and audit timing).
 - `verifier.py` — deterministic post-step checks for built-in file and shell tools (ADR-0046).
 - `recovery.py` — `ErrorClassifier`, normalized `error_signature`, and past-fix advisor (ADR-0046).
 - `judge.py` — the two one-letter questions to the loaded model: which way a request probably
-  goes, and whether a task worked, with the rules for retrying it once (ADR-0054).
+  goes, and whether a task worked, with the rules for retrying it once (ADR-0054). It uses
+  executor status for each call and records unresolved endings as unsure.
 - `learning/` — selective post-task reflection, memory patching, and quarantined skill drafting/patching (ADR-0047, ADR-0048).
 - `context_pipeline.py` — `ContextPipeline` (budgeting, compaction, step folding, recall,
   screenshots, superseded reads, and history commits).
@@ -22,6 +36,6 @@ The agent controller loop (ADR-0016) and its collaborators:
 - `reflex.py` — work done without the model (ADR-0061): SPA's slash commands, `run_steps` for
   fixed policy-checked and verified steps, and the reflex compiler for proven skills.
 - Supporting modules: `approvals.py`, `chats.py`, `compaction.py`, `context.py`, `events.py`,
-  `pieces.py`, `prompt.py`, `recall.py`, `report.py`, `skills.py`, `tool_finder.py`, `undo.py`.
+  `pieces.py`, `prompt.py`, `recall.py`, `report.py`, `skills.py`, `undo.py`.
 
 No tools or transport code here.

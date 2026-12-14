@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from spa_core.shared.paths import plain_local_path
+from spa_core.shared.text import FUZZY_THRESHOLD, fuzzy_score
 from spa_core.tools import changes
 from spa_core.tools.base import (
     Tool,
@@ -60,18 +62,30 @@ def _read_file(a: dict[str, Any]) -> str:
 
 def _search_files(roots: Callable[[], list[str]]) -> Callable[[dict[str, Any]], str]:
     def run(a: dict[str, Any]) -> str:
-        words = a["query"].casefold().split()
+        query = str(a["query"]).strip()
+        words = query.casefold().split()
         bases = [absolute_path(a["folder"])] if a.get("folder") else [Path(r) for r in roots()]
         hits: list[str] = []
+        close: list[tuple[float, str]] = []
         for base in bases:
             if not base.is_dir():
                 continue
             for p in base.rglob("*"):
-                if all(w in p.name.casefold() for w in words):
+                low = p.name.casefold()
+                if all(w in low for w in words):
                     hits.append(str(p))
                     if len(hits) >= 100:
                         return "\n".join(hits) + "\n... (first 100 matches)"
-        return "\n".join(hits) or "No matching files."
+                elif not hits and words:
+                    score = max(fuzzy_score(query, p.stem), fuzzy_score(query, p.name))
+                    if score >= FUZZY_THRESHOLD:
+                        close.append((score, str(p)))
+        if hits:
+            return "\n".join(hits)
+        if close:
+            close.sort(key=lambda item: (-round(item[0], 3), item[1].casefold()))
+            return "No exact match. Closest files:\n" + "\n".join(p for _, p in close[:20])
+        return "No matching files."
 
     return run
 
@@ -80,6 +94,16 @@ def _write_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if not path.parent.is_dir():
         raise ToolFailed(f"Error: folder not found: {path.parent}. Create it first.")
+    if changes.no_overwrite():
+        if not plain_local_path(path):
+            raise ToolFailed("Error: the write path changed.")
+        file = path.open("x", encoding="utf-8")
+        try:
+            with file:
+                file.write(a["content"])
+        finally:
+            changes.created(path)
+        return f"Wrote {len(a['content'])} characters to {path}."
     with changes.writing(path):
         path.write_text(a["content"], encoding="utf-8")
     return f"Wrote {len(a['content'])} characters to {path}."
@@ -137,6 +161,21 @@ def _copy_file(a: dict[str, Any]) -> str:
     source, dest = _transfer_paths(a)
     if source.is_dir():
         raise ToolFailed("Error: copy_file copies files, not folders.")
+    if changes.no_overwrite():
+        if not plain_local_path(source) or not plain_local_path(dest):
+            raise ToolFailed("Error: the copy paths changed.")
+        with source.open("rb") as input_file:
+            changes.verify_source(source, a.get("_source_version"))
+            if not os.path.samestat(source.stat(), os.fstat(input_file.fileno())):
+                raise ToolFailed("The source was replaced while opening it.")
+            output_file = dest.open("xb")
+            try:
+                with output_file:
+                    shutil.copyfileobj(input_file, output_file)
+                shutil.copystat(source, dest)
+            finally:
+                changes.created(dest)
+        return f"Copied to {dest}."
     with changes.writing(dest):
         shutil.copy2(source, dest)
     return f"Copied to {dest}."
@@ -144,8 +183,11 @@ def _copy_file(a: dict[str, Any]) -> str:
 
 def _move_file(a: dict[str, Any]) -> str:
     source, dest = _transfer_paths(a)
-    with changes.writing(dest, moved_from=source):
-        shutil.move(source, dest)
+    if changes.no_overwrite():
+        changes.move_new_file(source, dest, a.get("_source_version"))
+    else:
+        with changes.writing(dest, moved_from=source):
+            shutil.move(source, dest)
     return f"Moved to {dest}."
 
 

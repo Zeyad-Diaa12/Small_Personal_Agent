@@ -21,7 +21,7 @@ HIDDEN_ARGS = frozenset(
         "session", "ui_tree_revision", "capture_id", "from_zoom", "element_token", "target",
         "screenshot_out_file", "full_output", "verbose", "tree_format", "capture_mode",
         "max_dimension", "include_screenshot", "display_only", "include_accessibility_tree",
-        "since", "delivery_mode", "input_route", "continuation", "snapshot_format",
+        "since", "delivery_mode", "input_route", "continuation", "snapshot_format", "scope",
     }
 )  # fmt: skip
 # Tools that act on a control take ``element_index`` from the model; SPA turns it into the
@@ -54,22 +54,21 @@ class Offer:
 
 OFFERS: dict[str, Offer] = {
     # ---- windows and apps ----------------------------------------------------------------------
-    "list_apps": Offer("read_only", "List running apps with their pid.", "windows", (), core=True),
+    "list_apps": Offer("read_only", "List running apps with their pid.", "windows", ()),
     "list_windows": Offer(
         "read_only", "List open windows: pid, window_id and title. Start here to find a window.",
         "windows", ("pid", "app", "on_screen_only"), core=True, watches=True,
     ),
     "get_window_state": Offer(
         "read_only",
-        "Read a window's controls as a numbered tree. Use a number as element_index in click, "
-        "type_text and the other actions. Read again after the window changes. "
-        "Pass query to find controls by name.",
-        "windows", (*W, "query", "max_elements", "include_screenshot"), core=True, watches=True,
+        "Read a window: its fields and what they hold, its buttons, and any open dialog. Long "
+        "lists are shortened; pass query to find controls by name or open such a list.",
+        "windows", (*W, "query", "include_screenshot"), core=True, watches=True,
     ),
     "run_steps": Offer(
         "sensitive",
-        "Do several actions in one call: steps like {\"click\": {\"app\": \"Calculator\", "
-        "\"role\": \"button\", \"name\": \"7\"}} or {\"type_text\": {...}}; add observe:{} to see "
+        "Do several actions in one call: steps like {\"click\": {\"element_index\": 5}} "
+        "or {\"type_text\": {...}}; add observe:{} to see "
         "what changed.",
         # Not sent every step: a 4B model looped on its step format, while single actions
         # report what they did (ADR-0035 note). Loaded through find_tools.
@@ -106,12 +105,17 @@ OFFERS: dict[str, Offer] = {
         "keyboard and mouse", (*W, "label", "element_index", "x", "y"),
     ),
     "type_text": Offer(
-        "sensitive", "Type text into a control.", "keyboard and mouse",
+        "sensitive", "Type where the cursor is, such as a cell or a canvas. For a field use fill.", "keyboard and mouse",
         (*W, "label", "element_index", "text"), core=True,
     ),
+    # Offered as ``fill`` (ADR-0069): the driver's own set_value reports success in web-based apps
+    # that never heard of the text.
     "set_value": Offer(
-        "sensitive", "Set a text field's whole value.", "keyboard and mouse",
-        (*W, "label", "element_index", "value"), core=True,
+        "sensitive",
+        "Put text into one or more fields of a window, by the names the window shows, and check "
+        "each one. The way to fill in a form: give every field in one call. It never presses a "
+        "button, Enter or Tab.",
+        "keyboard and mouse", (*W, "fields", "existing"), core=True,
     ),
     "press_key": Offer(
         "sensitive", "Press one key, e.g. return or tab, optionally with modifiers.",
@@ -119,7 +123,7 @@ OFFERS: dict[str, Offer] = {
     ),
     "hotkey": Offer(
         "sensitive", "Press a key combination, e.g. [\"ctrl\", \"s\"].", "keyboard and mouse",
-        (*W, "keys"), core=True,
+        (*W, "keys"),
     ),
     "scroll": Offer(
         "sensitive", "Scroll a window or a control.", "keyboard and mouse",

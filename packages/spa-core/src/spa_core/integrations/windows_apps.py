@@ -11,7 +11,7 @@ import re
 import sys
 from dataclasses import dataclass
 
-from spa_core.integrations import code_hosts
+from spa_core.integrations import code_hosts, private_windows
 
 # Strict grammar for a packaged AppUserModelID: "<PackageFamilyName>!<AppId>".
 # Rejects spaces, quotes, slashes, shell metacharacters, path traversal and control characters.
@@ -158,6 +158,16 @@ if sys.platform == "win32":
     _user32 = ctypes.WinDLL("user32", use_last_error=True)
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+    _version = ctypes.WinDLL("version", use_last_error=True)
+    _version.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
+    _version.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+    _version.GetFileVersionInfoW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+    ]  # fmt: skip
+    _version.VerQueryValueW.argtypes = [
+        ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.UINT),
+    ]  # fmt: skip
 
     _ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
     _ole32.CoInitializeEx.restype = ctypes.c_long
@@ -405,6 +415,31 @@ if sys.platform == "win32":
             if uninit:
                 _ole32.CoUninitialize()
 
+    def _file_description(path: str) -> str:
+        """What a program calls itself in its version details ("" when it does not say)."""
+        size = _version.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return ""
+        data = ctypes.create_string_buffer(size)
+        if not _version.GetFileVersionInfoW(path, 0, size, data):
+            return ""
+        found, length = ctypes.c_void_p(), wintypes.UINT(0)
+        at = (ctypes.byref(found), ctypes.byref(length))
+        if not _version.VerQueryValueW(data, "\\VarFileInfo\\Translation", *at):
+            return ""
+        if length.value < 4 or not found.value:
+            return ""
+        lang = ctypes.cast(found, ctypes.POINTER(wintypes.WORD))
+        key = f"\\StringFileInfo\\{lang[0]:04x}{lang[1]:04x}\\FileDescription"
+        if not _version.VerQueryValueW(data, key, *at) or not found.value:
+            return ""
+        return " ".join(ctypes.wstring_at(found.value).split())[:60]
+
+    def app_name(pid: int | None, fallback: str) -> str:
+        """The name to show the user for the program behind ``pid``, else ``fallback``."""
+        path = private_windows.process_exe(pid) if pid else None
+        return (_file_description(path) if path else "") or fallback
+
     def focus_window(hwnd: int) -> bool:
         """Bring ``hwnd`` to the front; returns False if Windows' foreground lock refuses."""
         if not _user32.IsWindow(hwnd):
@@ -421,6 +456,9 @@ else:
 
     def running_windows() -> list[RunningWindow]:
         return []
+
+    def app_name(pid: int | None, fallback: str) -> str:
+        return fallback
 
     def focus_window(hwnd: int) -> bool:
         return False

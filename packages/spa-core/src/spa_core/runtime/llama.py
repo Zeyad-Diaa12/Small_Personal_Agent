@@ -18,6 +18,7 @@ from typing import Any
 from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
+from spa_core.runtime.gguf import GgufError, read_gguf
 from spa_core.runtime.setup import available_runtime, is_gpu_build, is_vulkan
 from spa_core.shared.urls import is_loopback_url
 
@@ -32,6 +33,10 @@ WARM_WAIT_S = 2 * LOAD_DEADLINE_S + 15.0
 """The longest a task waits for the model to wake: a graphics-card attempt, the processor
 fallback after it, and the connection check (ADR-0058)."""
 _WAIT_SLICE_S = 0.25
+MAX_IMAGE_TOKENS = 640
+"""Without Flash Attention the vision encoder needs memory for every pair of image patches. Past
+about 900 tokens that left the graphics card: 19 s for one screenshot instead of 0.7 s (measured
+2026-12-12, ADR-0033 note)."""
 
 
 class _LoadFailed(RuntimeError):
@@ -42,6 +47,17 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _any_image_size(projector: Path) -> bool:
+    """Whether this projector turns a larger image into more tokens (Qwen). Others use a fixed
+    number, which is already small."""
+    try:
+        return str(read_gguf(projector).metadata.get("clip.projector_type") or "").startswith(
+            "qwen"
+        )
+    except (GgufError, OSError):
+        return False
 
 
 def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
@@ -65,6 +81,8 @@ def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
         args += ["-t", str(m.threads)]
     if m.sees_images():
         args += ["--mmproj", str(Path(m.projector()).absolute())]
+        if is_vulkan(binary) and _any_image_size(Path(m.projector())):
+            args += ["--image-max-tokens", str(MAX_IMAGE_TOKENS)]
     return args
 
 

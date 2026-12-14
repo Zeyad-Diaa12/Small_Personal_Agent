@@ -119,6 +119,10 @@ class ChatStore:
         self._db.commit()
         self.recall_ready = self._open_recall()
 
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
     @contextlib.contextmanager
     def _tx(self) -> Iterator[None]:
         with self._lock:
@@ -194,7 +198,13 @@ class ChatStore:
         content = f"Watch notice from {source_label}: {text}"
         event = {
             "method": "agent.message",
-            "params": clip_strings({"task_id": f"watch-{chat_id}", "text": content}),
+            "params": clip_strings(
+                {
+                    "task_id": f"watch-{chat_id}",
+                    "text": text,
+                    "notice_source": source_label,
+                }
+            ),
             "time": int(time.time() * 1000),
         }
         with self._tx():

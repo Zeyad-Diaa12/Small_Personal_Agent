@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 import webbrowser
 from collections.abc import Callable, Iterator
@@ -26,7 +27,8 @@ from typing import Any
 
 from spa_core.integrations import windows_apps
 from spa_core.integrations.browser import installed
-from spa_core.shared.intents import mentions_browser
+from spa_core.shared.intents import asks_own_browser, mentions_browser
+from spa_core.shared.text import FUZZY_THRESHOLD, fuzzy_score
 from spa_core.tools.base import (
     Tool,
     ToolFailed,
@@ -143,6 +145,8 @@ WEB_ADDRESS = re.compile(
     r"https?://|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|app|dev|co|edu|gov"
     r"|me|tv|info|xyz|uk|de|fr|eg|sa|ae|in|us|ca|au)\b"
 )
+# "sam@example.com" is a person, not a site: it sent a request for a mail app to a website.
+EMAIL_ADDRESS = re.compile(r"[\w.+%-]+@[\w.-]+")
 # Words that ask for a site rather than an app ("موقع" is Arabic for site).
 WEBSITE_WORDS = frozenset({"website", "websites", "site", "webpage", "web", "موقع"})
 
@@ -163,6 +167,7 @@ TO_SPAS_BROWSER = (
 
 def _asks_for_a_site(said: str) -> bool:
     """A web address, "website", or "browser" in the user's words."""
+    said = EMAIL_ADDRESS.sub(" ", said)
     words = set(re.findall(r"\w+", said.lower()))
     return bool(WEB_ADDRESS.search(said.lower()) or words & WEBSITE_WORDS) or mentions_browser(said)
 
@@ -174,7 +179,7 @@ def _named_browser_id(said: str) -> str | None:
 
 def _launch_steer(
     a: dict[str, Any], user_words: str, latest: str = "", spa_browser: str | None = None
-) -> tuple[str, str] | None:
+) -> tuple[str, ...] | None:
     """The user asked for a website (named a browser, gave an address, or said "website") and
     the model starts some other app: Qwen 3.5 2B started a desktop app of the same name as the
     site (routing check, 2026-12-05). Any site, not one example.
@@ -183,7 +188,7 @@ def _launch_steer(
     own browser unless the user named another one: the 2B model started Edge as a program for
     it (v0.2.0 run, 2026-12-07). Only the ``latest`` message counts for this, so a site asked
     for earlier in the chat, or a default app's name, does not steer a later request."""
-    said = user_words.lower()
+    said = EMAIL_ADDRESS.sub(" ", user_words.lower())
     words = set(re.findall(r"\w+", said))
     app = " ".join(str(a.get("name", "")).lower().split())
     named = _named_browser_id(said)
@@ -209,10 +214,11 @@ def _launch_steer(
     else:
         # An app the model picked for a request that named none (2026-12-06).
         return (
-            f"Not started: the user did not name {a.get('name')}. Ask them in one short question "
-            f"which app they want (you may suggest {a.get('name')}) and wait for the answer. If "
-            "they named it in other words, or told you to choose, call launch_app again.",
+            f"Not started: the user did not name {a.get('name')}. Call ask_user to ask which app "
+            f"they want, with a few installed ones as choices (find_app lists them). Only if they "
+            "named it in other words, or told you to choose, call launch_app again.",
             f"launch:{app}",
+            f"you did not say which app to use, and SPA picked {a.get('name')}",
         )
     return (
         f"Not started: {why}. To open the site, call open_url with its address{where}. If they "
@@ -333,16 +339,44 @@ def _one_running_window_for(app_name: str) -> bool:
     return len(distinct) == 1
 
 
+def _window_of(hit: windows_apps.RunningWindow) -> str:
+    """Where to act next: without the ids a small model guessed them, and guessed wrong. Not the
+    title, which the app writes. A Store app's window belongs to a host program, so its pid is
+    not the one computer use needs: list_windows gives that."""
+    if hit.exe_stem == "applicationframehost":
+        return (
+            f" Its window_id is {hit.hwnd}. This is a hosted app. "
+            "Use computer__list_windows to find the active window and pid before reading it."
+        )
+    return f" Its window: pid {hit.pid}, window_id {hit.hwnd}."
+
+
 def _focus_if_running(entry_name: str, entry_target: str) -> str | None:
     """Bring an already-open window for ``entry_name`` forward; None if none is open."""
     hit = windows_apps.match_running_window(entry_name, entry_target, _safe_running_windows())
     if hit is None:
         return None
     if windows_apps.focus_window(hit.hwnd):
-        return f"Brought {entry_name} to the front."
+        return f"Brought {entry_name} to the front.{_window_of(hit)}"
     return (
-        f"{entry_name} is already open, but Windows did not let SPA bring its window to the front."
+        f"{entry_name} is already open, but Windows did not let SPA bring its window to the "
+        f"front.{_window_of(hit)}"
     )
+
+
+# How long a started app may take to show its window before SPA answers without it.
+OPEN_SECONDS = 5.0
+
+
+def _opened(entry_name: str, entry_target: str) -> str:
+    """The window of an app just started, once it shows one ("" when it takes too long)."""
+    until = time.monotonic() + OPEN_SECONDS
+    while time.monotonic() < until:
+        time.sleep(0.25)
+        hit = windows_apps.match_running_window(entry_name, entry_target, _safe_running_windows())
+        if hit is not None:
+            return _window_of(hit)
+    return ""
 
 
 def _launch_app(a: dict[str, Any]) -> str:
@@ -358,7 +392,7 @@ def _launch_app(a: dict[str, Any]) -> str:
             return focused
         if exe := shutil.which(BUILTIN_APPS[name]):
             subprocess.Popen([exe])  # noqa: S603 - a fixed Windows program
-            return f"Started {name}."
+            return f"Started {name}.{_opened(raw_name, BUILTIN_APPS[name])}"
     if sys.platform != "win32":
         raise ToolFailed("Error: launching apps by name works on Windows only for now.")
     catalog = _catalog()
@@ -382,6 +416,16 @@ def _launch_app(a: dict[str, Any]) -> str:
             if any(w in k for w in name.split())
             and not windows_apps.is_blocked_app(e.name, e.target)
         ][:8]
+        if not close:
+            scored = [
+                (fuzzy_score(name, e.name), e.name)
+                for e in catalog.values()
+                if "uninstall" not in e.name.lower()
+                and not windows_apps.is_blocked_app(e.name, e.target)
+            ]
+            scored = [(s, n) for s, n in scored if s >= FUZZY_THRESHOLD]
+            scored.sort(key=lambda item: (-round(item[0], 3), item[1].casefold()))
+            close = [n for _, n in scored[:8]]
         hint = f" Similar: {', '.join(close)}." if close else ""
         raise ToolFailed(f"Error: no app called {a['name']!r} is installed.{hint}")
     if windows_apps.is_blocked_app(entry.name, entry.target):
@@ -395,7 +439,7 @@ def _launch_app(a: dict[str, Any]) -> str:
         open_with_default_app(f"shell:AppsFolder\\{entry.target}")
     else:
         open_with_default_app(entry.target)
-    started = f"Started {entry.name}."
+    started = f"Started {entry.name}.{_opened(entry.name, entry.target)}"
     browser = next((full for bid, full, _ in NAMED_BROWSERS if bid in entry.name.lower()), None)
     if browser is None:
         return started
@@ -407,9 +451,71 @@ def _launch_app(a: dict[str, Any]) -> str:
     )
 
 
+def listed_apps(result: str) -> list[str]:
+    """Only catalog names actually listed in this task. Ignore queries and window captions."""
+    lines = set(result.splitlines())
+    return [
+        entry.name
+        for entry in (_TASK_CATALOG.get() or {}).values()
+        if f"- {entry.name} (installed)" in lines or f"- {entry.name} (running)" in lines
+    ]
+
+
 def _find_app(a: dict[str, Any]) -> str:
-    """Search running and installed apps; return the exact names ``launch_app`` accepts."""
+    """Search running and installed apps; return the exact names ``launch_app`` accepts. When no
+    app matches every word, fall back to any word and then closest spelling matches."""
     query = str(a.get("query") or "").strip()
+    found = _apps_matching(query, every=True) or _apps_matching(query, every=False)
+    fuzzy = [] if found or not query else _apps_fuzzy(query)
+    if not found and not fuzzy:
+        return f"No running or installed app matches '{query}'."
+    if found:
+        header = f"Apps matching '{query}':" if query else "Installed and running apps:"
+        shown = found[:20]
+    else:
+        header = f"No exact match for '{query}'. Closest apps:"
+        shown = fuzzy[:8]
+    return (
+        f"{header}\n"
+        + "\n".join(shown)
+        + "\nCall launch_app with the exact name to open or bring it to the front."
+    )
+
+
+def _apps_fuzzy(query: str) -> list[str]:
+    """Closest running or installed apps when exact/substring search found nothing."""
+    running = _safe_running_windows()
+    catalog = _catalog() if sys.platform == "win32" else {}
+    rows: list[tuple[float, int, str]] = []
+    matched_hwnds: set[int] = set()
+    for _, entry in sorted(catalog.items()):
+        if "uninstall" in entry.name.lower() or windows_apps.is_blocked_app(
+            entry.name, entry.target
+        ):
+            continue
+        score = fuzzy_score(query, entry.name)
+        if score < FUZZY_THRESHOLD:
+            continue
+        hit = windows_apps.match_running_window(entry.name, entry.target, running)
+        if hit is not None:
+            matched_hwnds.add(hit.hwnd)
+            rows.append((score, 0, f"- {entry.name} (running)"))
+        else:
+            rows.append((score, 1, f"- {entry.name} (installed)"))
+
+    for win in running:
+        if win.hwnd in matched_hwnds or windows_apps.is_blocked_app(win.title, win.exe_stem):
+            continue
+        score = max(fuzzy_score(query, win.title), fuzzy_score(query, win.exe_stem))
+        if score >= FUZZY_THRESHOLD:
+            tag = f"{win.exe_stem}, running" if win.exe_stem else "running"
+            rows.append((score, 0, f"- {win.title} ({tag})"))
+
+    rows.sort(key=lambda item: (-round(item[0], 3), item[1], item[2].casefold()))
+    return [line for _, _, line in rows]
+
+
+def _apps_matching(query: str, *, every: bool) -> list[str]:
     q = query.casefold()
     q_words = [w for w in re.findall(r"\w+", q) if w]
     running = _safe_running_windows()
@@ -419,6 +525,8 @@ def _find_app(a: dict[str, Any]) -> str:
         if not q:
             return True
         low = text.casefold()
+        if not every:
+            return any(len(w) > 2 and w in low for w in q_words)
         return q in low or (bool(q_words) and all(w in low for w in q_words))
 
     rows: list[tuple[int, str]] = []  # (priority: 0=running, 1=installed, line)
@@ -445,15 +553,7 @@ def _find_app(a: dict[str, Any]) -> str:
             rows.append((0, f"- {win.title} ({tag})"))
 
     rows.sort(key=lambda item: (item[0], item[1].casefold()))
-    if not rows:
-        return f"No running or installed app matches '{query}'."
-    shown = [line for _, line in rows[:20]]
-    header = f"Apps matching '{query}':" if query else "Installed and running apps:"
-    return (
-        f"{header}\n"
-        + "\n".join(shown)
-        + "\nCall launch_app with the exact name to open or bring it to the front."
-    )
+    return [line for _, line in rows]
 
 
 def _open_url_steer(latest: str, spa_browser: str | None) -> tuple[str, str] | None:
@@ -466,6 +566,26 @@ def _open_url_steer(latest: str, spa_browser: str | None) -> tuple[str, str] | N
         "Call browser_open with this address; to search on the site, type into its own search "
         "box. If the user wants it in their own browser, call open_url again.",
         "open_url:spa",
+    )
+
+
+def own_browser_steer(latest: str, spa_browser: str | None) -> tuple[str, str] | None:
+    """The user's latest message asks for a site in their own browser, or in one they name
+    that is not SPA's, and the model opens SPA's browser: both a small and a large model did
+    that for "use mail from inside <browser>" (2026-12-14). The way there is open_url."""
+    named = _named_browser_id(EMAIL_ADDRESS.sub(" ", latest))
+    if named and named != spa_browser:
+        short = next((name for bid, name, _ in NAMED_BROWSERS if bid == named), named)
+        where, why = f" with browser '{named.capitalize()}'", f"the user asked for {short}"
+    elif asks_own_browser(latest):
+        where, why = "", "the user asked for their own browser"
+    else:
+        return None
+    return (
+        f"Not opened: {why}, not SPA's. Call open_url with this address{where}, then work in "
+        "that window with computer use. If they really meant SPA's browser, call browser_open "
+        "again.",
+        "browser_open:own",
     )
 
 

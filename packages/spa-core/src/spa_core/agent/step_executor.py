@@ -19,24 +19,35 @@ from typing import Any
 import jsonschema
 from spa_model import ToolCall
 
-from spa_core.agent.guards import LoopGuard
-from spa_core.agent.recovery import RecoveryAdvisor
+from spa_core.agent.approvals import action_digest
+from spa_core.agent.guards import CircuitBreaker, LoopGuard
+from spa_core.agent.recovery import RecoveryAdvisor, classify_error
 from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace, TaskRun
-from spa_core.agent.verifier import verify_step
+from spa_core.agent.tool_finder import parameters, rank
+from spa_core.agent.verifier import commit_scope, requires_receipt, unchanged_click, verify_step
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, addresses, decide
 from spa_core.shared.paths import is_inside, normalize
 from spa_core.shared.text import shield
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import NeedsUser, Tool, ToolFailed, ToolText, images_of
+from spa_core.tools.base import (
+    EffectUnknown,
+    NeedsUser,
+    Tool,
+    ToolFailed,
+    ToolText,
+    images_of,
+    is_confirmed,
+)
 from spa_core.tools.changes import recording
 
 
 def shielded(result: str) -> str:
-    """A tool result with fake ``<skill>`` blocks made inert, keeping attached images."""
+    """A tool result with fake ``<skill>`` blocks made inert, keeping images and receipt."""
     text = shield(str(result))
-    return ToolText(text, images_of(result)) if images_of(result) else text
+    images, confirmed = images_of(result), is_confirmed(result)
+    return ToolText(text, images, confirmed=confirmed) if (images or confirmed) else text
 
 
 def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
@@ -71,6 +82,15 @@ class StepExecutor:
         self._wait_for_user = wait_for_user
         self._user_words = user_words
         self._advisor = RecoveryAdvisor(memory)
+        self._breaker = CircuitBreaker()
+
+    @staticmethod
+    def _breaker_key(tool: Tool) -> str | None:
+        if tool.server_identity:
+            return f"mcp:{tool.source or tool.server_identity}"
+        if tool.data_egress and tool.source == "builtin":
+            return tool.name
+        return None
 
     def execute(
         self,
@@ -84,13 +104,31 @@ class StepExecutor:
         """Run ``call`` through validation, policy, approval, execution, and loop guards."""
         tool = tools.get(call.name)
         if tool is None:
-            return self._refuse(call, guard, f"Error: there is no tool named {call.name!r}.")
+            choices = rank(call.name, tools)[:4]
+            hint = " Available names: " + ", ".join(choices) + "." if choices else ""
+            if "find_tools" in tools:
+                hint += " Search find_tools before switching to a different approach."
+            return self._refuse(call, guard, f"Error: there is no tool named {call.name!r}." + hint)
         if call.arguments is None:
-            return self._refuse(call, guard, "Error: invalid arguments: not a JSON object.")
+            msg = "Error: invalid arguments: not a JSON object."
+            if task is not None:
+                task.note_schema_mistake(call.name, msg)
+            return self._refuse(call, guard, msg)
         try:
             jsonschema.validate(call.arguments, tool.spec.input_schema)
         except jsonschema.ValidationError as exc:
-            return self._refuse(call, guard, f"Error: invalid arguments: {exc.message}")
+            path = exc.json_path[:160]
+            shape = parameters(exc.schema) if isinstance(exc.schema, dict) else ""
+            if not shape:
+                shape = parameters(tool.spec.input_schema)
+            hint = f" Parameters for {call.name}: {shape}." if shape else ""
+            detail = exc.message[:250]
+            if exc.validator in ("type", "enum"):
+                detail = f"expected {exc.validator}: {str(exc.validator_value)[:200]}"
+            message = f"Error: invalid arguments at {path}: {detail}.{hint} Nothing ran."
+            if task is not None:
+                task.note_schema_mistake(call.name, f"at {path}: {detail}")
+            return self._refuse(call, guard, shield(message))
 
         try:
             args = tool.prepare(call.arguments)
@@ -102,9 +140,34 @@ class StepExecutor:
             m.enabled and m.identity() == tool.server_identity for m in s.mcp_servers
         ):
             return self._invalid(call, "Error: the MCP server configuration changed.")
+        breaker_key = self._breaker_key(tool)
+        if breaker_key is not None and (tripped := self._breaker.check(breaker_key)):
+            self._audit.write(
+                "circuit_open",
+                task_id=task.id if task is not None else None,
+                tool=call.name,
+                breaker=breaker_key,
+            )
+            self._emit_task(
+                "tool.failed",
+                {
+                    "tool": call.name,
+                    "preview": tripped[:300],
+                    "companion_state": tool.companion_state,
+                },
+            )
+            return guard.record_failure(call.name, tripped)
 
+        selection = (
+            args.get("_selection") if call.name in ("computer__click", "browser_click") else None
+        )
+        identity = commit_scope(tool, args) or guard.call_signature(call)
         try:
-            duplicate = guard.check_duplicate_call(call, watching=tool.watches)
+            duplicate = (
+                guard.check_write(identity)
+                or guard.check_selection(selection, call.name)
+                or guard.check_duplicate_call(call, watching=tool.watches)
+            )
         except OutOfSteps as stop:
             self._audit.write(
                 "tool_refused",
@@ -140,8 +203,15 @@ class StepExecutor:
             )
             return duplicate
 
+        traced = len(task.steps) if task else 0
         result = self._checked(call, tool, args, s, session=session, task=task, guard=guard)
-        guard.record_call_result(call, result)
+        succeeded = task is not None and len(task.steps) > traced and task.steps[-1].ok
+        if task is not None and len(task.steps) > traced and task.steps[-1].uncertain_effect:
+            guard.uncertain(identity)
+        observation = succeeded and tool.risk == "read_only"
+        if succeeded and not observation:
+            guard.after_change(selection)
+        guard.record_call_result(call, result, observation=observation)
         return result
 
     def _checked(
@@ -200,7 +270,18 @@ class StepExecutor:
                 rule=decision.rule,
             )
             return decision.clarify
-        if decision.action == "ask" and tool.permission_key in rejected:
+        if (
+            decision.insist
+            and decision.action == "allow"
+            and decision.rule != "decide_user_tool_approval"
+            and s.approval_mode != "auto"
+        ):
+            # Told to ask the user, the model made the same call again: then SPA asks, also for
+            # a tool the user always allows, unless they set it to never ask (ADR-0066).
+            decision = Decision(
+                "ask", decision.risk, decision.insist, ("once",), rule="steer_insisted"
+            )
+        if decision.action == "ask" and rejected & {tool.permission_key, decision.grant}:
             # A small model retries a rejected action with new arguments; the user's no
             # stands for the rest of the task (ADR-0012 note, 2026-12-05).
             decision = Decision(
@@ -226,11 +307,17 @@ class StepExecutor:
                 f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry.",
             )
         approved_by = "auto" if decision.reason == "auto mode" else "policy"
+        approved_digest = ""
         if decision.action == "ask":
             shown = {k: v for k, v in args.items() if not k.startswith("_")}
-            answer = self._ask_approval(tool, shown, decision)
+            approved_digest = action_digest(
+                tool.name, tool.permission_key, args, decision.risk, s.approval_mode
+            )
+            answer = self._ask_approval(tool, args, decision)
             if answer != "approve":
                 rejected.add(tool.permission_key)
+                if decision.grant:  # a no to working in an app is a no to all of it
+                    rejected.add(decision.grant)
                 session.after_undo_or_reject = True
                 return (
                     "The user rejected this action. Do not try to do it another way: tell the "
@@ -243,6 +330,30 @@ class StepExecutor:
             session.guessed -= agreed
 
         self._checkpoint()
+        if approved_digest:
+            live_digest = action_digest(
+                tool.name,
+                tool.permission_key,
+                args,
+                decision.risk,
+                self._settings().approval_mode,
+            )
+            if live_digest != approved_digest:
+                self._audit.write(
+                    "approval_drift",
+                    task_id=task_id,
+                    tool=tool.name,
+                    expected=approved_digest,
+                    actual=live_digest,
+                )
+                self._emit_task(
+                    "tool.blocked",
+                    {"tool": tool.name, "reason": "approved action changed before execution"},
+                )
+                return guard.record_failure(
+                    tool.name,
+                    "Error: the approved action changed before execution. Nothing ran.",
+                )
         if tool.server_identity and not any(
             m.enabled and m.identity() == tool.server_identity for m in self._settings().mcp_servers
         ):
@@ -266,6 +377,9 @@ class StepExecutor:
             session.read_text = True
 
         started_at = time.monotonic()
+        # Dispatch is not a receipt for an external commit. A server with no
+        # trusted postcondition must not silently certify its own success.
+        external = requires_receipt(tool, args, decision.risk)
         verified = True
         try:
             self._checkpoint()
@@ -286,6 +400,7 @@ class StepExecutor:
                     result = tool.run(args)
             except NeedsUser as need:
                 result = self._wait_for_user(need)
+                verified = False  # Continue is not evidence that the intended action succeeded.
             finally:
                 if task is not None:
                     task.untracked.note(tool, args, decision.risk)
@@ -294,6 +409,8 @@ class StepExecutor:
                     looked = tool.risk == decision.risk == "read_only"
                     if not looked and not tool.records_changes:
                         task.repeatable = False
+            if (external and not is_confirmed(result)) or unchanged_click(tool.name, str(result)):
+                verified = False
             if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
                 session.private = True
             # What came back counts as seen, but never what the model made up and put into
@@ -320,8 +437,13 @@ class StepExecutor:
         except Cancelled:
             raise
         except ToolFailed as exc:
+            if external and isinstance(exc, EffectUnknown):
+                verified = False
             result, ok = str(exc), False
         except Exception as exc:
+            if external:
+                # A connection may fail after the remote side committed.
+                verified = False
             result, ok = f"Error: {type(exc).__name__}: {exc}", False
 
         duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -329,14 +451,39 @@ class StepExecutor:
         error_signature = ""
         applied_fix_id: int | None = None
         raw_error = str(result) if not ok else ""
-        if not ok:
+        if ok:
+            if breaker_key := self._breaker_key(tool):
+                self._breaker.record_success(breaker_key)
+            if task is not None:
+                task.clear_schema_mistake(tool.name)
+                _record_artifacts(task, args, str(result))
+        else:
+            prelim = classify_error(tool.name, raw_error)
+            repeat_count = (
+                task.note_category_failure(tool.name, prelim.category) if task is not None else 1
+            )
             classified, result, applied_fix_id = self._advisor.advise(
-                tool.name, raw_error, memory_paused=s.memory_paused
+                tool.name, raw_error, memory_paused=s.memory_paused, repeat_count=repeat_count
             )
             error_category = classified.category
             error_signature = classified.signature
             if task is not None and applied_fix_id is not None:
                 task.applied_fixes.append(applied_fix_id)
+            if (
+                (breaker_key := self._breaker_key(tool))
+                and (
+                    classified.category == "EXTERNAL_RATE_OR_BLOCK"
+                    or raw_error.startswith("Error: Connection")
+                    or raw_error.startswith("Error: Timeout")
+                )
+                and self._breaker.record_failure(breaker_key)
+            ):
+                self._audit.write(
+                    "circuit_opened",
+                    task_id=task_id,
+                    tool=tool.name,
+                    breaker=breaker_key,
+                )
 
         if task is not None:
             task.steps.append(
@@ -349,6 +496,14 @@ class StepExecutor:
                     error_signature=error_signature,
                     error_preview=raw_error[:240],
                     verified=verified,
+                    uncertain_effect=external and not verified,
+                    # A press in a window or page commits only when it is a finishing control;
+                    # any other tool that changes something may have sent it.
+                    commit=external
+                    or (
+                        not tool.name.startswith(("computer__", "browser_"))
+                        and decision.risk != "read_only"
+                    ),
                     applied_fix_id=applied_fix_id,
                 )
             )
@@ -365,6 +520,7 @@ class StepExecutor:
             approved_by=approved_by,
             duration_ms=duration_ms,
             result=str(result),
+            verified=verified and ok,
             images=len(images_of(result)),  # never the images themselves
         )
         self._emit_task(
@@ -420,3 +576,19 @@ def _preview_args(arguments: dict[str, Any] | None) -> str:
         parts.append(f"{k}={text}")
     out = ", ".join(parts)
     return out[:160]
+
+
+def _record_artifacts(task: TaskRun, args: dict[str, Any], result: str) -> None:
+    """Record exact target identifiers (paths, URLs, window ids) in the task working ledger."""
+    for key in ("path", "destination", "source", "url"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            task.note_artifact(f"{key}={val.strip()}")
+    pid, wid = args.get("pid"), args.get("window_id")
+    if isinstance(pid, int) and isinstance(wid, int):
+        task.note_artifact(f"window pid={pid} window_id={wid}")
+    elif "window_id" in result[:240] and "pid" in result[:240]:
+        import re
+
+        if m := re.search(r"pid\s*[:=]?\s*(\d+)[,\s]+window_id\s*[:=]?\s*(\d+)", result[:240]):
+            task.note_artifact(f"window pid={m.group(1)} window_id={m.group(2)}")

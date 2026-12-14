@@ -14,6 +14,8 @@ from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.tools.base import Tool, ToolFailed, images_of
 from spa_model import ToolSpec
 
+from .window_reads import parsed
+
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -56,7 +58,10 @@ def remote(name: str, schema: dict | None = None, images: int = 0) -> Tool:
 
     def run(args: dict) -> str:
         SENT.setdefault(name, []).append(json.loads(json.dumps(args)))
-        structured = {"snapshot_id": "s00000007", **args} if name == "get_window_state" else None
+        structured = None
+        if name == "get_window_state":
+            five = {"element_index": 5, "role": "Button", "label": "Open", "actions": ["invoke"]}
+            structured = {"snapshot_id": "s00000007", "elements": [five], **args}
         text = json.dumps(args, sort_keys=True)
         shots = [{"mime": "image/png", "data": PNG}] * images + [{"mime": "text/html", "data": PNG}]
         return json.dumps({"text": text, "structured": structured, "images": shots})
@@ -328,14 +333,16 @@ def test_run_steps_turns_element_numbers_in_steps_into_tokens(driver: cua.CuaDri
             {
                 "steps": [
                     {"click": {"pid": 1, "window_id": 2, "element_index": 5}},
-                    {"tool": "type_text", "args": {"pid": 1, "element_index": 6, "text": "x"}},
+                    {"tool": "type_text", "args": {"pid": 1, "element_index": 5, "text": "x"}},
                 ]
             }
         )
     )
     first, second = sent["steps"][0]["click"], sent["steps"][1]["args"]
     assert first["element_token"] == "s00000007:5" and "element_index" not in first  # noqa: S105
-    assert second["element_token"] == "s00000007:6"  # noqa: S105
+    assert second["element_token"] == "s00000007:5"  # noqa: S105
+    with pytest.raises(ToolFailed, match="not in this window"):  # never passed on as it is
+        steps.run({"steps": [{"click": {"pid": 1, "window_id": 2, "element_index": 6}}]})
 
 
 def test_run_steps_refuses_private_targets_named_in_steps(
@@ -507,9 +514,10 @@ def test_computer_use_hides_sign_in_secrets_in_reads_diffs_errors_and_audit(
         '- [4] Button "Continue" [actions=[invoke]]\n'
     )
     diff = (
-        "since s00000001: 1 changed.\n"
-        f'~ [1] Edit "Address bar" [value="app.example.org/mail/#code={diff_val}&x=1" '
-        "actions=[set_value]]"
+        "window_id=2 pid=1 elements=1 snapshot_id=s00000002\n\n"
+        f'- [1] Edit "Address bar" [value="app.example.org/mail/#code={diff_val}&x=1" '
+        "actions=[set_value]]\n"
+        '- [4] Button "Continue" [actions=[invoke]]\n'
     )
     schema = {
         "type": "object",
@@ -532,12 +540,13 @@ def test_computer_use_hides_sign_in_secrets_in_reads_diffs_errors_and_audit(
         reads += 1
         snap = f"s{reads:08d}"
         structured = {"snapshot_id": snap, "pid": 1, "window_id": 2}
-        if "since" in args:
-            structured["since_status"] = "diff"
-            return json.dumps({"text": diff, "structured": structured})
-        return json.dumps({"text": tree, "structured": structured})
+        text = diff if clicked else tree
+        return json.dumps({"text": text, "structured": structured | parsed(text)})
+
+    clicked: list[bool] = []
 
     def fake_click(args: dict) -> str:
+        clicked.append(True)
         return json.dumps({"text": "Sent: Performed UIA Invoke"})
 
     drv = cua.CuaDriver(Path("cua-driver.exe"), run=lambda a: "", settle=0)
@@ -554,6 +563,7 @@ def test_computer_use_hides_sign_in_secrets_in_reads_diffs_errors_and_audit(
     click_out = str(click.run({"pid": 1, "window_id": 2, "label": "Continue"}))
     assert diff_val not in click_out and "#code=•••&x=1" in click_out
 
+    clicked.clear()
     # Through the agent controller: events and audit log also never hold either secret.
     drv2 = cua.CuaDriver(Path("cua-driver.exe"), run=lambda a: "", settle=0)
     g2 = drv2.adapt(Tool(ToolSpec("computer__get_window_state", "r", schema), "u", fake_read))

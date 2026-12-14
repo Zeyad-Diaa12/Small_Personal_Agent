@@ -1,38 +1,21 @@
-"""Post-action window diffing and blocking-dialog reporting for cua-driver (ADR-0035, ADR-0038)."""
+"""What an action did, in words: windows that opened, hangs and the dialog that closed
+(ADR-0035, ADR-0038, ADR-0069)."""
 
 from __future__ import annotations
 
-import json
-import time
 from collections.abc import Callable
 from typing import Any
 
 from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations import private_windows, win32_ui
+from spa_core.integrations.cua import scene
 from spa_core.integrations.cua.constants import (
     CALL_SECONDS,
     COORDS,
-    MAX_DEPTH,
-    MAX_ELEMENTS,
-    RENUMBERED,
     VERBS,
 )
 from spa_core.integrations.cua.schema import as_int
-from spa_core.shared.urls import redact_text
-
-
-def compare_views(view: grounding.View, tree: str) -> str:
-    """Compare a full fallback window read against the previous view."""
-    tree = redact_text(tree)
-    new_rows, new_texts = grounding.parse_tree(tree), grounding.texts(tree)
-    if view.rows and not new_rows:
-        view.rows, view.texts = {}, ()
-        return "SPA could not read the window after this action; read it to check."
-    lines = grounding.compare(view.rows, new_rows, view.texts, new_texts)
-    view.rows, view.texts = new_rows, new_texts
-    if not lines:
-        return "The window changed a lot; read it again to see it."
-    return grounding.report(lines) + RENUMBERED
+from spa_core.shared import page_signals
 
 
 def describe_opened_dialog(
@@ -120,62 +103,169 @@ def format_hang_report(
     return text
 
 
-def diff_window_changes(
-    args: dict[str, Any],
-    *,
-    views: dict[tuple[int, int], grounding.View],
-    snapshots: dict[tuple[int, int], str],
-    read_fn: Callable[[dict[str, Any]], str] | None,
-    settle: float,
+CHOICE_ROLES = ("RadioButton", "ListItem", "MenuItem", "Option")
+
+
+def choices_opened(before: grounding.View, now: grounding.View, button: grounding.Row) -> str:
+    """Keep a menu's own choices separate from same-named controls elsewhere."""
+    known = {(r.role, r.name) for r in before.rows.values()}
+    options = [
+        r
+        for r in scene.active(now.nodes)
+        if r.role in CHOICE_ROLES
+        and r.ref >= 0
+        and not r.password
+        and (r.role, r.name) not in known
+    ]
+    # Ordinary command menus and navigation lists are not value pickers.
+    # Extend the scope only with evidence of a selection owned by this opener.
+    if not any(r.selected and r.name and r.name in button.name for r in options):
+        options = [r for r in options if r.role == "RadioButton"]
+    if not options:
+        return ""
+    now.choice_opener = button
+    now.choice_refs = frozenset(r.ref for r in options)
+    return choice_hint(now)
+
+
+def choice_hint(view: grounding.View) -> str:
+    opener = view.choice_opener
+    if not opener:
+        return ""
+    choices = "; ".join(scene.describe(r) for r in view.choices()[:12])
+    return (
+        f"Choices opened by {opener.describe()}. Click the matching option by "
+        f"element_index only. Do not type or click a navigation item.\n{choices}\n"
+    )
+
+
+def confirmed_choice(before: grounding.View, now: grounding.View, choice: grounding.Row) -> bool:
+    """A disappearing popup or changes to nearby controls do not confirm the choice."""
+    opener = before.choice_opener
+    if not opener or now is before or not choice.name:
+        return False
+    # A value-bearing opener often changes its accessible name and therefore its number.
+    previous = [r for r in before.choices() if r.selected and r.name and r.name in opener.name]
+    if len(previous) == 1:
+        expected = opener.name.replace(previous[0].name, choice.name, 1)
+        matches = [r for r in now.rows.values() if r.role == opener.role and r.name == expected]
+        return len(matches) == 1 and (
+            expected == opener.name
+            or not any(r.role == opener.role and r.name == opener.name for r in now.rows.values())
+        )
+    current = now.numbered(choice.ref)
+    return bool(current and current.selected and current.name == choice.name)
+
+
+def what_changed(
+    before: list[grounding.Row], view: grounding.View, behind: list[grounding.Row] | None
 ) -> str:
-    """Read the window again as a diff against its previous view and update cached rows."""
-    key = (as_int(args.get("pid")), as_int(args.get("window_id")))
-    view = views.get(key)  # type: ignore[arg-type]
-    if read_fn is None or view is None or None in key:
-        return "Read the window to see what changed."
-    if settle:
-        time.sleep(settle)
-    query = {"query": view.query} if view.query else {}
-    read = {
-        "pid": key[0],
-        "window_id": key[1],
-        "since": view.snapshot,
-        "include_screenshot": False,
-        "include_accessibility_tree": True,
-        "max_elements": view.max_elements or MAX_ELEMENTS,
-        "max_depth": MAX_DEPTH,
-        **query,
-    }
+    """The window after an action against the window before it. When a dialog closed, what
+    matters is the window behind it: a picker that adds nothing used to read as a success."""
+    was, now = scene.dialog_at(before), scene.dialog_at(view.nodes)
+    if was is not None and now is None:
+        lines = scene.changes(behind, view.nodes) if behind else []
+        named = f" {grounding.quote(before[was].name, 80)}" if before[was].name else ""
+        head = f"The dialog{named} closed"
+        if behind and not lines:
+            return f"{head}, and nothing else in the window changed: it added or set nothing."
+        return f"{head}.\n" + (grounding.report(lines) if lines else "Read the window again.")
+    text = grounding.report(scene.changes(before, view.nodes))
+    if now is not None:
+        return f"{scene.dialog_note(view.nodes)}\n{text}"
+    if (
+        len(view.rows) > 24
+        and scene.form_summary(before) != (summary := scene.form_summary(view.nodes))
+        and summary
+    ):
+        return f"{summary}\n{text}"
+    return text
 
-    def reread(req: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
-        raw = json.loads(read_fn(req))
-        structured = raw.get("structured") or {}
-        snap = structured.get("snapshot_id")
-        if not isinstance(snap, str):
-            return None, ""
-        snapshots.pop(key, None)  # type: ignore[arg-type]
-        snapshots[key] = snap  # type: ignore[index]
-        view.snapshot = snap
-        return structured, redact_text(str(raw.get("text") or ""))
 
-    try:
-        structured, text = reread(read)
-        if structured is None:
-            return "Read the window to see what changed."
-        status = structured.get("since_status")
-        if status == "no_change":
-            return grounding.report([])
-        if status != "diff":
-            return compare_views(view, text)
-        lines = grounding.diff_lines(text)
-        if "reindexed" in text:
-            full_req = {k: v for k, v in read.items() if k != "since"}
-            structured, full = reread(full_req)
-            view.rows = grounding.parse_tree(full) if structured is not None else {}
-            view.texts = grounding.texts(full) if structured is not None else view.texts
-            return grounding.report(lines) + RENUMBERED
-    except Exception:
-        return "SPA could not read the window after this action; read it to check."
-    view.rows = grounding.apply_diff(view.rows, lines)
-    view.texts += tuple(grounding.texts("\n".join(f"- {x[2:]}" for x in lines)))
-    return grounding.report(lines)
+_TEXT_ROLES = frozenset({"Text", "Alert", "StatusBar"})
+
+
+def commit_outcome(
+    before: grounding.View,
+    now: grounding.View | None,
+    button: grounding.Row,
+    commit_kind: str,
+) -> tuple[str, str]:
+    """Classify the observed window state after pressing a commit button (ADR-0070).
+
+    Returns ``(verdict, detail)`` where ``verdict`` is ``"confirmed"``, ``"in_progress"``,
+    ``"rejected"``, or ``"unconfirmed"``. Driven by structural UI transitions (window/dialog
+    closure, button disappearance/disabling, filled fields clearing) combined with general
+    validation/progress/confirmation text signals.
+    """
+    if now is None:
+        return "confirmed", "the window closed after the action"
+    if now is before:
+        return "unconfirmed", ""
+
+    before_nodes = scene.active(before.nodes)
+    now_nodes = scene.active(now.nodes)
+
+    before_texts = {(n.role, n.name) for n in before.nodes if n.name}
+    added_texts = [
+        n.name
+        for n in now_nodes
+        if n.name and n.role in _TEXT_ROLES and (n.role, n.name) not in before_texts
+    ]
+
+    same_ref = now.numbered(button.ref) if button.ref >= 0 else None
+    same_name = (
+        [
+            n
+            for n in now_nodes
+            if n.role == button.role and n.name and n.name.casefold() == button.name.casefold()
+        ]
+        if button.name
+        else []
+    )
+    button_present = (same_ref is not None and same_ref in now_nodes) or bool(same_name)
+    button_enabled = (
+        same_ref.enabled
+        if (same_ref is not None and same_ref in now_nodes)
+        else any(n.enabled for n in same_name)
+    )
+    button_disabled_now = button_present and not button_enabled and button.enabled
+
+    dialog_closed = scene.dialog_at(before.nodes) is not None and scene.dialog_at(now.nodes) is None
+    before_filled = [n for n in before_nodes if n.field and n.value]
+    still_filled = False
+    for f in before_filled:
+        cur = now.numbered(f.ref) if f.ref >= 0 else None
+        if cur is not None and cur in now_nodes and cur.value:
+            still_filled = True
+            break
+        if f.name and any(
+            n.field and n.name.casefold() == f.name.casefold() and n.value for n in now_nodes
+        ):
+            still_filled = True
+            break
+    form_cleared = bool(before_filled) and not still_filled
+
+    err = page_signals.validation_error(added_texts)
+    prog = page_signals.in_progress(added_texts)
+    done_text = page_signals.confirmed_done(added_texts)
+
+    if err and button_enabled and not prog and not done_text:
+        return "rejected", f'the window shows "{err}" and {button.describe()} is still active'
+
+    if not err:
+        if dialog_closed:
+            return "confirmed", "the dialog closed after the action"
+        if not button_present and (form_cleared or done_text or commit_kind == "delete"):
+            if form_cleared:
+                return "confirmed", f"the form closed after pressing {button.describe()}"
+            if done_text:
+                return "confirmed", f'the window shows "{done_text}"'
+            return "confirmed", f"{button.describe()} completed and left the window"
+        if button_disabled_now and form_cleared:
+            return "confirmed", f"the form cleared after pressing {button.describe()}"
+
+    if button_disabled_now or (prog and not err and not form_cleared and not dialog_closed):
+        return "in_progress", prog or f"{button.describe()} is disabled while processing"
+
+    return "unconfirmed", ""

@@ -264,7 +264,8 @@ def test_an_app_the_user_did_not_name_becomes_a_question(tools, check) -> None:
     launch = tools["launch_app"]
     for words, app in (("play some music", "Spotify"), ("take a note", "Notepad")):
         d = check(launch, {"name": app}, user_words=words)
-        assert d.clarify and "did not name" in d.clarify and "Ask" in d.clarify, words
+        assert d.clarify and "did not name" in d.clarify and "ask_user" in d.clarify, words
+        assert d.insist and app in d.insist  # insisting without asking brings a card
         assert d.clarify_key == f"launch:{app.lower()}"
     # Named in their words, in any case or as part of a longer name: no question.
     for words, app in (
@@ -274,6 +275,16 @@ def test_an_app_the_user_did_not_name_becomes_a_question(tools, check) -> None:
         ("open notepad.exe", "notepad.exe"),
     ):
         assert check(launch, {"name": app}, user_words=words).clarify is None, words
+
+
+def test_an_email_address_is_not_a_website(tools, check) -> None:
+    """ "sam@example.com" made a request for an app count as one for a site, so SPA was sent to
+    the browser and never asked which app (2026-12-12)."""
+    words = "write to sam@example.com that we meet at 3"
+    d = check(tools["launch_app"], {"name": "Courier"}, user_words=words)
+    assert d.clarify and "did not name" in d.clarify and "open_url" not in d.clarify
+    site = check(tools["launch_app"], {"name": "Courier"}, user_words="open example.com")
+    assert site.clarify and "open_url" in site.clarify
 
 
 def test_starting_an_app_asks_why_in_plain_words(tools, check) -> None:
@@ -444,3 +455,28 @@ def test_after_outside_text_sending_data_off_the_computer_asks(tools, check) -> 
     assert check(ext, {}, mode="auto", trusted_sources=trusted, **both).action == "ask"
     # Things that stay on the computer are unaffected.
     assert check(tools["get_time"], {}, mode="auto", **both).action == "allow"
+
+
+def test_a_site_in_the_users_own_browser_is_not_opened_in_spas(check) -> None:
+    """Told "use mail from my browser" or "from inside <browser>", a small and a large model both
+    opened SPA's browser first (2026-12-14). The model is told once to use open_url."""
+    from spa_core.tools.builtin.browser import browser_tools
+
+    class Session:
+        running = False
+
+        def on_page(self, hook): ...
+
+    made = browser_tools(Session(), list, list, spa_browser=lambda: "edge")  # type: ignore[arg-type]
+    tools = {t.name: t for t in made}
+    opener, url = tools["browser_open"], {"url": "https://example.org"}
+    d = check(opener, url, user_words="use the mail site from inside brave")
+    assert d.clarify and "open_url" in d.clarify and "'Brave'" in d.clarify
+    assert d.clarify_key == "browser_open:own"
+    d = check(opener, url, user_words="use the mail site from my broswer")
+    assert d.clarify and "open_url" in d.clarify and "their own browser" in d.clarify
+    d = check(opener, url, user_words="افتح الموقع في متصفحي")
+    assert d.clarify and "open_url" in d.clarify
+    # SPA's own browser named, or no browser at all: SPA's browser is right.
+    for words in ("open example.org in edge", "open example.org", "sam@brave.example wrote"):
+        assert check(opener, url, user_words=words).clarify is None, words

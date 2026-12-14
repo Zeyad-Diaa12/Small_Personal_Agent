@@ -1,5 +1,5 @@
 """Ordered permission-policy rules (ADR-0012, ADR-0027, ADR-0036, ADR-0041, ADR-0045,
-ADR-0057, ADR-0060).
+ADR-0057, ADR-0060, ADR-0066).
 
 Each rule inspects a ``PolicyContext`` and returns either a ``Decision`` or ``None`` to pass to
 the next rule. ``RULES`` defines the exact evaluation priority in one place.
@@ -12,8 +12,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from spa_core.config.store import data_dir
 from spa_core.policy import addresses
-from spa_core.policy.paths import is_autostart, is_secret
+from spa_core.policy.paths import is_autostart, is_secret, off_limits_folders
 from spa_core.policy.private_text import mentions, names_path, own_words
 from spa_core.policy.types import (
     INITIATORS,
@@ -25,7 +26,8 @@ from spa_core.policy.types import (
     Scope,
 )
 from spa_core.shared.intents import mentions_clipboard
-from spa_core.shared.paths import is_inside, normalize
+from spa_core.shared.paths import is_inside, normalize, plain_local_path
+from spa_core.tools.base import Tool
 
 
 def _texts(value: Any) -> list[str]:
@@ -72,7 +74,72 @@ def deny_secrets_and_own_data(ctx: PolicyContext) -> Decision | None:
 
 
 # What a task a watch started may never do, whatever the user set elsewhere (ADR-0060).
-WATCH_NEVER = frozenset({"money", "clipboard", "computer", "memory"})
+WATCH_NEVER = frozenset({
+    "money", "computer", "clipboard", "ui", "screen", "send", "upload", "pay", "delete",
+    "exec", "memory", "watches",
+})  # fmt: skip
+
+
+def watch_forbidden(
+    tool: Tool, args: dict[str, Any], risk: str, *, memory_read: bool = False
+) -> bool:
+    effects = WATCH_NEVER.intersection(tool.side_effects)
+    if memory_read and tool.risk == risk == "read_only":
+        effects -= {"memory"}
+    return (
+        risk == "destructive" or tool.risk == "destructive" or bool(effects)
+        or tool.executes(args) or tool.pays(args) or tool.uploads(args) or tool.sends(args)
+        or (tool.sends_off(args) and tool.typed(args) is not None)
+    )  # fmt: skip
+
+
+def automation_path_problem(
+    paths: tuple[Path, ...],
+    allowed: tuple[Path, ...],
+    forbidden: tuple[Path, ...] | None = None,
+) -> str | None:
+    if not paths:
+        return None
+    blocked = (*off_limits_folders(), data_dir()) if forbidden is None else forbidden
+    for path in paths:
+        if not plain_local_path(path):
+            return f"{path} is not a direct local path or has been redirected"
+        if is_secret(path) or is_autostart(path) or any(is_inside(path, root) for root in blocked):
+            return f"{path} is protected and off-limits to automations"
+        if not any(path.is_relative_to(root) and is_inside(path, root) for root in allowed):
+            return f"{path} is outside your allowed folders"
+    return None
+
+
+def _move_problem(ctx: PolicyContext) -> str | None:
+    transfer = _transfer(ctx)
+    if transfer is None or any(len(paths) != 1 for paths in transfer):
+        return "an automated move needs one source and one destination"
+    [source], [dest] = transfer
+    try:
+        effective = dest / source.name if dest.is_dir() and not ctx.args.get("_prepared") else dest
+        problem = automation_path_problem(
+            (source, dest, effective), ctx.allowed_folders, (*ctx.forbidden_folders, ctx.own_data)
+        )
+        if problem:
+            return problem
+        if effective.exists() or ctx.args.get("_overwrite") is True:
+            return f"the move destination {effective} already exists"
+        if source.drive.casefold() != effective.drive.casefold():
+            return "an automated move must stay on the same filesystem volume"
+        if not effective.parent.is_dir():
+            return f"the move destination folder {effective.parent} does not exist"
+        if source.is_file():
+            source_dev = source.stat().st_dev
+        elif source == ctx.rehearsal_source and not source.exists() and source.parent.is_dir():
+            source_dev = source.parent.stat().st_dev
+        else:
+            return f"the move source {source} must be an existing file"
+        if source_dev != effective.parent.stat().st_dev:
+            return "an automated move must stay on the same filesystem volume"
+    except (OSError, RuntimeError, ValueError):
+        return "the move paths could not be verified"
+    return None
 
 
 def limit_watch_runs(ctx: PolicyContext) -> Decision | None:
@@ -83,23 +150,32 @@ def limit_watch_runs(ctx: PolicyContext) -> Decision | None:
     initiator = ctx.initiator if ctx.initiator in INITIATORS else "watch"
     if initiator != "watch":
         return None
-    effects = set(ctx.tool.side_effects)
     intrinsic_read_only = ctx.tool.risk == "read_only" and ctx.risk == "read_only"
-    if intrinsic_read_only:
-        effects.discard("memory")  # looking up a saved fact changes nothing
-    if (
-        ctx.risk == "destructive"
-        or ctx.tool.risk == "destructive"
-        or ctx.tool.executes(ctx.args)
-        or ctx.tool.pays(ctx.args)
-        or ctx.tool.uploads(ctx.args)
-        or effects & WATCH_NEVER
-        or (ctx.tool.sends_off(ctx.args) and ctx.tool.typed(ctx.args) is not None)
-    ):
+    if watch_forbidden(ctx.tool, ctx.args, ctx.risk, memory_read=True):
         return Decision("deny", ctx.risk, "a watch may only look and save new files, not this")
+    if any(is_autostart(path) for path in (*ctx.reads, *ctx.writes)):
+        return Decision("deny", ctx.risk, "startup paths are off-limits to automations")
+    if ctx.tool.source == "builtin" and ctx.tool.name == "move_file":
+        problem = _move_problem(ctx)
+        if problem:
+            return Decision("deny", ctx.risk, problem)
+        if ctx.approved_routine and not ctx.tool.sends_off(ctx.args):
+            return None  # settings and any remaining policy rules still apply
+    if ctx.approved_routine:
+        problem = automation_path_problem(
+            (*ctx.reads, *ctx.writes), ctx.allowed_folders, (*ctx.forbidden_folders, ctx.own_data)
+        )
+        if problem:
+            return Decision("deny", ctx.risk, problem)
     if intrinsic_read_only and not ctx.tool.sends_off(ctx.args):
         return None  # later rules still apply (taint, addresses)
     created = [normalize(p) for p in ctx.tool.creates(ctx.args)]
+    if (
+        ctx.args.get("_overwrite") is True
+        or any(p.exists() for p in created)
+        or (ctx.tool.source == "builtin" and ctx.tool.name == "append_to_file")
+    ):
+        return Decision("deny", ctx.risk, "an automation cannot overwrite an existing file")
     new_files_only = (
         bool(created)
         and set(ctx.writes) <= set(created)
@@ -141,6 +217,14 @@ def ask_unrequested_copy(ctx: PolicyContext) -> Decision | None:
     only by its folder. Ordinary new files and folder-organizing moves are untouched (ADR-0053)."""
     if not (ctx.tainted or ctx.read_text):
         return None
+    if (
+        ctx.initiator == "watch"
+        and ctx.approved_routine
+        and ctx.tool.source == "builtin"
+        and ctx.tool.name == "move_file"
+        and not ctx.tool.sends_off(ctx.args)
+    ):
+        return None  # limit_watch_runs already checked the approved move
     moved = _transfer(ctx)
     if moved is None:
         return None
@@ -166,6 +250,16 @@ def ask_unrequested_copy(ctx: PolicyContext) -> Decision | None:
             else "; it replaces a file"
         )
     return Decision("ask", ctx.risk, reason, ("once",))
+
+
+def ask_automation_removal(ctx: PolicyContext) -> Decision | None:
+    """Removing one of the user's automations always asks once, before any per-tool "Never ask"
+    (ADR-0065): nothing brings a removed automation back."""
+    if "watches" in ctx.tool.side_effects and "destructive" in (ctx.risk, ctx.tool.risk):
+        return Decision(
+            "ask", ctx.risk, "removing an automation always needs your approval", ("once",)
+        )
+    return None
 
 
 def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
@@ -291,6 +385,27 @@ def ask_unseen_address(ctx: PolicyContext) -> Decision | None:
     )
 
 
+COMMITS = {
+    "send": "this can send what was written in {app}",
+    "delete": "this deletes something in {app}",
+    "point": "SPA cannot tell what this presses in {app}",
+}
+
+
+def _app_name(ctx: PolicyContext) -> str:
+    return str(ctx.args.get("_app_name") or "the app")
+
+
+def ask_app_commit(ctx: PolicyContext) -> Decision | None:
+    """Sending, deleting, or a press SPA cannot name asks each time inside an app, also when the
+    user let SPA work there for this task (ADR-0066). Auto mode asks for deleting only, as
+    everywhere else (ADR-0041); paying is ``ask_payments``."""
+    kind = ctx.tool.commits(ctx.args)
+    if kind not in COMMITS or (ctx.mode == "auto" and kind != "delete"):
+        return None
+    return Decision("ask", ctx.risk, COMMITS[kind].format(app=_app_name(ctx)), ("once",))
+
+
 def ask_tainted_uploads(ctx: PolicyContext) -> Decision | None:
     """Uploads ask once after a chat read text from outside SPA (ADR-0041)."""
     if ctx.tainted and ctx.tool.uploads(ctx.args):
@@ -309,8 +424,15 @@ def ask_tainted_private_egress(ctx: PolicyContext) -> Decision | None:
         return None
     target = ctx.tool.sends_to(ctx.args)
     if target:
-        grant_key = target if target.startswith("site:") else f"typing:{target}"
-        name = target.removeprefix("site:")
+        app = ctx.tool.app(ctx.args)
+        grant_key = (
+            target
+            if target.startswith("site:")
+            else f"app:{app}"
+            if app == target
+            else f"typing:{target}"
+        )
+        name = _app_name(ctx) if app == target else target.removeprefix("site:")
         if grant_key in ctx.grants.task:
             return Decision("allow", ctx.risk, f"you allowed {name} for this task")
         return Decision(
@@ -385,6 +507,17 @@ def decide_manual_mode(ctx: PolicyContext) -> Decision:
         )
     if ctx.risk != "destructive" and ctx.grants.covers(ctx.key):
         return Decision("allow", ctx.risk, "granted by the user")
+    app = ctx.tool.app(ctx.args)
+    if app and ctx.risk not in NEVER_ALWAYS:
+        if f"app:{app}" in ctx.grants.task:
+            return Decision("allow", ctx.risk, f"you let SPA work in {_app_name(ctx)}")
+        return Decision(
+            "ask",
+            ctx.risk,
+            f"SPA wants to click and type in {_app_name(ctx)}",
+            ("once", "task"),
+            grant=f"app:{app}",
+        )
     if ctx.risk in NEVER_ALWAYS:
         scopes: tuple[Scope, ...] = ("once",)
     elif any(e in TASK_AT_MOST for e in ctx.tool.side_effects):
@@ -411,6 +544,7 @@ RULES: tuple[PolicyRule, ...] = (
     deny_secrets_and_own_data,
     limit_watch_runs,
     ask_unrequested_copy,
+    ask_automation_removal,
     decide_user_tool_approval,
     ask_payments,
     ask_code_execution,
@@ -419,6 +553,7 @@ RULES: tuple[PolicyRule, ...] = (
     clarify_unnamed_creations,
     ask_unasked_clipboard,
     ask_unseen_address,
+    ask_app_commit,
     ask_tainted_uploads,
     ask_tainted_private_egress,
     decide_memory_writes,

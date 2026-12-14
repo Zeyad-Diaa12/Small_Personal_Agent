@@ -12,7 +12,9 @@ from spa_core.tools.changes import Journal
 MAX_ROWS = 30  # the report lists this many changes; the rest are counted
 
 # Side effects that change something on this computer or elsewhere that SPA cannot record.
-CHANGING = frozenset({"apps", "computer", "system", "external", "filesystem", "clipboard"})
+CHANGING = frozenset({
+    "apps", "computer", "system", "external", "filesystem", "clipboard", "watches",
+})  # fmt: skip
 
 
 def changes_untracked(tool: Tool, args: dict[str, Any], risk: str) -> bool:

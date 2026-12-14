@@ -8,6 +8,7 @@ languages SPA has been used in so far. Add a language by adding its words.
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 
 # English: whole words or phrases.
 _REMEMBER_EN = re.compile(
@@ -43,6 +44,26 @@ _BROWSER_EN = re.compile(r"\bbrowser\b", re.IGNORECASE)
 _BROWSER_AR = "متصفح"  # a stem: "المتصفح", "بالمتصفح"
 
 
+# "my browser", "my own browser", also with a slip of the keys ("my broswer", 2026-12-14).
+_OWN_BROWSER_EN = re.compile(
+    r"\b(?:my|our)\s+(?:own\s+|usual\s+|normal\s+|default\s+|regular\s+|everyday\s+)?"
+    r"(?:web\s+)?(br\w{4,6})\b",
+    re.IGNORECASE,
+)
+_OWN_BROWSER_AR = ("متصفحي", "المتصفح بتاعي", "المتصفح الخاص بي")
+
+
+def asks_own_browser(text: str) -> bool:
+    """Whether the user's words ask for their own browser, not SPA's."""
+    said = str(text or "")
+    if any(phrase in said for phrase in _OWN_BROWSER_AR):
+        return True
+    return any(
+        SequenceMatcher(None, m.group(1).lower(), "browser").ratio() >= 0.7
+        for m in _OWN_BROWSER_EN.finditer(said)
+    )
+
+
 def mentions_browser(text: str) -> bool:
     """Whether the user's words ask for a web browser (ADR-0042 note, 2026-12-07)."""
     said = str(text or "")
@@ -65,3 +86,55 @@ def says_cannot(text: str) -> bool:
     """Whether a model's answer says it cannot do what was asked."""
     said = str(text or "")
     return bool(_CANNOT_EN.search(said)) or any(p in said for p in _CANNOT_AR)
+
+
+# An answer that says something left the device or was committed: sent, paid, booked (English and
+# Arabic). A model claimed an email was sent after it pressed the button that opens a new one
+# (2026-12-14). Not "saved" or "created": those are often drafts and files.
+_DONE_EN = re.compile(
+    r"\b(sent|submitted|posted|paid|purchased|ordered|booked|published|emailed|delivered)\b",
+    re.IGNORECASE,
+)
+_NOT_YET_EN = re.compile(
+    r"(n['\u2019]t|\b(not|never|no|yet|will|would|to|can|could|should|before|until|unless|if|"
+    r"ready|once|when|after)\b)[\w\s,'\u2019-]{0,24}$",
+    re.IGNORECASE,
+)
+_DONE_AR = re.compile(r"تم (?:ال)?(?:إرسال|ارسال|دفع|شراء|طلب|حجز|نشر)|أرسلت|ارسلت|أرسلتُ")
+_NOT_YET_AR = re.compile(r"(?:لم|لن|ما|لا|قبل|عندما|بعد)\s+\S*\s*\S*$")
+
+
+def claims_done(text: str) -> bool:
+    """Whether an answer says something was sent, paid, ordered or the like, not that it was
+    not or will be."""
+    said = str(text or "")
+    for pattern, negated in ((_DONE_EN, _NOT_YET_EN), (_DONE_AR, _NOT_YET_AR)):
+        for found in pattern.finditer(said):
+            before = said[max(0, found.start() - 40) : found.start()]
+            sentence = re.split(r"[.!?؟\n]", before)[-1]
+            if not negated.search(sentence):
+                return True
+    return False
+
+
+# A request to send, pay, order or publish something, not a question about it (English and
+# Arabic). Only then can an answer that says it was done be checked against the steps.
+_COMMIT_EN = re.compile(
+    r"\b(send|e-?mail|mail|reply|respond|forward|submit|pay|buy|purchase|order|book|post|"
+    r"publish|share|message|text)\b",
+    re.IGNORECASE,
+)
+_COMMIT_AR = ("ارسل", "أرسل", "إرسل", "ابعت", "ادفع", "اشتر", "اطلب", "احجز", "انشر", "رد على")
+_QUESTION_EN = re.compile(
+    r"^\s*(what|when|who|whom|which|why|how|did|does|do|was|were|is|are|has|have|had|can you "
+    r"tell|tell me|show me|find|check|read|list|summari[sz]e)\b",
+    re.IGNORECASE,
+)
+
+
+def asks_to_commit(text: str) -> bool:
+    """Whether the user's message asks SPA to send, pay, order, book or post something."""
+    said = str(text or "").strip()
+    if not said or said.endswith(("?", "؟")) or _QUESTION_EN.search(said):
+        return False
+    return bool(_COMMIT_EN.search(said)) or any(stem in said for stem in _COMMIT_AR)

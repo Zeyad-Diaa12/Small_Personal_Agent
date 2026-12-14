@@ -1,8 +1,6 @@
 """What SPA knows about a window it has read, so a small model can act on it (ADR-0035).
 
-cua-driver reads a window as Markdown rows such as ``- [54] Button "Seven" [id=num7Button
-actions=[invoke]]``, and a diff read (``since``) as ``+``/``~``/``-`` rows. SPA keeps the rows of
-each window's latest read so that:
+SPA keeps the controls of each window's latest read (``cua.scene`` builds them, ADR-0069) so that:
 
 - the model can name a control by its label ("Seven") instead of counting rows;
 - each action can say which control it hit, and what changed in the window afterwards.
@@ -16,24 +14,27 @@ import difflib
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from typing import Any
+from weakref import ReferenceType
+
+from spa_model import Image
 
 from spa_core.shared.text import NO_CHANGE_MARK
+from spa_core.shared.urls import redact_text
 from spa_core.tools.base import ToolFailed
 
-_ROW = re.compile(
-    r'\[(?P<n>\d+)\]\s+(?P<role>\S+)(?:\s+"(?P<name>(?:[^"\\]|\\.)*)")?(?:\s+\[(?P<attrs>.*)\])?\s*$'
-)
-_TREE_ROW = re.compile(r"^\s*-\s+(?=\[\d+\])")
-_DIFF_ROW = re.compile(r"^(?P<mark>[+~-])\s+(?=\[\d+\])")
-# A changed row without a number: plain text such as a status line ("~ Text \"Saved\"").
-_DIFF_TEXT = re.compile(r'^[+~]\s+(?:Text|StatusBar|Static)\s+"')
 # Roles an action means, when one label names several controls (a "Note" tab and a "Note" box).
 PRESSED = ("Button", "TabItem", "MenuItem", "ListItem", "CheckBox", "RadioButton", "Hyperlink",
            "SplitButton", "TreeItem")  # fmt: skip
 TYPED = ("Edit", "Document", "ComboBox")
-_ID = re.compile(r"(?:^|\s)id=(?P<id>[^\s\]]+)")
-_ACTIONS = re.compile(r"actions=\[(?P<a>[^\]]*)\]")
-_PASSWORD = re.compile(r"(?:^|\s)(?:is_password=true|password(?:=true)?)(?=\s|$)", re.IGNORECASE)
+# Roles that never take text: clicking one does not put the cursor anywhere.
+NOT_TYPED = (
+    "Text", "Button", "SplitButton", "Image", "Hyperlink", "TitleBar", "MenuItem", "MenuBar",
+    "TabItem", "CheckBox", "RadioButton", "ToolBar", "ScrollBar", "Slider", "StatusBar",
+)  # fmt: skip
+# Roles a click does not press at all.
+NOT_PRESSED = ("TitleBar", "Window", "Document", "ScrollBar", "StatusBar", "Pane", "ToolBar")
+WEB_ROOT = "RootWebArea"  # a whole web page: a Document, but not a text field
 _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 MAX_REPORT_LINES, MAX_REPORT_CHARS = 12, 1_200
 # A read with this many controls or fewer is probably a surface the tree can't describe
@@ -50,15 +51,30 @@ class Row:
     actions: tuple[str, ...] = ()
     enabled: bool = True
     password: bool = False
+    depth: int = -1  # how deep it sits in the tree; -1 when a diff row did not say
+    value: str | None = None  # a field's text, "" when empty; None when it does not show it
+    selected: bool = False  # the open tab, the chosen list row
+    web: bool = False  # part of a web page or a web-based app, not of the window around it
+    frame: tuple[int, int, int, int] | None = None  # x, y, width, height in the window
+    # The number the model sees. It stays with this control across reads and is never given to
+    # another one (ADR-0069); ``index`` is the driver's, and changes with every read.
+    ref: int = -1
+    modal: bool | None = None  # absent on drivers that only report a window role
+
+    @property
+    def field(self) -> bool:
+        """Whether text can be typed into it."""
+        return self.role in TYPED and self.ident != WEB_ROOT
 
     @property
     def actionable(self) -> bool:
         return self.enabled and any(a != "text" for a in self.actions)
 
     def describe(self) -> str:
+        head = f"[{self.ref if self.ref >= 0 else self.index}] {self.role}"
         if self.name:
-            return f'[{self.index}] {self.role} "{self.name}"'
-        return f"[{self.index}] {self.role}" + (f" (id {self.ident})" if self.ident else "")
+            return f"{head} {quote(self.name)}"
+        return head + (f" (id {self.ident})" if self.ident else "")
 
 
 @dataclass
@@ -66,96 +82,109 @@ class View:
     """A window's latest read: its snapshot, rows, how it was read, and its screenshot."""
 
     snapshot: str
-    rows: dict[int, Row] = field(default_factory=dict)
-    query: str | None = None
-    max_elements: int | None = None
+    rows: dict[int, Row] = field(default_factory=dict)  # controls, by the driver's number
+    nodes: list[Row] = field(default_factory=list)  # with the containers, in the window's order
+    next_ref: int = 0
+    # The window as it was when the dialog that is open now appeared, to judge what it did.
+    behind: list[Row] | None = None
     # The screenshot the model last saw of this window (ADR-0035 §4); used once.
     capture_id: str | None = None
-    # Its plain text without numbers (a status line), to see what an action changed there.
-    texts: tuple[str, ...] = ()
-    # Row indices that fell past the first 6,000-char piece (prioritized in label-miss lists).
+    scale: float = 1.0  # that screenshot's size against the window's
+    # Numbers that fell past the first 6,000-char piece (prioritized in label-miss lists).
     past_cut: frozenset[int] = field(default_factory=frozenset)
+    # Some drivers expose this only in structured elements, not the printed tree.
+    has_password: bool = False
+    partial: bool = False  # the window holds more than the driver returned
+    frame_only: bool = False  # the web document itself is not accessible
+    needs_read: bool = False  # a handoff invalidated the controls and any screenshot
+    choice_opener: Row | None = None
+    choice_refs: frozenset[int] = frozenset()
+    delivered: ReferenceType[Image] | None = None
+
+    def choices(self) -> list[Row]:
+        return [r for r in self.rows.values() if r.ref in self.choice_refs]
+
+    def numbered(self, ref: int) -> Row | None:
+        """The control with the number the model gave, if the window still has it."""
+        return next((r for r in self.rows.values() if (r.ref if r.ref >= 0 else r.index) == ref),
+                    None)  # fmt: skip
 
 
-def parse_row(text: str) -> Row | None:
-    m = _ROW.search(text)
-    if not m:
-        return None
-    attrs = m["attrs"] or ""
-    ident = _ID.search(attrs)
-    actions = _ACTIONS.search(attrs)
-    return Row(
-        index=int(m["n"]),
-        role=m["role"],
-        name=(m["name"] or "").replace('\\"', '"'),
-        ident=ident["id"] if ident else "",
-        actions=tuple(a.strip() for a in actions["a"].split(",") if a.strip()) if actions else (),
-        enabled="enabled=false" not in attrs,
-        password=bool(_PASSWORD.search(attrs)),
+def quote(text: str, limit: int = 120) -> str:
+    """App text on one line in quotes, so it can never look like a row of its own."""
+    flat = text.replace("\\", "\\\\").replace('"', '\\"')
+    flat = flat.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
+    return f'"{flat[:limit]}…"' if len(flat) > limit else f'"{flat}"'
+
+
+def has_password(rows: dict[int, Row], structured: dict[str, Any]) -> bool:
+    return any(r.password for r in rows.values()) or any(
+        isinstance(el, dict) and el.get("is_password") is True
+        for el in (structured.get("elements") or ())
     )
 
 
-def parse_tree(text: str) -> dict[int, Row]:
-    """The numbered rows of a full window read."""
-    rows: dict[int, Row] = {}
-    for line in text.splitlines():
-        if _TREE_ROW.match(line):
-            row = parse_row(line)
-            if row is not None:
-                rows[row.index] = row
-    return rows
+def frame_of(row: Row, elements: list[Any]) -> dict[str, float] | None:
+    """The screen rectangle the driver gives for ``row``, when it is certainly the same one:
+    the same number, role and name, or the only element with that role and name."""
+
+    def same(e: dict[str, Any]) -> bool:
+        label = str(e.get("label") or "")
+        return e.get("role") == row.role and redact_text(label) == row.name
+
+    like = [e for e in elements if isinstance(e, dict) and same(e)]
+    hit = [e for e in like if e.get("element_index") == row.index] or like
+    frame = hit[0].get("frame") if len(hit) == 1 else None
+    if not isinstance(frame, dict) or not (frame.get("w", 0) > 0 and frame.get("h", 0) > 0):
+        return None
+    return frame
 
 
-def diff_lines(text: str) -> list[str]:
-    """The ``+``/``~``/``-`` rows of a diff read, in the driver's order, with new or changed
-    plain text (a status line often says what an action did)."""
+def fields(rows: dict[int, Row]) -> list[Row]:
+    """The text fields SPA may type into: never a password, and in a web-based app only its own,
+    not the address bar of the window around it."""
+    web = any(r.web for r in rows.values())
     return [
-        line.strip()
-        for line in text.splitlines()
-        if _DIFF_ROW.match(line.strip()) or _DIFF_TEXT.match(line.strip())
+        r for r in rows.values() if r.field and r.enabled and not r.password and (r.web or not web)
     ]
 
 
-_TEXT_ROW = re.compile(r'^\s*-\s+((?:Text|StatusBar|Static)\s+"(?:[^"\\]|\\.)*")')
+def field_inside(rows: dict[int, Row], box: Row) -> Row | None:
+    """The first text field inside a named group: many forms name the group, not the field. A
+    field with no name right after its label counts too (a diff row does not say its depth)."""
+    after = rows.get(box.index + 1)
+    if after is not None and not after.name and after in fields(rows):
+        return after
+    if box.depth < 0:
+        return None
+    for index in sorted(i for i in rows if i > box.index):
+        row = rows[index]
+        if row.depth <= box.depth:
+            return None
+        if row.field and row.enabled and not row.password:
+            return row
+    return None
 
 
-def texts(tree: str) -> tuple[str, ...]:
-    """The plain text rows (no number) of a full window read, such as a status line."""
-    return tuple(m[1] for line in tree.splitlines() if (m := _TEXT_ROW.match(line)))
-
-
-def compare(
-    old: dict[int, Row], new: dict[int, Row], old_texts: tuple[str, ...], new_texts: tuple[str, ...]
-) -> list[str]:
-    """What changed between two full reads of a window whose rows were renumbered, in the diff
-    format: controls gone and new (by role and name), and new plain text (ADR-0038)."""
-
-    def key(r: Row) -> tuple[str, str]:
-        return r.role, r.name
-
-    before = {key(r) for r in old.values()}
-    after = {key(r) for r in new.values()}
-    gone = [f"- {r.describe()}" for r in old.values() if key(r) not in after]
-    added = [f"+ {r.describe()}" for r in new.values() if key(r) not in before]
-    said = [f"~ {t}" for t in new_texts if t not in old_texts]
-    return said + gone + added
-
-
-def apply_diff(rows: dict[int, Row], lines: list[str]) -> dict[int, Row]:
-    """Rows after a diff: removed rows first (their numbers are the old read's), then added and
-    changed ones, so a row replaced at the same number ends up as the new one."""
-    out = dict(rows)
-    for line in lines:
-        if line.startswith("-"):
-            row = parse_row(line)
-            if row is not None:
-                out.pop(row.index, None)
-    for line in lines:
-        if line[:1] in "+~":
-            row = parse_row(line)
-            if row is not None:
-                out[row.index] = row
+def filled_in(rows: dict[int, Row]) -> list[tuple[str, str]]:
+    """Each field that shows its text, as (what it is called, its text). A field with no name
+    goes by the label just before it."""
+    out = []
+    for row in fields(rows):
+        if row.value is None:
+            continue
+        before = rows.get(row.index - 1)
+        out.append((row.name or (before.name if before else "") or row.describe(), row.value))
     return out
+
+
+def listed(rows: list[Row], most: int = 8) -> str:
+    return ", ".join(f"'{r.name}'" if r.name else r.describe() for r in rows[:most])
+
+
+def about(row: Row, label: str) -> bool:
+    """Whether a control's own name has anything to do with the label the model gave."""
+    return bool(set(_words(label)) & set(_words(row.name) + _words(row.ident)))
 
 
 NO_CHANGE = f"{NO_CHANGE_MARK} in the window"
@@ -203,13 +232,21 @@ def _miss_candidates(
         ratio = difflib.SequenceMatcher(None, want, _norm(r.name or r.ident)).ratio()
         if overlap > 0 or ratio >= 0.4:
             tier = 0
-        elif r.index in cut_set:
+        elif r.ref in cut_set:
             tier = 1
         else:
             tier = 2
         return (tier, -overlap, -ratio, r.index)
 
     return sorted(pool, key=key)[:12]
+
+
+_DIGIT_NAMES = {
+    str(i): name
+    for i, name in enumerate(
+        ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+    )
+}
 
 
 def resolve_label(
@@ -219,8 +256,10 @@ def resolve_label(
     *,
     past_cut: Collection[int] = (),
     vision: bool = False,
+    whole_words: bool = False,
 ) -> tuple[Row, str]:
-    """Resolve ``label`` to a control row and an optional note about other same-name controls."""
+    """Resolve ``label`` to a control row and an optional note about other same-name controls.
+    ``whole_words``: "To" must not mean "Topic"."""
     clean = label.strip().strip("\"'")
     want = _norm(clean)
     if not want:
@@ -229,8 +268,14 @@ def resolve_label(
     stages = (
         lambda r: _norm(r.name) == want,
         lambda r: bool(r.ident) and r.ident.casefold() == want,
+        lambda r: r.role == "Button" and _DIGIT_NAMES.get(want) == _norm(r.name),
         lambda r: bool(words) and words <= set(_words(r.name) + _words(r.ident)),
-        lambda r: bool(r.name) and _norm(r.name).startswith(want),
+        lambda r: (
+            not whole_words
+            and not want.isdecimal()
+            and bool(r.name)
+            and _norm(r.name).startswith(want)
+        ),
     )
     for test in stages:
         hits = [r for r in rows.values() if test(r)]

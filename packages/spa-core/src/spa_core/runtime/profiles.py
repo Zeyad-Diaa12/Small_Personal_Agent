@@ -91,6 +91,38 @@ def effort_of(alias: str) -> dict[str, Any]:
     }
 
 
+def next_local_model(
+    current: ModelSettings, hw: Hardware, data_folder: Path
+) -> tuple[Model, Path] | None:
+    """Next higher-rank local catalog model that is already installed on disk and fits this
+    computer (ADR-0056, ADR-0072). Prefers the same model family; never downloads or uses cloud."""
+    in_use = Path(current.gguf_path).name.lower() if current.gguf_path else ""
+    active = next(
+        (m for m in CATALOG if m.alias == current.alias or (in_use and m.file.lower() == in_use)),
+        None,
+    )
+    if active is None:
+        return None
+    folders = model_folders(current, data_folder)
+    vulkan = setup.available_vulkan(data_folder)
+    plain = setup.available_runtime(data_folder, current.llama_server)
+    gpu_capable = vulkan is not None or (
+        plain is not None and (sys.platform != "win32" or setup.is_gpu_build(plain))
+    )
+    candidates = sorted(
+        (m for m in CATALOG if m.rank > active.rank),
+        key=lambda m: (m.family != active.family, m.rank),
+    )
+    for entry in candidates:
+        path = find_file(entry, folders)
+        if path is None:
+            continue
+        sized = setup_for(entry, path, current.context or 16384, hw, current, data_folder)
+        if _runs(entry, sized, hw, sees=False, gpu_capable=gpu_capable) != "too_big":
+            return entry, path
+    return None
+
+
 # ---- one model's setup on this computer ---------------------------------------------------------
 @dataclass(frozen=True)
 class Setup:

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from spa_core.agent.chats import ChatSession
-from spa_core.agent.proactive import ProactiveRunner, fill_from_evidence
+from spa_core.agent.proactive import ProactiveRunner, fill_from_evidence, routine_policy_hash
 from spa_core.agent.reflex import (
     ReflexCompiler,
     SlashCommands,
@@ -249,7 +249,11 @@ def test_digest_is_warm_only_zero_tool_and_short(tmp_path: Path, allowed: Path) 
         seen["tools"], seen["text"] = list(tools), messages[-1].content
         return ModelResponse.of_text("Two new invoices arrived.")
 
-    backend = ScriptedBackend(reply)
+    class AbortableBackend(ScriptedBackend):
+        def abort(self) -> None:
+            raise AssertionError("nothing preempted this digest")
+
+    backend = AbortableBackend(reply)
     woke: list[float] = []
     arbiter = InferenceArbiter(lambda t, _c: woke.append(t) or True, is_ready=lambda: True)
     runner, *_ = _runner(tmp_path, allowed, backend=backend, arbiter=arbiter)
@@ -309,6 +313,14 @@ def test_open_notice_in_its_own_tainted_chat(tmp_path: Path, allowed: Path) -> N
     assert (store.get_item(item["id"]) or {})["status"] == "opened"
     assert runner.open_notice_in_chat(item["id"])["chat_id"] == opened["chat_id"]
     assert events[-1] == ("inbox.changed", {"unread_count": 0})
+    chats.session.delete(opened["chat_id"])
+    replacement = runner.open_notice_in_chat(item["id"])["chat_id"]
+    assert replacement != opened["chat_id"]
+    assert runner.open_notice_in_chat(item["id"])["chat_id"] == replacement
+    assert store.snooze(item["id"], "2030-01-01T12:00:00+00:00")
+    assert store.dismiss(item["id"])
+    with pytest.raises(ValueError, match="no longer exists"):
+        runner.open_notice_in_chat(item["id"])
 
 
 def test_rehearsal_previews_without_running_and_refuses_unsafe_steps(
@@ -341,8 +353,16 @@ def test_act_runs_the_approved_routine_as_a_watch_with_undo(tmp_path: Path, allo
     watch = store.create_watch(
         name="w", kind="folder", target={"path": str(allowed)},
         predicate={"routine": [{"tool": "write_file", "args": {"path": note, "content": "ok"}}]},
-        interval_s=60, level="act", status="active", instruction="note new files",
+        interval_s=60, level="suggest", status="active", instruction="note new files",
     )  # fmt: skip
+    rehearsal = runner.rehearse_routine(watch, {"file_name": "a.pdf"}, [str(allowed)])
+    assert rehearsal["approvable"]
+    policy_hash = routine_policy_hash(Settings(allowed_folders=[str(allowed)]))
+    assert store.save_rehearsal(
+        watch["id"], watch["revision"], rehearsal["dry_run_hash"], policy_hash
+    )
+    watch = store.approve_act(watch["id"])
+    assert watch is not None
     item = _item(store, watch, {"file_name": "a.pdf"})
     result = runner.act(watch, item)
     assert result["ran"] and result["ok"], result

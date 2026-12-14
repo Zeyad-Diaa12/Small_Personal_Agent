@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from spa_core.shared import (
     clip_strings,
     host_of,
@@ -148,3 +149,56 @@ def test_what_counts_as_saying_it_cannot() -> None:
         assert says_cannot(said), said
     for said in ("Here is the page title.", "I opened it and searched.", "تم فتح الموقع"):
         assert not says_cannot(said), said
+
+
+@pytest.mark.parametrize(
+    ("text", "own"),
+    [
+        ("use the mail site from my broswer", True),
+        ("open my browser instead of yours please", True),
+        ("in my own web browser", True),
+        ("افتح الموقع في متصفحي", True),
+        ("bring my bread", False),
+        ("open it in your browser", False),
+    ],
+)
+def test_asking_for_ones_own_browser(text: str, own: bool) -> None:
+    from spa_core.shared.intents import asks_own_browser
+
+    assert asks_own_browser(text) is own
+
+
+@pytest.mark.parametrize(
+    ("answer", "claims"),
+    [
+        ("The message has been sent successfully!", True),
+        ("Your order was submitted.", True),
+        ("تم إرسال الرسالة", True),
+        ("The message is written but not sent yet.", False),
+        ("It wasn't sent.", False),
+        ("Once it is sent, you will get a copy.", False),
+        ("لم يتم إرسال الرسالة", False),
+        ("I opened the page and filled in the form.", False),
+    ],
+)
+def test_an_answer_that_says_it_was_done(answer: str, claims: bool) -> None:
+    from spa_core.shared.intents import claims_done
+
+    assert claims_done(answer) is claims
+
+
+@pytest.mark.parametrize(
+    ("request_text", "commits"),
+    [
+        ("send the draft to the team", True),
+        ("reply to Dana with thanks", True),
+        ("ادفع الفاتورة", True),
+        ("what did Dana send me?", False),
+        ("when was my order delivered", False),
+        ("open the notes file", False),
+    ],
+)
+def test_a_request_to_send_or_pay(request_text: str, commits: bool) -> None:
+    from spa_core.shared.intents import asks_to_commit
+
+    assert asks_to_commit(request_text) is commits

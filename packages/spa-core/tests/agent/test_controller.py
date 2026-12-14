@@ -501,6 +501,22 @@ def test_a_step_only_the_user_can_do_waits_until_they_continue(harness) -> None:
     assert h.agent.snapshot()["waiting"] is None
 
 
+def test_continue_does_not_run_a_call_planned_before_a_user_handoff(harness) -> None:
+    from spa_model import ToolCall
+
+    done: list[str] = []
+    batch = ModelResponse(tool_calls=(ToolCall("sign_in", {}), ToolCall("get_time", {})))
+    h = harness(
+        [batch, ModelResponse.of_text("I need to verify it.")], extra=[_needs_user_tool(done)]
+    )
+    h.agent.submit("sign in")
+    h.wait_for("task.waiting")
+    h.agent.continue_task()
+    assert h.wait_for("task.completed")["outcome"] == "unsure"
+    assert done == ["continued"]
+    assert [e["tool"] for m, e in h.events if m == "tool.started"] == ["sign_in"]
+
+
 def test_stop_ends_a_wait_for_the_user(harness) -> None:
     done: list[str] = []
     h = harness([ModelResponse.of_call("sign_in", {})], extra=[_needs_user_tool(done)])
@@ -920,3 +936,76 @@ def test_refused_duplicate_call_is_written_to_audit_and_emits_tool_failed(harnes
     refused = [e for e in h.audit.tail(30) if e["kind"] == "tool_refused"]
     assert refused and refused[0]["reason"] == "repeat" and refused[0]["tool"] == "steady_read"
     assert any(m == "tool.failed" and p["tool"] == "steady_read" for m, p in h.events)
+
+
+def test_a_claim_that_nothing_backs_is_sent_back_once_then_flagged(harness, tmp_path: Path) -> None:
+    """A model pressed the button that opens a new message and answered that the message was
+    sent (2026-12-14). No step could have sent anything: it is told so once, and an answer that
+    still says so is flagged for the user."""
+    from spa_core.agent import judge
+    from spa_model import ToolCall
+
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    note = folder / "draft.txt"
+    note.write_text("Lunch on Friday")
+    seen: list[list[Message]] = []
+
+    def script(messages, tools):
+        seen.append(list(messages))
+        if len(seen) == 1:
+            call = ToolCall(name="read_file", arguments={"path": str(note)})
+            return ModelResponse(text="", tool_calls=(call,), finish_reason="tool_calls")
+        return ModelResponse.of_text("The message has been sent.")
+
+    h = harness(script)
+    h.agent.submit("send the draft to the team")
+    answer = h.wait_for("task.completed")["answer"]
+    assert len(seen) == 3 and judge.CLAIM_NOTE in str(seen[2][-1].content)
+    assert answer.startswith("SPA did not send, submit, pay or order anything in this task")
+    assert any(e["kind"] == "claim_unbacked" for e in h.audit.tail())
+    saved = [str(m.content) for m in h.agent._session.history]
+    assert not any(judge.CLAIM_NOTE in c for c in saved)
+
+
+def test_a_claim_with_no_step_at_all_is_only_talk(harness) -> None:
+    """Asked whether something went out earlier, an answer that says so is not checked."""
+    h = harness(lambda messages, tools: ModelResponse.of_text("Yes, it was sent yesterday."))
+    h.agent.submit("did the invite go out?")
+    assert h.wait_for("task.completed")["answer"] == "Yes, it was sent yesterday."
+
+
+def test_a_question_about_something_sent_is_not_checked(harness, tmp_path: Path) -> None:
+    """Asked what someone sent, the answer says they sent it: a reading task, not a claim."""
+    from spa_model import ToolCall
+
+    folder = tmp_path / "ok"
+    folder.mkdir()
+    mail = folder / "inbox.txt"
+    mail.write_text("Dana: notes for Friday")
+    calls = iter([ToolCall(name="read_file", arguments={"path": str(mail)})])
+
+    def script(messages, tools):
+        call = next(calls, None)
+        if call is not None:
+            return ModelResponse(text="", tool_calls=(call,), finish_reason="tool_calls")
+        return ModelResponse.of_text("Dana sent you notes for Friday.")
+
+    h = harness(script)
+    h.agent.submit("what did Dana send me?")
+    assert h.wait_for("task.completed")["answer"] == "Dana sent you notes for Friday."
+    assert not any(e["kind"] == "claim_unbacked" for e in h.audit.tail())
+
+
+def test_only_a_press_that_commits_backs_a_claim() -> None:
+    """The reported case: a press on the button that opens a new message, then "sent"."""
+    from types import SimpleNamespace
+
+    from spa_core.agent import judge
+    from spa_core.agent.state import StepTrace
+
+    run: Any = SimpleNamespace(steps=[])
+    run.steps.append(StepTrace("computer__click", '{"label": "New message"}', ok=True))
+    assert judge.unbacked_claim(run, "send the draft to the team", "The message was sent.")
+    run.steps.append(StepTrace("computer__click", '{"label": "Send"}', ok=True, commit=True))
+    assert not judge.unbacked_claim(run, "send the draft to the team", "The message was sent.")

@@ -13,6 +13,8 @@ Only reads, never input; password fields never show their text. Off Windows it f
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 MAX_CONTROLS = 30
@@ -114,6 +116,12 @@ if sys.platform == "win32":
             return int(info.hwndFocus)
         return None
 
+    def owner_of(hwnd: int) -> int | None:
+        """The process a window belongs to."""
+        pid = wintypes.DWORD(0)
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value or None
+
     def controls(hwnd: int) -> list[Control]:
         """The classic controls a window shows, in their order, read from the window manager."""
         if not _user32.IsWindow(hwnd):
@@ -165,19 +173,102 @@ if sys.platform == "win32":
                 return other, title
         return None
 
+    def web_frame(hwnd: int) -> bool:
+        """A Chromium app can have its renderer detached while the window is occluded."""
+        return _class(hwnd).upper() == "CHROME_WIDGETWIN_1"
+
     def has_class(hwnd: int, *needles: str) -> bool:
         """Whether a window holds a classic control whose class name contains one of
         ``needles`` (upper case): ``SYSTABCONTROL32`` for tabs, ``LISTBOX`` for list boxes
         (Win32 classes, which WinForms uses too)."""
         return any(n in _class(c).upper() for c in _children(hwnd) for n in needles)
 
+    _user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    _user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    _user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    _user32.WindowFromPoint.restype = wintypes.HWND
+    _user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    _user32.GetAncestor.restype = wintypes.HWND
+    _user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    _user32.GetWindow.restype = wintypes.HWND
+    _GW_OWNER = 4
+    _PER_MONITOR_V2 = ctypes.c_void_p(-4)
+    _GA_ROOT = 2
+    _GWL_EXSTYLE = -20
+    _WS_EX_TOPMOST = 0x8
+    _user32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
+    _user32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+    _user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+
+    def logical_ratio(hwnd: int) -> float:
+        """Logical pixels per physical pixel for a legacy window on a scaled monitor."""
+        context = _user32.GetWindowDpiAwarenessContext(hwnd)
+        if not context:
+            return 1.0
+        physical, logical = wintypes.RECT(), wintypes.RECT()
+        with physical_pixels():
+            if not _user32.GetWindowRect(hwnd, ctypes.byref(physical)):
+                return 1.0
+        previous = _user32.SetThreadDpiAwarenessContext(context)
+        if not previous:
+            return 1.0
+        try:
+            if not _user32.GetWindowRect(hwnd, ctypes.byref(logical)):
+                return 1.0
+            return (logical.right - logical.left) / max(1, physical.right - physical.left)
+        finally:
+            _user32.SetThreadDpiAwarenessContext(previous)
+
+    @contextmanager
+    def physical_pixels() -> Iterator[None]:
+        """Positions in this block are real screen pixels, whatever the display's scale."""
+        before = _user32.SetThreadDpiAwarenessContext(_PER_MONITOR_V2)
+        try:
+            yield
+        finally:
+            if before:
+                _user32.SetThreadDpiAwarenessContext(before)
+
+    def covered_by(hwnd: int, x: int, y: int) -> str | None:
+        """The title of an always-on-top window over a point of ``hwnd``: it stays there when
+        ``hwnd`` comes to the front, and would take a real click. The window's own menus and
+        drop-down lists do not count: it owns them, or they have no title."""
+        with physical_pixels():
+            hit = _user32.WindowFromPoint(wintypes.POINT(x, y))
+            root = _user32.GetAncestor(hit, _GA_ROOT) if hit else None
+        if not root:
+            return "an unidentified window"
+        if root == hwnd:
+            return None
+        own = owner_of(root) == owner_of(hwnd)
+        if own and (not _text(root) or _user32.GetWindow(root, _GW_OWNER) == hwnd):
+            return None
+        topmost = _user32.GetWindowLongW(root, _GWL_EXSTYLE) & _WS_EX_TOPMOST
+        return (_text(root) or "another window") if topmost else None
+
 else:
+
+    def logical_ratio(hwnd: int) -> float:
+        return 1.0
+
+    def owner_of(hwnd: int) -> int | None:
+        return None
+
+    @contextmanager
+    def physical_pixels() -> Iterator[None]:
+        yield
+
+    def covered_by(hwnd: int, x: int, y: int) -> str | None:
+        return None
 
     def controls(hwnd: int) -> list[Control]:
         return []
 
     def windows_of(pid: int) -> list[tuple[int, str]]:
         return []
+
+    def web_frame(hwnd: int) -> bool:
+        return False
 
     def has_class(hwnd: int, *needles: str) -> bool:
         return False

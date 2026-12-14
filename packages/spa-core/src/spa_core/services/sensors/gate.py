@@ -11,6 +11,10 @@ inbox quietly, or may interrupt (a small notice by the character). In order:
    the user is busy, in full screen or presenting, SPA runs a task, or the user dismissed this
    watch's last 3 items (demoted to inbox only until they open one).
 
+"Inbox only" is silent for every watch, reminders included (ADR-0065). Other reminders skip the
+cooldown and the budget, and an urgent one also skips quiet hours. The budget is counted when a
+notice is shown, once per item, and a ledger keeps it across restarts.
+
 The gate never changes a watch the user made; the service stores what it decides.
 """
 
@@ -20,7 +24,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 COOLDOWN_S = 3600
 DAILY_INTERRUPTS = 3
@@ -28,6 +32,13 @@ DEMOTE_AFTER = 3
 NOISY_AFTER = 6
 
 Action = Literal["drop", "inbox", "interrupt"]
+
+
+class InterruptLedger(Protocol):
+    """Where the day's shown interrupts are kept, so a restart does not refill the budget."""
+
+    def interrupts_on(self, day: str) -> int: ...
+    def charge_interrupt(self, item_id: str, day: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -66,6 +77,7 @@ class NoticeGate:
         daily_interrupts: int = DAILY_INTERRUPTS,
         demote_after: int = DEMOTE_AFTER,
         noisy_after: int = NOISY_AFTER,
+        ledger: InterruptLedger | None = None,
     ) -> None:
         """``focus_busy`` returns why the user should not be interrupted ("busy", "fullscreen",
         "presentation") or "" when they may be."""
@@ -75,13 +87,28 @@ class NoticeGate:
         self._daily = daily_interrupts
         self._demote_after = demote_after
         self._noisy_after = noisy_after
+        self._ledger = ledger
         self._lock = threading.Lock()
         self._day: date | None = None
         self._interrupts = 0
 
     def interrupts_today(self, now: datetime) -> int:
+        today = now.astimezone().date()
+        if self._ledger is not None:
+            return self._ledger.interrupts_on(today.isoformat())
         with self._lock:
-            return self._interrupts if self._day == now.astimezone().date() else 0
+            return self._interrupts if self._day == today else 0
+
+    def limits(self, state: dict[str, Any], now: datetime, *, shown: int = 0) -> list[str]:
+        """Why an ordinary notice must wait: the watch's cooldown or the day's budget. ``shown``
+        counts notices handed to the companion that it has not confirmed yet."""
+        reasons = []
+        last = _when(state.get("last_notified_at"))
+        if last is not None and now - last < self._cooldown:
+            reasons.append("cooldown")
+        if self.interrupts_today(now) + shown >= self._daily:
+            reasons.append("budget")
+        return reasons
 
     def decide(
         self,
@@ -91,6 +118,9 @@ class NoticeGate:
         now: datetime,
         quiet: tuple[bool, str, str] = (False, "22:00", "08:00"),
         may_flap: bool = True,
+        inbox_only: bool = False,
+        is_reminder: bool = False,
+        urgent: bool = False,
     ) -> Verdict:
         """``may_flap`` is False for watches that match on purpose every time (a timer)."""
         if fingerprint and fingerprint == state.get("last_fingerprint"):
@@ -101,28 +131,32 @@ class NoticeGate:
         if may_flap and matches >= self._noisy_after:
             reasons.append("noisy")
             pause = "noisy"
-        last = _when(state.get("last_notified_at"))
-        if last is not None and now - last < self._cooldown:
-            reasons.append("cooldown")
-        if self.interrupts_today(now) >= self._daily:
-            reasons.append("budget")
         enabled, start, end = quiet
-        if enabled and in_quiet_hours(now, start, end):
+        if enabled and not (is_reminder and urgent) and in_quiet_hours(now, start, end):
             reasons.append("quiet_hours")
+        if inbox_only:
+            return Verdict("inbox", (*reasons, "notice"), pause)
+        if not is_reminder:
+            reasons += self.limits(state, now)
         focus = self._focus_busy()
         if focus:
             reasons.append(focus)
         if self._agent_busy():
             reasons.append("agent_busy")
-        if int(state.get("consecutive_dismissals") or 0) >= self._demote_after:
+        if not is_reminder and int(state.get("consecutive_dismissals") or 0) >= self._demote_after:
             reasons.append("demoted")
         return Verdict("inbox" if reasons else "interrupt", tuple(reasons), pause)
 
-    def delivered(self, verdict: Verdict, now: datetime) -> None:
+    def delivered(
+        self, verdict: Verdict, now: datetime, *, is_reminder: bool = False, item_id: str = ""
+    ) -> None:
         """Count an interrupt that was shown against today's budget."""
-        if verdict.action != "interrupt":
+        if verdict.action != "interrupt" or is_reminder:
             return
         today = now.astimezone().date()
+        if self._ledger is not None and item_id:
+            self._ledger.charge_interrupt(item_id, today.isoformat())
+            return
         with self._lock:
             if self._day != today:
                 self._day, self._interrupts = today, 0

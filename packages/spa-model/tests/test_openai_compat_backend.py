@@ -121,7 +121,9 @@ def test_parses_tool_call_with_object_arguments(fake_server) -> None:
     assert response.tool_calls[0].arguments == {"path": "x"}
 
 
-@pytest.mark.parametrize("bad", ['{"path": ', '["not", "an", "object"]'])
+@pytest.mark.parametrize(
+    "bad", ['{"path": ', '["not", "an", "object"]', "", '{"count":1e400}', '{"k":1,"k":2}']
+)
 def test_unparsable_arguments_are_kept_raw(fake_server, bad: str) -> None:
     fake_server.handler = lambda payload: (200, _tool_call_body(bad))
     backend = OpenAICompatBackend(model="m", base_url=fake_server.base_url)

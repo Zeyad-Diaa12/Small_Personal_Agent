@@ -10,7 +10,36 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from spa_core.shared.text import NO_CHANGE_MARK
 from spa_core.tools.base import Tool
+
+
+def commit_scope(tool: Tool, args: dict[str, Any]) -> str | None:
+    """A newly numbered submit button can still perform the same external operation."""
+    if tool.server_identity or not tool.name.startswith(("computer__", "browser_")):
+        return None
+    if args.get("_commit") not in ("send", "delete", "payment"):
+        return None
+    return repr(
+        (
+            args.get("_site"),
+            args.get("_app"),
+            args.get("pid"),
+            args.get("window_id"),
+            args["_commit"],
+        )
+    )
+
+
+def requires_receipt(tool: Tool, args: dict[str, Any], risk: str) -> bool:
+    """A call may have changed something outside SPA's independently checkable state."""
+    if tool.server_identity:
+        return tool.risk != "read_only" and risk != "read_only" and not tool.declared_read
+    return commit_scope(tool, args) is not None
+
+
+def unchanged_click(name: str, result: str) -> bool:
+    return name in ("computer__click", "browser_click") and NO_CHANGE_MARK in result
 
 
 @dataclass(frozen=True)

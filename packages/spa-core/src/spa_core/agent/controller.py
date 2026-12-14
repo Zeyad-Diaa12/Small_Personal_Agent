@@ -30,7 +30,7 @@ from spa_model import (
 
 from spa_core.agent import attachments as attachments_
 from spa_core.agent import compaction, judge, pieces, recall
-from spa_core.agent.approvals import ApprovalBroker
+from spa_core.agent.approvals import ApprovalBroker, action_digest
 from spa_core.agent.attachments import Attached
 from spa_core.agent.context_pipeline import (
     COMPACT_MESSAGES as COMPACT_MESSAGES,
@@ -52,6 +52,7 @@ from spa_core.agent.context_pipeline import (
 )
 from spa_core.agent.context_pipeline import (
     ContextPipeline,
+    image_ready,
 )
 from spa_core.agent.context_pipeline import (
     note_skills as note_skills,
@@ -81,14 +82,15 @@ from spa_core.agent.state import (
     may_hold_untrusted as may_hold_untrusted,
 )
 from spa_core.agent.step_executor import StepExecutor
-from spa_core.agent.tool_finder import tool_finder
+from spa_core.agent.tool_finder import defer_large_catalog, tool_finder
 from spa_core.config import Settings
 from spa_core.policy import Decision
 from spa_core.shared.intents import says_cannot
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import NeedsUser, Tool, images_of
-from spa_core.tools.builtin.apps import task_app_catalog
+from spa_core.tools.base import NeedsUser, Tool, decision_image, images_of
+from spa_core.tools.builtin import ask
+from spa_core.tools.builtin.apps import listed_apps, task_app_catalog
 from spa_core.tools.changes import preview_change
 
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
@@ -106,6 +108,10 @@ LAST_ANSWER = (
 CANNOT_NUDGE = (
     "(SPA: you said you cannot do this, without trying a tool. Look at your tools: if one of "
     "them can do what the user asked, call it now. If none can, give your answer again.)"
+)
+EMPTY_NUDGE = (
+    "Your last reply was empty. Go on with the next step, or give the final answer if the task "
+    "is done."
 )
 MARKUP_NUDGE = (
     "(SPA: your tool call was written as text and did not run. Call the tool, or answer in "
@@ -136,9 +142,11 @@ class Agent:
         on_task_starting: Callable[[], None] = lambda: None,
         on_task_finished: Callable[[TaskRun], None] = lambda run: None,
         effort_profile: Callable[[], EffortProfile | None] = lambda: None,
+        step_up: Callable[[str], ModelBackend | None] | None = None,
     ) -> None:
         """``effort_profile`` gives the loaded model's measured effort profile (ADR-0056);
-        without one the model never thinks harder on its own."""
+        without one the model never thinks harder on its own. ``step_up`` optionally loads a
+        higher local model on Rung 2 (ADR-0072)."""
         self._settings = settings
         self._backend = backend
         self._tools = tools
@@ -153,6 +161,7 @@ class Agent:
         self._on_task_starting = on_task_starting
         self._on_task_finished = on_task_finished
         self._effort_profile = effort_profile
+        self._step_up = step_up
 
         self._lock = threading.Lock()
         self._session = SessionState()
@@ -229,6 +238,10 @@ class Agent:
     @property
     def tainted(self) -> bool:
         return self._session.tainted
+
+    @property
+    def user_words(self) -> str:
+        return self._user_words()
 
     @property
     def private(self) -> bool:
@@ -469,7 +482,7 @@ class Agent:
             finally:
                 self._event("task.failed", {"error": str(exc)})
         else:
-            run.completed = True
+            run.completed = not run.asked
             run.answer = answer
             run.tainted_at_end = self._session.tainted
             self._audit.write("task_completed", task_id=run.id, answer=answer)
@@ -477,8 +490,9 @@ class Agent:
                 "task.completed",
                 {
                     "answer": answer,
-                    "saveable": len(run.steps) >= 2,
-                    "outcome": "unsure" if run.doubted else "done",
+                    "saveable": len(run.steps) >= 2 and not run.asked and not run.doubted,
+                    "outcome": "asked" if run.asked else "unsure" if run.doubted else "done",
+                    **({"choices": run.choices, "choices_grounded": True} if run.choices else {}),
                 },
             )
         finally:
@@ -521,12 +535,22 @@ class Agent:
         if backend is None:
             raise RuntimeError("The model is not ready yet. Check Settings > Model.")
         config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
+        profile = self._memory.profile()
+        defaults = self._memory.defaults()
+        notes = self._notes(text)
+        can_see = image_ready(backend, s.model.sees_images())
         base = system_prompt(
-            s,
+            s if can_see else replace(s, model=replace(s.model, vision={})),
             self._skills.catalog() if self._skills else None,
-            self._memory.profile(),
-            self._memory.defaults(),
+            profile,
+            defaults,
         )
+        if s.computer_use or s.browser_use:
+            base += (
+                "\nImage input enabled. Use only an image attached to this step."
+                if can_see
+                else "\nText-only session. Use numbered controls. Do not guess points."
+            )
         summary, history = compaction.split_summary(list(self._session.history))
         instruction = text
         # Text bigger than one piece is kept aside and read on with read_more (ADR-0037).
@@ -553,9 +577,9 @@ class Agent:
         if way:
             self._audit.write("route", task_id=run.id, route=way)
         first = (
-            with_lessons(with_notes(said, self._notes(text)), self._lessons(text))
+            with_lessons(with_notes(said, notes), self._lessons(text))
             + reply_language(text)
-            + default_note(text, self._memory.defaults())
+            + default_note(text, defaults)
             + (judge.hint(way) if way else "")
         )
         turn: list[Message] = [Message("user", first, images=attached.images)]
@@ -566,13 +590,18 @@ class Agent:
         latest: dict[str, str] = {}
         recalled = False
         nudged = False
+        fired_hooks: set[str] = set()
         done: list[judge.Step] = []  # the task's tool calls, for the check at the end
         retried = False
+        told_to_ask = False
+        emptied = False
         ladder = EffortLadder(
             s.effort_mode,
             self._effort_profile(),
             supports_thinking=getattr(backend, "supports_thinking", False) is True,
+            allow_step_up=self._step_up is not None,
         )
+        stepped_up: str | None = None
         surface = "tools"
         invalid_in_row = 0
         try:
@@ -591,16 +620,37 @@ class Agent:
                     found = recall.pick(hits, recall.AUTO_COUNT, recall.AUTO_CHARS)
                     if found:
                         self._context.emit_recalled(found, "auto", instruction)
-                        turn[0] = Message("user", recall.with_recall(turn[0].content, found))
+                        turn[0] = replace(
+                            turn[0], content=recall.with_recall(turn[0].content, found)
+                        )
                 system = self._context.system_message(base, summary)
                 self._context.fold_turn(system, history, turn, specs)
                 effort = ladder.decide(surface)
+                if effort.step_up and self._step_up is not None and stepped_up != effort.step_up:
+                    stepped_up = effort.step_up
+                    upgraded = self._step_up(effort.step_up)
+                    if upgraded is not None:
+                        backend = upgraded
+                        can_see = image_ready(backend, s.model.sees_images())
                 asked = self._context.think_room(effort.apply(config), system, history, turn, specs)
                 if effort.thinking and not asked.thinking:
                     # Too little room left: say so, never show thinking that did not happen.
                     effort = EffortDecision(reason=effort.reason, dropped="no_room")
                 self._tell_effort(run, step, surface, effort)
-                response = self._reply(run, backend, system, history, turn, specs, asked, ladder)
+                if not can_see or not self._settings().model.sees_images():
+                    self._context.expire_screenshot(turn)
+                response = self._reply(
+                    run,
+                    backend,
+                    system,
+                    history,
+                    turn,
+                    specs,
+                    asked,
+                    ladder,
+                    progress=judge.progress(done, run),
+                )
+                seen = self._context.expire_screenshot(turn)
                 think_tokens = response.usage.reasoning_tokens
                 ladder.spend(think_tokens)
                 self._checkpoint()
@@ -617,7 +667,13 @@ class Agent:
                         turn += [Message("assistant", answer), Message("user", MARKUP_NUDGE)]
                         continue
                     if not answer:
-                        raise RuntimeError("The model returned no answer. Try again.")
+                        # Once per task: a small model sometimes stops mid-task with nothing.
+                        if emptied:
+                            raise RuntimeError("The model returned no answer. Try again.")
+                        emptied = True
+                        self._audit.write("empty_reply", task_id=run.id)
+                        turn += [Message("assistant", "(no reply)"), Message("user", EMPTY_NUDGE)]
+                        continue
                     # Not when it asks the user something back ("which file do you mean?").
                     asks = answer.endswith(("?", "؟"))
                     if tools and not nudged and len(turn) == 1 and not asks and says_cannot(answer):
@@ -625,9 +681,22 @@ class Agent:
                         self._audit.write("cannot_nudge", task_id=run.id)
                         turn += [Message("assistant", answer), Message("user", CANNOT_NUDGE)]
                         continue
+                    if step < s.max_steps and guard.calls_left > 0:
+                        hook = judge.finish_hook(run, done, tuple(tools), text, answer, fired_hooks)
+                        if hook is not None:
+                            hook_name, hook_note = hook
+                            fired_hooks.add(hook_name)
+                            self._audit.write(hook_name, task_id=run.id)
+                            turn += [Message("assistant", answer), Message("user", hook_note)]
+                            continue
                     threshold = judge.doubt_below(backend) if s.outcome_check else None
                     # A message with no text has no request to judge the work against.
-                    if threshold is not None and done and text and not judge.asks_user(answer):
+                    if (
+                        threshold is not None
+                        and done
+                        and text
+                        and (not judge.asks_user(answer) or judge.unresolved(done))
+                    ):
                         room = not retried and step < s.max_steps and guard.calls_left > 0
                         verdict = self._check(run, backend, done, answer, threshold, room)
                         if verdict == "retry":
@@ -639,7 +708,41 @@ class Agent:
                             continue
                         if verdict == "unsure":
                             answer += judge.unsure(text)
+                    if pending := judge.unresolved(done):
+                        run.doubted = True
+                        if pending.status == "unconfirmed" and not answer.endswith(
+                            judge.unsure(text)
+                        ):
+                            answer += judge.unsure(text)
+                        self._audit.write(
+                            "outcome_unconfirmed",
+                            task_id=run.id,
+                            tool=pending.tool,
+                            status=pending.status,
+                        )
+                    answer = judge.with_receipt_warning(run, text, answer)
+                    answer = judge.with_claim_warning(run, text, answer)
                     return self._finish(answer, summary, history, turn, shown)
+                if any(c.name == ask.NAME for c in response.tool_calls):
+                    # Only sources available before this question can justify an answer.
+                    # Do not echo the model's preamble or raw, unchecked arguments.
+                    words = [
+                        *self._session.said,
+                        profile.get("about", ""),
+                        *(n["text"] for n in notes),
+                    ]
+                    values = [*profile.values(), *(d["app"] or d["url"] for d in defaults)]
+                    for action in done:
+                        if action.tool == "find_app" and action.status == "ok":
+                            values.extend(listed_apps(action.result))
+                    response = replace(
+                        response,
+                        text="",
+                        tool_calls=tuple(
+                            ask.grounded(c, words=words, values=values) if c.name == ask.NAME else c
+                            for c in response.tool_calls
+                        ),
+                    )
                 calls = tuple(
                     c
                     if c.id
@@ -652,22 +755,49 @@ class Agent:
                 # Not while only watching, where saying "still waiting" is the truth.
                 watched = all(c.name in tools and tools[c.name].watches for c in calls)
                 nudge = None if watched else guard.note_text(response.text)
+                to_ask = not told_to_ask and ask.wants_to_ask(response.text)
+                # Desktop preambles can claim success before the tool even runs. The actual
+                # call and observation are the record of this step. Keep the final reply.
+                if all(c.name.startswith(("computer__", "browser_")) for c in calls):
+                    response = replace(response, text="")
                 triggers: list[str] = ["loop_nudge"] if nudge else []
                 traces: list[StepTrace] = []
                 turn.append(Message("assistant", response.text, tool_calls=calls))
                 if response.text.strip():
                     self._event("agent.message", {"text": response.text.strip()})
                 shots: list[tuple[str, Image]] = []
+                pause_batch = ""
                 for call in calls:
                     self._checkpoint()
+                    if pause_batch:
+                        # Later calls were planned without the failure or the approval result.
+                        # Respond to each tool id for chat protocol consistency, but do no work.
+                        reason = f"Not run. {pause_batch}"
+                        self._audit.write(
+                            "tool_skipped", task_id=run.id, tool=call.name, reason=reason
+                        )
+                        turn.append(Message("tool", reason, tool_call_id=call.id))
+                        done.append(judge.Step(call.name, call.arguments, reason, "skipped"))
+                        continue
                     guard.consume_call()
                     traced, outside = len(run.steps), self._session.tainted
-                    result = self._executor.execute(
-                        call, tools, session=self._session, task=run, guard=guard
-                    )
-                    done.append(judge.Step(call.name, call.arguments, str(result)))
+                    token = decision_image.set(seen)
+                    try:
+                        result = self._executor.execute(
+                            call, tools, session=self._session, task=run, guard=guard
+                        )
+                    finally:
+                        decision_image.reset(token)
+                        seen = None
+                    status: judge.Status = "not_run"
                     if len(run.steps) > traced:
                         trace = run.steps[-1]
+                        if trace.uncertain_effect:
+                            status = "unconfirmed"
+                        elif not trace.ok:
+                            status = "failed"
+                        else:
+                            status = "ok" if trace.verified else "unconfirmed"
                         if effort.thinking:
                             trace.rung, trace.effort_reason = effort.rung, effort.reason
                         trace.think_tokens, think_tokens = think_tokens, 0
@@ -681,12 +811,29 @@ class Agent:
                         triggers.append("invalid_twice")
                     if self._session.tainted and not outside:
                         triggers.append("read_others_text")
-                    step_ok = run.steps[-1].ok if len(run.steps) > traced else False
+                    step_ok = status == "ok"
+                    if status == "unconfirmed":
+                        pause_batch = (
+                            "Verify the affected item before continuing. Do not repeat the action."
+                        )
+                    elif not step_ok:
+                        pause_batch = f"Replan after the failed {call.name} call."
+                    called = tools.get(call.name)
+                    done.append(
+                        judge.Step(
+                            call.name,
+                            call.arguments,
+                            str(result),
+                            status,
+                            mutation=called is not None
+                            and called.risk != "read_only"
+                            and not called.declared_read,
+                        )
+                    )
                     if guard.note_step_outcome(result, ok=step_ok):
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
                         raise OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
                     try:
-                        called = tools.get(call.name)
                         watching = called is not None and called.watches
                         read_only = called is not None and called.risk == "read_only"
                         nudge = guard.note_result(result, watching, read_only=read_only) or nudge
@@ -695,22 +842,24 @@ class Agent:
                     except OutOfSteps:
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
                         raise
-                    if call.name == "use_skill" and not result.startswith("Error"):
+                    if call.name == ask.NAME and step_ok:
+                        turn.append(Message("tool", str(result), tool_call_id=call.id))
+                        return self._asked(run, call, calls, summary, history, turn, shown)
+                    if call.name == "use_skill" and step_ok:
                         self._session.skills_used[str((call.arguments or {}).get("name"))] = None
                     images = images_of(result)
-                    body = (
-                        str(result)
-                        if not images or s.model.sees_images()
-                        else f"{result}\n{NO_VISION}"
-                    )
+                    body = str(result) if not images or can_see else f"{result}\n{NO_VISION}"
                     if not images and call.name not in ("use_skill", pieces.NAME):
                         body = self._session.pieces.shorten(body, piece)
                     if nudge:
                         body, nudge = f"{body}\n\n[{nudge}]", None
+                    if to_ask:
+                        body, to_ask, told_to_ask = f"{body}\n\n[{ask.TO_ASK}]", False, True
                     turn.append(Message("tool", body, tool_call_id=call.id))
                     self._context.supersede(turn, latest, tools.get(call.name), call, body)
-                    if s.model.sees_images():
+                    if images and can_see and self._settings().model.sees_images():
                         shots += [(call.name, im) for im in images]
+                        pause_batch = "Inspect the new image before choosing the next action."
                 if shots:
                     self._context.show_screenshot(turn, shots)
                 surface = _surface(calls, tools)
@@ -737,12 +886,13 @@ class Agent:
         specs: list[ToolSpec],
         config: GenerationConfig,
         ladder: EffortLadder | None = None,
+        progress: str = "",
     ) -> ModelResponse:
         """One model reply. One cut off at the length limit is asked for again with twice the
         room. An answer still cut off is kept and says so; a cut-off tool call is never run.
         A reply that thought until the limit is first asked for again without thinking
         (ADR-0056)."""
-        response = self._context.generate(backend, system, history, turn, specs, config)
+        response = self._context.generate(backend, system, history, turn, specs, config, progress)
         empty_thinking = (
             bool(config.thinking) and not response.tool_calls and not response.text.strip()
         )
@@ -763,13 +913,15 @@ class Agent:
             if ladder is not None:
                 ladder.cut_off()
             config = replace(config, thinking=False, reasoning_budget=None)
-            response = self._context.generate(backend, system, history, turn, specs, config)
+            response = self._context.generate(
+                backend, system, history, turn, specs, config, progress
+            )
             if response.finish_reason != "length":
                 return response
             self._checkpoint()
         self._audit.write("reply_cut_off", task_id=run.id)
         roomier = replace(config, max_tokens=config.max_tokens * 2)
-        response = self._context.generate(backend, system, history, turn, specs, roomier)
+        response = self._context.generate(backend, system, history, turn, specs, roomier, progress)
         if response.finish_reason != "length":
             return response
         if response.tool_calls or not response.text.strip():
@@ -777,8 +929,8 @@ class Agent:
         return replace(response, text=response.text.rstrip() + CUT_OFF)
 
     def _tell_effort(self, run: TaskRun, step: int, surface: str, effort: EffortDecision) -> None:
-        """Say when a reply is asked to think harder, and when a raise could not (ADR-0056)."""
-        if effort.thinking:
+        """Say when a reply is asked to think harder or steps up locally (ADR-0056, ADR-0072)."""
+        if effort.thinking or effort.step_up:
             payload = {
                 "step": step,
                 "rung": effort.rung,
@@ -811,8 +963,17 @@ class Agent:
         self._checkpoint()
         if chance is None:
             return None
-        run.doubted = chance < threshold
+        error_ev: float | None = None
+        if threshold <= chance < judge.GRAY_ZONE_CEIL:
+            # Gray-zone outcome (ADR-0072): ask a narrow observational evidence question
+            # and reduce in code instead of trusting a low-confidence verdict alone.
+            error_ev = judge.unresolved_error_chance(
+                backend, self._session.said, done, changes, answer
+            )
+            self._checkpoint()
+        run.doubted = judge.evidence_doubted(chance, threshold, error_evidence=error_ev)
         retry = run.doubted and room and judge.may_retry(run, self._session.tainted)
+        audit_extra = {"p_error_evidence": round(error_ev, 3)} if error_ev is not None else {}
         self._audit.write(
             "outcome_check",
             task_id=run.id,
@@ -820,6 +981,7 @@ class Agent:
             threshold=threshold,
             doubted=run.doubted,
             retried=retry,
+            **audit_extra,
         )
         if retry:
             return "retry"
@@ -848,17 +1010,40 @@ class Agent:
         tools = {
             t.name: t if t.offered(words) else replace(t, deferred=True) for t in self._tools()
         }
-        if any(t.deferred for t in tools.values()):
-            finder = tool_finder(tools, self._session.loaded, MAX_LOADED)
-            tools[finder.name] = finder
+        run = self._active_run
+        tools = defer_large_catalog(tools, run.info["instruction"] if run else words)
         if summary:
             tools[recall.NAME] = self._context.recall_tool(history)
+        if run is not None and run.initiator == "watch":
+            tools.pop(ask.NAME, None)  # nobody is there to answer
         if self._session.pieces:
             tools[pieces.NAME] = self._session.pieces.tool(piece)
+        if any(t.deferred for t in tools.values()):
+            finder = tool_finder(tools.copy(), self._session.loaded, MAX_LOADED)
+            tools[finder.name] = finder
         # Loaded tools go last, in load order, so the prompt prefix stays cache-stable.
         specs = [t.spec for t in tools.values() if not t.deferred]
         specs += [tools[n].spec for n in self._session.loaded if n in tools and tools[n].deferred]
         return tools, specs
+
+    def _asked(
+        self,
+        run: TaskRun,
+        call: ToolCall,
+        calls: tuple[ToolCall, ...],
+        summary: str,
+        history: list[Message],
+        turn: list[Message],
+        shown: str,
+    ) -> str:
+        """End the task with the model's question for the user (ADR-0066). Calls it made after
+        the question are not run: the answer may change them."""
+        for later in calls[calls.index(call) + 1 :]:
+            turn.append(Message("tool", "Not run: SPA asked first.", tool_call_id=later.id))
+        question, choices = ask.asked(call.arguments or {})
+        run.asked, run.choices = True, choices
+        self._finish(ask.written(question, choices), summary, history, turn, shown)
+        return question
 
     def _finish(
         self,
@@ -875,7 +1060,8 @@ class Agent:
             if i
             and m.role == "user"
             and (
-                m.content in (CANNOT_NUDGE, MARKUP_NUDGE) or m.content.startswith(judge.RETRY_START)
+                m.content in (CANNOT_NUDGE, MARKUP_NUDGE, EMPTY_NUDGE)
+                or m.content.startswith(judge.RETRY_START)
             )
         ]
         for i in reversed(notes):
@@ -924,6 +1110,7 @@ class Agent:
             answer = raw_text.strip()
             if not answer:
                 raise RuntimeError(stop.error)
+        answer = judge.with_receipt_warning(run, shown, answer)
         return self._finish(answer, summary, history, turn, shown)
 
     def _start_skill(self, name: str, run: TaskRun, guard: LoopGuard) -> list[Message]:
@@ -977,6 +1164,9 @@ class Agent:
 
     def _ask(self, tool: Tool, args: dict[str, Any], decision: Decision) -> str:
         s = self._settings()
+        app_name = str(args.get("_app_name") or "")
+        fields = args.get("_fields") or []
+        args = {k: v for k, v in args.items() if not k.startswith("_")}
         cloud = bool(s.cloud.provider)
         details: dict[str, Any] = {
             "data_egress": tool.data_egress,
@@ -988,6 +1178,9 @@ class Agent:
         typed = tool.typed(args)
         if typed:
             details["preview"] = typed[:PREVIEW_CHARS]
+        elif fields:  # what pressing Send would send, empty fields too (ADR-0066)
+            lines = [f"{n}: {' '.join(v.split())[:160] or '(empty)'}" for n, v in fields[:8]]
+            details["preview"] = {"title": "In the window now", "lines": lines}
         else:
             diff = preview_change(tool.name, args, s.allowed_folders)
             if diff:
@@ -998,12 +1191,17 @@ class Agent:
                 }
         if decision.grant and decision.grant.startswith("typing:"):
             details["for_app"] = decision.grant.removeprefix("typing:")
+        elif decision.grant and decision.grant.startswith("app:"):
+            # One answer for the whole app: the card says so and offers it first (ADR-0066).
+            details["for_app"] = app_name or decision.grant.removeprefix("app:")
+            details["app_session"] = True
         elif decision.grant and decision.grant.startswith("site:"):
             details["for_site"] = decision.grant.removeprefix("site:")
+        digest = action_digest(tool.name, tool.permission_key, args, decision.risk, s.approval_mode)
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled
-            pending = self._approvals.open(tool.name, args, decision, details)
+            pending = self._approvals.open(tool.name, args, decision, details, digest=digest)
             self._set_state("requesting_approval")
         self._event("approval.requested", pending.describe())
         waiting_at = time.monotonic()
@@ -1016,6 +1214,7 @@ class Agent:
             arguments=args,
             answer=pending.answer,
             scope=pending.scope,
+            action_digest=digest,
             by="user",
         )
         self._event(

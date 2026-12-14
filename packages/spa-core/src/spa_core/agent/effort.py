@@ -162,24 +162,43 @@ class EffortLadder:
         """How to ask for the next reply, on ``surface`` ("tools" or "screen")."""
         self._raised_now = False
         announce, self._unannounced = self._unannounced, False
-        if self.mode == "off" or not self.supports:
+        if self.mode == "off":
             return EffortDecision()
         if self.mode == "always":
+            if not self.supports:
+                return EffortDecision()
             rung, reason = max(self._rung, 1), self._reason or "always"
         elif self._rung:
             rung, reason = self._rung, self._reason
         else:
             return EffortDecision()
+        step_up = self.profile.step_up if (rung >= 2 and self._top >= 2) else None
+        if not self.supports:
+            return (
+                EffortDecision(rung=rung, reason=reason, step_up=step_up)
+                if step_up
+                else EffortDecision()
+            )
         left = self.profile.per_task - self._spent
         if self.mode == "auto" and not self.profile.think_helps.get(surface, False):
-            return EffortDecision(reason=reason, dropped="not_helpful" if announce else "")
+            return EffortDecision(
+                rung=rung if step_up else 0,
+                reason=reason,
+                dropped="not_helpful" if announce else "",
+                step_up=step_up,
+            )
         if left <= 0:
             told, self._budget_told = self._budget_told, True
-            return EffortDecision(reason=reason, dropped="" if told else "budget")
+            return EffortDecision(
+                rung=rung if step_up else 0,
+                reason=reason,
+                dropped="" if told else "budget",
+                step_up=step_up,
+            )
         return EffortDecision(
             rung=rung,
             thinking=True,
             reasoning_budget=min(self.profile.per_step, left),
             reason=reason,
-            step_up=self.profile.step_up if rung >= 2 else None,
+            step_up=step_up,
         )

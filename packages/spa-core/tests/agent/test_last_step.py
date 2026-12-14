@@ -41,7 +41,7 @@ def test_many_failures_in_a_row_stop_early_with_an_answer(harness, tmp_path) -> 
         return ModelResponse.of_call("read_file", {"path": str(tmp_path / f"missing-{calls}.txt")})
 
     h = harness(script)
-    assert h.settings.max_steps == 60
+    assert h.settings.max_steps == 50
     h.agent.submit("read my files")
     done = h.wait_for("task.completed")
     assert "could not read" in done["answer"] and calls == 8
@@ -101,7 +101,7 @@ def test_last_answer_with_only_tool_markup_falls_back_to_code_written_line(harne
 def test_the_old_default_of_twelve_steps_moves_up() -> None:
     from spa_core.config import Settings
 
-    assert Settings.from_dict({"max_steps": 12}).max_steps == 60
+    assert Settings.from_dict({"max_steps": 12}).max_steps == 50
     assert Settings.from_dict({"max_steps": 20}).max_steps == 20
     assert Settings.from_dict({"max_steps": 999}).max_steps == 200
 

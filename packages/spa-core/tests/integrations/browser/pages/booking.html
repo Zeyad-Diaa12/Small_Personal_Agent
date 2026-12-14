@@ -1,0 +1,29 @@
+<!doctype html>
+<title>Booking</title>
+<!-- A form with every kind of field, whose button waits for the city (ADR-0069). -->
+<label>Guest <input id="guest"></label>
+<label>City <input id="city" role="combobox" autocomplete="off"></label>
+<div id="offers" role="listbox"></div>
+<label>Room <select id="room"><option>None</option><option>Maple</option></select></label>
+<label>Quiet floor <input id="quiet" type="checkbox"></label>
+<label>Password <input type="password"></label>
+<button id="book" disabled>Reserve</button>
+<p id="state"></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const cities = ["Oslo", "Osaka", "Ostrava"];
+  let city = "";
+  $("city").oninput = () => {
+    const q = $("city").value.toLowerCase();
+    $("offers").innerHTML = cities.filter((c) => q && c.toLowerCase().startsWith(q))
+      .map((c) => `<div role="option">${c}</div>`).join("");
+  };
+  $("offers").onclick = (e) => {
+    city = $("city").value = e.target.textContent;
+    $("offers").innerHTML = "";
+    $("book").disabled = false;
+  };
+  $("book").onclick = () => {
+    $("state").textContent = ["Reserved", $("guest").value, city, $("room").value, $("quiet").checked].join(" ");
+  };
+</script>

@@ -75,6 +75,7 @@ class InferenceArbiter:
         timeout_s: float | None = None,
         warm_timeout_s: float = WARM_WAIT_S,
         cancelled: Callable[[], bool] | None = None,
+        scheduled_wake: bool = False,
     ) -> Iterator[InferenceLease | None]:
         """Acquire the slot or yield None on timeout. A zero timeout never queues or preempts.
 
@@ -103,7 +104,13 @@ class InferenceArbiter:
                     self._changed.notify_all()
         try:
             if lease is not None:
-                if priority == P0_INTERACTIVE and self._warm_up is not None:
+                if priority == P1_PROACTIVE and scheduled_wake and self._warm_up:
+                    interrupted = lease.preempt_event
+                    lease.ready = self._warm_up(
+                        warm_timeout_s,
+                        lambda: interrupted.is_set() or bool(cancelled and cancelled()),
+                    )
+                elif priority == P0_INTERACTIVE and self._warm_up is not None:
                     lease.ready = self._warm_up(warm_timeout_s, cancelled)
                 else:
                     lease.ready = self._is_ready()

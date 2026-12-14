@@ -139,6 +139,8 @@ class LearningCoordinator:
             self._busy = False
             self._last_finished = time.monotonic()
             self._changed.notify_all()
+        if run.asked:
+            return  # a question to the user says nothing yet about what worked (ADR-0066)
         # 1. Deterministic 0-token updates: past-fix outcome decay & per-skill quality stats.
         # A task the user cancelled says nothing about whether a fix or a skill works.
         # One the outcome check doubted did not succeed (ADR-0054).

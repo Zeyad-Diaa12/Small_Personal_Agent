@@ -27,6 +27,8 @@ RATE_MESSAGES, RATE_WINDOW_S = 40, 10.0
 AUTH_TIMEOUT_S = 5.0
 # Answered as soon as they arrive, never behind a slow request on the same connection.
 TASK_CONTROLS = frozenset({"task.cancel", "task.pause", "task.resume", "agent.stop"})
+# A digest yields to chat work, including work requested on the same connection.
+OUT_OF_ORDER_METHODS = TASK_CONTROLS | {"proactive.summarize"}
 # Tauri 2 serves the companion from these origins (Windows, macOS/Linux).
 COMPANION_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]
 DEV_ORIGINS = ["http://localhost:1420", "http://127.0.0.1:1420"]
@@ -36,9 +38,10 @@ log = logging.getLogger("spa.server")
 
 
 class RpcError(Exception):
-    def __init__(self, code: int, message: str) -> None:
+    def __init__(self, code: int, message: str, data: Any = None) -> None:
         super().__init__(message)
         self.code = code
+        self.data = data
 
 
 class EventServer:
@@ -114,11 +117,11 @@ class EventServer:
         if not await self._authenticate(ws):
             return
         self._clients.add(ws)
-        # Requests are answered in the order they came, except the task controls: Stop and
-        # Pause never wait behind a slow request (JSON-RPC replies carry their ``id``).
+        # Keep ordinary requests in order. Task controls stay responsive, and digests can
+        # be preempted by a new foreground request (JSON-RPC replies carry their ``id``).
         queue: asyncio.Queue[str | bytes] = asyncio.Queue()
         in_order = asyncio.create_task(self._answer_in_order(ws, queue))
-        controls: set[asyncio.Task[None]] = set()
+        concurrent: set[asyncio.Task[None]] = set()
         stamps: list[float] = []
         try:
             async for raw in ws:
@@ -127,10 +130,10 @@ class EventServer:
                 if len(stamps) > RATE_MESSAGES:
                     await ws.close(1008, "rate limit")
                     return
-                if _method(raw) in TASK_CONTROLS:
+                if _method(raw) in OUT_OF_ORDER_METHODS:
                     task = asyncio.create_task(self._answer(ws, raw))
-                    controls.add(task)
-                    task.add_done_callback(controls.discard)
+                    concurrent.add(task)
+                    task.add_done_callback(concurrent.discard)
                 else:
                     queue.put_nowait(raw)
         except ConnectionClosed:
@@ -192,7 +195,7 @@ class EventServer:
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
             return None
         rid = msg.get("id")
-        params = msg.get("params") or {}
+        params = msg.get("params", {})
         handler = self._handlers.get(str(msg["method"]))
         if handler is None:
             return _error(rid, -32601, f"unknown method {msg['method']!r}")
@@ -203,7 +206,7 @@ class EventServer:
             if isinstance(result, Awaitable):
                 result = await result
         except RpcError as exc:
-            return _error(rid, exc.code, str(exc))
+            return _error(rid, exc.code, str(exc), exc.data)
         except (KeyError, ValueError, TypeError, RuntimeError, OSError) as exc:
             return _error(rid, -32000, str(exc))
         return {"jsonrpc": "2.0", "id": rid, "result": result if result is not None else {}}
@@ -227,8 +230,11 @@ def _request_id(raw: str | bytes) -> Any:
     return rid if isinstance(rid, str | int) else None
 
 
-def _error(rid: Any, code: int, message: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+def _error(rid: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+    error = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": rid, "error": error}
 
 
 async def _send(client: ServerConnection, message: str) -> None:

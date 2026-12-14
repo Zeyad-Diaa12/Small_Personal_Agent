@@ -25,7 +25,7 @@ from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.effort import EffortProfile
 from spa_core.agent.learning import LearningCoordinator
-from spa_core.agent.proactive import ProactiveRunner
+from spa_core.agent.proactive import ProactiveRunner, routine_policy_hash, validate_routine
 from spa_core.agent.reflex import ReflexCompiler, SlashCommands, Step, run_steps
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.state import TaskRun
@@ -36,6 +36,7 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.integrations.browser import installed
 from spa_core.integrations.browser.session import BrowserSession
+from spa_core.integrations.cua.constants import SERVER as CUA_SERVER
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
 from spa_core.policy import Decision, Grants, decide
@@ -60,7 +61,7 @@ from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
-from spa_core.storage.watches import WatchStore
+from spa_core.storage.watches import WatchStore, canonical_hash
 from spa_core.tools import builtin_tools
 from spa_core.tools.base import Tool
 from spa_core.tools.builtin.browser import browser_tools
@@ -100,7 +101,11 @@ class Application:
         self._hold_lock = threading.Lock()
         self._task_hold: AbstractContextManager[None] | None = None
         self._started = False
-        self.mcp = McpManager(lambda m, p: self.server.emit(m, p), self.secrets)
+        self.mcp = McpManager(
+            lambda m, p: self.server.emit(m, p),
+            self.secrets,
+            on_catalog_update=lambda: self.watches.reconcile_mcp_schemas(),
+        )
         self.skills = SkillStore(folder / "skills")
         self.skill_drafts = SkillDraftStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
@@ -115,7 +120,11 @@ class Application:
             self.browser,
             lambda: list(self.settings.user_sites),
             lambda: list(self.settings.allowed_folders),
+            vision=lambda: self.settings.for_agent().model.sees_images(),
             on_download=lambda entry: self.audit.write("browser_download", **entry),
+            spa_browser=lambda: (
+                installed.KINDS.get(self.settings.browser, installed.KINDS["edge"]).id
+            ),
         )
         self.tools = ToolRegistry(
             builtin_tools(
@@ -127,6 +136,8 @@ class Application:
                     if self.settings.browser_use
                     else None
                 ),
+                watches=lambda: self.watches,
+                watch_chat_context=lambda: (self.agent.tainted, self.agent.user_words),
             ),
             external=lambda: [
                 *self.mcp.tools,
@@ -179,7 +190,9 @@ class Application:
             on_task_starting=self._task_starting,
             on_task_finished=self._task_finished,
             effort_profile=self._effort_profile,
+            step_up=self._step_up_local,
         )
+        self._stepped_up = False
         self.task_undo = TaskUndo(
             self.chats,
             busy=lambda: self.agent.busy,
@@ -225,10 +238,15 @@ class Application:
             self.mcp,
             lambda: self.secrets,
             get_settings=get_settings,
+            apply_settings=self.apply_settings,
             audit=self.audit,
             emit=emit,
             closing=self._closing,
             on_start=lambda: self._start_mcp(),
+            invalidate_read_grants=lambda identity: self.watches.invalidate_mcp_grants(identity),
+            invalidate_read_tools=lambda keys: self.watches.invalidate_mcp_tools(keys),
+            reconcile_read_grant_schemas=lambda: self.watches.reconcile_mcp_schemas(),
+            access_lock=self.settings_lock,
         )
         self.skill_service = SkillService(
             self.skills,
@@ -259,6 +277,8 @@ class Application:
         )
 
         # ADR-0060: proactive watches; nothing runs while proactivity is off (the default).
+        self._boot_id = uuid.uuid4().hex[:8]
+        self._reflex_lock = threading.Lock()
         self.watch_store = WatchStore(folder / "watches.db")
         self.proactive = ProactiveRunner(
             store=self.watch_store,
@@ -267,24 +287,43 @@ class Application:
             backend=lambda: self.model.backend,
             local_model_ready=self._local_model_ready,
             on_battery=lambda: power_status().on_battery,
-            tools=self.tools.enabled,
+            can_wake=lambda: self.model.status.get("reason") != "user",
+            tools=lambda: [
+                t for t in self.tools.enabled() if t.name not in ("propose_watch", "remove_watch")
+            ],
             settings=get_settings,
             audit=self.audit,
             emit=emit,
-            agent_busy=lambda: self.agent.busy,
+            agent_busy=lambda: (
+                self._foreground_busy() or self.watches.halted or self._closing.is_set()
+            ),
             mask=lambda text: self.secrets.mask(text),
         )
         self.watches = WatchService(
             self.watch_store,
+            confirm_shown=True,
+            undo_available=lambda key, chat_id: (
+                self.chats.claim_undo(key, chat_id) and bool(self.chats.changes(key, chat_id))
+            ),
+            review_origin=lambda: (
+                self.chats.active or "",
+                (self.agent.snapshot()["task"] or {}).get("id", ""),
+            ),
             settings=get_settings,
             emit=emit,
             audit=self.audit,
-            agent_busy=lambda: self.agent.busy,
+            agent_busy=self._foreground_busy,
             find_tool=self._find_mcp_tool,
+            mcp_tools=self._connected_mcp_watch_tools,
+            mcp_operation=self.mcp.polling_operation,
+            mcp_access_lock=self.settings_lock,
+            mcp_reconnect=self.mcp_service.reconnect_for_poll,
+            mcp_catalog_known=lambda identity: identity in self.mcp.known_catalogs,
             mask=lambda text: self.secrets.mask(text),
             profile_values=self._profile_values,
-            digest=self.proactive.digest,
             on_item=lambda watch, item: self.proactive.act(watch, item),
+            on_suggest=self.proactive.suggest,
+            on_analysis=self.proactive.schedule_analysis,
         )
         self.slash = SlashCommands(
             {
@@ -294,8 +333,6 @@ class Application:
                 "watches_resume": self._slash_watches_resume,
             }
         )
-        self._reflex_lock = threading.Lock()
-
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
         self._move_name_to_profile()
         self.chats.restore()
@@ -336,7 +373,9 @@ class Application:
             "data_dir": str(self.folder),
         }
 
-    def apply_settings(self, new: Settings) -> None:
+    def apply_settings(
+        self, new: Settings, *, mcp_credentials: tuple[str, dict[str, str]] | None = None
+    ) -> None:
         """Save the user's new settings and restart what they affect."""
         with self.settings_lock:
             old = self.settings
@@ -346,13 +385,29 @@ class Application:
                 before = previous.get(server.id)
                 if before and before.identity() != server.identity():
                     server.trusted_for_auto = False
-            save_settings(new)
+            connected_id = None
+            if mcp_credentials is not None:
+                connected_id, credentials = mcp_credentials
+                self.secrets.commit_mcp(
+                    connected_id,
+                    credentials,
+                    reconnect=connected_id in previous,
+                    save_settings=lambda: save_settings(new),
+                )
+            else:
+                save_settings(new)
             self.settings = new
             self.settings_revision = uuid.uuid4().hex
             self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
             self.models.switch_model(old, new)
-            self.mcp_service.reconcile_secrets_on_settings_change(old, new)
-            if new.mcp_servers != old.mcp_servers or new.computer_use != old.computer_use:
+            self.mcp_service.reconcile_secrets_on_settings_change(
+                old, new, connected_id=connected_id
+            )
+            if (
+                connected_id
+                or new.mcp_servers != old.mcp_servers
+                or new.computer_use != old.computer_use
+            ):
                 self._start_mcp()
             if (old.browser_use and not new.browser_use) or old.browser != new.browser:
                 threading.Thread(target=self.browser.close, daemon=True).start()
@@ -369,6 +424,33 @@ class Application:
             self.browser.task_running = False
         self.chats.record(method, event)
         self.server.emit(method, event)
+        if self.settings.proactivity_level != "off" and event.get("task_id"):
+            task_events = {
+                "task.waiting": ("task_waiting", "A task is waiting for you"),
+                "approval.requested": ("task_waiting", "A task is waiting for approval"),
+                "task.failed": ("task_failed", "A task failed"),
+                "task.cancelled": ("task_stopped", "A task stopped early"),
+            }
+            notice = task_events.get(method)
+            if method == "agent.thinking" and event.get("step") == "last":
+                notice = ("task_stopped", "A task stopped early")
+            elif method == "task.completed" and event.get("outcome") == "unsure":
+                notice = ("task_unsure", "SPA is unsure a task succeeded")
+            elif method == "task.completed" and event.get("outcome") == "asked":
+                notice = ("task_waiting", "SPA asked you a question")
+            if notice is not None:
+                kind, title = notice
+                key = (
+                    event["event_id"]
+                    if kind == "task_waiting"
+                    else f"{self._boot_id}:{event['task_id']}"
+                )
+                try:
+                    self.watches.post_spa_event(
+                        kind, str(key), title, "See the task's chat for details."
+                    )
+                except ValueError:
+                    self.audit.write("spa_watch_event_refused", event_kind=kind)
 
     def _save_always(self, tool: str) -> None:
         with self.settings_lock:
@@ -466,6 +548,30 @@ class Application:
 
     def mcp_sign_out(self, server_id: str) -> None:
         self.mcp_service.sign_out(server_id)
+
+    def mcp_catalog(self) -> dict[str, Any]:
+        return self.mcp_service.catalog()
+
+    def mcp_registry_search(self, query: str) -> dict[str, Any]:
+        return self.mcp_service.registry_search(query)
+
+    def mcp_open_link(self, url: str) -> dict[str, Any]:
+        return self.mcp_service.open_link(url)
+
+    def mcp_connect(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.mcp_service.connect(params)
+
+    def mcp_cancel_connect(
+        self,
+        *,
+        connect_id: str | None = None,
+        url: str | None = None,
+        server_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self.mcp_service.cancel_connect(connect_id=connect_id, url=url, server_id=server_id)
+
+    def mcp_disconnect(self, server_id: str) -> dict[str, Any]:
+        return self.mcp_service.disconnect(server_id)
 
     def _start_mcp(self) -> None:
         self.mcp_service.start()
@@ -575,7 +681,20 @@ class Application:
     def _effort_profile(self) -> EffortProfile | None:
         if self.settings.cloud.provider:
             return None
-        return EffortProfile.from_data(effort_of(self.settings.model.alias or ""))
+        data = effort_of(self.settings.model.alias or "")
+        if not data.get("step_up"):
+            data["step_up"] = self.models.available_step_up()
+        return EffortProfile.from_data(data)
+
+    def _step_up_local(self, target_alias: str) -> Any | None:
+        """Local-only Rung 2 model step-up (ADR-0056, ADR-0072)."""
+        if self.settings.cloud.provider:
+            return None
+        upgraded = self.models.step_up_local(target_alias, cancelled=self.agent._cancel.is_set)
+        if upgraded is None:
+            return None
+        self._stepped_up = True
+        return self._leased
 
     def _task_starting(self) -> None:
         self.learning.preempt()
@@ -591,6 +710,9 @@ class Application:
             hold, self._task_hold = self._task_hold, None
         if hold is not None:
             hold.__exit__(None, None, None)
+        if self._stepped_up:
+            self._stepped_up = False
+            self.models.restore_configured_local()
         self.learning.on_task_finished(run)
         try:
             compiled = self.reflexes.observe(run)
@@ -654,12 +776,17 @@ class Application:
         self.watches.resume_all()
         return {"halted": False, "message": "Watches are running again."}
 
+    def _foreground_busy(self) -> bool:
+        return self.agent.busy or self._reflex_lock.locked()
+
     def fast_path(
         self, text: str, attachments: list[dict[str, Any]] | None
     ) -> dict[str, Any] | None:
         """Handle ``text`` without the model when it is one of SPA's commands or matches an
-        enabled reflex; None hands it to the agent."""
+        enabled reflex; None hands the original message and attachments to the agent."""
         if attachments:
+            # Fixed steps only see the typed command. The agent owns attachment handling,
+            # including the ephemeral selection and Summon initiator (ADR-0059).
             return None
         try:
             slash = self.slash.run(text)
@@ -773,8 +900,18 @@ class Application:
         return {"task_id": task_id, "fast_path": "reflex", "skill": skill, "undo_key": key}
 
     # ---- watches and the proactive inbox (ADR-0060, ADR-0061) --------------------------------
+    def _connected_mcp_watch_tools(self) -> list[Tool]:
+        enabled = {server.identity() for server in self.settings.mcp_servers if server.enabled}
+        return [
+            t for t in self.tools.enabled()
+            if t.source not in ("builtin", CUA_SERVER, "computer") and t.server_identity in enabled
+        ]  # fmt: skip
+
     def _find_mcp_tool(self, name: str) -> Tool | None:
-        return next((t for t in self.mcp.tools if name in (t.permission_key, t.name)), None)
+        return next(
+            (t for t in self._connected_mcp_watch_tools() if name in (t.permission_key, t.name)),
+            None,
+        )
 
     def _profile_values(self) -> tuple[str, ...]:
         values = [str(v) for v in self.memory.profile().values() if v]
@@ -814,25 +951,113 @@ class Application:
         watch_id = params.get("watch_id")
         if not isinstance(watch_id, str) or not watch_id:
             raise ValueError("watch_id is required")
-        level = params.get("level", "notice")
-        watch = self.watches.get(watch_id)
-        if level != "act":
-            return {"approved": True, "watch": self.watches.approve_proposal(watch_id, level)}
-        if watch["status"] == "proposed":
-            raise ValueError("Approve the watch at Notice or Suggest first.")
-        last = self.watch_store.list_inbox(watch_id=watch_id, limit=1)
-        evidence = last[0].get("evidence", {}) if last else {}
+        if params.get("level") != "act":
+            with self.settings_lock:
+                watch = self.watches.get(watch_id)
+                if watch["status"] != "proposed":
+                    raise ValueError("That automation is no longer waiting for approval.")
+                version = params.get("expected_version")
+                if version is not None and (
+                    type(version) is not int or version != watch["version"]
+                ):
+                    raise ValueError("This proposal changed. Review it again.")
+                level = params.get("level", watch["level"])
+                review = self.watch_store.review(watch_id)
+                token = params.get("review_token", "")
+                if (review or token) and token != canonical_hash(watch):
+                    raise ValueError("This proposal changed. Review it again.")
+                analysis = self.watch_store.analysis(watch_id)
+                if analysis:
+                    if params.get("allow_local_task") is not True or level != "notice":
+                        raise ValueError("Review the local task and its wake permission.")
+                    approved = self.watches.approve_analysis(
+                        watch,
+                        token,
+                        lambda resolved: self.proactive.analysis_scope(resolved, analysis["spec"]),
+                    )
+                elif review and review["replaces"] and watch["kind"] != "mcp":
+                    approved = self.watches.accept_edit(watch, level, token)
+                elif watch["kind"] == "mcp":
+                    approved = self.watches.approve_mcp_proposal(
+                        watch, level, token, params.get("mcp_binding")
+                    )
+                else:
+                    approved = self.watches.approve_proposal(
+                        watch_id, level, expected_version=watch["version"]
+                    )
+                return {"approved": True, "watch": approved}
+        with self.settings_lock:
+            watch = self.watches.get(watch_id)
+            if watch["status"] == "proposed":
+                raise ValueError("Approve the watch at Notice or Suggest first.")
+            confirm = params.get("confirm") is True
+            rehearsal = self._routine_rehearsal(watch, stage=not confirm)
+            if not confirm:
+                return {"approved": False, "rehearsal": rehearsal}
+            revision = params.get("revision")
+            if type(revision) is not int or revision != watch["revision"]:
+                raise ValueError("The watch changed since the rehearsal. Rehearse it again.")
+            dry_run_hash = params.get("dry_run_hash")
+            if dry_run_hash != rehearsal["dry_run_hash"]:
+                raise ValueError("The dry run changed. Review the rehearsal again.")
+            if not rehearsal["approvable"]:
+                raise ValueError(". ".join(rehearsal["problems"]) or "The rehearsal failed.")
+            approved = self.watches.approve_act(
+                watch_id, revision=revision, dry_run_hash=dry_run_hash
+            )
+            return {"approved": True, "watch": approved, "rehearsal": rehearsal}
+
+    def _routine_rehearsal(self, watch: dict[str, Any], *, stage: bool) -> dict[str, Any]:
+        evidence, sample = self.watches.rehearsal_evidence(watch)
         rehearsal = self.proactive.rehearse_routine(
-            watch, evidence, list(self.settings.allowed_folders)
+            watch,
+            evidence,
+            list(self.settings.allowed_folders),
+            sample_source=sample,
         )
-        if params.get("confirm") is not True:
-            return {"approved": False, "rehearsal": rehearsal}
-        if not rehearsal["approvable"]:
-            raise ValueError("; ".join(rehearsal["problems"]) or "The rehearsal failed.")
-        if params.get("revision") != watch["revision"]:
-            raise ValueError("The watch changed since the rehearsal. Rehearse it again.")
-        approved = self.watches.approve_act(watch_id, watch["revision"])
-        return {"approved": True, "watch": approved, "rehearsal": rehearsal}
+        if (
+            stage
+            and rehearsal["approvable"]
+            and not self.watch_store.save_rehearsal(
+                watch["id"],
+                watch["revision"],
+                rehearsal["dry_run_hash"],
+                routine_policy_hash(self.settings),
+            )
+        ):
+            raise ValueError("The watch changed during its rehearsal. Rehearse it again.")
+        return rehearsal
+
+    def save_routine(
+        self, watch_id: str, steps: Any, *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        with self.settings_lock:
+            watch = self.watches.save_routine(watch_id, steps, expected_version=expected_version)
+            return {"watch": watch, "rehearsal": self._routine_rehearsal(watch, stage=True)}
+
+    def save_skill_as_routine(self, params: dict[str, Any]) -> dict[str, Any]:
+        with self.settings_lock:
+            skill_name = params.get("skill")
+            if (
+                not isinstance(skill_name, str)
+                or skill_name not in self.settings.enabled_skills
+                or self.skills.get(skill_name) is None
+            ):
+                raise ValueError("Choose an existing enabled skill.")
+            target = params.get("target")
+            if not isinstance(target, dict):
+                raise ValueError("A routine needs a target object.")
+            kind = params.get("kind", "folder" if "path" in target else "time")
+            if kind not in ("folder", "time"):
+                raise ValueError("A skill routine needs a folder or time trigger.")
+            steps = validate_routine(params.get("steps"))
+            watch = self.watches.create(
+                {"name": params.get("name") or skill_name, "kind": kind, "target": target,
+                 "level": "suggest", "predicate": {"routine": steps}}, status="proposed",
+            )  # fmt: skip
+            rehearsal = self._routine_rehearsal(watch, stage=True)
+            self.audit.write("skill_saved_as_routine", skill=skill_name, watch_id=watch["id"])
+            return {"watch": watch, "rehearsal": rehearsal}
 
     def egress_summary(self) -> dict[str, Any]:
         """Everything that can leave this computer, in one place (principle 1)."""
@@ -881,6 +1106,10 @@ class Application:
         self.audit.write("core_started", port=port, version=__version__)
         print(f"spa-core {__version__} listening on 127.0.0.1:{port}", flush=True)
         self.restart_model()
+        enabled_mcp = {server.identity() for server in self.settings.mcp_servers if server.enabled}
+        granted_mcp = {grant["server_identity"] for grant in self.watch_store.list_read_grants()}
+        for identity in granted_mcp - enabled_mcp:
+            self.watches.invalidate_mcp_grants(identity)
         self._start_mcp()
         self._started = True
         self.lifecycle.start()
@@ -907,8 +1136,10 @@ class Application:
             asyncio.to_thread(self.browser.close),
         )
         await self.server.close()
+        await asyncio.to_thread(self.proactive.wait_analysis)
         if not self.agent.busy:
             self.memory.close()
+            self.chats.close()
         self.watch_store.close()
         (self.folder / "connection.json").unlink(missing_ok=True)
         self.audit.write("core_stopped")

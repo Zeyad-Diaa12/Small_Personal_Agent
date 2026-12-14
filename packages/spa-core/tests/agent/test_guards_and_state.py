@@ -14,6 +14,73 @@ from spa_core.agent.state import OutOfSteps, SessionState
 from spa_model import Message, ToolCall
 
 
+def test_repeated_ui_selection_stops_before_third_click_with_changing_output(harness):
+    from spa_core.tools.base import tool
+    from spa_model import ModelResponse
+
+    clicks = []
+    schema = {"type": "object", "properties": {}}
+
+    def click(args):
+        clicks.append(args)
+        return f"Window changed: new Group [{100 + len(clicks)}]"
+
+    selection = tool(
+        "computer__click",
+        "Select",
+        schema,
+        risk="sensitive",
+        run=click,
+        prepare=lambda a: a | {"_selection": (1, 2, "TreeItem", "Green", False)},
+    )
+    view = tool(
+        "computer__get_window_state",
+        "Read",
+        schema,
+        risk="read_only",
+        run=lambda a: f"Unrelated update {len(clicks)}",
+    )
+    replies = []
+    for i in range(5):
+        args = {"label": "Green"} if i % 2 else {"element_index": 20 + i}
+        replies.append(
+            ModelResponse(
+                text=f"Plan {i} " * 100,
+                tool_calls=(ToolCall(selection.name, args, "", f"c{i}"),),
+            )
+        )
+        if i != 4:
+            replies.append(ModelResponse.of_call(view.name, {}))
+    replies.append(ModelResponse.of_text("The selection is still unconfirmed."))
+    h = harness(replies, extra=[selection, view])
+    h.settings.approval_mode = "auto"
+    h.agent.submit("Select Green")
+    h.wait_for("task.completed")
+    assert len(clicks) == 2
+    assert "Plan 0" not in repr(h.events)
+    assert "repeated selection" in repr(h.events)
+
+
+def test_selection_limit_ignores_unrelated_changes_and_intervening_reads():
+    guard = LoopGuard(50)
+    target = (12, 34, "TreeItem", "Workspace", False)
+    for snapshot in range(2):
+        assert guard.check_selection(target) is None
+        guard.after_change(target)
+        guard.record_call_result(
+            ToolCall("computer__get_window_state", {}, "", "read"),
+            f"unrelated group {snapshot}",
+            observation=True,
+        )
+    assert guard.check_selection((*target[:-1], True)) is None
+    assert "Nothing clicked" in str(guard.check_selection(target))
+    assert "Nothing clicked" in str(guard.check_selection(target))
+    with pytest.raises(OutOfSteps):
+        guard.check_selection(target)
+    guard.after_change()
+    assert guard.check_selection(target) is None
+
+
 def test_loop_guard_blocks_third_identical_result_and_stops_on_repeats() -> None:
     guard = LoopGuard(max_calls=10)
     call = ToolCall("read_file", {"path": "/a"}, '{"path": "/a"}', "c1")

@@ -1,12 +1,24 @@
 # integrations/cua/
 
-Computer use through `cua-driver` (ADR-0017, ADR-0026, ADR-0029, ADR-0035, ADR-0038, ADR-0039):
+Computer use through `cua-driver` (ADR-0017, ADR-0026, ADR-0029, ADR-0035, ADR-0038, ADR-0039,
+ADR-0069, ADR-0071):
 - `constants.py` — protocol constants, argument docs, timeout/size limits, `CuaUnavailable`.
 - `schema.py` — argument sanitization (`prepare`), `slim_schema`, `clip`, image decoding, step
   normalization.
 - `predicates.py` — SPA policy predicates (`sends`, `sends_to`, `executes`, `reads`, `writes`,
   `supersedes`, `private_target`).
-- `diffing.py` — post-action window diffing, waiting-dialog inspection, and hang recovery.
+- `scene.py` — a window as data: its controls in order, numbers that stay, what changed, the open
+  dialog, and the text the model reads. Long trees lead with the active form. The dialog
+  scope is shared by reading, resolving targets and filling; Windows says where a web
+  dialog ends (`close_dialogs`). No driver calls.
+- `filling.py` — `computer__fill` reads each field back. A pending choice stays unconfirmed
+  until the box shows the selected item. Button choices require a separate checked action.
+- `diffing.py` — what an action did, in words: windows that opened, dialogs that closed, hangs.
 - `driver.py` — `CuaDriver` MCP adapter, label/coordinate grounding, and delivery fallbacks.
+  Before each press, typing or scroll on a control with a known place it tells the companion
+  where (`computer.pointer`, a rectangle and a kind of action only, ADR-0071).
+  If only a web window's frame is readable, the agent gets recovery instructions. Form filling
+  and blind scrolling stop. A foreground denial during fill waits for the user and requires
+  a fresh window read before more actions.
 - `__init__.py` — binary discovery (`bundled_driver`, `find_driver`), `status()`, and public
   facade re-exports.

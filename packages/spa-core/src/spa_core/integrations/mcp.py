@@ -15,7 +15,10 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import threading
+import uuid
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,19 +30,31 @@ import mcp_types as types
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 from spa_model import ToolSpec
 
 from spa_core.config import McpServerSettings, mcp_url_problem
 from spa_core.integrations import mcp_oauth
 from spa_core.shared.text import shield
 from spa_core.storage.secrets import SecretStore
+from spa_core.storage.watches import canonical_hash
 from spa_core.tools.base import Tool, ToolFailed
 
 CALL_TIMEOUT = 60.0  # seconds, per MCP request
+WATCH_TIMEOUT = 15.0
+MAX_CATALOG_PAGES = 16
+MAX_CATALOG_TOOLS = 512
+MAX_WATCH_PAGES = 5
+MAX_WATCH_ITEMS = 200
+MAX_WATCH_RESULT_BYTES = 256_000
 
 
 def _safe(name: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_-]", "_", name))[:30]
+
+
+def display_tool_name(server: str, operation: str) -> str:
+    return f"{_safe(server)}__{operation}"[:64]
 
 
 def server_name_problem(servers: Sequence[McpServerSettings]) -> str | None:
@@ -69,14 +84,68 @@ class ManagedServer:
     timeout: float = CALL_TIMEOUT  # seconds per request; ``McpManager.restart`` after a hang
 
 
+@dataclass(frozen=True)
+class McpPollingContract:
+    """SPA-reviewed connector contract. Discovery and user risk overrides cannot register one."""
+
+    server_identity: str
+    operation: str
+    schema_hash: str
+    account: str
+    feed: McpFeed | None = None
+
+
+@dataclass(frozen=True)
+class McpFeed:
+    """Field paths and optional continuation behavior reviewed by SPA for one remote read."""
+
+    items: str
+    item_id: str
+    thread_id: str = ""
+    sender: str = ""
+    subject: str = ""
+    priority: str = ""
+    labels: str = ""
+    mentioned: str = ""
+    preview: str = ""
+    cursor_field: str = ""
+    cursor_argument: str = ""
+
+
+def feed_value(value: Any, field_path: str) -> Any:
+    if not field_path:
+        return None
+    for name in field_path.split("."):
+        value = value.get(name) if isinstance(value, dict) else None
+    return value
+
+
+class PollingContractChanged(ToolFailed):
+    """The connection no longer advertises the reviewed operation."""
+
+
+@dataclass(frozen=True)
+class McpPollingOperation:
+    contract: McpPollingContract
+    credential_generation: str
+    dispatch: Callable[[dict[str, Any], Callable[[], bool]], Future[str]]
+    current: Callable[[], bool]
+
+
 class McpManager:
     """Connections to MCP servers: the user's own, plus servers SPA manages itself (such as
     computer use), whose tools pass through an adapter that sets their risk and filters them."""
 
     def __init__(
-        self, on_event: Callable[[str, dict[str, Any]], None], secrets: SecretStore | None = None
+        self,
+        on_event: Callable[[str, dict[str, Any]], None],
+        secrets: SecretStore | None = None,
+        *,
+        polling_contracts: Sequence[McpPollingContract] = (),
+        on_catalog_update: Callable[[], None] = lambda: None,
     ) -> None:
         self._on_event = on_event
+        self._on_catalog_update = on_catalog_update
         self.secrets = secrets if secrets is not None else SecretStore()
         self._portal_cm: Any = None
         self._portal: Any = None
@@ -87,6 +156,48 @@ class McpManager:
         self._managed: dict[str, tuple[ManagedServer, Any]] = {}
         self.tools: list[Tool] = []
         self.status: dict[str, dict[str, Any]] = {}
+        self._polling_contracts = {
+            (contract.server_identity, contract.operation): contract
+            for contract in polling_contracts
+        }
+        self._polling_operations: dict[str, McpPollingOperation] = {}
+        self.known_catalogs: set[str] = set()
+
+    def credential_generation(self, server: McpServerSettings) -> str:
+        return self.secrets.get(f"mcp-poll/{server.id}") or "initial"
+
+    def change_poll_credentials(self, server: McpServerSettings) -> None:
+        self.secrets.set(f"mcp-poll/{server.id}", uuid.uuid4().hex)
+
+    def polling_operation(self, tool: Tool) -> McpPollingOperation | None:
+        operation = self._polling_operations.get(tool.permission_key)
+        if (
+            operation is not None
+            and operation.current()
+            and operation.contract.schema_hash == canonical_hash(tool.spec.input_schema)
+        ):
+            return operation
+        return None
+
+    @staticmethod
+    async def _catalog(client: Client, *, refresh: bool = False) -> list[types.Tool]:
+        cursor = None
+        seen = set()
+        tools: list[types.Tool] = []
+        for _ in range(MAX_CATALOG_PAGES):
+            page = await client.list_tools(
+                cursor=cursor, cache_mode="refresh" if refresh else "use"
+            )
+            tools.extend(page.tools)
+            if len(tools) > MAX_CATALOG_TOOLS:
+                break
+            cursor = page.next_cursor
+            if not cursor:
+                return tools
+            if cursor in seen:
+                break
+            seen.add(cursor)
+        raise ToolFailed("The MCP tool catalog did not finish within the discovery limit.")
 
     def start(
         self,
@@ -103,7 +214,6 @@ class McpManager:
         self._portal_cm = anyio.from_thread.start_blocking_portal()
         self._portal = self._portal_cm.__enter__()
         self._stop = self._portal.call(anyio.Event)
-        tools: list[Tool] = []
         plan: list[tuple[McpServerSettings, ManagedServer | None]] = []
         for server in servers:
             if not server.enabled:
@@ -125,11 +235,10 @@ class McpManager:
             try:
                 stop = self._portal.call(anyio.Event)
                 self._stops[server.name] = stop
-                future, server_tools = self._portal.start_task(self._serve, server, own, stop)
+                future, _ = self._portal.start_task(self._serve, server, own, stop)
                 self._futures.append(future)
                 if own is not None:
                     self._managed[server.name] = (own, future)
-                tools += server_tools
             except Exception as exc:
                 if _caused_by(exc, mcp_oauth.SignInNeeded):
                     detail = "sign in from this page to use this server"
@@ -138,7 +247,6 @@ class McpManager:
                     detail = self.secrets.mask(_message(exc))[:300]
                     self.status[server.name] = {"state": "error", "detail": detail}
                 self._on_event("mcp.error", {"server": server.name, "detail": detail})
-        self.tools = tools
 
     def env(self, server: McpServerSettings) -> dict[str, str] | None:
         """A stdio server's environment: the SDK's safe default plus the user's variables."""
@@ -153,20 +261,74 @@ class McpManager:
     def token_storage(self, server: McpServerSettings) -> mcp_oauth.SecretTokenStorage:
         return mcp_oauth.SecretTokenStorage(self.secrets, server.id, server.identity())
 
-    def sign_in(self, server: McpServerSettings, open_browser: Callable[[str], Any]) -> None:
+    def sign_in(
+        self,
+        server: McpServerSettings,
+        open_browser: Callable[[str], Any],
+        *,
+        storage: mcp_oauth.SecretTokenStorage | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float = mcp_oauth.SIGN_IN_TIMEOUT,
+        cancel: threading.Event | None = None,
+    ) -> None:
         """One browser sign-in, which only the user starts (blocks until it ends)."""
         problem = mcp_url_problem(server.url) if server.url else "this server has no URL"
         if problem:
             raise mcp_oauth.SignInFailed(problem)
+        token_storage = storage if storage is not None else self.token_storage(server)
+        extra_headers = headers if headers is not None else self.headers(server)
         try:
             anyio.run(
                 lambda: mcp_oauth.sign_in(
-                    server.url, self.token_storage(server), open_browser, self.headers(server)
+                    server.url,
+                    token_storage,
+                    open_browser,
+                    extra_headers,
+                    timeout=timeout,
+                    cancel=cancel,
                 )
             )
         except mcp_oauth.SignInFailed:
             raise
         except Exception as exc:
+            if _caused_by(exc, mcp_oauth.SignInCancelled):
+                raise mcp_oauth.SignInCancelled("Sign-in was cancelled.") from exc
+            if _caused_by(exc, mcp_oauth.SignInFailed):
+                raise mcp_oauth.SignInFailed(
+                    self.secrets.mask(_inner_message(exc, mcp_oauth.SignInFailed))[:300]
+                ) from exc
+            if _caused_by(exc, mcp_oauth.OAuthRegistrationError):
+                raise mcp_oauth.SignInFailed(
+                    "this server does not support one-click sign-in"
+                    " (automatic client registration failed)"
+                ) from exc
+            raise mcp_oauth.SignInFailed(self.secrets.mask(_message(exc))[:300]) from exc
+
+    def verify_http(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        *,
+        timeout: float = 20.0,
+        cancel: threading.Event | None = None,
+    ) -> int:
+        """Verify a streamable-HTTP server and return its tool count without persisting anything."""
+        problem = mcp_url_problem(url) if url else "this server has no URL"
+        if problem:
+            raise mcp_oauth.SignInFailed(problem)
+        try:
+            return anyio.run(
+                lambda: mcp_oauth.verify_http(url, headers, timeout=timeout, cancel=cancel)
+            )
+        except mcp_oauth.SignInFailed:
+            raise
+        except Exception as exc:
+            if _caused_by(exc, mcp_oauth.SignInCancelled):
+                raise mcp_oauth.SignInCancelled("Connection was cancelled.") from exc
+            if _caused_by(exc, mcp_oauth.SignInFailed):
+                raise mcp_oauth.SignInFailed(
+                    self.secrets.mask(_inner_message(exc, mcp_oauth.SignInFailed))[:300]
+                ) from exc
             raise mcp_oauth.SignInFailed(self.secrets.mask(_message(exc))[:300]) from exc
 
     def restart(self, name: str) -> bool:
@@ -185,7 +347,7 @@ class McpManager:
         try:
             stop = portal.call(anyio.Event)
             self._stops[name] = stop
-            future, tools = portal.start_task(self._serve, own.settings, own, stop)
+            future, _ = portal.start_task(self._serve, own.settings, own, stop)
         except Exception as exc:
             detail = self.secrets.mask(_message(exc))[:300]
             self.status[name] = {"state": "error", "detail": detail}
@@ -193,7 +355,6 @@ class McpManager:
             return False
         self._futures.append(future)
         self._managed[name] = (own, future)
-        self.tools = [*self.tools, *tools]
         return True
 
     async def _serve(
@@ -207,6 +368,7 @@ class McpManager:
         """Holds one connection open until ``stop`` (enter and exit in the same task)."""
         target: Any
         stack = AsyncExitStack()
+        credential_generation = self.credential_generation(server)
         if server.command:
             env = own.env if own is not None else self.env(server)
             target = StdioServerParameters(command=server.command, args=list(server.args), env=env)
@@ -227,28 +389,195 @@ class McpManager:
         # The client's own timeout covers the handshake and every request. A cancel scope must
         # not wrap the connection itself: it stays open in this task until ``stop``.
         timeout = own.timeout if own is not None else CALL_TIMEOUT
-        async with stack, Client(target, read_timeout_seconds=timeout) as client:
-            listed = await client.list_tools()
+        changed = anyio.Event()
+        session_lock = anyio.Lock()
+
+        async def on_message(message: Any) -> None:
+            if isinstance(message, types.ToolListChangedNotification):
+                changed.set()
+
+        async with (
+            stack,
+            Client(target, read_timeout_seconds=timeout, message_handler=on_message) as client,
+        ):
+            listed = await self._catalog(client)
             prefix = _safe(server.name)
             structured = own is not None and own.structured
             identity = server.identity() if own is None else ""
-            tools = [
-                self._wrap(server.name, prefix, client, t, structured, host, identity)
-                for t in listed.tools
-            ]
-            if len({t.name for t in tools}) != len(tools):
-                raise ValueError("The server exposes ambiguous tool names.")
-            if own is not None:
-                tools = [a for t in tools if (a := own.adapt(t)) is not None]
+
+            def publish(catalog: list[types.Tool]) -> list[Tool]:
+                tools = [
+                    self._wrap(
+                        server.name,
+                        prefix,
+                        client,
+                        t,
+                        structured,
+                        host,
+                        identity,
+                        session_lock if own is None else None,
+                    )
+                    for t in catalog
+                ]
+                if len({t.name for t in tools}) != len(tools):
+                    raise ValueError("The server exposes ambiguous tool names.")
+                selected = [a for t in tools if (a := own.adapt(t)) is not None] if own else tools
+                before = [t for t in self.tools if t.source == server.name]
+                if own is None:
+                    for tool in before:
+                        self._polling_operations.pop(tool.permission_key, None)
+                    for tool in selected:
+                        if contract := self._polling_contracts.get((identity, tool.remote_name)):
+                            self._polling_operations[tool.permission_key] = self._polling_operation(
+                                server,
+                                client,
+                                contract,
+                                credential_generation,
+                                session_lock,
+                            )
+                self.tools = [t for t in self.tools if t.source != server.name] + selected
+                return selected
+
+            tools = publish(listed)
+            if identity:
+                self.known_catalogs.add(identity)
             self.status[server.name] = {"state": "connected", "tools": len(tools)}
             self._on_event(
                 "mcp.connected", {"server": server.name, "tools": [t.name for t in tools]}
             )
             task_status.started(tools)
-            if stop is not None:
-                await stop.wait()
-            elif self._stop is not None:
-                await self._stop.wait()
+
+            async def refresh_catalog() -> None:
+                nonlocal changed, tools
+                while True:
+                    await changed.wait()
+                    changed = anyio.Event()
+                    try:
+                        async with session_lock:
+                            updated = await self._catalog(client, refresh=True)
+                            if updated == listed:
+                                continue
+                            tools = publish(updated)
+                            listed[:] = updated
+                    except Exception as exc:
+                        detail = self.secrets.mask(_message(exc))[:300]
+                        self._on_event("mcp.error", {"server": server.name, "detail": detail})
+                        continue
+                    self.status[server.name] = {"state": "connected", "tools": len(tools)}
+                    self._on_event(
+                        "mcp.tools_changed",
+                        {"server": server.name, "tools": [t.name for t in tools]},
+                    )
+                    await anyio.to_thread.run_sync(self._on_catalog_update)
+
+            try:
+                async with anyio.create_task_group() as group:
+                    if own is None:
+                        group.start_soon(refresh_catalog)
+                    if stop is not None:
+                        await stop.wait()
+                    elif self._stop is not None:
+                        await self._stop.wait()
+                    group.cancel_scope.cancel()
+            finally:
+                self.known_catalogs.discard(identity)
+                for tool in tools:
+                    self._polling_operations.pop(tool.permission_key, None)
+                self.tools = [t for t in self.tools if t.source != server.name]
+
+    def _polling_operation(
+        self,
+        server: McpServerSettings,
+        client: Client,
+        contract: McpPollingContract,
+        credential_generation: str,
+        session_lock: anyio.Lock,
+    ) -> McpPollingOperation:
+        portal = self._portal
+
+        # The catalog refresh and request share this session's parameter-header state.
+        async def call(args: dict[str, Any], authorized: Callable[[], bool]) -> str:
+            with anyio.fail_after(WATCH_TIMEOUT):
+                async with session_lock:
+                    catalog = await self._catalog(client, refresh=True)
+                    schemas = [t.input_schema for t in catalog if t.name == contract.operation]
+                    if len(schemas) != 1 or canonical_hash(schemas[0]) != contract.schema_hash:
+                        raise PollingContractChanged("The reviewed MCP tool schema changed.")
+                    return await self._poll_pages(
+                        client,
+                        args,
+                        contract,
+                        lambda: (
+                            self.credential_generation(server) == credential_generation
+                            and authorized()
+                        ),
+                    )
+
+        return McpPollingOperation(
+            contract,
+            credential_generation,
+            lambda args, authorized: portal.start_task_soon(call, args, authorized),
+            lambda: self.credential_generation(server) == credential_generation,
+        )
+
+    async def _poll_pages(
+        self,
+        client: Client,
+        fixed_args: dict[str, Any],
+        contract: McpPollingContract,
+        authorized: Callable[[], bool],
+    ) -> str:
+        args = fixed_args
+        feed = contract.feed
+        entries: list[dict[str, Any]] = []
+        cursors = set()
+        total_bytes = 0
+        for _ in range(MAX_WATCH_PAGES):
+            if not authorized():
+                raise ToolFailed("MCP watch permission changed before its read.")
+            # No SDK replays under a changed schema, additional input rounds, or extension calls.
+            try:
+                result = await client.session.call_tool(
+                    contract.operation,
+                    args,
+                    read_timeout_seconds=WATCH_TIMEOUT,
+                )
+            except MCPError as exc:
+                if exc.code == types.HEADER_MISMATCH:
+                    raise PollingContractChanged("The reviewed MCP tool schema changed.") from exc
+                raise
+            if result.is_error:
+                raise ToolFailed("The MCP connector could not complete the approved read.")
+            text = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
+            data = result.structured_content
+            payload = json.dumps({"text": text, "structured": data})
+            total_bytes += len(payload.encode("utf-8"))
+            if total_bytes > MAX_WATCH_RESULT_BYTES:
+                raise ToolFailed("The MCP read exceeded its result limit.")
+            if feed is None:
+                return self.secrets.mask(payload)
+            page = feed_value(data, feed.items)
+            if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
+                raise ToolFailed("The MCP read did not return its reviewed result shape.")
+            entries.extend(page)
+            if len(entries) > MAX_WATCH_ITEMS:
+                raise ToolFailed("The MCP read exceeded its item limit.")
+            cursor = feed_value(data, feed.cursor_field)
+            if cursor is None or cursor == "":
+                return self.secrets.mask(
+                    json.dumps({"structured": {"watch_items": entries}, "text": ""})
+                )
+            if (
+                not feed.cursor_argument
+                or not isinstance(cursor, str)
+                or len(cursor) > 512
+                or cursor in cursors
+                or feed.cursor_argument in fixed_args
+            ):
+                break
+            cursors.add(cursor)
+            args = {**fixed_args, feed.cursor_argument: cursor}
+        raise ToolFailed("The MCP read could not cover every page within its reviewed limits.")
 
     def _wrap(
         self,
@@ -259,12 +588,19 @@ class McpManager:
         structured: bool = False,
         host: str = "",
         identity: str = "",
+        session_lock: anyio.Lock | None = None,
     ) -> Tool:
         remote = tool.name
         portal = self._portal
 
+        async def call(args: dict[str, Any]) -> types.CallToolResult:
+            if session_lock is None:
+                return await client.call_tool(remote, args)
+            async with session_lock:
+                return await client.call_tool(remote, args)
+
         def run(args: dict[str, Any]) -> str:
-            result = portal.call(client.call_tool, remote, args)
+            result = portal.call(call, args)
             text = self.secrets.mask(
                 "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
             )
@@ -279,6 +615,8 @@ class McpManager:
                 return json.dumps(
                     {"text": text, "structured": result.structured_content, "images": images}
                 )
+            if not text and result.structured_content is not None:
+                return self.secrets.mask(json.dumps(result.structured_content))
             return text or "(no text result)"
 
         return Tool(
@@ -295,6 +633,11 @@ class McpManager:
             source=server,
             server_identity=identity,
             remote_name=remote,
+            declared_read=bool(
+                tool.annotations
+                and tool.annotations.read_only_hint is True
+                and tool.annotations.destructive_hint is not True
+            ),
             untrusted=True,
             # MCP servers mostly reach the user's own accounts (ADR-0041).
             private=lambda a: True,
@@ -318,6 +661,8 @@ class McpManager:
         self._managed = {}
         self.tools = []
         self.status = {}
+        self._polling_operations.clear()
+        self.known_catalogs.clear()
 
 
 def _caused_by(exc: BaseException, kind: type[BaseException]) -> bool:
@@ -342,3 +687,20 @@ def _message(exc: BaseException) -> str:
     while isinstance(exc, BaseExceptionGroup) and len(exc.exceptions) == 1:
         exc = exc.exceptions[0]
     return str(exc) or type(exc).__name__
+
+
+def _inner_message(exc: BaseException, kind: type[BaseException]) -> str:
+    """Return the message of the first ``kind`` found in ``exc``'s cause/group chain."""
+    seen: set[int] = set()
+    todo: list[BaseException] = [exc]
+    while todo:
+        e = todo.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, kind) and str(e):
+            return str(e)
+        if isinstance(e, BaseExceptionGroup):
+            todo += list(e.exceptions)
+        todo += [x for x in (e.__cause__, e.__context__) if x is not None]
+    return _message(exc)

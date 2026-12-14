@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import os
 import shutil
 import uuid
 from collections.abc import Callable, Iterable, Iterator
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_core.integrations.recycle_bin import Bin, RecycleFailed, default_bin
-from spa_core.shared.paths import is_inside
+from spa_core.shared.paths import file_version, is_inside, plain_local_path
 from spa_core.tools.base import ToolFailed, absolute_path
 
 # What a change was: "created", "moved", "deleted" or "overwritten" can be undone;
@@ -85,6 +86,7 @@ class Journal:
 
 
 _journal: ContextVar[Journal | None] = ContextVar("spa_journal", default=None)
+_no_overwrite: ContextVar[bool] = ContextVar("spa_no_overwrite", default=False)
 _bin: list[Bin] = [default_bin()]
 
 
@@ -106,6 +108,108 @@ def recording(journal: Journal) -> Iterator[Journal]:
         yield journal
     finally:
         _journal.reset(token)
+
+
+@contextlib.contextmanager
+def no_overwrites() -> Iterator[None]:
+    token = _no_overwrite.set(True)
+    try:
+        yield
+    finally:
+        _no_overwrite.reset(token)
+
+
+def no_overwrite() -> bool:
+    return _no_overwrite.get()
+
+
+def verify_source(source: Path, expected: str | None) -> None:
+    if expected and file_version(source.stat(follow_symlinks=False)) != expected:
+        raise ToolFailed("The file changed after the automation observed it.")
+
+
+def _rename_observed(source: Path, destination: Path, expected: str) -> None:
+    """Hold the Windows file against writes and replacement throughout check and rename."""
+    import ctypes as ct
+    from ctypes import wintypes as win
+
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    open_file = kernel.CreateFileW
+    open_file.argtypes = [
+        win.LPCWSTR,
+        win.DWORD,
+        win.DWORD,
+        win.LPVOID,
+        win.DWORD,
+        win.DWORD,
+        win.HANDLE,
+    ]
+    open_file.restype = win.HANDLE
+    rename = kernel.SetFileInformationByHandle
+    rename.argtypes = [win.HANDLE, ct.c_int, win.LPVOID, win.DWORD]
+    rename.restype = win.BOOL
+    kernel.CloseHandle.argtypes = [win.HANDLE]
+    name = str(destination).encode("utf-16-le")
+
+    class RenameInfo(ct.Structure):
+        _fields_ = [
+            ("replace", win.DWORD),
+            ("root", win.HANDLE),
+            ("length", win.DWORD),
+            ("name", ct.c_ubyte * (len(name) + 2)),
+        ]
+
+    info = RenameInfo()
+    info.length = len(name)
+    info.name[: len(name)] = name
+    # DELETE | FILE_READ_ATTRIBUTES, share read only, OPEN_EXISTING, OPEN_REPARSE_POINT.
+    handle = open_file(str(source), 0x10080, 1, None, 3, 0x200000, None)
+    if handle == win.HANDLE(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        verify_source(source, expected)
+        if not plain_local_path(destination) or not plain_local_path(source):
+            raise ToolFailed("The automation paths changed.")
+        if not rename(handle, 3, ct.byref(info), ct.sizeof(info)):  # FileRenameInfo
+            raise ct.WinError(ct.get_last_error())
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def move_new_file(source: Path, destination: Path, expected: str | None = None) -> None:
+    """Move a single file without replacing a destination or falling back to a copy."""
+    if not plain_local_path(source) or not plain_local_path(destination) or not source.is_file():
+        raise ToolFailed("Error: the move paths changed or the source is no longer a file.")
+    if source.drive.casefold() != destination.drive.casefold() or (
+        source.stat().st_dev != destination.parent.stat().st_dev
+    ):
+        raise ToolFailed("Error: the move must stay on the same filesystem volume.")
+    size, mtime = fingerprint(source)
+    intent = Change(
+        "moved", str(source), to=str(destination), size=size, mtime_ns=mtime,
+        journal_id=uuid.uuid4().hex, pending=True,
+    )  # fmt: skip
+    _note(intent)
+    try:
+        verify_source(source, expected)
+        if os.name == "nt" and expected:
+            _rename_observed(source, destination, expected)
+        elif os.name == "nt":
+            source.rename(destination)  # Windows rejects an existing destination atomically.
+        else:
+            os.link(source, destination, follow_symlinks=False)
+            try:
+                source.unlink()
+            except OSError:
+                try:
+                    destination.unlink()
+                except OSError:
+                    created(destination)
+                raise
+    except (OSError, ToolFailed, ValueError):
+        _note(replace(intent, pending=False, canceled=True))
+        raise
+    _note(replace(intent, pending=False))
 
 
 def _note(change: Change) -> None:
@@ -189,6 +293,8 @@ def writing(path: Path, *, moved_from: Path | None = None) -> Iterator[None]:
     """Around a call that puts a file at ``path`` (writing, copying, moving, extracting). A file
     already there goes to the Recycle Bin first; if the call then fails, it is put back."""
     intent = move = None
+    if no_overwrite() and (not plain_local_path(path) or path.exists()):
+        raise ToolFailed(f"Error: {path} already exists or has been redirected.")
     if path.is_file():
         prior_size, prior_mtime = fingerprint(path)
         record = _set_aside(path)

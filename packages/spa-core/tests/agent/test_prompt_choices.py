@@ -40,4 +40,4 @@ def test_list_apps_description_matches_its_output() -> None:
     from spa_core.integrations.cua_tools import OFFERS
 
     assert OFFERS["list_apps"].description == "List running apps with their pid."
-    assert "Pass query to find controls by name." in OFFERS["get_window_state"].description
+    assert "pass query to find controls by name" in OFFERS["get_window_state"].description

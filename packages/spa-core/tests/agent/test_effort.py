@@ -452,3 +452,71 @@ def test_a_long_selection_is_cut_and_never_kept_for_read_more(harness) -> None:
     assert tail not in json.dumps(h.events, default=str)
     assert tail not in h.audit.path.read_text(encoding="utf-8")
     assert tail not in json.dumps([m.content for m in saved[-1]])
+
+
+def test_rung2_steps_up_to_higher_local_model_even_when_thinking_unmeasured(
+    harness, tmp_path: Path
+) -> None:
+    (tmp_path / "ok").mkdir()
+    upgraded_calls: list[str] = []
+    bigger = ScriptedBackend([ModelResponse.of_text("Resolved by bigger local model.")])
+
+    def do_step_up(alias: str):
+        upgraded_calls.append(alias)
+        return bigger
+
+    h, _ = _thinking(
+        harness,
+        [
+            ModelResponse.of_call("read_file", {"path": str(tmp_path / "ok" / "missing-1.txt")}),
+            ModelResponse.of_call("read_file", {"path": str(tmp_path / "ok" / "missing-2.txt")}),
+            ModelResponse.of_text("Should not reach smaller backend."),
+        ],
+        EffortProfile(think_helps={}, step_up="qwen3.5-9b"),
+    )
+    h.agent._step_up = do_step_up
+    h.agent.submit("read missing files")
+    done = h.wait_for("task.completed")
+    assert upgraded_calls == ["qwen3.5-9b"]
+    assert done["answer"] == "Resolved by bigger local model."
+    effort = h.wait_for("agent.effort")
+    assert effort["rung"] == 2 and effort["step_up"] == "qwen3.5-9b"
+
+
+def test_next_local_model_requires_installed_higher_rank_and_hardware_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from spa_core.config.models import ModelSettings
+    from spa_core.runtime import profiles, setup
+    from spa_core.runtime.hardware import Hardware
+
+    ggufs = tmp_path / "gguf"
+    ggufs.mkdir()
+    p2 = ggufs / "Qwen3.5-2B-Q4_K_M.gguf"
+    p4 = ggufs / "Qwen3.5-4B-Q4_K_M.gguf"
+    p2.write_bytes(b"fake")
+    hw = Hardware(
+        ram_gb=16.0,
+        cpu_threads=16,
+        gpu_name="Test GPU",
+        vram_gb=8.0,
+        unified=False,
+        cpu_cores=8,
+    )
+    monkeypatch.setattr(setup, "available_vulkan", lambda folder: None)
+    monkeypatch.setattr(setup, "available_runtime", lambda folder, configured="": None)
+    current = ModelSettings(alias="qwen3.5-2b", gguf_path=str(p2))
+
+    # No higher model on disk -> None.
+    assert profiles.next_local_model(current, hw, tmp_path) is None
+
+    # Install 4B on disk -> picks qwen3.5-4b (same family, next rank).
+    p4.write_bytes(b"fake")
+    found = profiles.next_local_model(current, hw, tmp_path)
+    assert found is not None and found[0].alias == "qwen3.5-4b" and found[1] == p4
+
+    # On tiny hardware where 4B is too big -> returns None.
+    tiny = Hardware(
+        ram_gb=4.0, cpu_threads=4, gpu_name=None, vram_gb=0.0, unified=False, cpu_cores=2
+    )
+    assert profiles.next_local_model(current, tiny, tmp_path) is None

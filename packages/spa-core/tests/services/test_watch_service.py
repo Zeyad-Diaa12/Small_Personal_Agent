@@ -159,7 +159,9 @@ def test_folder_sensor_baseline_then_added_files(tmp_path: Path, allowed: Path) 
     assert not first.changed  # the first look is only a baseline
     (allowed / "new.pdf").write_text("y", encoding="utf-8")
     (allowed / "skip.txt").write_text("z", encoding="utf-8")
-    second = sensor.check(target, predicate, first.cursor, NOW)
+    pending = sensor.check(target, predicate, first.cursor, NOW)
+    assert not pending.changed  # first sight waits one more poll to settle
+    second = sensor.check(target, predicate, pending.cursor, NOW)
     assert second.changed and second.evidence["added"] == ["new.pdf"]
     assert second.evidence["file"] == str(allowed / "new.pdf")
     assert not sensor.check(target, predicate, second.cursor, NOW).changed
@@ -240,24 +242,18 @@ def _mcp_tool(risk: str, result: list[str], egress: str | None = None) -> Tool:
     return t
 
 
-def test_mcp_sensor_calls_only_read_only_local_tools() -> None:
+def test_mcp_sensor_needs_a_reviewed_contract_even_for_local_read_hints() -> None:
     result = ["one"]
     read = _mcp_tool("read_only", result)
     sensor = McpSensor(lambda name: read if name == read.permission_key else None)
     target = {"tool": read.permission_key, "arguments": {}}
-    sensor.validate(target, {})
-    base = sensor.check(target, {}, None, NOW)
-    assert not base.changed
-    result[0] = "two"
-    assert sensor.check(target, {}, base.cursor, NOW).changed
+    with pytest.raises(TargetRefused, match="foreground only"):
+        sensor.validate(target, {})
     writer = _mcp_tool("reversible", result)
-    with pytest.raises(TargetRefused, match="not read-only"):
+    with pytest.raises(TargetRefused, match="foreground only"):
         McpSensor(lambda name: writer).validate(target, {})
-    overridden = McpSensor(lambda name: read, lambda: {read.permission_key: "sensitive"})
-    with pytest.raises(TargetRefused):
-        overridden.validate(target, {})
     sends = _mcp_tool("read_only", result, egress="remote")
-    with pytest.raises(TargetRefused, match="sends data off"):
+    with pytest.raises(TargetRefused, match="foreground only"):
         McpSensor(lambda name: sends).validate(target, {})
 
 
@@ -375,13 +371,15 @@ def test_a_quiet_tick_emits_nothing_and_a_change_emits_notice(
     assert events.items == []  # no event on a quiet check: idle timers stay untouched
     (allowed / "invoice.pdf").write_text("x", encoding="utf-8")
     service.tick(NOW + timedelta(minutes=10))
+    assert events.items == []  # first sight settles before notifying
+    service.tick(NOW + timedelta(minutes=15))
     assert events.methods() == ["notice.created", "inbox.changed"]
     notice = events.items[0][1]
-    assert notice["interrupt"] is True and notice["unread_count"] == 1
+    assert notice["interrupt"] is False and notice["unread_count"] == 1
     assert notice["item"]["watch_id"] == watch["id"]
     assert "invoice.pdf" in notice["item"]["summary"]
     events.items.clear()
-    service.tick(NOW + timedelta(minutes=15))
+    service.tick(NOW + timedelta(minutes=20))
     assert events.items == []
 
 
@@ -444,11 +442,14 @@ def test_kill_switch_pauses_every_check(tmp_path: Path, allowed: Path) -> None:
 def test_focus_and_busy_suppress_interrupts_but_fill_the_inbox(
     tmp_path: Path, allowed: Path
 ) -> None:
-    service, events, _ = _service(tmp_path, allowed, focus=FocusState(True, "fullscreen"))
-    _folder_watch(service, allowed)
+    service, events, _ = _service(
+        tmp_path, allowed, level="suggest", focus=FocusState(True, "fullscreen")
+    )
+    _folder_watch(service, allowed, level="suggest")
     service.tick()
     (allowed / "a.pdf").write_text("x", encoding="utf-8")
-    service.tick(NOW + timedelta(minutes=5))
+    service.tick(NOW + timedelta(minutes=5))  # pending settle
+    service.tick(NOW + timedelta(minutes=10))  # settled
     notice = events.items[-2][1]
     assert notice["interrupt"] is False and notice["unread_count"] == 1
 
@@ -456,7 +457,7 @@ def test_focus_and_busy_suppress_interrupts_but_fill_the_inbox(
 def test_repeated_errors_and_flapping_hold_a_watch(tmp_path: Path, allowed: Path) -> None:
     service, events, _ = _service(tmp_path, allowed)
     watch = _folder_watch(service, allowed)
-    for i in range(7):  # after the baseline, every check finds a new file
+    for i in range(8):  # baseline + pending + 6 consecutive settled matches
         (allowed / f"f{i}.pdf").write_text("x", encoding="utf-8")
         service.tick(NOW + timedelta(minutes=2 * i))
     statuses = [p for m, p in events.items if m == "watch.status"]
@@ -495,16 +496,19 @@ def test_dry_run_stores_nothing_and_masks_its_egress(tmp_path: Path, allowed: Pa
 
 
 def test_inbox_snooze_dismiss_and_demotion(tmp_path: Path, allowed: Path) -> None:
-    service, events, _ = _service(tmp_path, allowed)
-    watch = _folder_watch(service, allowed)
+    service, events, _ = _service(tmp_path, allowed, level="suggest")
+    watch = _folder_watch(service, allowed, level="suggest")
     service.tick()
     items = []
     for i in range(4):
         (allowed / f"d{i}.pdf").write_text("x", encoding="utf-8")
-        service.tick(NOW + timedelta(hours=2 * (i + 1)))
+        base = NOW + timedelta(hours=2 * (i + 1))
+        service.tick(base)  # pending settle
+        service.tick(base + timedelta(minutes=5))  # settled
         items.append(events.items[-2][1])
         if i < 3:
             assert service.dismiss(items[-1]["item"]["id"])["dismissed"]
+    assert items[0]["interrupt"] is True
     assert items[-1]["interrupt"] is False  # three dismissals in a row: inbox only
     assert service.describe(service.get(watch["id"]))["consecutive_dismissals"] == 3
     snoozed = service.snooze(items[-1]["item"]["id"], 30)
@@ -522,6 +526,7 @@ def test_effective_level_never_exceeds_the_global_one() -> None:
 def test_a_changed_routine_drops_act_back_to_suggest(tmp_path: Path, allowed: Path) -> None:
     service, _, _ = _service(tmp_path, allowed, level="act")
     watch = _folder_watch(service, allowed, level="suggest")
+    assert service._store.save_rehearsal(watch["id"], watch["revision"], "rehearsal")
     acting = service.approve_act(watch["id"], watch["revision"])
     assert acting["level"] == "act"
     moved = service.update(watch["id"], {"target": {"path": str(allowed), "glob": "*.txt"}})

@@ -92,7 +92,7 @@ class ResponsesBackend:
         try:
             payload = build_request(self._model, messages, tools)
             with self._open("POST", "/responses", payload) as resp:
-                return _read_stream(_events(resp), time.perf_counter() - start)
+                return _read_stream(_events(resp), start)
         except Exception as exc:
             if self._inflight.stopped_since(epoch):
                 raise Stopped("Stopped before the model answered.") from exc
@@ -219,7 +219,7 @@ def _event(text: str) -> dict[str, Any]:
     return event if isinstance(event, dict) else {}
 
 
-def _read_stream(events: Iterator[dict[str, Any]], latency_s: float) -> ModelResponse:
+def _read_stream(events: Iterator[dict[str, Any]], start: float) -> ModelResponse:
     texts: list[str] = []
     calls: list[ToolCall] = []
     for event in events:
@@ -248,7 +248,7 @@ def _read_stream(events: Iterator[dict[str, Any]], latency_s: float) -> ModelRes
                 text="".join(texts),
                 tool_calls=tuple(calls),
                 usage=Usage(usage.get("input_tokens"), usage.get("output_tokens")),
-                latency_s=latency_s,
+                latency_s=time.perf_counter() - start,
                 finish_reason="tool_calls" if calls else "stop",
             )
         elif kind == "response.failed":
@@ -263,14 +263,8 @@ def _read_stream(events: Iterator[dict[str, Any]], latency_s: float) -> ModelRes
 
 
 def _call(item: dict[str, Any]) -> ToolCall:
-    raw = str(item.get("arguments") or "")
-    try:
-        parsed = json.loads(raw) if raw.strip() else {}
-        arguments = parsed if isinstance(parsed, dict) else None
-    except json.JSONDecodeError:
-        arguments = None
-    return ToolCall(
-        str(item.get("name", "")), arguments, raw, item.get("call_id") or item.get("id")
+    return ToolCall.from_arguments(
+        str(item.get("name", "")), item.get("arguments"), item.get("call_id") or item.get("id")
     )
 
 

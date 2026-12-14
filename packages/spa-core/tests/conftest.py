@@ -67,6 +67,18 @@ def recycle_bin(tmp_path: Path) -> Iterator[FolderBin]:
         use_bin(old)
 
 
+@pytest.fixture(autouse=True)
+def no_app_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Starting an app waits for its window; tests start none."""
+    monkeypatch.setattr("spa_core.tools.builtin.apps.OPEN_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def no_real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks Windows about the user's own windows or where their cursor is."""
+    monkeypatch.setattr("spa_core.integrations.win32_uia._run", lambda job: None)
+
+
 @pytest.fixture
 def memory(tmp_path: Path) -> Memory:
     return Memory(tmp_path / "memory.db")

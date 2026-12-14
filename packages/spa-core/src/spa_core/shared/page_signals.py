@@ -25,6 +25,12 @@ DELETE = (
     "حذف", "احذف", "إزالة", "ازالة", "مسح", "امسح",
 )  # fmt: skip
 
+# Buttons that send or publish what the user wrote, in an app's window (ADR-0066).
+SEND = (
+    "send", "send now", "post", "publish", "submit", "share", "transfer",
+    "إرسال", "ارسال", "أرسل", "ارسل", "نشر", "انشر", "تقديم", "مشاركة", "تحويل",
+)  # fmt: skip
+
 
 _ARABIC = re.compile(r"[؀-ۿ]")
 _ALEF = str.maketrans("أإآ", "ااا")  # noqa: RUF001 (alef with hamza or madda -> alef)
@@ -69,6 +75,16 @@ def kind(
     return None
 
 
+def mentions(text: str, phrases: tuple[str, ...]) -> bool:
+    """Whether ``text`` holds one of ``phrases`` as whole words."""
+    return _has(text, phrases)
+
+
+def sends(name: str) -> bool:
+    """Whether pressing a control named ``name`` sends or publishes something."""
+    return _has(name, SEND)
+
+
 # Sites whose frames are card or wallet forms embedded in shops (ADR-0041 §2): the hosted
 # payment fields of common providers, from their developer documentation (checked
 # 2026-12-05). A page holding one of these frames is a payment page. A name matches the host
@@ -98,3 +114,57 @@ CONSENT = (
 def grants(name: str) -> bool:
     """Whether clicking an element named ``name`` grants access or shares."""
     return _has(name, CONSENT)
+
+
+# General post-commit UI state cues (English and Arabic), used only together with structural
+# UI transitions (button state, form fields, dialog closure) — never app-specific (ADR-0070).
+_VALIDATION_ERROR = re.compile(
+    r"(?i)(?:\b(?:not valid|invalid|required|is missing|cannot be empty|must be|please enter|"
+    r"please provide|please select|please specify|could not|couldn't|unable to|failed to|"
+    r"cannot send|can't send|rejected|enter a valid|valid email|valid address)\b|"
+    r"غير صالح|غير صحيح|مطلوب|لا يمكن|خطأ|فشل|تعذر)"
+)
+_NO_ERROR = re.compile(r"(?i)\b(?:0|no)\s+errors?\b")
+_IN_PROGRESS = re.compile(
+    r"(?i)(?:\b(?:sending|submitting|saving|processing|deleting|uploading|posting|loading|"
+    r"please wait|working)\b(?:\s*\.{2,}|\s*…)?|جاري\s+(?:الإرسال|الارسال|الحفظ|الحذف|التحميل)|"
+    r"يرجى الانتظار)"
+)
+_CONFIRMED_DONE = re.compile(
+    r"(?i)(?:\b(?:sent|message sent|submitted|saved|deleted|removed|posted|published|"
+    r"confirmed|completed|order placed|successfully|thank you for your)\b|"
+    r"تم\s+(?:الإرسال|الارسال|الحفظ|الحذف|النشر|التأكيد|التقديم))"
+)
+
+
+def validation_error(lines: list[str] | tuple[str, ...]) -> str | None:
+    """First newly-appeared line indicating a form validation or rejection error, or None."""
+    for raw in lines:
+        text = " ".join(raw.split()).strip()
+        if not text or len(text) > 220 or _NO_ERROR.search(text):
+            continue
+        if _VALIDATION_ERROR.search(text):
+            return text
+    return None
+
+
+def in_progress(lines: list[str] | tuple[str, ...]) -> str | None:
+    """First newly-appeared line indicating a transient in-progress state, or None."""
+    for raw in lines:
+        text = " ".join(raw.split()).strip()
+        if not text or len(text) > 120:
+            continue
+        if _IN_PROGRESS.search(text):
+            return text
+    return None
+
+
+def confirmed_done(lines: list[str] | tuple[str, ...]) -> str | None:
+    """First newly-appeared line indicating completion/confirmation, or None."""
+    for raw in lines:
+        text = " ".join(raw.split()).strip()
+        if not text or len(text) > 160:
+            continue
+        if _CONFIRMED_DONE.search(text) and not _VALIDATION_ERROR.search(text):
+            return text
+    return None

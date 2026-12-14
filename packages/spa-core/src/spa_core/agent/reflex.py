@@ -7,12 +7,13 @@
   permission policy first (all of them before the first runs, and each again right before it
   runs), every file change journaled for Undo task (ADR-0045) and every step checked
   (ADR-0046). It stops at the first call that would ask, is refused or fails its check.
-- **Reflex compiler.** After a user's task that used exactly one enabled skill, the full tool
-  calls are kept. When at least three such runs used the same tool sequence, every step worked
-  and was verified, and what varied between runs is spelled out in the user's own message, the
-  steps compile into a reflex: a command template plus parameterized steps. A new reflex is
-  off until the user turns it on; matching and running it costs no tokens, and any mismatch or
-  failed check hands the message to the model.
+- **Reflex compiler.** After a task the user started (typed or summoned, never a watch's) that
+  used exactly one enabled skill, the full tool calls are kept. When at least three such runs
+  used the same tool sequence, every step worked and was verified, and what varied between
+  runs is spelled out in the user's own message, the steps compile into a reflex: a command
+  template plus parameterized steps. A new reflex is off until the user turns it on; matching
+  and running it costs no tokens, and any mismatch or failed check hands the message to the
+  model.
 """
 
 from __future__ import annotations
@@ -96,6 +97,7 @@ class StepsOutcome:
 
 
 Check = Callable[[Tool, dict[str, Any]], Decision]
+PrepareStep = Callable[[Tool, dict[str, Any]], dict[str, Any]]
 
 
 def run_steps(
@@ -106,29 +108,52 @@ def run_steps(
     on_change: Callable[[dict[str, Any]], None],
     before_step: Callable[[], bool] | None = None,
     on_step_done: Callable[[Tool, dict[str, Any]], None] | None = None,
+    preflight: bool = True,
+    prepare_step: PrepareStep | None = None,
 ) -> StepsOutcome:
     """Run ``steps`` in order, never asking anyone: a call that is not allowed stops them."""
-    resolved: list[tuple[Tool, dict[str, Any]]] = []
-    for i, step in enumerate(steps):
+    ran: list[dict[str, Any]] = []
+
+    def resolve(i: int, step: Step) -> tuple[Tool, dict[str, Any]] | StepsOutcome:
         tool = tools.get(step.tool)
         if tool is None:
-            return StepsOutcome(False, why=f"{step.tool} is not available", failed_step=i)
-        args = tool.prepare(dict(step.args))
+            return StepsOutcome(False, ran, f"{step.tool} is not available", i)
+        try:
+            args = (
+                tool.prepare(dict(step.args))
+                if prepare_step is None
+                else prepare_step(tool, dict(step.args))
+            )
+        except (ToolFailed, NeedsUser, OSError, ValueError, RuntimeError) as exc:
+            return StepsOutcome(False, ran, f"{tool.name} could not prepare: {exc}", i)
+        return tool, args
+
+    def blocked(i: int, tool: Tool, args: dict[str, Any]) -> StepsOutcome | None:
         decision = check(tool, args)
         if decision.action != "allow":
             why = f"{tool.name} would {decision.action}: {decision.reason}"
-            return StepsOutcome(False, why=why, failed_step=i, decision=decision.action)
-        resolved.append((tool, args))
+            return StepsOutcome(False, ran, why, i, decision.action)
+        return None
+
+    resolved: list[tuple[Tool, dict[str, Any]]] = []
+    if preflight:
+        for i, step in enumerate(steps):
+            call = resolve(i, step)
+            if isinstance(call, StepsOutcome):
+                return call
+            if failure := blocked(i, *call):
+                return failure
+            resolved.append(call)
     journal = Journal(lambda change: on_change(change.to_dict()))
-    ran: list[dict[str, Any]] = []
-    for i, (tool, args) in enumerate(resolved):
+    for i, step in enumerate(steps):
         if before_step is not None and not before_step():
             return StepsOutcome(False, ran, "stopped because a user task started", i)
-        if i:  # an earlier step may have changed trust flags or what this one would touch
-            decision = check(tool, args)
-            if decision.action != "allow":
-                why = f"{tool.name} would {decision.action}: {decision.reason}"
-                return StepsOutcome(False, ran, why, i, decision.action)
+        call = resolved[i] if preflight else resolve(i, step)
+        if isinstance(call, StepsOutcome):
+            return call
+        tool, args = call
+        if (not preflight or i) and (failure := blocked(i, tool, args)):
+            return failure
         try:
             with recording(journal):
                 result = str(tool.run(args))
@@ -151,6 +176,9 @@ META_TOOLS = frozenset({"use_skill", "find_tools", "read_more"})
 MAX_REFLEX_STEPS = 8
 MAX_RUNS_KEPT = 10
 MIN_RUNS = 3
+# Who may have started a task a reflex learns from: the user typing, or the user's Summon
+# hotkey (ADR-0059). Watch runs never teach a reflex (ADR-0060, ADR-0061).
+LEARNING_INITIATORS = frozenset({"user", "summon"})
 MIN_LITERAL = 3  # a template made only of parameters would match anything
 
 
@@ -344,7 +372,11 @@ class ReflexCompiler:
     def observe(self, run: TaskRun) -> dict[str, Any] | None:
         """Keep a finished task's calls; return a newly compiled reflex, if any."""
         calls = self.recorder.finish()
-        if run.initiator != "user" or not run.completed or run.cancelled or run.doubted:
+        # Only clean tasks a person started teach a reflex: typed or summoned, never a watch's
+        # or a tainted run (such as Summon with selected text, ADR-0059).
+        if run.initiator not in LEARNING_INITIATORS:
+            return None
+        if not run.completed or run.cancelled or run.doubted or run.tainted_at_end:
             return None
         skills = list(dict.fromkeys(run.skills_used))
         if len(skills) != 1 or skills[0] not in self._enabled_skills():

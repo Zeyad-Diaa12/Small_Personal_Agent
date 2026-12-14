@@ -5,11 +5,12 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from spa_core.storage.watches import NewItem, WatchStore
+from spa_core.storage.watches import NewItem, WatchStore, canonical_hash
 
 ITEM: NewItem = {
     "fingerprint": "first-version",
@@ -27,6 +28,44 @@ def store(tmp_path: Path) -> Iterator[WatchStore]:
         yield watches
     finally:
         watches.close()
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+def test_pause_cancels_a_queued_analysis_without_replaying_it(
+    store: WatchStore, claimed: bool
+) -> None:
+    draft = store.create_watch(
+        name="Report",
+        kind="time",
+        level="notice",
+        target={"every_s": 3600},
+        predicate={},
+        interval_s=3600,
+        review=("chat", "turn", None, None),
+        analysis={"objective": "Summarize"},
+    )
+    watch = store.activate_analysis(draft["id"], canonical_hash(draft), "scope")
+    notice = store.commit_check(
+        watch["id"],
+        watch["revision"],
+        state={},
+        item={
+            **ITEM,
+            "summary": "Scheduled task pending.",
+            "evidence": {"scheduled_analysis": True, "analysis_pending": True},
+        },
+    )
+    assert notice
+    key = notice["id"]
+    if claimed:
+        assert store.claim_analysis(key, datetime.now(UTC))
+    store.update_watch(watch["id"], status="paused")
+    if claimed:
+        assert not store.finish_analysis(key, "Stale result")
+    assert not store.claim_analysis(key, datetime.now(UTC))
+    item = store.get_item(key)
+    assert item and not item["evidence"].get("analysis_pending")
+    assert "cancelled" in item["summary"]
 
 
 def _watch(store: WatchStore) -> dict[str, Any]:

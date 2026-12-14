@@ -242,6 +242,12 @@ class OpenAICompatBackend:
             "n_ctx": settings.get("n_ctx"),
             "total_slots": props.get("total_slots"),
             "supports_tools": (props.get("chat_template_caps") or {}).get("supports_tools"),
+            **(
+                {"vision": props["modalities"]["vision"]}
+                if isinstance(props.get("modalities"), dict)
+                and isinstance(props["modalities"].get("vision"), bool)
+                else {}
+            ),
         }
 
     def _request(
@@ -327,23 +333,17 @@ def _message_to_wire(message: Message) -> dict[str, Any]:
 
 
 def _parse_tool_call(raw: dict[str, Any]) -> ToolCall:
-    function = raw.get("function") or {}
-    name = str(function.get("name", ""))
-    raw_args = function.get("arguments")
-    arguments: dict[str, Any] | None
-    if isinstance(raw_args, dict):
-        arguments, raw_text = raw_args, json.dumps(raw_args)
-    else:
-        raw_text = "" if raw_args is None else str(raw_args)
-        try:
-            parsed = json.loads(raw_text) if raw_text.strip() else {}
-            arguments = parsed if isinstance(parsed, dict) else None
-        except json.JSONDecodeError:
-            arguments = None
-    return ToolCall(name=name, arguments=arguments, raw_arguments=raw_text, id=raw.get("id"))
+    if not isinstance(raw, dict) or not isinstance(raw.get("function"), dict):
+        raise BackendError("The model returned a malformed tool call.")
+    function = raw["function"]
+    return ToolCall.from_arguments(
+        str(function.get("name", "")), function.get("arguments"), raw.get("id")
+    )
 
 
 def _parse_response(body: dict[str, Any], latency_s: float) -> ModelResponse:
+    if not isinstance(body, dict):
+        raise BackendError("Expected a model response object.")
     error = body.get("error")
     if isinstance(error, dict) and "choices" not in body:
         # OpenRouter answers 200 with only an error when a provider fails after the headers.
@@ -354,7 +354,11 @@ def _parse_response(body: dict[str, Any], latency_s: float) -> ModelResponse:
     except (KeyError, IndexError, TypeError) as exc:
         keys = sorted(body.keys()) if isinstance(body, dict) else type(body).__name__
         raise BackendError(f"Unexpected response shape from model server (keys={keys})") from exc
+    if not isinstance(message, dict) or not isinstance(message.get("tool_calls") or [], list):
+        raise BackendError("The model returned a malformed message.")
     usage = body.get("usage") or {}
+    if not isinstance(usage, dict):
+        raise BackendError("The model returned malformed usage data.")
     text, thought = strip_thinking(str(message.get("content") or ""))
     # A server that splits thinking out (``reasoning_content``) is counted, never returned.
     for key in ("reasoning_content", "reasoning"):

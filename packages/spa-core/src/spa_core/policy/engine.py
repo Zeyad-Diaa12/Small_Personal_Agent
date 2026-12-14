@@ -57,20 +57,23 @@ def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
     return effective_risk(tool, {}, overrides) not in NEVER_ALWAYS
 
 
-def decide(tool: Tool, args: dict[str, Any], **kw: Any) -> Decision:
+def decide(
+    tool: Tool, args: dict[str, Any], *, approved_routine: bool = False, **kw: Any
+) -> Decision:
     """Evaluate ``RULES`` in priority order, plus the tool's one-time steer from the user's
     words (ADR-0042 note): nothing it denies is steered, and the new-file question comes first."""
     chosen = kw.pop("chosen_apps", "")  # the user's default apps (ADR-0044) count as named
     latest = kw.pop("latest_words", None)  # the user's latest message alone
     words = kw.get("user_words", "")
     latest = words if latest is None else latest
-    decision = _evaluate(tool, args, latest_words=latest, **kw)
+    decision = _evaluate(tool, args, latest_words=latest, approved_routine=approved_routine, **kw)
     if decision.action == "deny" or decision.clarify:
         return decision
     hint = tool.steer(args, f"{words}\n{chosen}", latest)
     if hint is None:
         return decision
-    return replace(decision, clarify=hint[0], clarify_key=hint[1])
+    clarify, key, *insist = hint
+    return replace(decision, clarify=clarify, clarify_key=key, insist="".join(insist))
 
 
 def _evaluate(
@@ -93,6 +96,8 @@ def _evaluate(
     tool_approvals: dict[str, str] | None = None,
     initiator: str = "user",
     read_text: bool = False,
+    approved_routine: bool = False,
+    rehearsal_source: Path | None = None,
 ) -> Decision:
     risk = effective_risk(tool, args, overrides)
     key = tool.permission_key
@@ -125,6 +130,8 @@ def _evaluate(
         tool_approval=tool_approval,
         initiator=initiator,
         read_text=read_text,
+        approved_routine=approved_routine,
+        rehearsal_source=rehearsal_source,
     )
     for rule in RULES:
         decision = rule(ctx)

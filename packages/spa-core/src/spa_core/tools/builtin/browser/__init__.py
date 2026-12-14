@@ -19,18 +19,21 @@ def browser_tools(
     user_sites: Callable[[], list[str]],
     allowed_folders: Callable[[], list[str]],
     *,
+    vision: Callable[[], bool] = lambda: False,
     downloads: Callable[[], Path] = lambda: Path.home() / "Downloads",
     on_download: Callable[[dict[str, Any]], object] = lambda entry: None,
+    spa_browser: Callable[[], str | None] = lambda: None,
 ) -> list[Tool]:
     """Build SPA's browser tool suite over ``session``."""
     runner = BrowserRunner(session, user_sites, allowed_folders, downloads, on_download)
+    runner.vision = vision
     common = {
         "companion_state": "browsing",
         "group": "browser",
         "untrusted": True,
         "private": runner.page_private,
     }
-    nav = navigation_tools(runner, common)
+    nav = navigation_tools(runner, common, spa_browser)
     inter = interaction_tools(runner, common)
-    # Preserve the original tool order (core first: open, read, click, type; then deferred).
-    return [*nav[:2], *inter[:3], *nav[2:], inter[3]]
+    # Preserve the original tool order (core first: open, read, click, type, fill; then deferred).
+    return [*nav[:2], *inter[:4], *nav[2:], inter[4]]

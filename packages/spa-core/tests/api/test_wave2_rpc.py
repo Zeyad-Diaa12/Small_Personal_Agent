@@ -75,6 +75,8 @@ def test_every_frozen_method_is_registered(rpc: FakeServer) -> None:
         "watches.test", "watches.set_paused", "proactive.inbox", "proactive.open",
         "proactive.snooze", "proactive.dismiss", "proactive.approve_proposal", "egress.summary",
         "reflex.list",
+        "watches.mcp_tools", "watches.mcp_grants", "watches.grant_mcp_read",
+        "watches.revoke_mcp_grant", "proactive.summarize",
     }  # fmt: skip
     assert frozen <= set(rpc.methods)
 
@@ -157,7 +159,10 @@ def test_watch_lifecycle_inbox_and_open(app: Any, rpc: FakeServer, allowed: Path
     app.emitted.clear()
     from datetime import UTC, datetime
 
-    app.watches.tick(datetime.now(UTC) + timedelta(minutes=10))
+    base = datetime.now(UTC) + timedelta(minutes=10)
+    app.watches.tick(base)  # first sight waits one more check to settle
+    assert app.emitted == []
+    app.watches.tick(base + timedelta(minutes=5))
     assert [m for m, _ in app.emitted] == ["notice.created", "inbox.changed"]
     inbox = rpc("proactive.inbox")
     assert inbox["unread_count"] == 1 and inbox["items"][0]["title"].startswith("1 new file")
@@ -214,7 +219,8 @@ def test_act_needs_a_rehearsal_the_user_confirms(app: Any, rpc: FakeServer, allo
         )
     done = rpc("proactive.approve_proposal",
                {"watch_id": watch["id"], "level": "act", "confirm": True,
-                "revision": watch["revision"]})  # fmt: skip
+                "revision": watch["revision"],
+                "dry_run_hash": shown["rehearsal"]["dry_run_hash"]})  # fmt: skip
     assert done["approved"] and done["watch"]["level"] == "act"
     assert not (allowed / "seen.txt").exists()  # approving runs nothing
 
@@ -276,7 +282,10 @@ def test_changing_an_act_routine_needs_a_new_rehearsal(
          "predicate": {"routine": routine}, "level": "suggest"},
     )["watch"]  # fmt: skip
     approve = {"watch_id": watch["id"], "level": "act", "confirm": True}
-    rpc("proactive.approve_proposal", {**approve, "revision": watch["revision"]})
+    shown = rpc("proactive.approve_proposal", {**approve, "confirm": False})["rehearsal"]
+    rpc("proactive.approve_proposal", {
+        **approve, "revision": watch["revision"], "dry_run_hash": shown["dry_run_hash"],
+    })  # fmt: skip
     other = [{"tool": "write_file", "args": {"path": str(allowed / "b.txt"), "content": "y"}}]
     changed = rpc("watches.update", {"watch_id": watch["id"], "predicate": {"routine": other}})[
         "watch"

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from spa_core.config import ModelSettings
-from spa_core.runtime import benchmark, devices, profiles, setup
+from spa_core.runtime import benchmark, devices, llama, profiles, setup
 from spa_core.runtime.benchmark import Candidate, Result
 from spa_core.runtime.devices import Device, best_gpu, parse
 from spa_core.runtime.gguf import GgufInfo
@@ -98,6 +98,26 @@ def test_server_args_follow_the_backend(tmp_path: Path) -> None:
     plain = dataclasses.replace(m, device="", cache_type="f16")
     plain_args = server_args(_binary(tmp_path / "cuda"), plain, 1)
     assert "--device" not in plain_args and "-fa" not in plain_args
+
+
+@pytest.mark.parametrize(
+    ("projector", "vulkan", "capped"),
+    [("qwen3vl_merger", True, True), ("qwen3vl_merger", False, False), ("gemma4v", True, False)],
+)
+def test_screenshots_stay_small_enough_for_the_graphics_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, projector: str, vulkan: bool, capped: bool
+) -> None:
+    """2026-12-12: past about 900 tokens one screenshot took 19 s instead of 0.7 s on Vulkan."""
+    seen = tmp_path / "p.gguf"
+    seen.write_bytes(b"x")
+    monkeypatch.setattr(
+        llama, "read_gguf", lambda p: GgufInfo("clip", {"clip.projector_type": projector}, 0)
+    )
+    m = ModelSettings(alias="m", gguf_path=str(tmp_path / "m.gguf"), vision={"m": True},
+                      projectors={"m": str(seen)})  # fmt: skip
+    args = server_args(_binary(tmp_path / "bin", vulkan=vulkan), m, 1)
+    assert "--mmproj" in args
+    assert ("--image-max-tokens" in args) is capped
 
 
 # ---- the speed test --------------------------------------------------------------------------

@@ -64,6 +64,9 @@ class ChatSession:
         # came before, since the task's own messages are in front of the model already.
         self._task_seq: dict[str, int] = {}
 
+    def close(self) -> None:
+        self._store.close()
+
     def restore(self) -> None:
         """Reopen the chat that was open when SPA last stopped."""
         chat_id = self._store.active()
@@ -181,6 +184,14 @@ class ChatSession:
         self._check_idle()
         self._load_history([], False, False)
         self._set_active(None, reload=True)
+
+    def open_notice(self, chat_id: str | None, title: str, source: str, text: str) -> str:
+        """The RPC holds the chat lock. A busy turn must not create an orphan chat."""
+        self._check_idle()
+        if not chat_id or not self._store.get(chat_id):
+            chat_id = self.create_proactive_chat(title, source, text, tainted=True)
+        self.open(chat_id)
+        return chat_id
 
     def open(self, chat_id: str) -> dict[str, Any]:
         self._check_idle()

@@ -22,6 +22,18 @@ class CapabilitiesApi(Protocol):
     def delete_mcp_secret(self, server_id: str, kind: str, key: str) -> None: ...
     def mcp_sign_in(self, server_id: str) -> dict[str, Any]: ...
     def mcp_sign_out(self, server_id: str) -> None: ...
+    def mcp_catalog(self) -> dict[str, Any]: ...
+    def mcp_registry_search(self, query: str) -> dict[str, Any]: ...
+    def mcp_open_link(self, url: str) -> dict[str, Any]: ...
+    def mcp_connect(self, params: dict[str, Any]) -> dict[str, Any]: ...
+    def mcp_cancel_connect(
+        self,
+        *,
+        connect_id: str | None = None,
+        url: str | None = None,
+        server_id: str | None = None,
+    ) -> dict[str, Any]: ...
+    def mcp_disconnect(self, server_id: str) -> dict[str, Any]: ...
     def browser_status(self) -> dict[str, Any]: ...
     def browser_open_window(self) -> dict[str, Any]: ...
     def browser_clear_data(self) -> dict[str, Any]: ...
@@ -72,6 +84,24 @@ def register(server: EventServer, app: CapabilitiesApi) -> None:
     )
     h("mcp.sign_in", lambda p: checked(lambda: app.mcp_sign_in(str(p["server"]))))
     h("mcp.sign_out", lambda p: checked(lambda: app.mcp_sign_out(str(p["server"]))))
+    h("mcp.catalog", lambda p: app.mcp_catalog())
+    h(
+        "mcp.registry_search",
+        lambda p: checked(lambda: app.mcp_registry_search(str(p.get("query") or ""))),
+    )
+    h("mcp.open_link", lambda p: checked(lambda: app.mcp_open_link(str(p.get("url") or ""))))
+    h("mcp.connect", lambda p: checked(lambda: app.mcp_connect(dict(p))))
+    h(
+        "mcp.cancel_connect",
+        lambda p: checked(
+            lambda: app.mcp_cancel_connect(
+                connect_id=str(p["connect_id"]) if p.get("connect_id") else None,
+                url=str(p["url"]) if p.get("url") else None,
+                server_id=str(p["server"]) if p.get("server") else None,
+            )
+        ),
+    )
+    h("mcp.disconnect", lambda p: checked(lambda: app.mcp_disconnect(str(p["server"]))))
     h("browser.status", lambda p: app.browser_status())
     h("browser.open_window", lambda p: checked(app.browser_open_window))
     h("browser.clear_data", lambda p: checked(app.browser_clear_data))

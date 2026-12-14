@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from typing import Any
 
 _TAG = re.compile(
@@ -13,6 +14,27 @@ _TAG = re.compile(
 
 # Shared marker included in both browser and computer-use no-change action reports (ADR-0016).
 NO_CHANGE_MARK = "Nothing changed"
+FUZZY_THRESHOLD = 0.72
+_SEARCH_FILLER = frozenset({"app", "application", "desktop", "program", "software", "file"})
+
+
+def fuzzy_score(query: str, candidate: str) -> float:
+    """Typo-tolerant similarity in ``[0.0, 1.0]`` for app and file lookups.
+
+    Requires at least 3 characters in the query so short fragments never match noise.
+    """
+    q = " ".join(re.findall(r"[^\W_]+", query.casefold()))
+    c = " ".join(re.findall(r"[^\W_]+", candidate.casefold()))
+    if len(q) < 3 or not c:
+        return 0.0
+    full = SequenceMatcher(None, q, c).ratio()
+    raw_words = [w for w in q.split() if len(w) >= 3]
+    q_words = [w for w in raw_words if w not in _SEARCH_FILLER] or raw_words
+    c_words = [w for w in c.split() if len(w) >= 2]
+    if not q_words or not c_words:
+        return full
+    word_scores = [max(SequenceMatcher(None, qw, cw).ratio() for cw in c_words) for qw in q_words]
+    return max(full, sum(word_scores) / len(word_scores))
 
 
 def shield(text: str) -> str:

@@ -35,6 +35,9 @@ class Decision:
     # it the first time, and shows the card if the same call comes back (ADR-0027 note).
     clarify: str | None = None
     clarify_key: str | None = None
+    # Why a card asks when the same call comes back after ``clarify``, even for a tool the user
+    # always allows: the model was told to ask and did not (ADR-0066). "" = it goes ahead.
+    insist: str = ""
     # Name of the policy rule that produced this decision (for audit logs and debugging).
     rule: str = ""
 
@@ -65,6 +68,8 @@ class PolicyContext:
     seen_addresses: frozenset[str] = frozenset()
     initiator: str = "user"
     read_text: bool = False
+    approved_routine: bool = False
+    rehearsal_source: Path | None = None
 
 
 PolicyRule = Callable[[PolicyContext], Decision | None]
