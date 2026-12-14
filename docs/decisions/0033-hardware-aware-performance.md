@@ -147,3 +147,13 @@ pinned Vulkan build in `runtime/llama-vulkan/`, so using a graphics card needs n
 is larger for it. A PC that already runs the model on the CPU is still offered the GPU rather
 than switched to it, and a copy downloaded earlier counts as SPA's own build, not the user's.
 Run from source, SPA downloads it as before.
+
+## Note (2026-12-12): screenshots are capped at 640 tokens on Vulkan
+
+With Flash Attention off, the vision encoder needs memory for every pair of image patches. On the
+RTX 4060 Laptop with Qwen 3.5 4B, a 1280x760 screenshot took 0.7 s at 640 image tokens, 1.0 s at
+880 and **19 s** from about 900 on, where part of the work leaves the graphics card. SPA's
+screenshots were just above that point, and a screenshot is encoded again whenever an earlier
+message changes. SPA now passes `--image-max-tokens 640` on Vulkan for projectors that turn a
+larger image into more tokens (read from the projector's own header). Flash Attention stays off
+for the reason above; this limit goes when it can be turned on.

@@ -43,6 +43,18 @@ conversation, so ten reads of a window cost ten trees, though only the newest is
 
 ## Decision
 
+**Amendment 2026-12-12.** Keep large external catalogs within the same deferred tool mechanism.
+Use deterministic word matching over names, groups and descriptions for discovery. Show the
+namespaces available to search, require qualification for ambiguous short names, and offer
+corrections to invalid calls without executing guesses. Keep the active tools and loaded
+definitions subject to the existing policy and context budgets.
+
+**Amendment 2026-12-13.** Page long listings at complete tool boundaries. Match service and
+action terms together and show required arguments so the next call needs less guesswork.
+Use the same catalog for discovery and execution after task-specific exclusions. When a call
+fails validation give a bounded field path and schema guidance. Never repair and execute
+arguments on the model's behalf.
+
 1. **Deferred tools.** A `Tool` can be marked `deferred`, with a `group` for the catalog.
    Deferred tools are known to the controller and the policy, but their specs are not sent
    to the model until it loads them.
@@ -151,3 +163,6 @@ deferred tools.
 **Note (2026-12-05):** `computer__get_desktop_state` joined the core set. Asked what was on the
 screen, a model listed window titles, since the screenshot had to be found first. Without
 vision it says the model cannot see images and offers to read the windows.
+
+**Note (2026-12-12, ADR-0069):** `computer__list_apps` and `computer__hotkey` left the core set, and
+`computer__fill` takes the place of `set_value` in it.

@@ -197,3 +197,6 @@ what is on the page.
 **Note (2026-12-05):** [ADR-0042](0042-browser-choice-and-sign-in.md) lets the user choose the
 browser (Edge, Chrome or Brave, each with SPA's own profile) and adds a plain window for
 signing in where sites refuse an automated browser.
+
+**Note (2026-12-12):** [ADR-0069](0069-windows-as-data-and-filling-forms.md) adds `browser_fill`, which
+fills in several fields in one step and checks each one, and lists disabled buttons.

@@ -92,3 +92,11 @@ Option D, implemented in `integrations/windows_apps.py` and `tools/builtin/apps.
   first alphabetical shortcut.
 - **Revisit triggers:** macOS or Linux app-catalog support (ADR-0005), or Windows changing
   `AppsFolder` enumeration or `ApplicationFrameHost` window ownership.
+
+## Amendment (2026-12-14): closest-match fallback for minor spelling mismatches
+
+Exact substring search missed single-character typos in user requests (for example an extra letter
+at the end of an app name). When exact and substring matching return nothing, `find_app`,
+`launch_app`'s `Similar:` hint, `search_files`, `find_tools`, and `scene.find` now fall back to a
+shared stdlib similarity check (`shared/text.py:fuzzy_score`). Exact matches still come first, and
+`launch_app` never silently starts a guessed app — it only suggests the closest installed names.

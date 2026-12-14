@@ -1,6 +1,7 @@
 # ADR-0038: Computer use in harder windows: tabs, lists, dialogs and a harder suite
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0067](0067-using-the-real-mouse.md) (a real click for any
+  control when a press changed nothing, and "Use my mouse")
 - **Date:** 2026-12-04
 - **Related:** extends [ADR-0035](0035-grounded-computer-use.md) (grounded computer use, the
   real-app suite) and [ADR-0026](0026-computer-use-cua-driver.md) (cua-driver, background

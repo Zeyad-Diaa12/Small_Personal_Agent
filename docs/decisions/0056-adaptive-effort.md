@@ -97,3 +97,11 @@ Option C.
 - **Revisit** if measured profiles show thinking hurts more than it helps on some surface, if
   llama-server gains a real per-request thinking budget, or when ADR-0058 can swap models (rung
   2).
+
+## Amendment (2026-12-14): Rung 2 local-only step-up
+
+Rung 2 (`step_up`) is now wired through `ModelService` and `Agent`: when a local model hits
+repeated failures and a higher-rank local catalog model is already installed on disk and fits the
+machine's hardware, SPA temporarily loads that higher local model for the remainder of the task
+(auditing `model_step_up` and emitting `agent.effort` with `step_up`) and restores the user's
+configured model when the task ends. It never downloads weights and never switches to cloud.

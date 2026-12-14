@@ -1,6 +1,6 @@
 # ADR-0012: Permission and approval policy
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (a task grant can cover one app)
 - **Date:** 2026-11-30
 - **Related:** Q-011; [ADR-0011](0011-tool-description-format.md) (risk levels), Q-012 (agent events), [vision §5](../vision.md)
 

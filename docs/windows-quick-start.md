@@ -37,6 +37,38 @@ Later, **Settings → Getting started** shows a checklist of what is left, and *
 - Use the chat controls to pause or stop a task. The global **Ctrl+Alt+Shift+K** shortcut stops the agent by default; you can change it in **Settings → Shortcuts**. Choose **Quit SPA** from the character’s right-click menu when you want it to exit.
 - Ordinary local chats work offline after setup. Web tools and remote integrations require their own connection. You can revisit this walkthrough under **Settings → Getting started**.
 
+### Set a reminder or review an automation
+
+1. Open **Settings → Automations** and choose **Suggest** if you want a bubble beside
+   the character. **Notice** keeps updates in Inbox. **Off** stops checks.
+2. Ask in chat, for example “Remind me to look away from the screen every 20 minutes.”
+   When SPA proposes it, review the time and select **Notify me**. Choose **Approve**
+   to start, **Decline** to discard, or close the pop-up to decide later. Pending
+   proposals are also in **Inbox** and **Automations → Needs review**.
+3. The interval starts at approval. Check **Your automations** for the next run.
+   **Edit** changes a running reminder. **Pause** keeps its definition. **Remove**
+   asks for confirmation. For a replacement proposed in chat, the original stays in
+   place until you approve the change.
+
+If a reminder is silent, check both its delivery setting and the global mode. Existing
+**Inbox only** reminders stay silent. Quiet hours and focus can delay interruptions.
+On return, several updates can appear together. Open the group to see them in Inbox.
+
+An approved local task can run with **Act** enabled on AC power. The pilot supports
+one short local analysis, optionally reading one allowed text or Markdown file and
+creating a new text report. It can wake the local model. Review the exact paths and
+schedule first. A reminder's follow-up note alone never starts a model or runs tools.
+Pausing or rescheduling a task cancels queued work from the old schedule. Inbox shows
+the cancellation and keeps results of earlier runs. Open a finished report or an approved
+Ask Later step in its original chat. **Undo changes** appears while file changes remain reversible.
+
+**Connected apps** need a reviewed read operation for the specific account and tool.
+Connecting an MCP server alone does not enable background access. The preview ships
+without a production mail or messaging feed. For a supported feed, approval covers
+the displayed account, arguments, filters, pace and delivery. Revoke access under
+**Active MCP read grants**. An invitation opens a linked chat only when you choose
+to open it. SPA never sends a reply because a message arrived.
+
 ## 5. Let SPA work in app windows (optional)
 
 SPA can click, type and read inside other apps' windows. The program that does this,
@@ -46,16 +78,24 @@ cua-driver, comes with SPA, so there is nothing else to install.
 2. Turn on **Use app windows** and select **Save changes**. The page shows cua-driver as
    **included with SPA**, its telemetry as **off** and the connection as **connected**.
 3. Ask for something in a window that is already open, for example "In Calculator, work out
-   37 × 24 with its buttons." In **Manual** mode SPA asks before each click or keystroke, for the
-   current task at most.
+   37 × 24 with its buttons." In **Manual** mode SPA asks once to work in that app;
+   **Allow for this task** lets it click and type there until the task ends. It still asks each
+   time before it sends, deletes or pays.
 
 Good to know:
 
 - SPA reads windows as text. It looks at a screenshot only if you turn on vision under
-  **Settings → Model**, and it never saves screenshots.
-- Some older Windows apps ignore clicks in the background, for example their tabs and lists.
-  SPA then clicks for real: that window comes forward for about a second, then your window
-  gets the focus back. **Bring a window forward when needed** turns this off.
+  **Settings → Model**, when it needs one or when an action changed nothing. It never saves
+  screenshots. A password field or an incomplete window read blocks automatic capture.
+- When something only you know is missing, such as which app to use, SPA asks. Pick one of its
+  answers or type your own.
+- SPA normally works in the background, so your pointer doesn't move. When a press changes
+  nothing, it clicks once for real: that window comes forward for about a second, then your
+  window gets the focus back. It never repeats a button that pays, deletes or sends.
+  **Bring a window forward when needed** turns this off.
+- To show where it acts, SPA has a pointer of its own: a small gold arrow glides to each control
+  it clicks or types in. It never moves your mouse, clicks pass through it, and screenshots leave
+  it out. **Show SPA's pointer** turns it off.
 - SPA leaves password managers, sign-in and administrator prompts alone.
 - The small preview models make mistakes. Watch what SPA does, and stop it with
   your stop key (**Ctrl+Alt+Shift+K** by default) if it goes the wrong way.
@@ -86,6 +126,24 @@ Good to know:
   clipboard), it asks before sending to a site, once per site for the task.
 - **Clear browser data** on the same page deletes the sign-ins, cookies and history in SPA's
   browser.
+
+### Connect remote MCP services (optional)
+
+1. Open **Settings → Capabilities → MCP servers**.
+2. Under **Find a server**, browse or search the bundled list (works offline). Each card shows the
+   address it connects to, a **Docs** link, and whether it needs a key or no sign-in. Services SPA
+   can't connect yet, such as Gmail and Outlook, say why and what to use instead.
+3. Select **Connect** (or enter your API key when asked). For sign-in services, your browser opens
+   that service's authorization page; when you finish, the server is added, connected, and its tools
+   are ready — no URL to copy and no separate Save step. Select **Cancel** at any time while waiting
+   to leave nothing saved.
+4. To look beyond the bundled list, type in the same box and select **Search MCP Registry**. SPA
+   contacts `registry.modelcontextprotocol.io` only when you select it. SPA skips entries with
+   invalid server addresses and labels the remaining results as unverified. Check the host before
+   signing in or entering a key.
+5. **Your servers**, at the top of the page, lists what you connected. Use its switch to pause a
+   server, **Edit** to change it, or **Add custom server** for a program on this computer or your own
+   address. Every MCP tool starts at unknown risk, so SPA asks before running it.
 
 ## 7. Update SPA
 

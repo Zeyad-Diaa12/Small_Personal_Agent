@@ -66,3 +66,9 @@ Option B, plus an initiator on every policy check.
   running task into the policy context; until then every check runs as `user`, and the new
   copy rule is the only part of this ADR in force.
 - **Revisit** if the question shows for copies users clearly asked for.
+
+**Note (2026-12-11, Wave 3 / ADR-0064):** An approved, rehearsed Act routine bound to
+`(revision, dry_run_hash)` whose source and destination stay on one volume inside approved allowed
+folders without overwriting an existing file is exempt from `ask_unrequested_copy` during its
+rehearsed step execution, because the user explicitly approved the exact typed transfer pattern at
+rehearsal time and every change is journaled for Undo.

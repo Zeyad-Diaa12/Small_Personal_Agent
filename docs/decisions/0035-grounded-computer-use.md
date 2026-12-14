@@ -1,6 +1,6 @@
 # ADR-0035: Grounded computer use: labels, action reports, screenshot fallback and a real-app suite
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (a label that is not there, and text that did not go in)
 - **Date:** 2026-12-03
 - **Related:** extends [ADR-0026](0026-computer-use-cua-driver.md) (cua-driver),
   [ADR-0029](0029-deferred-tools.md) (tool catalog), [ADR-0030](0030-vision.md) (vision),
@@ -142,3 +142,20 @@ Window reads compact rows (dropping `id=` on named rows, `actions=[invoke]` and 
 window frame, and return up to 32,000 characters for text-only reads so overflow goes to
 `read_more` (ADR-0037) instead of being dropped at 6,000 characters. Reads with a screenshot
 stay capped at a 6,000-character row boundary with a `query` note.
+
+## Note (2026-12-12): a search never changes what SPA remembers
+
+`query` is no longer passed to cua-driver. The driver returned only the matching rows, SPA kept
+only those, and the next action by label failed or reached another control. SPA now always reads
+and keeps the whole window and filters only what it shows the model, whole words first. A field
+whose text has several lines is also kept as one row: the driver prints that text as it is, so
+the field was lost, and a line of its text could pass for a control. Two
+gaps stay: a text that imitates the end of a row, and change reports, which the driver makes by
+comparing lines, so a line of a field's text can still appear there as a control. Reading the
+driver's structured elements instead of its text would close both.
+
+## Note (2026-12-12): windows as data
+
+[ADR-0069](0069-windows-as-data-and-filling-forms.md) closes both gaps: windows are read from the driver's
+structured data, reports compare controls instead of lines, and numbers stay with their control. It
+also replaces `set_value` with `fill`, which has no "only field" fallback.

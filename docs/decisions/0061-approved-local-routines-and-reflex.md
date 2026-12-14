@@ -1,7 +1,7 @@
 # ADR-0061: Approved local routines, and a reflex path for proven skills
 
-- **Status:** Proposed
-- **Date:** 2026-12-10
+- **Status:** Accepted
+- **Date:** 2026-12-10 (Accepted 2026-12-11 after Wave 3 blocking safety evals passed)
 - **Deciders:** maintainer
 - **Related:** [ADR-0032](0032-skills.md), [ADR-0045](0045-undo-and-task-report.md),
   [ADR-0048](0048-skill-drafting-and-patching.md), [ADR-0057](0057-unrequested-copy-and-initiator.md),
@@ -53,6 +53,12 @@ Option B, in two parts.
 - Act never means "the model does whatever it decides" while the user is away.
 - Routines are only as good as their dry run; a changed folder or app makes one fail safely and
   say so in the inbox.
-- Status stays **Proposed** until routines are built and their safety cases pass; the Act level
-  of `proactivity_level` does nothing until then.
+- Accepted on 2026-12-11 after all blocking safety cases in `eval/tests/test_wave3_act_safety.py`
+  passed (busy deferral, mid-routine Stop, partial-write Undo, stale revision/hash rejection,
+  destination collision and cross-volume rejection, and Ask-later injection guards).
 - **Revisit** if users want routines that send or upload, which would need a new ADR.
+
+**Note (2026-12-11, ADR-0064):** Routines are stored as versioned structured step lists with typed
+evidence slots in `watches.db`, strictly separated from Markdown skills (ADR-0032, ADR-0048) so a
+model-drafted skill can never become executable code without an explicit user **Save as routine**
+action and dry-run rehearsal bound to `(revision, dry_run_hash)`.

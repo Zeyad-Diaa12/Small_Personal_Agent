@@ -152,6 +152,10 @@ instead of the site. With browser use on:
   default app's name, does not steer a later request. A browser the user names other than
   SPA's still goes to `open_url`. With browser use off, nothing changes.
 - The word lists for "browser" are in `shared/intents.py` (English and Arabic).
+- **Note (2026-12-14):** the other way round, `browser_open` is steered to `open_url` once when
+  the user's latest message names a browser other than SPA's, or asks for their own browser
+  ("my browser", also misspelled, or "متصفحي"). Told "use mail from inside <browser>", a small
+  and a large model both opened SPA's browser first.
 - **Checked** with the routing check on all five local models: every "in the browser" request,
   in English and Arabic, reached `browser_open`, two of them after one steer. In three real
   runs of the reported request on Qwen 3.5 2B, all three used SPA's browser, but none finished

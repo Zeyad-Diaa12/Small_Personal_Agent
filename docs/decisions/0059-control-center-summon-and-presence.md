@@ -78,7 +78,10 @@ Option B.
 - One keypress starts a task about what the user is looking at, without the clipboard.
 - A selection is a new way for outside text to reach the model; the taint rules (ADR-0041,
   ADR-0057) apply from the first step.
-- Apps without UI Automation text support give no selection; Summon still opens.
+- Apps without UI Automation text support give no selection; Summon still opens and the HUD
+  says the app does not share its selected text. The read starts at the focused control and
+  checks a few of its parents in the same app, because in browsers and document apps the
+  selection belongs to the document around the focus.
 - **Revisit** if users want the selection kept in the saved chat, or if the HUD's polling of the
   snapshot costs measurable CPU.
 
@@ -86,3 +89,10 @@ Option B.
 `companion.shortcuts.summon`, and the Summon key is edited in Settings → Shortcuts. An old value
 is moved over when the settings load; `Alt+Space`, Windows-key and single-modifier combos become
 the default. A new key is registered before the old one is released.
+
+**Note (2026-12-11, Wave 2 zero-token HUD and post-task chips):** When Summon opens with an
+opt-in text selection, deterministic code offers context chips (URL → Watch page, date/time →
+Remind me, path → Watch folder, text → Find in allowed folders / Summarize locally); non-model
+chips keep the local model in standby. After a task ends, at most one 0-token follow-up chip
+(such as "Watch this" or "Check back in 10 min") may appear inside that task's own chat, never
+pushed as a pop-up.

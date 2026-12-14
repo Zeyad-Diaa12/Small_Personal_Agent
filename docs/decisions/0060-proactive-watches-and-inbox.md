@@ -79,3 +79,49 @@ Option B.
   until it does, the firewall is in the policy but no watch run reaches it.
 - **Revisit** if users turn proactivity off because of noise (the contract failed), or if tier
   1 checks cost measurable battery.
+
+**Note (2026-12-11, Wave 2 proactivity amendments):**
+- **Generic revocable MCP read grants:** Carved out of §7 for watch polling only (never for watch
+  Act runs). A user may grant a specific connected non-CUA MCP tool background polling access,
+  bound to `(server_identity, tool_name, schema_hash, canonical_arguments_hash)` with fixed
+  arguments only (no evidence placeholders). An MCP `readOnlyHint` or ADR-0051 "Never ask"
+  override never confers this grant. Creation shows the destination, tool, and fixed arguments;
+  every polled call is audit-logged; changing the server identity, tool schema, or arguments
+  invalidates the grant; and Settings lists every active grant with a one-click Revoke button.
+- **`propose_watch` chat tool:** Built-in chat tool that creates watches strictly as `proposed`
+  (never `active`). In a tainted chat, the target and filters must appear in the user's own
+  words (reusing ADR-0057) or the proposal is refused; activation always requires user approval.
+- **Reminder lane:** `time` watches (including one-shot "check back" reminders) bypass cooldown
+  and the daily interrupt budget and stay pending to re-deliver once the user is free, while
+  still respecting quiet hours unless explicitly marked `urgent`.
+- **Display minimization for MCP/email notices:** Companion bubbles and HUD previews show only
+  source label, sender/title, and item count (no message body); full evidence is shown only on
+  Open.
+- **Explicit warm-only digest (§6):** Model-written prose digests run only on an explicit user
+  **Summarize** click in the inbox, warm-only, with zero tools, and abortable on foreground work.
+- **Quiet-hours bundle and local metrics:** Notices held during quiet hours release as one
+  grouped inbox card when quiet hours end. Local-only retention counters (opens, dismissals,
+  snoozes per watch) stay in `watches.db` and never leave the device.
+
+**Note (2026-12-11, Wave 3 / ADR-0064):** §7 is amended so an approved, rehearsed Act routine
+bound to `(revision, dry_run_hash)` may perform same-volume, no-overwrite file moves and renames
+between explicitly approved allowed folders (with full ADR-0045 Undo journaling and immediate halt
+on collision or path change), and so non-hard-gate `ask` steps may park in the frozen-argument
+**Ask later** inbox queue (never covering payments, deletes, or code execution).
+
+**Note (2026-12-12, changing existing watches):**
+- **`list_watches` and `remove_watch` chat tools:** SPA could propose a watch but could not see or
+  remove one, so it could not replace a reminder when asked. `list_watches` is read-only.
+  `remove_watch` is destructive: it asks every time, in Manual and Auto mode, and the card names
+  the watch and what it does. A name that fits several watches is refused with the choices; a
+  watch that changed after the card was shown is not removed. So §1 still holds: the user decides
+  every removal, and a watch run can use neither `propose_watch` nor `remove_watch` (§7).
+- **Editing:** Settings edits any watch in place, active ones included. Only the changed fields
+  are sent. A new target or filter starts a fresh baseline. Rename, pause and resume preserve
+  compatible Act approvals. Changing executable scope requires a new rehearsal. Changing a
+  connected read requires a fresh review and atomic replacement of its grant (ADR-0065).
+- **Reminder timing and delivery** follow [ADR-0065](0065-automation-authoring-and-scheduled-tasks.md).
+  Delays and intervals start at activation. Timers use their due time even on battery.
+  Inbox only stays silent. The companion confirms presentation separately from reading.
+  Resolved notices older than 90 days can be pruned on startup, except those retained for
+  an open approval, routine history or Undo.

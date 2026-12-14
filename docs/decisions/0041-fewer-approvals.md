@@ -1,6 +1,6 @@
 # ADR-0041: Fewer approvals: Auto asks for payments, deleting and the user's data
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (one answer per app)
 - **Date:** 2026-12-04
 - **Deciders:** project owner
 - **Related:** amends [ADR-0027](0027-approval-modes.md) (approval modes) and principle 3 of

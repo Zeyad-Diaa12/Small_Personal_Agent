@@ -1,6 +1,6 @@
 # ADR-0053: Fewer limits on the model
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0066](0066-one-approval-per-app-and-asking-the-user.md) (an app the user did not name)
 - **Date:** 2026-12-10
 - **Deciders:** maintainer
 - **Related:** [harness review](../research/2026-12-10-harness-review.md),
