@@ -36,7 +36,7 @@ from spa_model import ToolSpec
 from spa_core.config import McpServerSettings, mcp_url_problem
 from spa_core.integrations import mcp_oauth
 from spa_core.shared.text import shield
-from spa_core.storage.secrets import SecretStore
+from spa_core.storage.secrets import SecretStore, SecretsUnavailable
 from spa_core.storage.watches import canonical_hash
 from spa_core.tools.base import Tool, ToolFailed
 
@@ -161,13 +161,21 @@ class McpManager:
             for contract in polling_contracts
         }
         self._polling_operations: dict[str, McpPollingOperation] = {}
+        self._poll_generations: dict[str, str] = {}
         self.known_catalogs: set[str] = set()
 
     def credential_generation(self, server: McpServerSettings) -> str:
-        return self.secrets.get(f"mcp-poll/{server.id}") or "initial"
+        return (
+            self.secrets.get(f"mcp-poll/{server.id}")
+            or self._poll_generations.get(server.id)
+            or "initial"
+        )
 
     def change_poll_credentials(self, server: McpServerSettings) -> None:
-        self.secrets.set(f"mcp-poll/{server.id}", uuid.uuid4().hex)
+        generation = uuid.uuid4().hex
+        self._poll_generations[server.id] = generation
+        with contextlib.suppress(SecretsUnavailable):
+            self.secrets.set(f"mcp-poll/{server.id}", generation)
 
     def polling_operation(self, tool: Tool) -> McpPollingOperation | None:
         operation = self._polling_operations.get(tool.permission_key)

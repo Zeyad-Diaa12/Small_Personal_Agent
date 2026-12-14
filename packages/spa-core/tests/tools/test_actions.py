@@ -260,15 +260,27 @@ def test_task_app_catalog_caches_per_task(monkeypatch: pytest.MonkeyPatch) -> No
 def test_real_windows_packaged_catalog_finds_calculator_bypassing_builtin(
     tools, monkeypatch: pytest.MonkeyPatch, opened: list[str]
 ) -> None:
-    """Real-app catalog check (ADR-0063): Calculator resolves through the packaged COM catalog."""
-    from spa_core.integrations import windows_apps
+    """Real-app catalog check (ADR-0063): a real packaged app resolves through the COM catalog."""
+    from spa_core.integrations import code_hosts, windows_apps
 
     monkeypatch.setattr(apps, "BUILTIN_APPS", {})
+    monkeypatch.setattr(apps, "_start_menu_apps", lambda: {})
     monkeypatch.setattr(windows_apps, "running_windows", lambda: [])
-    found = tools["find_app"].run({"query": "Calculator"})
-    assert "Calculator" in found
-    out = tools["launch_app"].run({"name": "Calculator"})
-    assert out == "Started Calculator."
+    packaged = [
+        entry
+        for entry in windows_apps.packaged_apps()
+        if entry.kind == "packaged"
+        and "!" in entry.target
+        and entry.name.casefold() not in code_hosts.INTERPRETERS
+        and not any(tok in entry.name.casefold() for tok in ("powershell", "terminal", "cmd"))
+    ]
+    if not packaged:
+        pytest.skip("No non-shell packaged Shell AppsFolder apps installed on this Windows host")
+    preferred = next((e for e in packaged if e.name.casefold() == "calculator"), packaged[0])
+    found = tools["find_app"].run({"query": preferred.name})
+    assert preferred.name in found
+    out = tools["launch_app"].run({"name": preferred.name})
+    assert out == f"Started {preferred.name}."
     assert len(opened) == 1 and opened[0].startswith("shell:AppsFolder\\")
     assert "!" in opened[0]
 

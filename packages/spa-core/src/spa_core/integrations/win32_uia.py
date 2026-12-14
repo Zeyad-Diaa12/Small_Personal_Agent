@@ -66,18 +66,22 @@ def _same_control(wanted: Focusable, actual: Focusable) -> bool:
 
 def boxes(window: int, name: str) -> list[Focusable]:
     """The fields and boxes of ``window`` with exactly this name that can take the cursor."""
+    if sys.platform != "win32":
+        return []
     return _run(lambda: _boxes(window, name)) or []
 
 
 def focus(window: int, box: Focusable) -> bool:
     """Put the cursor in ``box``; True only when Windows then says it is there."""
+    if sys.platform != "win32":
+        return False
     return bool(_run(lambda: _focus(window, box)))
 
 
 def reveal(window: int, role: str, name: str, at: int, count: int) -> bool:
     """Scroll a control into sight when it is out of it; True when it was scrolled. It is the one
     at place ``at`` of the ``count`` with this role and name; with another count, nothing."""
-    if role not in _PRESSED or not name:
+    if sys.platform != "win32" or role not in _PRESSED or not name:
         return False
     return bool(_run(lambda: _reveal(window, _PRESSED[role], name, at, count)))
 
@@ -87,13 +91,15 @@ def contents(window: int, role: str, name: str) -> list[list[tuple[str, str]]] |
     role and name of every control really inside it. A window read leaves out boxes without a
     name, so it cannot tell where a dialog of a web page ends (2026-12-14). None when Windows
     does not answer."""
-    if role not in _ALL_TYPES.values() or not name:
+    if sys.platform != "win32" or role not in _ALL_TYPES.values() or not name:
         return None
     return _run(lambda: _contents(window, role, name))
 
 
 def focused(window: int) -> Focusable | None:
     """The control with the cursor, when it belongs to the program of ``window``."""
+    if sys.platform != "win32":
+        return None
     return _run(lambda: _focused(window))
 
 

@@ -20,6 +20,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterable
@@ -119,6 +120,8 @@ class _MemoryCountersEx2(_MemoryCounters):
 
 def _windows_memory(pid: int) -> tuple[int | None, int | None]:
     """Private and total resident bytes. Older Windows builds only report the latter."""
+    if sys.platform != "win32":
+        return None, None
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     open_process = kernel.OpenProcess
     open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -163,6 +166,8 @@ class _ProcessEntry(ctypes.Structure):
 
 
 def _windows_parents() -> dict[int, int] | None:
+    if sys.platform != "win32":
+        return None
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     snapshot = kernel.CreateToolhelp32Snapshot
     snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]

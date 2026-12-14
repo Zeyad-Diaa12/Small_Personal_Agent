@@ -15,6 +15,7 @@ import contextlib
 import difflib
 import os
 import shutil
+import sys
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
@@ -130,6 +131,8 @@ def verify_source(source: Path, expected: str | None) -> None:
 
 def _rename_observed(source: Path, destination: Path, expected: str) -> None:
     """Hold the Windows file against writes and replacement throughout check and rename."""
+    if sys.platform != "win32":
+        raise OSError("Windows only")
     import ctypes as ct
     from ctypes import wintypes as win
 

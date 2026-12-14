@@ -29,6 +29,8 @@ def annotate(image: Image, marks: list[Mark], *, logical_ratio: float = 1.0) -> 
 
 
 def _render(stack: ExitStack, image: Image, marks: list[Mark], logical_ratio: float) -> Image:
+    if sys.platform != "win32":
+        return image
     # GDI+ decodes only local browser and managed driver captures. Use an in-memory
     # COM stream for both directions and keep it alive for the lifetime of the bitmap.
     gdip = c.WinDLL("gdiplus")
