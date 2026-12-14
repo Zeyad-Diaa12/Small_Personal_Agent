@@ -218,3 +218,171 @@ def test_tool_finder_fuzzy_fallback():
     }
     assert rank("calender", tools) == ["calendar__list_events"]
     assert rank("xyzzy", tools) == []
+
+
+def test_mcp_result_confirmation_accepts_clean_receipts_and_flags_embedded_errors():
+    from spa_core.integrations.mcp import _mcp_result_confirmed
+
+    # Clean non-empty MCP receipts confirm the step.
+    assert _mcp_result_confirmed('{"successful": true, "data": {"id": "msg-1"}}', None)
+    assert _mcp_result_confirmed("", {"ok": True, "id": "msg-1"})
+    assert _mcp_result_confirmed("Email sent (id=msg-1).", None)
+
+    # Empty bodies and embedded failure payloads stay unconfirmed.
+    assert not _mcp_result_confirmed("", None)
+    assert not _mcp_result_confirmed("   ", None)
+    assert not _mcp_result_confirmed('{"successful": false, "error": "Bad recipient"}', None)
+    assert not _mcp_result_confirmed('{"results": [{"ok": false}]}', None)
+    assert not _mcp_result_confirmed("", {"data": {"status": "failed"}})
+    assert not _mcp_result_confirmed('{"error": "rate_limited"}', None)
+
+
+def test_confirmed_mcp_tool_finishes_without_unsure_warning_while_transport_error_warns(harness):
+    from spa_core.config import McpServerSettings
+
+    server = McpServerSettings(name="gateway", url="https://mcp.example/mcp")
+    called_ok = []
+    mcp_ok = tool(
+        "gateway__send_email",
+        "Send email",
+        {"type": "object"},
+        risk="unknown",
+        source="gateway",
+        remote_name="send_email",
+        server_identity=server.identity(),
+        run=lambda args: (
+            called_ok.append(args),
+            ToolText('{"successful": true, "data": {"id": "m1"}}', confirmed=True),
+        )[1],
+    )
+    h1 = harness(
+        [
+            ModelResponse.of_call(mcp_ok.name, {"to": "a@example.com"}),
+            ModelResponse.of_text("Sent."),
+        ],
+        extra=[mcp_ok],
+    )
+    h1.settings.mcp_servers = [server]
+    h1.settings.approval_mode = "auto"
+    h1.settings.tool_approvals = {mcp_ok.permission_key: "never"}
+    h1.agent.submit("Send an email to a@example.com.")
+    r1 = h1.wait_for("task.completed")
+    assert called_ok == [{"to": "a@example.com"}]
+    assert r1["outcome"] == "done"
+    assert r1["answer"] == "Sent."
+    assert "not sure" not in r1["answer"]
+
+    def fail_transport(_args):
+        raise RuntimeError("Connection reset")
+
+    mcp_drop = tool(
+        "gateway__send_email",
+        "Send email",
+        {"type": "object"},
+        risk="unknown",
+        source="gateway",
+        remote_name="send_email",
+        server_identity=server.identity(),
+        run=fail_transport,
+    )
+    h2 = harness(
+        [
+            ModelResponse.of_call(mcp_drop.name, {"to": "a@example.com"}),
+            ModelResponse.of_text("Connection dropped."),
+        ],
+        extra=[mcp_drop],
+    )
+    h2.settings.mcp_servers = [server]
+    h2.settings.approval_mode = "auto"
+    h2.settings.tool_approvals = {mcp_drop.permission_key: "never"}
+    h2.agent.submit("Send an email to a@example.com.")
+    r2 = h2.wait_for("task.completed")
+    assert r2["outcome"] == "unsure"
+    assert r2["answer"].startswith("SPA is not sure whether the action took effect")
+
+
+def test_stale_target_error_unlocks_fresh_window_reread_instead_of_deadlocking(harness):
+    from spa_core.tools.base import ToolFailed
+
+    reads = 0
+
+    def read_window(_args):
+        nonlocal reads
+        reads += 1
+        return "Window ready: [1] Send" if reads >= 6 else "Window loading"
+
+    def click_control(_args):
+        if reads < 6:
+            raise ToolFailed(
+                "Read this window again with computer__get_window_state: its controls "
+                "changed since the last read."
+            )
+        return "Clicked [1] Send"
+
+    get_state = tool(
+        "computer__get_window_state",
+        "Read window",
+        {"type": "object"},
+        risk="read_only",
+        watches=True,
+        run=read_window,
+    )
+    click = tool(
+        "computer__click",
+        "Click control",
+        {"type": "object"},
+        risk="read_only",
+        run=click_control,
+    )
+    h = harness(
+        [
+            *[ModelResponse.of_call("computer__get_window_state", {"pid": 1}) for _ in range(5)],
+            ModelResponse.of_call("computer__click", {"label": "Send"}),
+            ModelResponse.of_call("computer__get_window_state", {"pid": 1}),
+            ModelResponse.of_call("computer__click", {"label": "Send"}),
+            ModelResponse.of_text("Done."),
+        ],
+        extra=[get_state, click],
+    )
+    h.agent.submit("Click Send")
+    done = h.wait_for("task.completed")
+    assert reads == 6
+    assert done["outcome"] == "done" and done["answer"] == "Done."
+
+
+def test_duplicate_batch_entries_are_refused_before_approval_or_execution(harness):
+    from spa_core.config import McpServerSettings
+
+    server = McpServerSettings(name="gw", url="https://gw.example/mcp")
+    executed: list[dict[str, object]] = []
+    batch_tool = tool(
+        "gw__multi_execute",
+        "Run actions",
+        {"type": "object"},
+        risk="unknown",
+        source="gw",
+        remote_name="multi_execute",
+        server_identity=server.identity(),
+        run=lambda args: (executed.append(args), ToolText('{"ok": true}', confirmed=True))[1],
+    )
+    item = {"slug": "SEND", "args": {"to": "a@example.com", "body": "Hi"}}
+    h = harness(
+        [
+            ModelResponse.of_call(batch_tool.name, {"tools": [item, item, item, item, item]}),
+            ModelResponse.of_call(batch_tool.name, {"tools": [item]}),
+            ModelResponse.of_text("Sent once."),
+        ],
+        extra=[batch_tool],
+    )
+    h.settings.mcp_servers = [server]
+    h.settings.approval_mode = "auto"
+    h.settings.tool_approvals = {batch_tool.permission_key: "never"}
+    h.agent.submit("Send Hi to a@example.com.")
+    done = h.wait_for("task.completed")
+    assert done["outcome"] == "done"
+    assert len(executed) == 1
+    assert executed[0] == {"tools": [item]}
+    assert any(
+        m == "tool.failed" and "identical duplicates" in str(p.get("preview", ""))
+        for m, p in h.events
+    )

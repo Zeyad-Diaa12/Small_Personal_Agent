@@ -31,10 +31,10 @@
 {/if}
 
 <style>
-  .bar { display: flex; gap: 6px; align-items: center; padding: 8px 12px; border-top: 2px solid var(--line); background: var(--cream); flex: none; }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-top: 2px solid var(--line); background: var(--cream); flex: none; }
   .bar.stopped { background: var(--dest-soft); border-top-color: var(--dest); font-size: 12.5px; color: var(--dest-ink); justify-content: space-between; }
   .note { font-size: 12.5px; color: var(--muted); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .bar button { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
-  .grow { flex: 1; }
+  .bar button { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; min-height: 30px; padding: 4px 10px; }
+  .grow { flex: 1 1 8px; }
 </style>

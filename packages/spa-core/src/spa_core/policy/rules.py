@@ -28,6 +28,7 @@ from spa_core.policy.types import (
 from spa_core.shared.intents import mentions_clipboard
 from spa_core.shared.paths import is_inside, normalize, plain_local_path
 from spa_core.tools.base import Tool
+from spa_core.tools.discovery import fixed_lookup
 
 
 def _texts(value: Any) -> list[str]:
@@ -43,6 +44,17 @@ def _texts(value: Any) -> list[str]:
 
 def _may_carry_own_data(ctx: PolicyContext) -> bool:
     """Whether a sending call could carry the user's own data (ADR-0041)."""
+    if (
+        ctx.mode == "auto"
+        and ctx.initiator in ("user", "summon")
+        and ctx.tool.server_identity in ctx.trusted_sources
+        and ctx.risk in ("unknown", "read_only")
+        and not ctx.tool.always_ask
+        and fixed_lookup(ctx.tool, ctx.args, ctx.discovery_request or ctx.latest_words)
+    ):
+        # Only a fixed operation label can leave here. The usual trust, approval,
+        # destructive action and execution rules still apply.
+        return False
     shown = {k: v for k, v in ctx.args.items() if not k.startswith("_")}
     typed = ctx.tool.typed(ctx.args)
     # The user's own words are exempt only when they are all the text the call carries.

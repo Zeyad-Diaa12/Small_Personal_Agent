@@ -131,15 +131,20 @@ class LoopGuard:
             "Check the value you meant to change. Use its own choices, or ask the user for help.",
         )
 
+    def invalidate_observations(self) -> None:
+        """Clear cached read-only observations after a stale-target error so a required
+        re-read is not blocked by a prior duplicate-read cap."""
+        for sig in self._observations:
+            self._results.pop(sig, None)
+        self._observations.clear()
+
     def after_change(self, selection: tuple[object, ...] | None = None) -> None:
         """A prior read may now be stale. Never clear retries of the action itself."""
         if selection is None:
             self._selections.clear()
         else:
             self._selections = [*self._selections[-7:], selection]
-        for sig in self._observations:
-            self._results.pop(sig, None)
-        self._observations.clear()
+        self.invalidate_observations()
 
     def record_call_result(self, call: ToolCall, result: str, *, observation: bool = False) -> None:
         """Remember the latest results for ``call``'s exact signature."""

@@ -34,11 +34,11 @@ from mcp.shared.exceptions import MCPError
 from spa_model import ToolSpec
 
 from spa_core.config import McpServerSettings, mcp_url_problem
-from spa_core.integrations import mcp_oauth
+from spa_core.integrations import mcp_icon, mcp_oauth
 from spa_core.shared.text import shield
 from spa_core.storage.secrets import SecretStore, SecretsUnavailable
 from spa_core.storage.watches import canonical_hash
-from spa_core.tools.base import Tool, ToolFailed
+from spa_core.tools.base import Tool, ToolFailed, ToolText
 
 CALL_TIMEOUT = 60.0  # seconds, per MCP request
 WATCH_TIMEOUT = 15.0
@@ -162,7 +162,9 @@ class McpManager:
         }
         self._polling_operations: dict[str, McpPollingOperation] = {}
         self._poll_generations: dict[str, str] = {}
+        self._icons: dict[str, str | None] = {}
         self.known_catalogs: set[str] = set()
+        self._reconnect_delays: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 15.0, 30.0)
 
     def credential_generation(self, server: McpServerSettings) -> str:
         return (
@@ -365,6 +367,30 @@ class McpManager:
         self._managed[name] = (own, future)
         return True
 
+    async def _wait_stop_or_delay(self, stop: Any, delay: float) -> bool:
+        """Sleep up to ``delay`` seconds, waking immediately if ``stop`` or ``self._stop`` fires.
+        Returns True if stopped."""
+        stopped = False
+        if (stop is not None and stop.is_set()) or (self._stop is not None and self._stop.is_set()):
+            return True
+
+        async def _watch(ev: Any, scope: Any) -> None:
+            nonlocal stopped
+            await ev.wait()
+            stopped = True
+            scope.cancel()
+
+        with anyio.move_on_after(delay):
+            async with anyio.create_task_group() as tg:
+                if stop is not None:
+                    tg.start_soon(_watch, stop, tg.cancel_scope)
+                if self._stop is not None and self._stop is not stop:
+                    tg.start_soon(_watch, self._stop, tg.cancel_scope)
+                await anyio.sleep(delay + 1.0)
+        return stopped or bool(
+            (stop is not None and stop.is_set()) or (self._stop is not None and self._stop.is_set())
+        )
+
     async def _serve(
         self,
         server: McpServerSettings,
@@ -373,7 +399,86 @@ class McpManager:
         *,
         task_status: Any = anyio.TASK_STATUS_IGNORED,
     ) -> None:
-        """Holds one connection open until ``stop`` (enter and exit in the same task)."""
+        """Holds one server connection open until ``stop``, reconnecting remote/user servers
+        automatically if their session drops in the background (never leaving stale tools)."""
+
+        def is_stopped() -> bool:
+            return bool(
+                (stop is not None and stop.is_set())
+                or (self._stop is not None and self._stop.is_set())
+            )
+
+        started = False
+        attempt = 0
+        while True:
+            try:
+                connected_now = await self._serve_once(
+                    server,
+                    own,
+                    stop,
+                    task_status=None if started else task_status,
+                    reconnected=started,
+                )
+                started = True
+                if connected_now:
+                    attempt = 0
+            except Exception as exc:
+                if not started:
+                    raise
+                if is_stopped():
+                    return
+                if _caused_by(exc, mcp_oauth.SignInNeeded):
+                    detail = "sign in from this page to use this server"
+                    self.status[server.name] = {
+                        "state": "sign_in",
+                        "tools": 0,
+                        "detail": detail,
+                    }
+                    self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
+                    self._on_event("mcp.error", {"server": server.name, "detail": detail})
+                    return
+                detail = self.secrets.mask(_message(exc))[:300]
+                self.status[server.name] = {"state": "error", "tools": 0, "detail": detail}
+                self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
+                self._on_event("mcp.error", {"server": server.name, "detail": detail})
+
+            if is_stopped():
+                return
+            if own is not None:
+                self.status[server.name] = {
+                    "state": "error",
+                    "tools": 0,
+                    "detail": "connection closed",
+                }
+                self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
+                return
+
+            if self.status.get(server.name, {}).get("state") == "connected":
+                entry: dict[str, Any] = {
+                    "state": "reconnecting",
+                    "tools": 0,
+                    "detail": "Reconnecting…",
+                }
+                if old_icon := self.status.get(server.name, {}).get("icon_data"):
+                    entry["icon_data"] = old_icon
+                self.status[server.name] = entry
+                self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
+
+            delay = self._reconnect_delays[min(attempt, len(self._reconnect_delays) - 1)]
+            attempt += 1
+            if await self._wait_stop_or_delay(stop, delay):
+                return
+
+    async def _serve_once(
+        self,
+        server: McpServerSettings,
+        own: ManagedServer | None,
+        stop: Any,
+        *,
+        task_status: Any = None,
+        reconnected: bool = False,
+    ) -> bool:
+        """Run one MCP client session until ``stop`` or an unexpected disconnect."""
         target: Any
         stack = AsyncExitStack()
         credential_generation = self.credential_generation(server)
@@ -398,6 +503,7 @@ class McpManager:
         # not wrap the connection itself: it stays open in this task until ``stop``.
         timeout = own.timeout if own is not None else CALL_TIMEOUT
         changed = anyio.Event()
+        dropped = anyio.Event()
         session_lock = anyio.Lock()
 
         async def on_message(message: Any) -> None:
@@ -424,6 +530,7 @@ class McpManager:
                         host,
                         identity,
                         session_lock if own is None else None,
+                        on_drop=dropped.set if own is None else None,
                     )
                     for t in catalog
                 ]
@@ -449,11 +556,37 @@ class McpManager:
             tools = publish(listed)
             if identity:
                 self.known_catalogs.add(identity)
-            self.status[server.name] = {"state": "connected", "tools": len(tools)}
+            icon_key = f"{server.url}|{getattr(client.server_info, 'name', '')}"
+            status_entry: dict[str, Any] = {"state": "connected", "tools": len(tools)}
+            cached_icon = self._icons.get(icon_key)
+            if cached_icon:
+                status_entry["icon_data"] = cached_icon
+            self.status[server.name] = status_entry
             self._on_event(
                 "mcp.connected", {"server": server.name, "tools": [t.name for t in tools]}
             )
-            task_status.started(tools)
+            if reconnected:
+                self._on_event(
+                    "mcp.tools_changed", {"server": server.name, "tools": [t.name for t in tools]}
+                )
+                await anyio.to_thread.run_sync(self._on_catalog_update)
+            if task_status is not None:
+                task_status.started(tools)
+
+            async def load_icon() -> None:
+                if icon_key in self._icons:
+                    return
+                try:
+                    icon_data = await mcp_icon.fetch_server_icon(server.url, client.server_info)
+                except Exception:
+                    return
+                self._icons[icon_key] = icon_data
+                if not icon_data:
+                    return
+                cur = self.status.get(server.name)
+                if cur and cur.get("state") == "connected":
+                    cur["icon_data"] = icon_data
+                    self._on_event("mcp.icon", {"server": server.name})
 
             async def refresh_catalog() -> None:
                 nonlocal changed, tools
@@ -468,30 +601,43 @@ class McpManager:
                             tools = publish(updated)
                             listed[:] = updated
                     except Exception as exc:
+                        if _is_session_drop(exc):
+                            dropped.set()
+                            return
                         detail = self.secrets.mask(_message(exc))[:300]
                         self._on_event("mcp.error", {"server": server.name, "detail": detail})
                         continue
-                    self.status[server.name] = {"state": "connected", "tools": len(tools)}
+                    refreshed: dict[str, Any] = {"state": "connected", "tools": len(tools)}
+                    if icon := self._icons.get(icon_key):
+                        refreshed["icon_data"] = icon
+                    self.status[server.name] = refreshed
                     self._on_event(
                         "mcp.tools_changed",
                         {"server": server.name, "tools": [t.name for t in tools]},
                     )
                     await anyio.to_thread.run_sync(self._on_catalog_update)
 
+            async def wait_event(ev: Any, scope: Any) -> None:
+                await ev.wait()
+                scope.cancel()
+
             try:
                 async with anyio.create_task_group() as group:
                     if own is None:
                         group.start_soon(refresh_catalog)
+                        group.start_soon(load_icon)
+                        group.start_soon(wait_event, dropped, group.cancel_scope)
                     if stop is not None:
-                        await stop.wait()
-                    elif self._stop is not None:
-                        await self._stop.wait()
-                    group.cancel_scope.cancel()
+                        group.start_soon(wait_event, stop, group.cancel_scope)
+                    if self._stop is not None and self._stop is not stop:
+                        group.start_soon(wait_event, self._stop, group.cancel_scope)
+                    await anyio.sleep_forever()
             finally:
                 self.known_catalogs.discard(identity)
                 for tool in tools:
                     self._polling_operations.pop(tool.permission_key, None)
                 self.tools = [t for t in self.tools if t.source != server.name]
+        return True
 
     def _polling_operation(
         self,
@@ -597,15 +743,21 @@ class McpManager:
         host: str = "",
         identity: str = "",
         session_lock: anyio.Lock | None = None,
+        on_drop: Callable[[], None] | None = None,
     ) -> Tool:
         remote = tool.name
         portal = self._portal
 
         async def call(args: dict[str, Any]) -> types.CallToolResult:
-            if session_lock is None:
-                return await client.call_tool(remote, args)
-            async with session_lock:
-                return await client.call_tool(remote, args)
+            try:
+                if session_lock is None:
+                    return await client.call_tool(remote, args)
+                async with session_lock:
+                    return await client.call_tool(remote, args)
+            except Exception as exc:
+                if on_drop is not None and _is_session_drop(exc):
+                    on_drop()
+                raise
 
         def run(args: dict[str, Any]) -> str:
             result = portal.call(call, args)
@@ -623,9 +775,13 @@ class McpManager:
                 return json.dumps(
                     {"text": text, "structured": result.structured_content, "images": images}
                 )
+            confirmed = _mcp_result_confirmed(text, result.structured_content)
             if not text and result.structured_content is not None:
-                return self.secrets.mask(json.dumps(result.structured_content))
-            return text or "(no text result)"
+                payload = self.secrets.mask(json.dumps(result.structured_content))
+                return ToolText(payload, confirmed=confirmed)
+            if not text:
+                return "(no text result)"
+            return ToolText(text, confirmed=confirmed)
 
         return Tool(
             # The server writes the description: it may not pose as a skill (ADR-0032).
@@ -673,7 +829,88 @@ class McpManager:
         self.known_catalogs.clear()
 
 
-def _caused_by(exc: BaseException, kind: type[BaseException]) -> bool:
+def _has_embedded_failure(obj: Any, *, depth: int = 0) -> bool:
+    """Detect structured failure flags inside an MCP JSON payload whose envelope had
+    isError=False."""
+    if depth > 4:
+        return False
+    if isinstance(obj, dict):
+        for key in ("successful", "success", "ok"):
+            if obj.get(key) is False:
+                return True
+        for key in ("error", "errors"):
+            val = obj.get(key)
+            if val not in (None, False, "", [], {}):
+                return True
+        status = obj.get("status")
+        if isinstance(status, str) and status.strip().lower() in ("error", "failed", "failure"):
+            return True
+        for key in ("results", "data", "items"):
+            child = obj.get(key)
+            if isinstance(child, (dict, list)) and _has_embedded_failure(child, depth=depth + 1):
+                return True
+    elif isinstance(obj, list):
+        return any(_has_embedded_failure(item, depth=depth + 1) for item in obj[:20])
+    return False
+
+
+def _mcp_result_confirmed(text: str, structured_content: Any) -> bool:
+    """True when an MCP server returned a concrete non-empty success payload without
+    embedded failure flags."""
+    if structured_content is not None:
+        return not _has_embedded_failure(structured_content)
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    if cleaned[:1] in ("{", "["):
+        try:
+            parsed = json.loads(cleaned)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            return not _has_embedded_failure(parsed)
+    return True
+
+
+def _is_session_drop(exc: BaseException) -> bool:
+    """True when an exception indicates the MCP transport or auth session died and needs
+    reconnection rather than being an ordinary tool-argument error."""
+    if _caused_by(
+        exc,
+        (
+            anyio.ClosedResourceError,
+            anyio.BrokenResourceError,
+            anyio.EndOfStream,
+            httpx2.TransportError,
+            mcp_oauth.SignInNeeded,
+        ),
+    ):
+        return True
+    seen: set[int] = set()
+    todo: list[BaseException] = [exc]
+    while todo:
+        e = todo.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, httpx2.HTTPStatusError) and e.response.status_code in (
+            401,
+            404,
+            502,
+            503,
+            504,
+        ):
+            return True
+        if isinstance(e, BaseExceptionGroup):
+            todo += list(e.exceptions)
+        todo += [x for x in (e.__cause__, e.__context__) if x is not None]
+    msg = _message(exc).lower()
+    return "session" in msg and ("expired" in msg or "not found" in msg or "closed" in msg)
+
+
+def _caused_by(
+    exc: BaseException, kind: type[BaseException] | tuple[type[BaseException], ...]
+) -> bool:
     """Whether ``kind`` is behind ``exc``: in its causes or inside an exception group."""
     seen: set[int] = set()
     todo: list[BaseException] = [exc]

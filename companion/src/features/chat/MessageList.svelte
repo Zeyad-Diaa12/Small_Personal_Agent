@@ -7,11 +7,12 @@
   import { openSettings } from "../../platform/window";
   import Dots from "../../ui/Dots.svelte";
   import Icon from "../../ui/Icon.svelte";
+  import { splitLeadingNotice } from "../../ui/markdown";
   import RichText from "../../ui/RichText.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
   import LearningCard from "./LearningCard.svelte";
   import WaitingCard from "./WaitingCard.svelte";
-  import { SUGGESTIONS, speakerLabel, when } from "./format";
+  import { SUGGESTIONS, groupChatRows, speakerLabel, when } from "./format";
   import TaskReport from "./TaskReport.svelte";
   import ToolSteps from "./ToolSteps.svelte";
 
@@ -37,6 +38,7 @@
     return (
       trimmed.startsWith("SPA is not sure") ||
       trimmed.startsWith("SPA did not send") ||
+      trimmed.startsWith("SPA found no evidence") ||
       trimmed.startsWith("SPA غير متأكد") ||
       trimmed.startsWith("لم يرسل SPA") ||
       trimmed.includes("(SPA is not sure this is finished.") ||
@@ -55,20 +57,9 @@
         : core.status || "Working",
   );
 
-  // Consecutive tool steps are shown together, as one small timeline.
-  type Row = { kind: "tools"; items: ChatItem[]; key: string } | { kind: "one"; item: ChatItem; key: string };
-  const rows = $derived.by(() => {
-    const out: Row[] = [];
-    core.chat.forEach((item, i) => {
-      const key = `${item.time}:${i}`;
-      const last = out[out.length - 1];
-      if (item.kind === "tool") {
-        if (last?.kind === "tools") last.items.push(item);
-        else out.push({ kind: "tools", items: [item], key });
-      } else out.push({ kind: "one", item, key });
-    });
-    return out;
-  });
+  // Consecutive turn work (thinking notes, tool calls, commands, recalls) is grouped into
+  // one collapsible dropdown above the final answer.
+  const rows = $derived(groupChatRows(core.chat));
 
   // Manual "Save as skill" trigger on completed multi-step tasks (ADR-0048).
   let savingSkill = $state<Record<string, "working" | "done" | string>>({});
@@ -150,11 +141,11 @@
   {/if}
 
   {#each rows as row (row.key)}
-    {#if row.kind === "tools"}
+    {#if row.kind === "activity"}
       <ToolSteps items={row.items} />
     {:else if row.item.kind === "user"}
       <div class="msg user">
-        {#if row.item.text}<span>{row.item.text}</span>{/if}
+        {#if row.item.text}<span dir="auto">{row.item.text}</span>{/if}
         {#if row.item.attachments?.length}
           <!-- Names only: attached images and selections are never stored in full. -->
           <ul class="attached" aria-label="Attached">
@@ -179,7 +170,16 @@
               </button>
             {/if}
           {:else}
-            <RichText text={item.text} />
+            {@const parts = splitLeadingNotice(item.text)}
+            {#if parts.notice}
+              <div class="reply-notice" role="status">
+                <Icon name="warn" size={12} />
+                <span>{parts.notice}</span>
+              </div>
+            {/if}
+            {#if parts.body}
+              <RichText text={parts.body} />
+            {/if}
           {/if}
           {#if item.outcome === "unsure" && !alreadyExplainsUnsure(item.text)}
             <p class="unsure-note"><Icon name="warn" size={11} /> Could not confirm the final result — please check.</p>
@@ -313,8 +313,14 @@
   }
   .drop-tip :global(svg) { color: var(--brown); }
   .log :global(button) { user-select: none; }
-  .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 88%; }
+  .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; max-width: 100%; }
   .reply .msg { max-width: 100%; }
+  .reply-notice {
+    display: flex; align-items: flex-start; gap: 7px; margin: 0 0 9px; padding: 7px 9px;
+    font-size: 11.5px; font-weight: 650; line-height: 1.45;
+    background: var(--warn-soft); border: 2px solid var(--gold); color: var(--warn-ink);
+  }
+  .reply-notice :global(svg) { flex: none; margin-top: 2px; color: var(--warn-ink); }
   .unsure-note {
     display: flex; align-items: center; gap: 5px; margin: 7px 0 0; padding: 5px 7px;
     font-size: 11px; font-weight: 650; background: var(--warn-soft); border: 1px solid var(--gold); color: var(--warn-ink);
@@ -352,14 +358,14 @@
   /* messages: pixel-cornered cards */
   .msg {
     --c: 3px;
-    font-size: 13px; line-height: 1.55; max-width: 88%; min-width: 0; overflow-wrap: anywhere; padding: 9px 12px;
+    font-size: 13.5px; line-height: 1.6; max-width: 92%; min-width: 0; overflow-wrap: anywhere; padding: 10px 13px;
     clip-path: polygon(0 var(--c), var(--c) var(--c), var(--c) 0, calc(100% - var(--c)) 0, calc(100% - var(--c)) var(--c), 100% var(--c),
       100% calc(100% - var(--c)), calc(100% - var(--c)) calc(100% - var(--c)), calc(100% - var(--c)) 100%, var(--c) 100%,
       var(--c) calc(100% - var(--c)), 0 calc(100% - var(--c)));
   }
   .msg.user { align-self: flex-end; background: var(--navy); color: var(--cream); }
   /* Only the user's words keep their line breaks; the markup around them must not add any. */
-  .msg.user > span { white-space: pre-wrap; }
+  .msg.user > span { display: block; white-space: pre-wrap; font-size: 14px; text-align: start; }
   .attached { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
   .msg.user span + .attached { margin-top: 6px; }
   .attached li {
@@ -367,7 +373,9 @@
     background: rgba(255, 255, 255, 0.12); color: var(--cream); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .attached li :global(svg) { color: var(--gold); flex: none; }
-  .msg.agent { align-self: flex-start; background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--line); }
+  .msg.agent { align-self: flex-start; background: var(--surface-raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+  .reply .msg.agent { padding: 13px 16px; max-width: 100%; }
+  @media (max-width: 480px) { .reply .msg.agent { padding: 11px 12px; } }
   .msg.error { align-self: stretch; max-width: none; background: var(--dest-soft); border: 2px solid var(--dest); padding: 9px 12px; color: var(--dest-ink); clip-path: none; }
   .msg.error b { display: block; font-size: 13px; }
   .msg.error p { margin: 3px 0 0; font-size: 12.5px; }

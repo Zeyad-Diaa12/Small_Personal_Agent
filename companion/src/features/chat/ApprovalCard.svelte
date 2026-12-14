@@ -4,7 +4,7 @@
   import { core } from "../../core/client.svelte";
   import type { Approval, ApprovalPreviewDiff } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
-  import { argRows, label, RISK, scopeLabel } from "./format";
+  import { argRows, formattedArgs, label, RISK, scopeLabel } from "./format";
 
   type ApprovalWithMeta = Approval & {
     model_label?: string | null;
@@ -25,9 +25,13 @@
   let sending = $state(false);
   const r = $derived(RISK[a.risk] ?? RISK.unknown);
   const rows = $derived(argRows(a.arguments));
-  // The last button is the main one: usually the smallest allowance. For working in an app it is
+  const prettyRows = $derived(formattedArgs(a.arguments));
+  // The last scope is the main CTA: usually the smallest allowance. For working in an app it is
   // the whole task, because asking again for every click was what users gave up on (ADR-0066).
   const scopes = $derived(a.app_session ? a.scopes : [...a.scopes].reverse());
+  const primaryScope = $derived(scopes[scopes.length - 1] ?? "once");
+  const secondaryScopes = $derived(scopes.slice(0, -1));
+  const targetName = $derived(a.app_session ? undefined : a.for_app || a.for_site);
   const effectiveModelLabel = $derived(a.model_label ?? modelLabel ?? null);
   const effectiveIsCloud = $derived(Boolean(a.is_cloud || a.cloud || (!a.model_label && isCloud)));
   const modelBadge = $derived.by(() => {
@@ -75,7 +79,7 @@
 
 <div class="approval tone-{r.tone}" role="group" aria-label="Approval needed">
   <div class="ahead">
-    <Icon name="shield" size={14} />
+    <span class="ahead-icon" aria-hidden="true"><Icon name="shield" size={14} /></span>
     <span class="title">
       {#if a.app_session}Let SPA work in <b>{a.for_app}</b>?{:else}Allow <b>{label(a.tool)}</b>?{/if}
     </span>
@@ -117,39 +121,65 @@
         {/if}
       </div>
     {/if}
-    {#if rows.length || a.app_session}
-      <dl>
+    {#if prettyRows.length || a.app_session}
+      <div class="arg-box">
         {#if a.app_session}
-          <dt>First step</dt><dd>{[label(a.tool), ...rows.map(([k, v]) => `${k}: ${v}`)].join(" · ")}</dd>
+          <div class="arg-entry">
+            <span class="arg-k">First step</span>
+            <code class="arg-v">{[label(a.tool), ...rows.map(([k, v]) => `${k}: ${v}`)].join(" · ")}</code>
+          </div>
         {:else}
-          {#each rows as [k, v]}
-            <dt>{k}</dt><dd>{v}</dd>
+          {#each prettyRows as row (row.key)}
+            <div class="arg-entry" class:multiline={row.multiline}>
+              <span class="arg-k">{row.key}</span>
+              {#if row.multiline}
+                <pre class="arg-pre">{row.value}</pre>
+              {:else}
+                <code class="arg-v">{row.value}</code>
+              {/if}
+            </div>
           {/each}
         {/if}
-      </dl>
+      </div>
     {/if}
     <div class="actions">
-      <button class="ghost" disabled={sending} onclick={() => respond("reject")}>Reject</button>
-      <!-- The allow answers stay together: wrapped, "Allow once" sat alone under Reject. -->
-      <div class="allow">
-        {#each scopes as s, i}
-          {@const isPrimary = i === scopes.length - 1}
-          <button
-            class:primary={isPrimary && r.tone !== "dest"}
-            class:danger={isPrimary && r.tone === "dest"}
-            disabled={sending}
-            onclick={() => respond("approve", s)}
-          >
-            {scopeLabel(s, a.app_session ? undefined : a.for_app || a.for_site)}
-          </button>
-        {/each}
+      <div class="primary-row">
+        <button type="button" class="ghost reject-btn" disabled={sending} onclick={() => respond("reject")}>Reject</button>
+        <button
+          type="button"
+          class:primary={r.tone !== "dest"}
+          class:danger={r.tone === "dest"}
+          disabled={sending}
+          onclick={() => respond("approve", primaryScope)}
+        >
+          {scopeLabel(primaryScope, targetName)}
+        </button>
       </div>
+      {#if secondaryScopes.length}
+        <div class="secondary-row" class:single={secondaryScopes.length === 1}>
+          {#each secondaryScopes as s (s)}
+            <button
+              type="button"
+              class="ghost scope-btn"
+              disabled={sending}
+              onclick={() => respond("approve", s)}
+            >
+              {scopeLabel(s, targetName)}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
   </div>
 </div>
 
 <style>
   .approval {
+    container-type: inline-size;
+    align-self: stretch;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
     background: var(--surface-raised);
     border: 2px solid var(--navy);
     box-shadow: var(--shadow-card);
@@ -159,78 +189,259 @@
     box-shadow: 3px 3px 0 rgba(166, 61, 45, 0.26);
   }
   .ahead {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 11px; color: #fff; background: var(--unk); font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    color: #fff;
+    background: var(--unk);
+    font-size: 13px;
+    min-width: 0;
   }
-  .title { min-width: 0; overflow-wrap: anywhere; }
+  .ahead-icon {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+  }
+  .title {
+    flex: 1 1 auto;
+    min-width: 0;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
   .tone-ok .ahead { background: var(--ok); }
   .tone-rev .ahead { background: var(--rev); }
   .tone-sens .ahead { background: var(--sens); }
   .tone-dest .ahead { background: var(--dest); }
   .risk {
-    margin-left: auto; font-size: 10px; font-weight: 800; text-transform: uppercase;
-    letter-spacing: 0.06em; background: rgba(0, 0, 0, 0.22); padding: 2px 7px; white-space: nowrap;
+    flex: none;
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    background: rgba(0, 0, 0, 0.22);
+    padding: 3px 7px;
+    white-space: nowrap;
   }
-  .abody { padding: 11px 12px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .abody {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
   .model-badge {
-    display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 0; padding: 3px 8px;
-    font-size: 11px; font-weight: 800; letter-spacing: 0.02em;
-    background: var(--ok-soft); color: var(--ok); border: 2px solid var(--ok);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    align-self: flex-start;
+    max-width: 100%;
+    margin: 0;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    background: var(--ok-soft);
+    color: var(--ok);
+    border: 2px solid var(--ok);
+    overflow-wrap: anywhere;
   }
   .model-badge.cloud {
-    background: #1d3c68; color: #ffffff; border-color: #122645;
+    background: #1d3c68;
+    color: #ffffff;
+    border-color: #122645;
   }
-  .why { margin: 0; font-size: 12.5px; color: var(--ink); line-height: 1.48; overflow-wrap: anywhere; }
+  .why {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink);
+    line-height: 1.48;
+    overflow-wrap: anywhere;
+  }
   .preview {
-    background: var(--paper); border: 2px solid var(--navy-border); font-size: 11.5px;
-    display: flex; flex-direction: column;
+    background: var(--paper);
+    border: 2px solid var(--navy-border);
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
   }
   .preview-head {
-    display: flex; align-items: center; gap: 8px; padding: 4px 8px;
-    background: var(--cream); border-bottom: 1px solid var(--line);
-    font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--navy);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 9px;
+    background: var(--cream);
+    border-bottom: 1px solid var(--line);
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--navy);
   }
   .preview-sum { margin-left: auto; text-transform: none; font-weight: 650; color: var(--muted); }
   .preview-files {
-    list-style: none; margin: 0; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px;
-    max-height: 110px; overflow-y: auto;
+    list-style: none;
+    margin: 0;
+    padding: 6px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 110px;
+    overflow-y: auto;
   }
   .preview-files li { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex-wrap: wrap; }
   .preview-files code {
-    font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; color: var(--ink); overflow-wrap: anywhere;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
   }
   .pkind {
-    font-size: 9.5px; font-weight: 800; text-transform: uppercase; padding: 1px 5px;
-    background: var(--cream); color: var(--navy); border: 1px solid var(--line-strong);
+    font-size: 9.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    padding: 1px 5px;
+    background: var(--cream);
+    color: var(--navy);
+    border: 1px solid var(--line-strong);
   }
   .pkind-deleted, .pkind-permanent { background: var(--dest-soft); color: var(--dest-ink); border-color: var(--dest); }
   .pkind-created { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
   .pdetail { font-size: 11px; color: var(--muted); }
   .preview-diff {
-    margin: 0; padding: 6px 8px; max-height: 140px; overflow: auto;
-    font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; line-height: 1.4;
-    background: var(--surface); border-top: 1px solid var(--line);
+    margin: 0;
+    padding: 6px 9px;
+    max-height: 140px;
+    overflow: auto;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
   }
   .dline { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
   .dline.add { background: var(--ok-soft); color: var(--ok); }
   .dline.del { background: var(--dest-soft); color: var(--dest-ink); }
   .egress {
-    display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 7px 9px;
-    font-size: 12px; line-height: 1.42; color: var(--navy);
-    background: var(--warn-soft); border: 2px solid var(--gold); overflow-wrap: anywhere;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    padding: 7px 10px;
+    font-size: 12px;
+    line-height: 1.42;
+    color: var(--navy);
+    background: var(--warn-soft);
+    border: 2px solid var(--gold);
+    overflow-wrap: anywhere;
   }
   .egress :global(svg) { flex: none; margin-top: 2px; color: var(--warn-ink); }
-  dl {
-    margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px;
-    font-size: 12px; padding: 8px 10px; background: var(--paper); border: 2px solid var(--cream);
-    max-height: 170px; overflow-y: auto;
+
+  .arg-box {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 10px;
+    background: var(--paper);
+    border: 2px solid var(--cream);
+    max-height: 190px;
+    overflow-y: auto;
+    min-width: 0;
   }
-  dt { color: var(--muted); font-weight: 650; text-transform: capitalize; }
-  dd {
-    margin: 0; font-family: "Cascadia Mono", Consolas, monospace;
-    font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; color: var(--ink);
+  .arg-entry {
+    display: grid;
+    grid-template-columns: minmax(64px, 34%) minmax(0, 1fr);
+    gap: 4px 10px;
+    align-items: baseline;
+    min-width: 0;
   }
-  .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
-  .actions button { padding: 5px 10px; min-height: 30px; }
-  .allow { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .arg-entry.multiline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .arg-k {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: capitalize;
+    overflow-wrap: anywhere;
+  }
+  .arg-v {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .arg-pre {
+    margin: 0;
+    padding: 6px 8px;
+    max-height: 120px;
+    overflow: auto;
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* Deterministic, overflow-proof action grid at both 360px and 480px+ widths. */
+  .actions {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-top: 10px;
+    border-top: 2px solid var(--cream);
+    min-width: 0;
+  }
+  .primary-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+    gap: 8px;
+    min-width: 0;
+  }
+  .secondary-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+  }
+  .secondary-row.single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .actions button {
+    width: 100%;
+    min-width: 0;
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: break-word;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .scope-btn {
+    background: var(--paper);
+    border-color: var(--line-strong);
+    color: var(--navy);
+  }
+  .scope-btn:hover:not(:disabled) {
+    background: var(--gold-soft);
+    border-color: var(--navy);
+  }
+
+  @container (max-width: 310px) {
+    .arg-entry {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .primary-row, .secondary-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 </style>

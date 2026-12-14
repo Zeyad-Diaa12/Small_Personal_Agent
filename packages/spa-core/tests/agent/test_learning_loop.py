@@ -90,6 +90,57 @@ def test_gatekeeper_skips_trivial_tasks_and_triggers_on_signals() -> None:
     )
     assert "reusable_workflow" in should_reflect(workflow, s).reasons
 
+    # Single-step passive inspection lookup is skipped as noise (0 tokens)
+    passive_lookup = TaskTrace(
+        task_id="t5",
+        instruction="Read the project notes file",
+        answer_preview="Contents of notes.md",
+        steps=(StepTrace("read_file", "path=notes.md", ok=True),),
+        completed=True,
+    )
+    assert not should_reflect(passive_lookup, s).run
+
+    # Active single-step action or 2-step workflow triggers completed_task (no error needed)
+    active_task = TaskTrace(
+        task_id="t5b",
+        instruction="Open the Notes desktop app",
+        answer_preview="Opened Notes",
+        steps=(StepTrace("launch_app", "app=Notes", ok=True),),
+        completed=True,
+    )
+    dec_clean = should_reflect(active_task, s)
+    assert dec_clean.run and "completed_task" in dec_clean.reasons and not dec_clean.urgent
+
+    two_step = TaskTrace(
+        task_id="t5c",
+        instruction="Find and read my budget report",
+        answer_preview="Read budget.md",
+        steps=(
+            StepTrace("list_files", "path=Documents", ok=True),
+            StepTrace("read_file", "path=Documents/budget.md", ok=True),
+        ),
+        completed=True,
+    )
+    assert "completed_task" in should_reflect(two_step, s).reasons
+
+    # Pure no-tool greeting and explicit remember-only chat stay 0-token
+    greeting = TaskTrace(
+        task_id="t6",
+        instruction="Hello there",
+        answer_preview="Hi!",
+        steps=(),
+        completed=True,
+    )
+    assert not should_reflect(greeting, s).run
+    remember_only = TaskTrace(
+        task_id="t7",
+        instruction="Remember that I like tea",
+        answer_preview="Saved.",
+        steps=(StepTrace("remember", "text=I like tea", ok=True),),
+        completed=True,
+    )
+    assert not should_reflect(remember_only, s).run
+
     # Paused memory or learning_mode=off disables gate
     assert not should_reflect(recovered, Settings(memory_paused=True)).run
     assert not should_reflect(recovered, Settings(learning_mode="off")).run
@@ -295,10 +346,9 @@ def _finished_run(
     completed: bool = True,
     cancelled: bool = False,
     applied: tuple[int, ...] = (),
+    instruction: str = "Build my weekly report",
 ) -> TaskRun:
-    run = TaskRun(
-        task_id, "Build my weekly report", "k", deadline=0.0, record_change=lambda k, c: None
-    )
+    run = TaskRun(task_id, instruction, "k", deadline=0.0, record_change=lambda k, c: None)
     run.steps = list(steps)
     run.completed = completed
     run.cancelled = cancelled
@@ -334,7 +384,7 @@ def test_reflection_waits_until_spa_is_idle(tmp_path: Path) -> None:
         time.sleep(0.6)
         assert backend.calls == []  # never competes with a running task
 
-        coord.on_task_finished(_finished_run("t2", steps=[StepTrace("read_file", "", ok=True)]))
+        coord.on_task_finished(_finished_run("t2", steps=[StepTrace("get_time", "", ok=True)]))
         assert backend.calls == []  # waits for the idle time first
         deadline = time.monotonic() + 5
         while not backend.calls and time.monotonic() < deadline:
@@ -502,5 +552,225 @@ def test_learning_service_approve_patch_and_revert_via_application(
         # Secret scrubber removes inline tokens/keys/cards.
         scrubbed = scrub_secrets("Error with api_key=sk-abc123456789 and 4111-1111-1111-1111")
         assert "sk-abc123456789" not in scrubbed and "4111-1111-1111-1111" not in scrubbed
+
+        # Stage a task_lesson suggestion and approve it -> saved to episodes & recalled.
+        sg_lesson = app.memory.suggestions.add(
+            kind="task_lesson",
+            summary="Use the billing folder for monthly invoices.",
+            payload={
+                "tool": "write_file",
+                "task_summary": "save monthly invoice",
+                "lesson": "Use the billing folder for monthly invoices.",
+            },
+            tainted=True,
+        )
+        res_lesson = app.learning_approve_suggestion(sg_lesson["id"])
+        assert res_lesson["approved"] is True
+        assert any(
+            ep["kind"] == "lesson" and "billing folder" in ep["lesson"]
+            for ep in app.memory.episodes.list()
+        )
     finally:
         app.memory.close()
+
+
+def test_coordinator_learns_task_lesson_from_clean_successful_task_and_respects_taint(
+    tmp_path: Path,
+) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    skills = SkillStore(tmp_path / "skills")
+    drafts = SkillDraftStore(tmp_path / "skills")
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    events: list[tuple[str, dict[str, Any]]] = []
+    notes_reply = json.dumps(
+        {
+            "error_fix": None,
+            "task_lesson": {
+                "tool": "launch_app",
+                "task_summary": "open desktop notes app",
+                "lesson": "Desktop notes are kept in the Notes app rather than a text editor.",
+            },
+            "memory_patches": [],
+            "skill_action": None,
+        }
+    )
+    web_reply = json.dumps(
+        {
+            "error_fix": None,
+            "task_lesson": {
+                "tool": "browser_open",
+                "task_summary": "check release webpage",
+                "lesson": "Release notes live on the local portal page.",
+            },
+            "memory_patches": [],
+            "skill_action": None,
+        }
+    )
+    backend = FakeReflectBackend(notes_reply)
+    coord = LearningCoordinator(
+        settings=lambda: Settings(learning_mode="auto"),
+        backend=lambda: backend,
+        memory=mem,
+        skills=skills,
+        drafts=drafts,
+        known_tools=lambda: {"launch_app", "browser_open"},
+        mask_secrets=lambda t: t,
+        audit=audit,
+        emit=lambda m, p: events.append((m, p)),
+    )
+    try:
+        # 1. Clean untainted 1-step success auto-saves a task_lesson episode.
+        clean = TaskTrace(
+            task_id="t-clean",
+            instruction="Open my desktop notes app",
+            answer_preview="Opened Notes.",
+            steps=(StepTrace("launch_app", "app=Notes", ok=True),),
+            tainted=False,
+            completed=True,
+        )
+        summary = coord.process_trace(clean, ("completed_task",))
+        assert summary["auto_saved_lessons"] == 1
+        assert any(ep["kind"] == "lesson" for ep in mem.episodes.list())
+        assert any(m == "learning.changed" for m, _ in events)
+
+        # 2. Re-running the same lesson does NOT create a duplicate episode or suggestion.
+        dup = coord.process_trace(clean, ("completed_task",))
+        assert dup["auto_saved_lessons"] == 0
+        assert dup["staged_suggestions"] == 0
+        assert len(mem.episodes.list()) == 1
+
+        # 3. Tainted task with a new lesson stages it for explicit approval instead of auto-saving.
+        backend.reply = web_reply
+        tainted = TaskTrace(
+            task_id="t-tainted",
+            instruction="Check the release webpage",
+            answer_preview="Checked release notes.",
+            steps=(StepTrace("browser_open", "url=http://127.0.0.1/page", ok=True),),
+            tainted=True,
+            completed=True,
+        )
+        summary2 = coord.process_trace(tainted, ("completed_task",))
+        assert summary2["auto_saved_lessons"] == 0
+        assert summary2["staged_suggestions"] == 1
+        assert any(s["kind"] == "task_lesson" and s["tainted"] for s in mem.suggestions.list())
+    finally:
+        coord.stop()
+        mem.close()
+
+
+def test_agent_skips_relearning_known_skill_or_covered_lesson_but_adapts_on_correction(
+    tmp_path: Path,
+) -> None:
+    s = Settings()
+
+    # Clean execution of an already-learned skill does not re-trigger reflection.
+    clean_skill = TaskTrace(
+        task_id="t-sk-ok",
+        instruction="Prepare my daily brief",
+        answer_preview="Brief saved.",
+        steps=(
+            StepTrace("use_skill", "name=daily-brief", ok=True),
+            StepTrace("write_file", "path=brief.md", ok=True),
+        ),
+        skills_used=("daily-brief",),
+        completed=True,
+    )
+    assert not should_reflect(clean_skill, s).run
+
+    # Skill friction or user correction STILL reflects so SPA adapts the skill.
+    friction_skill = TaskTrace(
+        task_id="t-sk-fail",
+        instruction="Prepare my daily brief",
+        answer_preview="Brief saved after retry.",
+        steps=(
+            StepTrace("use_skill", "name=daily-brief", ok=True),
+            StepTrace("read_file", "path=missing.md", ok=False, error_category="NOT_FOUND"),
+            StepTrace("write_file", "path=brief.md", ok=True),
+        ),
+        skills_used=("daily-brief",),
+        completed=True,
+    )
+    dec_fric = should_reflect(friction_skill, s)
+    assert dec_fric.run and "skill_friction" in dec_fric.reasons
+
+    # Repeated clean task covered by an existing learned lesson skips reflection via coordinator.
+    coord, backend, mem, _ = _coordinator(tmp_path, _PATCH_ONLY, idle_s=0.05)
+    try:
+        mem.episodes.save_lesson(
+            task_summary="open desktop notes app",
+            lesson="Open desktop notes app using launch_app.",
+            tool="launch_app",
+        )
+        # Repeat of the already-learned task -> 0 reflection calls.
+        coord.on_task_finished(
+            _finished_run(
+                "t-repeat",
+                instruction="Open desktop notes app",
+                steps=[StepTrace("launch_app", "app=Notes", ok=True)],
+            )
+        )
+        coord.wait_idle(1.0)
+        assert backend.calls == []
+
+        # User correction on the SAME task -> DOES reflect to adapt!
+        coord.on_task_finished(
+            _finished_run(
+                "t-correct",
+                instruction="Open desktop notes app, next time use Obsidian instead.",
+                steps=[StepTrace("launch_app", "app=Obsidian", ok=True)],
+            )
+        )
+        deadline = time.monotonic() + 3.0
+        while not backend.calls and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(backend.calls) == 1
+    finally:
+        coord.stop()
+        coord.wait_idle()
+        mem.close()
+
+
+def test_routine_learning_cooldown_throttles_spam_while_urgent_signals_bypass(
+    tmp_path: Path,
+) -> None:
+    coord, backend, mem, _ = _coordinator(tmp_path, _PATCH_ONLY, idle_s=0.05)
+    coord._routine_cooldown_s = 60.0
+    try:
+        # First routine task queues reflection.
+        coord.on_task_finished(
+            _finished_run(
+                "t-r1",
+                instruction="Launch Spotify music player",
+                steps=[StepTrace("launch_app", "app=Spotify", ok=True)],
+            )
+        )
+        # Immediate second routine task is throttled by cooldown.
+        coord.on_task_finished(
+            _finished_run(
+                "t-r2",
+                instruction="Launch Calculator utility",
+                steps=[StepTrace("launch_app", "app=Calculator", ok=True)],
+            )
+        )
+        deadline = time.monotonic() + 3.0
+        while not backend.calls and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.15)
+        assert len(backend.calls) == 1
+
+        # Urgent signal (error recovery) bypasses cooldown immediately.
+        coord.on_task_finished(
+            _finished_run(
+                "t-urgent",
+                instruction="Fix missing quarterly invoice",
+                steps=_RECOVERED,
+            )
+        )
+        deadline = time.monotonic() + 3.0
+        while len(backend.calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(backend.calls) == 2
+    finally:
+        coord.stop()
+        coord.wait_idle()
+        mem.close()

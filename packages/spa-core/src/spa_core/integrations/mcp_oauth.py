@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import time
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -37,6 +38,7 @@ from mcp.shared.auth import (
     OAuthToken,
 )
 
+from spa_core.shared.oauth_page import Tone, render_oauth_page
 from spa_core.shared.urls import is_loopback_url
 from spa_core.storage.secrets import SecretStore
 
@@ -55,10 +57,6 @@ CLIENT_LOGO = (
 )
 _LOOKS = ("client_uri", "logo_uri")
 TIMEOUT = httpx2.Timeout(30.0, read=300.0)  # the MCP SDK's own defaults
-DONE_PAGE = (
-    "<!doctype html><meta charset=utf-8><title>SPA</title>"
-    "<body style='font:16px system-ui;margin:3em'><h1>{title}</h1><p>{text}</p></body>"
-)
 
 
 class SignInNeeded(Exception):
@@ -107,6 +105,19 @@ class SecretTokenStorage:
 
     async def set_tokens(self, tokens: OAuthToken) -> None:
         self._secrets.set(self._prefix + "tokens", tokens.model_dump_json())
+        if tokens.expires_in is not None and tokens.expires_in > 0:
+            self._secrets.set(self._prefix + "expires_at", str(time.time() + tokens.expires_in))
+        else:
+            self._secrets.delete(self._prefix + "expires_at")
+
+    def get_expiry(self) -> float | None:
+        raw = self._secrets.get(self._prefix + "expires_at")
+        if not raw:
+            return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         raw = self._secrets.get(self._prefix + "client")
@@ -142,11 +153,56 @@ class _Provider(OAuthClientProvider):
     """Registers the way the server accepts. SPA asks to be a public client; a server that only
     gives out clients with a secret gets asked for one of those, and the secret it issues stays in
     the secret store with the tokens (ADR-0068). The page and icon are only for show, so a server
-    that refuses them gets asked once more without them."""
+    that refuses them gets asked once more without them.
+
+    In non-interactive mode (``connect_auth``), also restores persisted token expiry on startup
+    and refreshes expired access tokens using the discovered ``token_endpoint`` on a 401 before
+    giving up with ``SignInNeeded``."""
+
+    def __init__(self, *args: Any, non_interactive: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._non_interactive = non_interactive
+        self._tried_401_refresh = False
+        self._refreshing_on_401 = False
+
+    async def _initialize(self) -> None:
+        await super()._initialize()
+        # Only prime token_expiry_time once oauth_metadata is known; otherwise oauth2's
+        # pre-request refresh would guess `<server>/token` before PRM/OASM discovery and clear
+        # the stored refresh token on a 404. With metadata undiscovered, a 401 discovers the real
+        # token_endpoint first and `_perform_authorization` refreshes cleanly against it.
+        if self.context.oauth_metadata is not None and self.context.current_tokens is not None:
+            get_expiry = getattr(self.context.storage, "get_expiry", None)
+            if callable(get_expiry):
+                expiry = get_expiry()
+                if isinstance(expiry, (int, float)):
+                    self.context.token_expiry_time = float(expiry)
+
+    async def _perform_authorization(self) -> httpx2.Request:
+        if (
+            self._non_interactive
+            and not self._tried_401_refresh
+            and self.context.can_refresh_token()
+        ):
+            self._tried_401_refresh = True
+            self._refreshing_on_401 = True
+            return await self._refresh_token()
+        return await super()._perform_authorization()
+
+    async def _handle_token_response(self, response: httpx2.Response) -> None:
+        if self._refreshing_on_401:
+            self._refreshing_on_401 = False
+            ok = await self._handle_refresh_response(response)
+            if not ok:
+                raise SignInNeeded("sign in from Settings > MCP servers")
+            return
+        await super()._handle_token_response(response)
 
     async def async_auth_flow(
         self, request: httpx2.Request
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        self._tried_401_refresh = False
+        self._refreshing_on_401 = False
         flow = super().async_auth_flow(request)
         try:
             outgoing = await anext(flow)
@@ -162,6 +218,7 @@ class _Provider(OAuthClientProvider):
         except StopAsyncIteration:
             return
         finally:
+            self._refreshing_on_401 = False
             await flow.aclose()
 
     def _registers(self, request: httpx2.Request) -> bool:
@@ -190,7 +247,9 @@ async def _no_callback() -> AuthorizationCodeResult:
 
 def connect_auth(url: str, storage: SecretTokenStorage) -> OAuthClientProvider:
     """The auth for normal connections: uses and refreshes saved tokens, never the browser."""
-    return _Provider(url, _metadata(_NO_REDIRECT), storage, _no_browser, _no_callback)
+    return _Provider(
+        url, _metadata(_NO_REDIRECT), storage, _no_browser, _no_callback, non_interactive=True
+    )
 
 
 async def sign_in(
@@ -324,27 +383,38 @@ async def _one_request(listener: Any) -> AuthorizationCodeResult | None:
         parts = line.split(" ")
         target = urlsplit(parts[1]) if len(parts) == 3 and parts[0] == "GET" else None
         if target is None or target.path != "/callback":
-            await _reply(stream, 404, "Not found", "This address is only for signing in to SPA.")
+            await _reply(
+                stream,
+                404,
+                "Not found",
+                "This address is only for signing in to SPA.",
+                tone="error",
+            )
             return None
         query = {k: v[0] for k, v in parse_qs(target.query).items()}
         if "error" in query:
-            await _reply(stream, 200, "Sign-in refused", "You can close this tab.")
+            await _reply(stream, 200, "Sign-in refused", "You can close this tab.", tone="warn")
             detail = query.get("error_description") or query["error"]
             raise SignInFailed(f"the server refused the sign-in: {detail[:200]}")
         if not query.get("code"):
-            await _reply(stream, 400, "Something is missing", "Try signing in again from SPA.")
+            await _reply(
+                stream, 400, "Something is missing", "Try signing in again from SPA.", tone="error"
+            )
             return None
-        await _reply(stream, 200, "Signed in", "SPA is connecting. You can close this tab.")
+        await _reply(
+            stream, 200, "Signed in", "SPA is connecting. You can close this tab.", tone="ok"
+        )
         return AuthorizationCodeResult(
             code=query["code"], state=query.get("state"), iss=query.get("iss")
         )
 
 
-async def _reply(stream: Any, status: int, title: str, text: str) -> None:
-    body = DONE_PAGE.format(title=title, text=text).encode()
+async def _reply(stream: Any, status: int, title: str, text: str, *, tone: Tone = "ok") -> None:
+    body = render_oauth_page(title, text, tone=tone)
     head = (
         f"HTTP/1.1 {status} {'OK' if status == 200 else 'Error'}\r\n"
         "Content-Type: text/html; charset=utf-8\r\n"
+        "Cache-Control: no-store\r\n"
         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
     ).encode()
     with contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):

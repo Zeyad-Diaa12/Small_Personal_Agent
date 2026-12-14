@@ -11,10 +11,13 @@ from typing import Any
 from spa_core.shared.clock import utc_now
 from spa_core.storage.memory.schema import (
     EPISODES_PROMPT_CHARS,
+    GENERIC_TASK_STEMS,
+    MAX_ACTIVE_EPISODES,
     MAX_EPISODES_RECALL,
     check_episode_text,
     check_text,
     fts_query,
+    meaningful_tokens,
 )
 from spa_core.storage.memory.undo import UndoStack
 
@@ -88,6 +91,7 @@ class EpisodeStore:
             episode_id=ep_id,
             text=lesson_clean,
             tool=tool_clean,
+            kind="error_fix",
             learned=True,
             undo=undo,
         )
@@ -108,8 +112,67 @@ class EpisodeStore:
                 "VALUES (?, ?, ?, ?, ?)",
                 (ep_id, tool, sig, summary, lesson),
             )
+        self._prune_active_locked()
         self._db.commit()
         return ep_id
+
+    def find_similar_lesson(self, lesson: str, *, tool: str = "") -> dict[str, Any] | None:
+        """Return an active ``lesson`` episode that already says essentially the same thing."""
+        clean = " ".join((lesson or "").split())
+        if not clean:
+            return None
+        target_tokens = meaningful_tokens(clean)
+        tool_norm = (tool or "").strip().casefold()
+        for ep in self.list(active_only=True):
+            if ep["kind"] != "lesson":
+                continue
+            existing = str(ep["lesson"])
+            if existing.casefold() == clean.casefold():
+                return ep
+            ep_tokens = meaningful_tokens(existing)
+            if not target_tokens or not ep_tokens:
+                continue
+            shared = len(target_tokens & ep_tokens)
+            if shared < 2:
+                continue
+            jaccard = shared / len(target_tokens | ep_tokens)
+            containment = shared / min(len(target_tokens), len(ep_tokens))
+            same_tool = bool(tool_norm) and str(ep["tool"]).strip().casefold() == tool_norm
+            if jaccard >= 0.65 or (same_tool and (jaccard >= 0.50 or containment >= 0.80)):
+                return ep
+        return None
+
+    def has_covering_lesson(self, instruction: str, tools: set[str]) -> bool:
+        """True when active learned ``lesson`` episode(s) already cover this task's specific
+        intent and substantive tools, so SPA does not waste tokens re-learning a repeated task."""
+        if not tools:
+            return False
+        inst_tokens = meaningful_tokens(instruction)
+        inst_specific = inst_tokens - GENERIC_TASK_STEMS
+        if not inst_tokens or not inst_specific:
+            return False
+        active_lessons = [ep for ep in self.list(active_only=True) if ep["kind"] == "lesson"]
+        if not active_lessons:
+            return False
+        matching: list[dict[str, Any]] = []
+        covered_tools: set[str] = set()
+        for ep in active_lessons:
+            ep_text = f"{ep['task_summary']} {ep['lesson']}"
+            ep_tokens = meaningful_tokens(ep_text)
+            if not ep_tokens:
+                continue
+            shared = len(inst_tokens & ep_tokens)
+            specific_shared = len(inst_specific & ep_tokens)
+            overlap = shared / len(inst_tokens)
+            if specific_shared >= 1 and shared >= 2 and overlap >= 0.50:
+                matching.append(ep)
+                if ep["tool"]:
+                    covered_tools.add(str(ep["tool"]))
+                lowered = ep_text.casefold()
+                for t in tools:
+                    if t.casefold() in lowered:
+                        covered_tools.add(t)
+        return bool(matching) and tools <= covered_tools
 
     def save_lesson(
         self,
@@ -119,10 +182,14 @@ class EpisodeStore:
         tool: str = "",
         source: str = "learned",
     ) -> int:
-        """Save a concise cross-chat workflow lesson (deduplicated case-insensitively)."""
+        """Save a concise cross-chat workflow lesson (deduplicated against exact and near
+        duplicates)."""
         tool_clean = check_text(tool, 80) if tool else ""
         summary_clean = check_text(task_summary, 200)
         lesson_clean = check_episode_text(lesson, kind="lesson")
+        existing = self.find_similar_lesson(lesson_clean, tool=tool_clean)
+        if existing is not None:
+            return int(existing["id"])
         now = utc_now()
         with self._lock:
             same = self._db.execute(
@@ -144,12 +211,14 @@ class EpisodeStore:
                     "VALUES (?, ?, '', ?, ?)",
                     (ep_id, tool_clean, summary_clean, lesson_clean),
                 )
+            self._prune_active_locked()
             self._db.commit()
         self._undo.record(
             "episode_saved",
             episode_id=ep_id,
             text=lesson_clean,
             tool=tool_clean,
+            kind="lesson",
             learned=True,
             undo=lambda: self.delete(ep_id),
         )
@@ -202,39 +271,63 @@ class EpisodeStore:
         *,
         limit: int = MAX_EPISODES_RECALL,
         max_chars: int = EPISODES_PROMPT_CHARS,
+        record_use: bool = True,
     ) -> list[dict[str, Any]]:
-        """Retrieve up to ``limit`` active episodic lessons matching ``instruction``."""
-        terms = fts_query(instruction)
-        if terms is None:
+        """Retrieve up to ``limit`` genuinely relevant active lessons matching ``instruction``.
+
+        Applies a specificity relevance gate so generic verbs alone (e.g. "open" or "send")
+        never pull unrelated lessons into context.
+        """
+        inst_tokens = meaningful_tokens(instruction)
+        inst_specific = inst_tokens - GENERIC_TASK_STEMS
+        if not inst_tokens or not inst_specific:
             return []
-        candidates: list[dict[str, Any]] = []
-        if self._fts:
+        active = self.list(active_only=True)
+        if not active:
+            return []
+        by_id = {ep["id"]: ep for ep in active}
+        fts_rank: dict[int, int] = {}
+        terms = fts_query(instruction)
+        if self._fts and terms is not None:
             try:
                 with self._lock:
-                    ids = [
-                        int(r[0])
-                        for r in self._db.execute(
-                            "SELECT rowid FROM episodes_fts WHERE episodes_fts MATCH ? "
-                            "ORDER BY bm25(episodes_fts) LIMIT ?",
-                            (terms, limit * 3),
-                        )
-                    ]
-                by_id = {e["id"]: e for e in self.list(active_only=True)}
-                candidates = [by_id[i] for i in ids if i in by_id]
+                    rows = self._db.execute(
+                        "SELECT rowid FROM episodes_fts WHERE episodes_fts MATCH ? "
+                        "ORDER BY bm25(episodes_fts) LIMIT ?",
+                        (terms, limit * 5),
+                    ).fetchall()
+                fts_rank = {int(r[0]): idx for idx, r in enumerate(rows) if int(r[0]) in by_id}
             except sqlite3.OperationalError:
-                candidates = []
-        if not candidates:
-            words = [w.strip('"') for w in terms.split(" OR ")]
-            scored = []
-            for ep in self.list(active_only=True):
-                hay = f"{ep['tool']} {ep['task_summary']} {ep['lesson']}".casefold()
-                score = sum(w in hay for w in words)
-                if score > 0:
-                    scored.append((score, ep))
-            candidates = [ep for _, ep in sorted(scored, key=lambda x: -x[0])]
+                fts_rank = {}
+
+        scored: list[tuple[tuple[int, int, int, int, int], dict[str, Any]]] = []
+        for ep in active:
+            ep_tokens = meaningful_tokens(f"{ep['tool']} {ep['task_summary']} {ep['lesson']}")
+            if not ep_tokens:
+                continue
+            total_shared = len(inst_tokens & ep_tokens)
+            specific_shared = len(inst_specific & ep_tokens)
+            # Precision gate: require real subject overlap, never a lone generic verb.
+            relevant = specific_shared >= 2 or (
+                specific_shared >= 1 and (total_shared >= 2 or len(inst_specific) == 1)
+            )
+            if not relevant:
+                continue
+            proven = 1 if ep["uses"] > 0 and ep["failures"] == 0 else 0
+            fts_bonus = 1 if ep["id"] in fts_rank else 0
+            rank_key = (
+                specific_shared * 3 + total_shared,
+                fts_bonus,
+                proven,
+                -int(ep["failures"]),
+                int(ep["id"]),
+            )
+            scored.append((rank_key, ep))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
         picked: list[dict[str, Any]] = []
         total = 0
-        for ep in candidates:
+        for _, ep in scored:
             line = ep["lesson"]
             if total + len(line) + 4 > max_chars and picked:
                 break
@@ -244,7 +337,7 @@ class EpisodeStore:
             total += len(line) + 4
             if len(picked) >= limit:
                 break
-        if picked:
+        if picked and record_use:
             with self._lock:
                 for ep in picked:
                     self._db.execute(
@@ -252,6 +345,17 @@ class EpisodeStore:
                     )
                 self._db.commit()
         return picked
+
+    def _prune_active_locked(self) -> None:
+        """Archive oldest least-used active episodes beyond ``MAX_ACTIVE_EPISODES``; caller
+        holds the lock."""
+        rows = self._db.execute(
+            "SELECT id FROM episodes WHERE active = 1 ORDER BY uses DESC, id DESC"
+        ).fetchall()
+        if len(rows) <= MAX_ACTIVE_EPISODES:
+            return
+        to_archive = [(int(r[0]),) for r in rows[MAX_ACTIVE_EPISODES:]]
+        self._db.executemany("UPDATE episodes SET active = 0 WHERE id = ?", to_archive)
 
     def list(self, *, active_only: bool = False) -> list[dict[str, Any]]:
         sql = (

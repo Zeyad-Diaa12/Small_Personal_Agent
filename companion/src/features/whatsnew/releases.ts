@@ -21,13 +21,13 @@ export interface ReleaseNote {
 export const RELEASES: ReleaseNote[] = [
   {
     version: "0.4.0",
-    date: "2026-12-14",
+    date: "2026-12-15",
     headline: "Control center, Automations, MCP Marketplace & SPA's own pointer",
     items: [
       {
         icon: "sparkle",
-        title: "Control center & Summon anywhere",
-        summary: "Press your Summon shortcut from any app to bring SPA right to your cursor, follow live task steps, undo recent changes in one click, and enjoy new companion animations.",
+        title: "Control center, Summon anywhere & richer chat",
+        summary: "Press your Summon shortcut from any app to start a fresh chat right at your cursor, resize the chat pop-up freely, inspect collapsible thinking and tool steps, read clean Markdown formatting, undo recent changes in one click, and enjoy new companion animations.",
         tab: "character",
         action: "Open Character",
       },
@@ -40,8 +40,8 @@ export const RELEASES: ReleaseNote[] = [
       },
       {
         icon: "plug",
-        title: "One-click MCP Marketplace",
-        summary: "Browse ready-to-use integrations and search the MCP registry directly inside Settings, then connect services with a single click.",
+        title: "One-click MCP Marketplace, logos & tools explorer",
+        summary: "Browse ready-to-use integrations and search the MCP registry inside Settings, connect with a redesigned OAuth flow, see server icons and full tool lists, and stay connected with automatic OAuth refresh and reconnect.",
         tab: "mcp",
         action: "Open MCP",
       },
@@ -54,22 +54,22 @@ export const RELEASES: ReleaseNote[] = [
       },
       {
         icon: "keyboard",
-        title: "Customizable shortcuts",
-        summary: "Rebind Summon, Stop everything, Settings search, panel close, and send key from one page — with automatic free-key suggestions whenever another app uses a shortcut.",
+        title: "Customizable shortcuts & grouped Settings",
+        summary: "Rebind Summon, Stop everything, Settings search, panel close, and send key from one page — and navigate Settings faster with expandable grouped sections.",
         tab: "shortcuts",
         action: "Open Shortcuts",
       },
       {
         icon: "bolt",
-        title: "Smarter thinking & lighter standby",
-        summary: "SPA spends extra thought only on tricky steps, can step up to a stronger local model you have installed when needed, and rests lightly in memory while idle.",
+        title: "Smarter thinking, adaptive learning & lighter standby",
+        summary: "SPA spends extra thought only on tricky steps, adapts from completed multi-step tasks without bloating context, can step up to a stronger local model when needed, and rests lightly in memory while idle.",
         tab: "effort",
         action: "Thinking & standby",
       },
       {
         icon: "tools",
         title: "Technical improvements & bug fixes",
-        summary: "Includes many under-the-hood technical improvements and bug fixes for faster, smoother, and more reliable everyday tasks.",
+        summary: "Includes stronger service-task routing, cleaner approval cards, verified MCP action receipts, and many under-the-hood improvements for faster, more reliable everyday tasks.",
       },
     ],
   },

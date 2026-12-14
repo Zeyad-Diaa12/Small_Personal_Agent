@@ -48,7 +48,7 @@
   <div class="card" class:done={!!item.resolved}>
     <div class="head">
       <Icon name="brain" size={13} />
-      <b>{s.kind === "error_fix" ? "Suggested error fix" : "Suggested memory update"}</b>
+      <b>{s.kind === "error_fix" ? "Suggested error fix" : s.kind === "task_lesson" ? "Suggested task lesson" : "Suggested memory update"}</b>
       {#if s.tainted}<span class="badge warn">Outside content</span>{/if}
     </div>
     <div class="cbody">

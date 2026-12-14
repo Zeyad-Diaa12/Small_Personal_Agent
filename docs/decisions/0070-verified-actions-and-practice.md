@@ -57,9 +57,12 @@ that briefly showed a disabled progress state still ended with stacked "not sure
   success.
 - When the adapter structurally observes completion without error (window or dialog closed, URL
   navigated, or commit button disappeared with filled fields cleared or confirmation text shown),
-  it marks the result with `ToolText(..., confirmed=True)`. `StepExecutor` clears `uncertain_effect`
-  only for adapter-confirmed results; unverified tools, timeouts, and generic MCP writes stay
-  unconfirmed.
+  it marks the result with `ToolText(..., confirmed=True)`. For MCP tools (`integrations/mcp.py`),
+  a completed JSON-RPC response (`is_error=False`) with a concrete non-empty payload and no
+  embedded failure flags (`successful`/`success`/`ok` false, non-empty `error`/`errors`, or
+  `status: "failed"|"error"`) is likewise marked `confirmed=True`, while transport failures,
+  timeouts, empty responses, and embedded-error payloads stay unconfirmed. `StepExecutor` clears
+  `uncertain_effect` only for adapter-confirmed results.
 - When an unconfirmed desktop or browser action has not yet been followed by a read-only
   observation, the controller nudges the model once to read the window or page before answering.
 - The companion chat view avoids stacking a second fallback uncertainty banner when SPA's reply

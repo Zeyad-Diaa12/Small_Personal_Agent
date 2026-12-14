@@ -16,6 +16,7 @@ from spa_model import ToolSpec
 
 from spa_core.shared.text import fuzzy_score
 from spa_core.tools.base import Tool
+from spa_core.tools.discovery import is_lookup
 
 NAME = "find_tools"
 MAX_CATALOG_CHARS = 3500
@@ -128,7 +129,9 @@ def defer_large_catalog(tools: dict[str, Tool], words: str) -> dict[str, Tool]:
     }
     if len(external) <= 12:
         return tools
-    relevant = set(rank(words, external)[:4])
+    ranked = rank(words, external)
+    discovery = [n for n, t in external.items() if is_lookup(t)]
+    relevant = set(list(dict.fromkeys([*ranked[:3], *discovery, *ranked[3:4]]))[:4])
     return {
         n: replace(t, deferred=True, group=n.partition("__")[0])
         if n in external and n not in relevant

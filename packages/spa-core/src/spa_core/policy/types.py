@@ -64,6 +64,7 @@ class PolicyContext:
     profile_values: tuple[str, ...]
     tool_approval: ToolApproval = "default"
     latest_words: str = ""  # the user's latest message alone
+    discovery_request: str = ""  # expiring user request only for fixed service lookups
     # Addresses SPA has seen besides those in ``user_words`` (``policy.addresses`` keys).
     seen_addresses: frozenset[str] = frozenset()
     initiator: str = "user"

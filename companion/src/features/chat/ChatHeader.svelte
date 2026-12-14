@@ -85,7 +85,7 @@
       </button>
     {/if}
     {#if onwidth}
-      <button class="ic" class:on={wide} title={wide ? "Narrow chat (360px)" : "Wide chat (480px)"} aria-label={wide ? "Switch to narrow width" : "Switch to wide width"} aria-pressed={wide} onclick={onwidth}>
+      <button class="ic" class:on={wide} title={wide ? "Compact chat size" : "Expand chat size"} aria-label={wide ? "Compact chat size" : "Expand chat size"} aria-pressed={wide} onclick={onwidth}>
         <Icon name="expand" size={13} />
       </button>
     {/if}

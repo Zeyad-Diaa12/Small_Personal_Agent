@@ -1,104 +1,96 @@
 <script lang="ts">
-  // A small, safe subset of Markdown for the agent's answers: paragraphs, bullet and numbered
-  // lists, fenced code blocks, simple tables, **bold** and `code`. Text is never inserted as
-  // HTML. Wide code and tables scroll sideways inside their own box, never the chat.
+  // Safe Markdown renderer for SPA's answers (never injects raw HTML):
+  // headings, paragraphs, lists, blockquotes, rules, code blocks with Copy, tables,
+  // bold/italic/strikethrough/code, and clickable https:// links opened via spa-core.
+  import { core } from "../core/client.svelte";
+  import { parseInline, parseMarkdown, type Inline, type ListBlock } from "./markdown";
+
   let { text }: { text: string } = $props();
+  const blocks = $derived(parseMarkdown(text));
 
-  type Inline = { t: "text" | "bold" | "code"; v: string };
-  type Block =
-    | { t: "p"; lines: Inline[][] }
-    | { t: "ul" | "ol"; items: Inline[][] }
-    | { t: "pre"; lang: string; code: string }
-    | { t: "table"; head: Inline[][]; rows: Inline[][][] };
+  let copiedBlock = $state(-1);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function inline(s: string): Inline[] {
-    const out: Inline[] = [];
-    for (const part of s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)) {
-      if (!part) continue;
-      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) out.push({ t: "bold", v: part.slice(2, -2) });
-      else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) out.push({ t: "code", v: part.slice(1, -1) });
-      else out.push({ t: "text", v: part });
+  async function copyCode(idx: number, code: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      return;
     }
-    return out;
+    copiedBlock = idx;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copiedBlock = -1), 1500);
   }
 
-  const BULLET = /^\s*[-*•]\s+/;
-  const NUMBER = /^\s*\d+[.)]\s+/;
-  const FENCE = /^\s*(```|~~~)\s*([\w+-]*)\s*$/;
-  const ROW = /^\s*\|.*\|\s*$/;
-  const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-  const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
-
-  // Line by line, so a list right under a sentence (no blank line) is still a list.
-  const blocks = $derived.by(() => {
-    const result: Block[] = [];
-    const lines = text.split("\n");
-    let para: Inline[][] = [];
-    const flush = () => {
-      if (para.length) result.push({ t: "p", lines: para });
-      para = [];
-    };
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const fence = FENCE.exec(line);
-      if (fence) {
-        flush();
-        const body: string[] = [];
-        while (++i < lines.length && !FENCE.test(lines[i]) ) body.push(lines[i]);
-        result.push({ t: "pre", lang: fence[2], code: body.join("\n") });
-        continue;
-      }
-      if (ROW.test(line) && i + 1 < lines.length && RULE.test(lines[i + 1])) {
-        flush();
-        const head = cells(line);
-        const rows: Inline[][][] = [];
-        i += 1;
-        while (i + 1 < lines.length && ROW.test(lines[i + 1])) rows.push(cells(lines[++i]));
-        result.push({ t: "table", head, rows });
-        continue;
-      }
-      if (!line.trim()) {
-        flush();
-        continue;
-      }
-      const kind = BULLET.test(line) ? "ul" : NUMBER.test(line) ? "ol" : null;
-      if (!kind) {
-        para.push(inline(line.trim()));
-        continue;
-      }
-      flush();
-      const item = inline(line.replace(kind === "ul" ? BULLET : NUMBER, ""));
-      const last = result[result.length - 1];
-      if (last && last.t === kind) last.items.push(item);
-      else result.push({ t: kind, items: [item] });
+  async function openExternal(e: MouseEvent, href: string): Promise<void> {
+    e.preventDefault();
+    try {
+      await core.request("mcp.open_link", { url: href });
+    } catch {
+      /* fallback: link stays readable and copyable */
     }
-    flush();
-    return result;
-  });
+  }
 </script>
 
 {#snippet runs(parts: Inline[])}
   {#each parts as p}
-    {#if p.t === "bold"}<strong>{p.v}</strong>{:else if p.t === "code"}<code>{p.v}</code>{:else}{p.v}{/if}
+    {#if p.t === "bold"}<strong>{@render runs(parseInline(p.v))}</strong>
+    {:else if p.t === "italic"}<em>{p.v}</em>
+    {:else if p.t === "strike"}<del>{p.v}</del>
+    {:else if p.t === "code"}<code dir="ltr">{p.v}</code>
+    {:else if p.t === "link"}
+      <a class="ext-link" href={p.href} title={p.href} onclick={(e) => openExternal(e, p.href)}>
+        <bdi>{p.label}</bdi><span class="arrow" aria-hidden="true">↗</span>
+      </a>
+    {:else}{p.v}{/if}
   {/each}
 {/snippet}
 
-<div class="rich">
-  {#each blocks as b}
-    {#if b.t === "p"}
-      <p>{#each b.lines as line, i}{#if i > 0}<br />{/if}{@render runs(line)}{/each}</p>
-    {:else if b.t === "ul"}
-      <ul>{#each b.items as item}<li>{@render runs(item)}</li>{/each}</ul>
-    {:else if b.t === "ol"}
-      <ol>{#each b.items as item}<li>{@render runs(item)}</li>{/each}</ol>
+{#snippet list(b: ListBlock)}
+  <svelte:element this={b.t} start={b.t === "ol" ? b.start : undefined} dir="auto">
+    {#each b.items as item}
+      <li>
+        {#each item.lines as line, i}{#if i > 0}<br />{/if}{@render runs(line)}{/each}
+        {#each item.children as nested}{@render list(nested)}{/each}
+      </li>
+    {/each}
+  </svelte:element>
+{/snippet}
+
+<div class="rich" dir="auto">
+  {#each blocks as b, idx (idx)}
+    {#if b.t === "h"}
+      {#if b.level === 1}
+        <h3 class="h1" dir="auto">{@render runs(b.runs)}</h3>
+      {:else if b.level === 2}
+        <h4 class="h2" dir="auto">{@render runs(b.runs)}</h4>
+      {:else}
+        <h5 class="h3" dir="auto">{@render runs(b.runs)}</h5>
+      {/if}
+    {:else if b.t === "p"}
+      <p dir="auto">{#each b.lines as line, i}{#if i > 0}<br />{/if}{@render runs(line)}{/each}</p>
+    {:else if b.t === "quote"}
+      <blockquote dir="auto">{#each b.lines as line, i}{#if i > 0}<br />{/if}{@render runs(line)}{/each}</blockquote>
+    {:else if b.t === "hr"}
+      <hr />
+    {:else if b.t === "ul" || b.t === "ol"}
+      {@render list(b)}
     {:else if b.t === "pre"}
-      <figure class="code">
-        {#if b.lang}<figcaption>{b.lang}</figcaption>{/if}
+      <figure class="code" dir="ltr">
+        <figcaption>
+          <span>{b.lang || "code"}</span>
+          <button
+            type="button"
+            class="code-copy"
+            class:done={copiedBlock === idx}
+            onclick={() => copyCode(idx, b.code)}
+          >{copiedBlock === idx ? "Copied" : "Copy"}</button>
+        </figcaption>
         <pre>{b.code}</pre>
       </figure>
     {:else if b.t === "table"}
       <div class="table">
-        <table>
+        <table dir="auto">
           <thead><tr>{#each b.head as c}<th>{@render runs(c)}</th>{/each}</tr></thead>
           <tbody>{#each b.rows as r}<tr>{#each r as c}<td>{@render runs(c)}</td>{/each}</tr>{/each}</tbody>
         </table>
@@ -108,24 +100,70 @@
 </div>
 
 <style>
-  .rich { min-width: 0; overflow-wrap: anywhere; }
-  .rich :global(p), .rich :global(ul), .rich :global(ol) { margin: 0; }
-  .rich > * + * { margin-top: 6px; }
-  ul, ol { padding-left: 18px; }
-  li + li { margin-top: 2px; }
+  .rich {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75em;
+    min-width: 0; max-width: 68ch; overflow-wrap: anywhere; line-height: 1.56;
+    font-size: 14.5px; font-weight: 400; text-align: start;
+  }
+  .rich :global(:is(p, ul, ol, blockquote, figure, h3, h4, h5, hr)) { margin: 0; }
+  .rich :global(:is(p, li)) { text-wrap: pretty; }
+  .rich :global(:is(h3, h4, h5)) {
+    color: var(--navy); font: 700 1.06em/1.35 "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    text-wrap: balance; margin-block-end: -0.35em;
+  }
+  .rich > :is(.h1, .h2, .h3):not(:first-child) { margin-block-start: 0.55em; }
+  .rich > .h1 { font-size: 1.28em; }
+  .rich > .h2 { font-size: 1.16em; }
+  .rich > .h3 { color: var(--navy-2); }
+  .rich > :is(.h1, .h2, .h3):last-child { margin-block-end: 0; }
+  .rich :global(:is(ul, ol)) { padding-inline-start: 1.45em; }
+  .rich :global(ul) { list-style: square; }
+  li { padding-inline-start: 0.18em; }
+  li + li, li :global(:is(ul, ol)) { margin-top: 0.38em; }
+  li::marker { color: var(--brown); font-weight: 700; }
+  blockquote {
+    padding: 8px 12px;
+    border-inline-start: 3px solid var(--gold);
+    background: var(--paper);
+    color: var(--navy-2);
+  }
+  hr { border: 0; border-top: 1px solid var(--line); }
+  strong { color: var(--navy); font-weight: 750; }
+  del { color: var(--muted); }
   code {
     font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.86em;
-    background: var(--cream); color: var(--navy); border: 1px solid var(--line); padding: 0 4px; word-break: break-all;
+    background: var(--paper); color: var(--navy-2);
+    padding: 1px 4px; box-decoration-break: clone;
   }
-  .code { margin: 6px 0 0; border: 2px solid var(--navy); background: var(--navy); }
-  figcaption { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); padding: 4px 10px 3px; border-bottom: 1px solid var(--navy-border); }
+  .ext-link {
+    color: #1d4e89; font-weight: 650;
+    text-decoration: underline; text-decoration-thickness: 1.5px;
+    text-underline-offset: 2px; text-decoration-color: rgba(29, 78, 137, 0.45);
+    word-break: break-word;
+  }
+  .ext-link:hover { color: var(--navy); text-decoration-color: var(--gold); }
+  .ext-link .arrow { font-size: 0.8em; margin-inline-start: 2px; }
+  .code { min-width: 0; border: 2px solid var(--navy); background: var(--navy); }
+  figcaption {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--gold); padding: 4px 10px; border-bottom: 1px solid var(--navy-border);
+  }
+  .code-copy {
+    min-height: 20px; padding: 1px 7px; font-size: 10px; font-weight: 700;
+    text-transform: none; letter-spacing: 0;
+    background: var(--navy-2); color: var(--cream); border: 1px solid var(--navy-border);
+    box-shadow: none;
+  }
+  .code-copy:hover { border-color: var(--gold); color: #fff; box-shadow: none; }
+  .code-copy.done { color: var(--gold); border-color: var(--gold); }
   pre {
-    margin: 0; padding: 9px 10px; overflow-x: auto; max-height: 260px; background: #18213a; color: var(--cream);
-    font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; line-height: 1.5; white-space: pre; overflow-wrap: normal;
+    margin: 0; padding: 9px 11px; overflow-x: auto; max-height: 260px; background: #18213a; color: var(--cream);
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; line-height: 1.55; white-space: pre; overflow-wrap: normal;
   }
-  .table { overflow-x: auto; max-width: 100%; border: 2px solid var(--line); background: var(--surface-raised); }
-  table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
-  th, td { padding: 5px 8px; text-align: left; border-top: 1px solid var(--line); vertical-align: top; max-width: 220px; overflow-wrap: break-word; word-break: normal; }
+  .table { overflow-x: auto; min-width: 0; border: 1px solid var(--line); background: var(--surface-raised); }
+  table { border-collapse: collapse; font-size: 13px; min-width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 10px; text-align: start; border-top: 1px solid var(--line); vertical-align: top; min-width: 6em; max-width: 240px; }
   th { background: var(--cream); border-top: 0; font-weight: 700; color: var(--navy); }
   tbody tr:nth-child(even) td { background: var(--paper); }
 </style>

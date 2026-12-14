@@ -30,6 +30,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from spa_model import BackendError
 
+from spa_core.shared.oauth_page import Tone, render_oauth_page
 from spa_core.shared.urls import is_loopback_url
 from spa_core.storage.secrets import SecretStore
 
@@ -57,10 +58,6 @@ TERMINAL = frozenset({
     "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
     "refresh_token_invalidated", "refresh_token_reused",
 })  # fmt: skip
-PAGE = (
-    "<!doctype html><meta charset=utf-8><title>SPA</title>"
-    "<body style='font:16px system-ui;margin:3em'><h1>{title}</h1><p>{text}</p></body>"
-)
 
 
 class SignInNeeded(BackendError):
@@ -318,27 +315,48 @@ def _wait_for_callback(listener: socket.socket, state: str, timeout: float) -> d
             parts = data.split(b"\r\n", 1)[0].decode("latin-1").split(" ")
             target = urlsplit(parts[1]) if len(parts) == 3 and parts[0] == "GET" else None
             if target is None or target.path != "/auth/callback":
-                _reply(conn, 404, "Not found", "This address is only for signing in to SPA.")
+                _reply(
+                    conn,
+                    404,
+                    "Not found",
+                    "This address is only for signing in to SPA.",
+                    tone="error",
+                )
                 continue
             query = dict(parse_qsl(target.query))
             if query.get("state") != state:
-                _reply(conn, 400, "Not this sign-in", "Start signing in again from SPA.")
+                _reply(
+                    conn, 400, "Not this sign-in", "Start signing in again from SPA.", tone="error"
+                )
                 continue
             if "error" in query:
-                _reply(conn, 200, "Sign-in refused", "You can close this tab.")
+                _reply(conn, 200, "Sign-in refused", "You can close this tab.", tone="warn")
                 raise SignInFailed("You refused the sign-in, so SPA cannot use your plan.")
             if not query.get("code"):
-                _reply(conn, 400, "Something is missing", "Try signing in again from SPA.")
+                _reply(
+                    conn,
+                    400,
+                    "Something is missing",
+                    "Try signing in again from SPA.",
+                    tone="error",
+                )
                 continue
-            _reply(conn, 200, "Signed in", "SPA can use your ChatGPT plan. You can close this tab.")
+            _reply(
+                conn,
+                200,
+                "Signed in",
+                "SPA can use your ChatGPT plan. You can close this tab.",
+                tone="ok",
+            )
             return query
 
 
-def _reply(conn: socket.socket, status: int, title: str, text: str) -> None:
-    body = PAGE.format(title=title, text=text).encode()
+def _reply(conn: socket.socket, status: int, title: str, text: str, *, tone: Tone = "ok") -> None:
+    body = render_oauth_page(title, text, tone=tone)
     head = (
         f"HTTP/1.1 {status} {'OK' if status == 200 else 'Error'}\r\n"
         "Content-Type: text/html; charset=utf-8\r\n"
+        "Cache-Control: no-store\r\n"
         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
     ).encode()
     with contextlib.suppress(OSError):

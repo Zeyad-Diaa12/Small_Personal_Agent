@@ -32,6 +32,8 @@ def tools_list(app: SettingsApi) -> dict[str, Any]:
     tools = []
     for t in app.tools.all():
         d = t.describe()
+        if t.remote_name:
+            d["remote_name"] = t.remote_name
         d["enabled"] = t.name not in off
         d["effective_risk"] = effective_risk(t, {}, settings.risk_overrides)
         d["always_allow"] = t.permission_key in settings.always_allow

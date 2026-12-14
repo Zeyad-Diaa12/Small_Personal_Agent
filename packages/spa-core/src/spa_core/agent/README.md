@@ -9,6 +9,13 @@ The agent controller loop (ADR-0016) and its collaborators:
   tools, up to four matches stay inline. Search covers inline and deferred tools, and a short
   name must identify one tool across all services. Bounded pages list required inputs and a
   continuation offset. Loading never grants permission.
+- `service_task.py` — keeps the current request, live capability matches and short connection
+  hints together (ADR-0072). Discovery pauses a batch so the next decision can use its results.
+  For recognized service requests, the selection must be referenced to enter the prompt.
+  A relevant clarification can reuse it in RAM for up to five minutes after a question.
+  Explicit desktop and browser choices take precedence. SPA checks a requested source URL against
+  user input or observed results for supported content fields. This checks presence and provenance,
+  without guaranteeing that a search result identifies the exact source the user intended.
 - `state.py` — `SessionState` (chat-scoped history, taint, loaded tools, pieces) and `TaskRun`
   (fresh per-task journal, grants, rejections, deadline).
 - `guards.py` — `LoopGuard` (step/call budgets, repeated-error and repeated-result stoppers).

@@ -22,6 +22,7 @@ from spa_model import ToolCall
 from spa_core.agent.approvals import action_digest
 from spa_core.agent.guards import CircuitBreaker, LoopGuard
 from spa_core.agent.recovery import RecoveryAdvisor, classify_error
+from spa_core.agent.service_task import discovery
 from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace, TaskRun
 from spa_core.agent.tool_finder import parameters, rank
 from spa_core.agent.verifier import commit_scope, requires_receipt, unchanged_click, verify_step
@@ -48,6 +49,22 @@ def shielded(result: str) -> str:
     text = shield(str(result))
     images, confirmed = images_of(result), is_confirmed(result)
     return ToolText(text, images, confirmed=confirmed) if (images or confirmed) else text
+
+
+def _duplicate_batch_arg(args: dict[str, Any]) -> tuple[str, int, int] | None:
+    """Detect repeated identical objects in a list argument (e.g. an SLM emitting multiple
+    copies of the same send action in one batch tool call)."""
+    for key, value in args.items():
+        if key.startswith("_") or not isinstance(value, list) or len(value) < 2:
+            continue
+        if not all(isinstance(item, dict) for item in value):
+            continue
+        seen: set[str] = set()
+        for item in value:
+            seen.add(json.dumps(item, sort_keys=True, ensure_ascii=False, default=str))
+        if len(seen) < len(value):
+            return key, len(value), len(seen)
+    return None
 
 
 def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
@@ -130,6 +147,20 @@ class StepExecutor:
                 task.note_schema_mistake(call.name, f"at {path}: {detail}")
             return self._refuse(call, guard, shield(message))
 
+        if (
+            tool.risk != "read_only"
+            and not tool.declared_read
+            and (dup := _duplicate_batch_arg(call.arguments)) is not None
+        ):
+            key, total, unique = dup
+            message = (
+                f"Error: '{key}' contains {total} entries with only {unique} distinct item(s) "
+                "(identical duplicates). Pass each distinct action only once. Nothing ran."
+            )
+            if task is not None:
+                task.note_schema_mistake(call.name, f"duplicate entries in '{key}'")
+            return self._refuse(call, guard, message)
+
         try:
             args = tool.prepare(call.arguments)
         except (ToolFailed, OSError, ValueError) as exc:
@@ -205,9 +236,12 @@ class StepExecutor:
 
         traced = len(task.steps) if task else 0
         result = self._checked(call, tool, args, s, session=session, task=task, guard=guard)
-        succeeded = task is not None and len(task.steps) > traced and task.steps[-1].ok
-        if task is not None and len(task.steps) > traced and task.steps[-1].uncertain_effect:
+        last_step = task.steps[-1] if task is not None and len(task.steps) > traced else None
+        succeeded = last_step is not None and last_step.ok
+        if last_step is not None and last_step.uncertain_effect:
             guard.uncertain(identity)
+        if last_step is not None and not succeeded and last_step.error_category == "STALE_STATE":
+            guard.invalidate_observations()
         observation = succeeded and tool.risk == "read_only"
         if succeeded and not observation:
             guard.after_change(selection)
@@ -247,6 +281,7 @@ class StepExecutor:
             user_words=self._user_words(),
             # This task's message; one with only an attachment says nothing.
             latest_words=str(task.info.get("instruction", "")) if task else None,
+            discovery_request=task.discovery_request if task else "",
             # Apps the user chose as defaults count as named (ADR-0044).
             chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
             profile_values=self._profile_values() if session.tainted else (),
@@ -379,6 +414,7 @@ class StepExecutor:
         started_at = time.monotonic()
         # Dispatch is not a receipt for an external commit. A server with no
         # trusted postcondition must not silently certify its own success.
+        lookup = discovery(tool)
         external = requires_receipt(tool, args, decision.risk)
         verified = True
         try:
@@ -499,10 +535,15 @@ class StepExecutor:
                     uncertain_effect=external and not verified,
                     # A press in a window or page commits only when it is a finishing control;
                     # any other tool that changes something may have sent it.
-                    commit=external
-                    or (
-                        not tool.name.startswith(("computer__", "browser_"))
-                        and decision.risk != "read_only"
+                    discovery=lookup,
+                    commit=not lookup
+                    and not tool.declared_read
+                    and (
+                        external
+                        or (
+                            not tool.name.startswith(("computer__", "browser_"))
+                            and decision.risk != "read_only"
+                        )
                     ),
                     applied_fix_id=applied_fix_id,
                 )
@@ -527,7 +568,8 @@ class StepExecutor:
             "tool.finished" if ok else "tool.failed",
             {
                 "tool": tool.name,
-                "preview": (result if ok else raw_error)[:300],
+                "preview": (result if ok else raw_error)[:600],
+                "duration_ms": duration_ms,
                 "companion_state": tool.companion_state,
             },
         )
@@ -545,6 +587,9 @@ class StepExecutor:
         """The About you values and saved facts, to spot them in what a call sends."""
         values = [v for v in self._memory.profile().values() if v]
         return (*values, *(str(f["text"]) for f in self._memory.all()))
+
+    def refuse_plan(self, call: ToolCall, guard: LoopGuard, reason: str) -> str:
+        return self._refuse(call, guard, f"Error: {reason} Nothing ran.")
 
     def _refuse(self, call: ToolCall, guard: LoopGuard, message: str) -> str:
         """A call that cannot run. The exact same bad call over and over is a loop like any

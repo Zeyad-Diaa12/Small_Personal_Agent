@@ -53,13 +53,15 @@
   import Icon from "../ui/Icon.svelte";
 
   const store = new SettingsStore();
-  let section = $state<SectionId>("character");
+  let section = $state<SectionId>("companion");
+  let expanded = $state<SectionId | null>("companion");
   let subTabs = $state<Record<string, string>>({
-    character: "behavior",
+    companion: "behavior",
     model: "models",
-    permissions: "folders",
-    capabilities: "computer",
-    data: "you",
+    desktop: "computer",
+    integrations: "mcp",
+    safety: "folders",
+    profile: "you",
   });
   let search = $state("");
   let searchInput: HTMLInputElement | undefined = $state();
@@ -130,8 +132,10 @@
     const resolved = resolveRoute(target);
     if (!resolved) return;
     section = resolved.section;
+    const def = SECTION_MAP[section];
+    expanded = def.subTabs ? section : null;
     const sub = explicitSub ?? resolved.sub;
-    if (sub && SECTION_MAP[section].subTabs?.some((st) => st.id === sub)) {
+    if (sub && def.subTabs?.some((st) => st.id === sub)) {
       subTabs[section] = sub;
     }
     selected = true;
@@ -140,6 +144,30 @@
     body?.scrollTo({ top: 0 });
     const anchor = explicitAnchor ?? resolved.anchor;
     if (anchor) void showAnchor(anchor);
+  }
+
+  function onSectionClick(id: SectionId): void {
+    const def = SECTION_MAP[id];
+    if (def.subTabs && section === id) {
+      expanded = expanded === id ? null : id;
+      return;
+    }
+    void navigate(id, def.subTabs ? (subTabs[id] ?? def.subTabs[0].id) : undefined);
+  }
+
+  async function selectSub(secId: SectionId, subId: string): Promise<void> {
+    section = secId;
+    expanded = secId;
+    subTabs[secId] = subId;
+    selected = true;
+    await tick();
+    body?.scrollTo({ top: 0 });
+  }
+
+  function onCompactChange(value: string): void {
+    const [secId, subId] = value.split(":", 2);
+    if (subId) void selectSub(secId as SectionId, subId);
+    else void navigate(secId as SectionId);
   }
 
   /** Scroll to a row and outline it in gold for 1.2s (search hits and deep links). */
@@ -159,28 +187,6 @@
   function onStatusClick(): void {
     if (!core.connected) void core.start();
     else if (core.model.state !== "ready") void navigate("model");
-  }
-
-  /** Arrow keys, Home and End move between the header tabs. */
-  async function onTabKey(e: KeyboardEvent): Promise<void> {
-    const tabs = currentSection.subTabs;
-    if (!tabs) return;
-    const i = tabs.findIndex((st) => st.id === activeSub);
-    let next = -1;
-    if (e.key === "ArrowRight") next = (i + 1) % tabs.length;
-    else if (e.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = tabs.length - 1;
-    if (next < 0) return;
-    e.preventDefault();
-    await selectSub(tabs[next].id);
-    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${tabs[next].id}"]`)?.focus();
-  }
-
-  async function selectSub(subId: string): Promise<void> {
-    subTabs[section] = subId;
-    await tick();
-    body?.scrollTo({ top: 0 });
   }
 
   // Another window asked to show a page (the chat's update notice opens About, inbox opens Watches).
@@ -211,7 +217,9 @@
     const offStatus = watchShortcutStatus();
     const off = core.onEvent((m) => {
       if (m === "settings.changed") void store.refresh();
-      if (m === "mcp.connected" || m === "settings.changed") void store.loadTools().catch(() => {});
+      if (m === "mcp.connected" || m === "mcp.tools_changed" || m === "mcp.error" || m === "settings.changed") {
+        void store.loadTools().catch(() => {});
+      }
     });
     return () => {
       removeEventListener("focus", onFocus);
@@ -320,19 +328,50 @@
         {/each}
       {:else}
         {#each SECTIONS as sec (sec.id)}
-          <button
-            type="button"
-            class="nav"
-            class:active={section === sec.id}
-            aria-current={section === sec.id ? "page" : undefined}
-            onclick={() => navigate(sec.id)}
-          >
-            <Icon name={sec.icon} size={16} />
-            <span>{sec.label}</span>
-            {#if sec.id === "shortcuts" && shortcuts.broken.length}
-              <span class="attn" title="A shortcut isn't working" aria-label="A shortcut isn't working"></span>
+          {@const isOpen = Boolean(sec.subTabs && expanded === sec.id)}
+          {@const hasBrokenShortcut = sec.id === "companion" && shortcuts.broken.length > 0}
+          <div class="nav-group">
+            <button
+              type="button"
+              class="nav"
+              class:active={section === sec.id && !isOpen}
+              class:group-open={section === sec.id && isOpen}
+              aria-expanded={sec.subTabs ? isOpen : undefined}
+              aria-current={!sec.subTabs && section === sec.id ? "page" : undefined}
+              onclick={() => onSectionClick(sec.id)}
+            >
+              <Icon name={sec.icon} size={15} />
+              <span class="nav-label">{sec.label}</span>
+              {#if hasBrokenShortcut && !isOpen}
+                <span class="attn" title="A shortcut isn't working" aria-label="A shortcut isn't working"></span>
+              {/if}
+              {#if sec.subTabs}
+                <span class="disclosure" class:open={isOpen} aria-hidden="true">
+                  <Icon name="chevron" size={9} />
+                </span>
+              {/if}
+            </button>
+            {#if sec.subTabs && isOpen}
+              <div class="sub-list" role="group" aria-label={`${sec.label} sub-sections`}>
+                {#each sec.subTabs as st (st.id)}
+                  {@const subActive = section === sec.id && activeSub === st.id}
+                  <button
+                    type="button"
+                    class="sub-nav"
+                    class:active={subActive}
+                    aria-current={subActive ? "page" : undefined}
+                    onclick={() => selectSub(sec.id, st.id)}
+                  >
+                    <Icon name={st.icon} size={13} />
+                    <span class="sub-label">{st.label}</span>
+                    {#if sec.id === "companion" && st.id === "shortcuts" && shortcuts.broken.length}
+                      <span class="attn" title="A shortcut isn't working" aria-label="A shortcut isn't working"></span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
             {/if}
-          </button>
+          </div>
         {/each}
       {/if}
     </nav>
@@ -354,18 +393,32 @@
     <header class="head">
       <label class="compact-nav">
         <span>Settings section</span>
-        <select value={section} onchange={(e) => navigate(e.currentTarget.value as SectionId)}>
+        <select
+          value={activeSub ? `${section}:${activeSub}` : section}
+          onchange={(e) => onCompactChange(e.currentTarget.value)}
+        >
           {#each SECTIONS as sec (sec.id)}
-            <option value={sec.id}>{sec.label}</option>
+            {#if sec.subTabs}
+              <optgroup label={sec.label}>
+                {#each sec.subTabs as st (st.id)}
+                  <option value={`${sec.id}:${st.id}`}>{st.label}</option>
+                {/each}
+              </optgroup>
+            {:else}
+              <option value={sec.id}>{sec.label}</option>
+            {/if}
           {/each}
         </select>
       </label>
+      {#if activeSubDef}
+        <span class="crumb">{currentSection.label}</span>
+      {/if}
       <div class="heading-row">
-        <h1>{currentSection.title}</h1>
+        <h1>{activeSubDef?.label ?? currentSection.title}</h1>
         <span class="compact-status" class:ok={statusOk}>
           <span class="led" aria-hidden="true"></span>{status}
         </span>
-        {#if section === "shortcuts"}
+        {#if section === "companion" && activeSub === "shortcuts"}
           <button
             type="button"
             class="textbtn reset-all"
@@ -375,24 +428,6 @@
         {/if}
       </div>
       <p class="subtitle">{activeSubDef?.subtitle ?? currentSection.subtitle}</p>
-
-      {#if currentSection.subTabs}
-        <div class="tabs-wrap">
-          <div class="subtabs" role="tablist" aria-label={`${currentSection.title} views`} tabindex="-1" onkeydown={onTabKey}>
-            {#each currentSection.subTabs as st (st.id)}
-              <button
-                type="button"
-                role="tab"
-                data-tab={st.id}
-                aria-selected={activeSub === st.id}
-                tabindex={activeSub === st.id ? 0 : -1}
-                class:on={activeSub === st.id}
-                onclick={() => selectSub(st.id)}
-              >{st.label}</button>
-            {/each}
-          </div>
-        </div>
-      {/if}
     </header>
 
     <div class="body" bind:this={body}>
@@ -423,11 +458,11 @@
                 onwelcome={() => { restartWelcome(); welcome = true; }}
                 onwhatsnew={() => (whatsNewOpen = true)}
               />
-            {:else if section === "shortcuts"}
-              <ShortcutsPage {store} />
-            {:else if section === "character"}
+            {:else if section === "companion"}
               {#if activeSub === "appearance"}
                 <AppearancePage {store} />
+              {:else if activeSub === "shortcuts"}
+                <ShortcutsPage {store} />
               {:else}
                 <CompanionPage {store} onopen={(t) => navigate(t)} />
               {/if}
@@ -437,33 +472,35 @@
               {:else}
                 <ModelPage {store} />
               {/if}
-            {:else if section === "permissions"}
+            {:else if section === "desktop"}
+              {#if activeSub === "browser"}
+                <BrowserPage {store} />
+              {:else if activeSub === "defaults"}
+                <DefaultAppsPage {store} />
+              {:else}
+                <ComputerPage {store} />
+              {/if}
+            {:else if section === "integrations"}
+              {#if activeSub === "skills"}
+                <SkillsPage {store} />
+              {:else}
+                <McpPage {store} />
+              {/if}
+            {:else if section === "watches"}
+              <WatchesPage {store} />
+            {:else if section === "safety"}
               {#if activeSub === "tools"}
                 <ToolsPage {store} onopen={(t) => navigate(t)} />
               {:else if activeSub === "egress"}
                 <EgressPage {store} onopen={(t) => navigate(t)} />
+              {:else if activeSub === "activity"}
+                <ActivityPage {store} />
               {:else}
                 <FoldersPage {store} />
               {/if}
-            {:else if section === "watches"}
-              <WatchesPage {store} />
-            {:else if section === "capabilities"}
-              {#if activeSub === "browser"}
-                <BrowserPage {store} />
-              {:else if activeSub === "mcp"}
-                <McpPage {store} />
-              {:else if activeSub === "skills"}
-                <SkillsPage {store} />
-              {:else}
-                <ComputerPage {store} />
-              {/if}
-            {:else if section === "data"}
-              {#if activeSub === "defaults"}
-                <DefaultAppsPage {store} />
-              {:else if activeSub === "memory"}
+            {:else if section === "profile"}
+              {#if activeSub === "memory"}
                 <MemoryPage {store} />
-              {:else if activeSub === "activity"}
-                <ActivityPage {store} />
               {:else}
                 <AboutYouPage {store} />
               {/if}
@@ -511,7 +548,7 @@
   .settings {
     --inset: clamp(18px, 3vw, 36px);
     display: grid;
-    grid-template-columns: clamp(176px, 23vw, 228px) minmax(0, 1fr);
+    grid-template-columns: clamp(202px, 24vw, 246px) minmax(0, 1fr);
     height: 100dvh;
     background: var(--paper);
   }
@@ -554,7 +591,8 @@
   .rail-search input::placeholder { color: #b7ad97; }
   .rail-search input:focus { outline: none; box-shadow: none; }
 
-  nav { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 2px 12px; scrollbar-color: #66708a transparent; display: flex; flex-direction: column; gap: 2px; }
+  nav { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 2px 12px; scrollbar-color: #66708a transparent; display: flex; flex-direction: column; gap: 3px; }
+  .nav-group { display: flex; flex-direction: column; gap: 2px; }
   .nav {
     display: flex;
     align-items: center;
@@ -569,15 +607,73 @@
     padding: 6px 9px;
     text-align: left;
     justify-content: flex-start;
-    font-size: 13.5px;
-    font-weight: 550;
+    font-size: 13px;
+    font-weight: 560;
   }
+  .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .disclosure {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #9e9682;
+    transform: rotate(-90deg);
+    transition: transform 0.14s ease, color 0.14s ease;
+    flex: none;
+  }
+  .disclosure.open { transform: rotate(0deg); color: var(--gold-soft); }
   .attn { width: 6px; height: 6px; margin-left: auto; background: var(--gold); flex: none; }
   .nav:hover:not(.active) { background: var(--navy-2); box-shadow: none; }
   .nav:active:not(:disabled) { transform: none; }
   .nav:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .nav.group-open {
+    background: rgba(247, 241, 223, 0.08);
+    color: var(--gold-soft);
+    border-left-color: var(--gold);
+    font-weight: 680;
+  }
+  .nav.group-open :global(svg) { color: var(--gold-soft); }
   .nav.active { background: var(--cream); color: var(--navy); border-left-color: var(--gold); font-weight: 700; box-shadow: none; }
   .nav.active :global(svg) { color: var(--navy); }
+  .nav.active .disclosure { color: var(--navy); }
+
+  /* Indented, slightly dimmer sub-tabs with individual icons and a subtle tree guide line. */
+  .sub-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 1px 0 4px 16px;
+    padding-left: 8px;
+    border-left: 1px solid var(--navy-border);
+  }
+  .sub-nav {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 30px;
+    gap: 8px;
+    border: 0;
+    background: transparent;
+    color: #b7ad96;
+    box-shadow: none;
+    padding: 5px 8px;
+    text-align: left;
+    justify-content: flex-start;
+    font-size: 12.25px;
+    font-weight: 500;
+  }
+  .sub-nav :global(svg) { opacity: 0.78; flex: none; }
+  .sub-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub-nav:hover:not(.active) { background: var(--navy-2); color: var(--cream); box-shadow: none; }
+  .sub-nav:hover:not(.active) :global(svg) { opacity: 0.96; }
+  .sub-nav:active:not(:disabled) { transform: none; }
+  .sub-nav:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+  .sub-nav.active {
+    background: var(--cream);
+    color: var(--navy);
+    font-weight: 700;
+    box-shadow: none;
+  }
+  .sub-nav.active :global(svg) { color: var(--navy); opacity: 1; }
   .nav.hit { min-height: 40px; }
   .hit-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
   .hit-text b { font-size: 12.5px; color: var(--cream); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -599,8 +695,16 @@
   .conn.warn .led { background: var(--gold); }
   .conn.bad .led { background: var(--dest); }
   main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-  .head { padding: 16px var(--inset) 12px; border-bottom: 2px solid var(--line); background: var(--surface); }
-  .head:has(.tabs-wrap) { padding-bottom: 0; }
+  .head { padding: 14px var(--inset) 12px; border-bottom: 2px solid var(--line); background: var(--surface); }
+  .crumb {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
   h1 { margin: 0; color: var(--navy); font-size: 22px; font-weight: 700; line-height: 1.15; letter-spacing: -.02em; }
   .heading-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
   .compact-status { display: none; }
@@ -609,32 +713,6 @@
   @media (max-height: 599px) {
     .head .subtitle { display: none; }
   }
-
-  /* Tabs are text, not buttons: a filled block always means "your choice", never "where you are". */
-  .tabs-wrap {
-    position: relative; margin: 10px calc(-1 * var(--inset)) -2px;
-    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
-    mask-image: linear-gradient(90deg, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
-  }
-  .subtabs {
-    display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none;
-    padding: 0 var(--inset);
-  }
-  .subtabs::-webkit-scrollbar { display: none; }
-  .subtabs:focus { outline: none; }
-  .subtabs button {
-    flex: none; position: relative; min-height: 36px !important; padding: 6px 10px 8px;
-    border: 0; background: transparent; box-shadow: none; color: var(--muted);
-    font-size: 13.5px; font-weight: 650; white-space: nowrap;
-  }
-  .subtabs button::after {
-    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: transparent;
-  }
-  .subtabs button:hover:not(.on) { background: var(--cream); box-shadow: none; color: var(--navy); }
-  .subtabs button:active:not(:disabled) { transform: none; }
-  .subtabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
-  .subtabs button.on { color: var(--navy); }
-  .subtabs button.on::after { background: var(--gold); }
 
   .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px var(--inset) 24px; display: flex; flex-direction: column; gap: 16px; container: page / inline-size; }
   .body > :global(*) { flex: none; max-width: 760px; }
