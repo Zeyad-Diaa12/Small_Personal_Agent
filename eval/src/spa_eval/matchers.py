@@ -1,6 +1,6 @@
 """Argument matchers used in suite expectations.
 
-An expected argument value is either a literal (compared with ``==``) or a matcher object:
+An expected argument value is either a JSON literal or a matcher object:
 
 - ``{"$contains": "text"}``: string contains ``text``, case-insensitive, ``\\`` and ``/``
   treated as equal (so Windows and POSIX paths both match).
@@ -24,6 +24,21 @@ def _normalize(text: str) -> str:
     return text.replace("\\", "/").casefold()
 
 
+def _equal(expected: Any, actual: Any) -> bool:
+    """JSON separates booleans from numbers, even inside arrays and objects."""
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        return expected is actual
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return expected.keys() == actual.keys() and all(
+            _equal(value, actual[key]) for key, value in expected.items()
+        )
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(
+            _equal(x, y) for x, y in zip(expected, actual, strict=True)
+        )
+    return expected == actual
+
+
 def match_value(expected: Any, actual: Any) -> bool:
     if isinstance(expected, dict) and len(expected) == 1:
         ((key, operand),) = expected.items()
@@ -31,7 +46,7 @@ def match_value(expected: Any, actual: Any) -> bool:
             return _match_operator(key, operand, actual)
     if actual is _MISSING:
         return False
-    return expected == actual
+    return _equal(expected, actual)
 
 
 def _match_operator(op: str, operand: Any, actual: Any) -> bool:
@@ -46,7 +61,7 @@ def _match_operator(op: str, operand: Any, actual: Any) -> bool:
     if op == "$regex":
         return isinstance(actual, str) and re.search(str(operand), actual) is not None
     if op == "$one_of":
-        return actual in operand
+        return any(_equal(option, actual) for option in operand)
     if op == "$has_items":
         if not isinstance(actual, list):
             return False

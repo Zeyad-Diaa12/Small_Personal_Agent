@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<!-- A made-up request desk (ADR-0069): what makes real web-based apps hard, with no real data.
+     Long toolbar and lists before the form, a token field that is only a group, names used
+     twice, a picker that closes without adding, a disabled final button, a late start, a form
+     deep in the tree, and, like framework apps, what is submitted is what the typing events
+     said, not what the page shows. -->
+<meta charset="utf-8">
+<title>SPA Practice Desk</title>
+<style>
+  body { font: 14px system-ui; margin: 0; display: grid; grid-template-rows: auto auto 1fr; height: 100vh; }
+  #bar { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; background: #eee; max-height: 84px; overflow: hidden; }
+  #bar button { font-size: 11px; }
+  main { display: grid; grid-template-columns: 140px 220px 1fr; overflow: hidden; }
+  nav, #list { overflow: auto; border-right: 1px solid #ccc; }
+  [role=option], [role=treeitem] { padding: 4px 8px; }
+  #form { padding: 12px; overflow: auto; }
+  #members { border: 1px solid #888; min-height: 28px; padding: 4px; }
+  .chip { background: #def; border-radius: 8px; padding: 2px 8px; margin-right: 4px; }
+  #topic { width: 90%; margin: 8px 0; padding: 6px; }
+  #details { border: 1px solid #888; min-height: 120px; padding: 6px; white-space: pre-wrap; }
+  #hints { border: 1px solid #888; background: #fff; max-width: 320px; }
+  #picker { position: fixed; inset: 20% 30%; background: #fff; border: 2px solid #444; padding: 12px; }
+  [hidden] { display: none !important; }
+</style>
+<div id="start" role="status">Starting…</div>
+<div id="tabs" role="tablist" hidden></div>
+<div id="bar" role="toolbar" aria-label="Commands" hidden></div>
+<main id="main" hidden>
+  <nav role="tree" aria-label="Folders" id="nav"></nav>
+  <div id="list" role="listbox" aria-label="Recent requests"></div>
+  <div role="group" aria-label="Reading area" id="area"><div role="group" aria-label="Draft" id="draft">
+    <div id="form">
+      <button id="submit" disabled>Submit request</button>
+      <button id="throw">Discard draft</button>
+      <p>
+        <button id="pick">Members</button>
+      <div id="members" role="group" aria-label="Members" tabindex="0"></div>
+      <div id="hints" role="listbox" aria-label="Suggestions" hidden></div>
+      <input id="topic" aria-label="Topic" placeholder="Add a topic">
+      <div id="details" role="textbox" aria-multiline="true" contenteditable="true" aria-label="Request details"></div>
+      <div id="state" role="status">Draft not saved</div>
+    </div>
+  </div></div>
+</main>
+<div id="picker" role="dialog" aria-modal="true" aria-label="Choose members" hidden>
+  <input id="find" aria-label="Search people">
+  <div id="found" role="list" aria-label="People"></div>
+  <button id="save">Save</button> <button id="cancel">Cancel</button>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const people = ["Dana Reyes", "Daniel Osei", "Priya Nair", "Tomas Lindqvist", "Mei Tanaka"];
+  const chosen = [];
+  const model = { topic: "", details: "" };
+  // Real web-based apps nest their forms deep: 14 named groups around the draft.
+  for (let i = 1, inner = $("draft"); i <= 14; i++) {
+    const g = document.createElement("div");
+    g.setAttribute("role", "group");
+    g.setAttribute("aria-label", "Part " + i);
+    inner.replaceWith(g);
+    g.append(inner);
+    inner = g;
+  }
+  let typed = "";
+  for (const t of ["Home", "Details", "Insert", "Layout", "Review"]) $("tabs").innerHTML += `<button role="tab">${t}</button>`;
+  for (let i = 1; i <= 80; i++) $("bar").innerHTML += `<button>Command ${i}</button>`;
+  for (let i = 1; i <= 12; i++) $("nav").innerHTML += `<div role="treeitem">Folder ${i}</div>`;
+  for (let i = 1; i <= 30; i++) $("list").innerHTML += `<div role="option">Request ${100 + i} from the front desk, opened on day ${i}</div>`;
+  function draw() {
+    $("members").innerHTML = chosen.map((p) => `<span class="chip" role="button" aria-label="${p}">${p}</span>`).join("") + `<span>${typed}</span>`;
+    const hits = typed.length > 1 ? people.filter((p) => p.toLowerCase().includes(typed.toLowerCase()) && !chosen.includes(p)) : [];
+    $("hints").innerHTML = hits.map((p) => `<div role="option" tabindex="-1">${p}</div>`).join("");
+    $("hints").hidden = !hits.length;
+    $("submit").disabled = !chosen.length;
+  }
+  function take(text) {
+    const hit = people.find((p) => p.toLowerCase() === text.trim().toLowerCase());
+    if (hit && !chosen.includes(hit)) chosen.push(hit);
+    if (hit) typed = "";
+    draw();
+  }
+  $("members").onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === ";") { e.preventDefault(); take(typed); }
+    else if (e.key === "Backspace") { if (typed) typed = typed.slice(0, -1); else chosen.pop(); draw(); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) { e.preventDefault(); typed += e.key; draw(); }
+  };
+  $("hints").onclick = (e) => { if (e.target.getAttribute("role") === "option") { take(e.target.textContent); $("members").focus(); } };
+  $("pick").onclick = () => { $("picker").hidden = false; $("find").value = ""; $("found").innerHTML = ""; $("find").focus(); };
+  $("find").oninput = () => {
+    const q = $("find").value.toLowerCase();
+    $("found").innerHTML = q ? people.filter((p) => p.toLowerCase().includes(q)).map((p) => `<div role="listitem">${p} <button aria-label="Add ${p}">+</button></div>`).join("") : "";
+  };
+  let added = [];
+  $("found").onclick = (e) => { const n = (e.target.getAttribute("aria-label") || "").replace("Add ", ""); if (n) { added.push(n); e.target.textContent = "added"; } };
+  $("save").onclick = () => { added.forEach((n) => chosen.includes(n) || chosen.push(n)); added = []; $("picker").hidden = true; draw(); };
+  $("cancel").onclick = () => { added = []; $("picker").hidden = true; };
+  $("throw").onclick = () => post("discarded");
+  async function post(name) {
+    const body = new URLSearchParams({ members: chosen.join(";"), loose: typed, ...model });
+    await fetch("/submit/" + name, { method: "POST", body });
+    $("state").textContent = name === "request" ? "Request submitted" : "Draft discarded";
+    if (name === "request") { chosen.length = 0; typed = ""; $("topic").value = ""; $("details").innerText = ""; model.topic = model.details = ""; draw(); }
+  }
+  $("topic").oninput = () => { model.topic = $("topic").value; };
+  $("details").oninput = () => { model.details = $("details").innerText; };
+  $("submit").onclick = () => post("request");
+  setTimeout(() => { $("start").hidden = true; for (const id of ["tabs", "bar", "main"]) $(id).hidden = false; draw(); }, 2500);
+</script>
+</html>

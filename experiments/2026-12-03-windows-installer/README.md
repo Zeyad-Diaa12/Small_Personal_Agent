@@ -43,6 +43,8 @@ four minutes).
   uses (the frozen core's Python packages, the packages Vite bundles, the Rust crates for
   Windows, and the bundled programs, including Playwright's Node.js driver). The installer ships
   it and the bundle folder holds a copy.
+- **MCP marketplace (ADR-0068)** includes the offline catalog beside the frozen integration
+  module. The installed smoke test checks that the JSON file is present.
 - **Browser use (ADR-0040):** the frozen core carries Playwright with its Node.js driver and
   SPA's page reader (`reader.js`); this adds about 28 MB to the installer (71.6 MB on
   2026-12-05). No browser is bundled: SPA drives the installed Edge.

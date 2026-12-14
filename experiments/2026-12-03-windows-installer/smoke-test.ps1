@@ -85,6 +85,8 @@ $app = Get-ChildItem -LiteralPath $installDir -Filter '*.exe' |
     Where-Object { $_.Name -notmatch '^uninstall' } | Select-Object -First 1
 Assert-That ($null -ne $app) 'the app is installed'
 $core = Join-Path $installDir 'runtime/spa-core/spa-core.exe'
+$catalog = Join-Path (Split-Path $core) '_internal/spa_core/integrations/mcp_catalog.json'
+Assert-That (Test-Path -LiteralPath $catalog -PathType Leaf) 'The offline MCP catalog is installed'
 $server = Join-Path $installDir 'runtime/llama/llama-server.exe'
 $gpuServer = Join-Path $installDir 'runtime/llama-vulkan/llama-server.exe'
 $gpuBackend = Join-Path $installDir 'runtime/llama-vulkan/ggml-vulkan.dll'

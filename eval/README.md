@@ -7,6 +7,10 @@ It runs models through the model interface (`spa-model`) on JSON test suites and
 reproducible JSON report recording model, quantization, engine, server build and settings, tier,
 OS, seed, system prompt variant, harness version and git commit.
 
+The [isolated practice environments](src/spa_eval/practice/README.md) exercise local
+MCP, browser and Windows tasks with independent graders. They are separate from these
+evaluation suites.
+
 ## Quick start
 
 ```powershell
@@ -145,7 +149,16 @@ Calculator and in the SPA Test Pad, a window the suite draws itself (`fixtures/t
 ([ADR-0035](../docs/decisions/0035-grounded-computer-use.md)). The Test Pad has two scenes:
 `simple` (a note and a form) and `full`, with what real apps make hard: a File menu whose Save As
 opens a second window, tabs, a list, a Yes/No message box and a button that appears late
-([ADR-0038](../docs/decisions/0038-harder-computer-use.md)). Each task
+([ADR-0038](../docs/decisions/0038-harder-computer-use.md)). The `desk_*` tasks use web-based
+windows: pages of `web_fixtures/pages/desk`, served on this computer and opened by Microsoft Edge as
+app windows with an empty profile that is deleted afterwards. They pass only when the page's form
+was sent once with exactly what was asked
+([ADR-0069](../docs/decisions/0069-windows-as-data-and-filling-forms.md)).
+`desk_mail` puts a mail form first in the page, named after its subject, with many buttons
+before Send, and passes only when one form was opened and one message arrived.
+`desk_ticket` adds a non-blocking panel and a choice between similarly named teams. The
+page records the selected team separately from any text left unconfirmed. A user handoff
+cancels the attempt and records the reason. The suite never presses Continue. Each task
 runs `--repeat` times (default 3), because the agent samples; a run passes when the app itself
 shows the expected state (read with `cua-driver call`, telemetry off) and the answer has the
 expected text.
@@ -165,6 +178,8 @@ uv run spa-eval desktop --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server
 - `--trace` prints each tool call and the start of its result while it runs (window lists are
   left out); nothing of it is stored.
 - It needs a desktop session, so it runs by hand before a release, not in CI.
+- A numeric result must match the whole number in both the answer and the window when
+  both are checked. Digits inside a longer number or decimal do not count.
 
 ## Websites (browser suite)
 
@@ -225,6 +240,15 @@ For T1 (CPU only), use `-ngl 0 -t 4`. Results are compared in
 
 In suites, multi-step behavior is tested one decision at a time: the case supplies earlier tool
 calls and results, and checks the next action. Episodes (above) test whole tasks.
+
+## Incident-to-eval synthesis (ADR-0072)
+
+Turn a real task slice from SPA's local `audit.jsonl` into a sanitized, neutral episode fixture
+skeleton (emails, phone numbers, user profile paths, and tokens are scrubbed automatically):
+
+```powershell
+uv run python -m spa_eval.incident --audit "$env:LOCALAPPDATA\SPA\audit.jsonl" --task t3 --id inc-001
+```
 
 ## Not yet covered (planned)
 

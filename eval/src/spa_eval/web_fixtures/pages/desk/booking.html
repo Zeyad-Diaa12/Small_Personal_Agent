@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<!-- A made-up room booking (ADR-0069): a menu to choose from, a check box, and a large field that
+     already holds text which must survive. What is submitted is what the events said. -->
+<meta charset="utf-8">
+<title>SPA Practice Booking</title>
+<style>
+  body { font: 14px system-ui; margin: 16px; }
+  label { display: block; margin: 8px 0; }
+  #notes { border: 1px solid #888; min-height: 110px; padding: 6px; white-space: pre-wrap; }
+</style>
+<h1>Book a room</h1>
+<label>Your name <input id="name"></label>
+<label>Room <select id="room"><option>No room chosen</option><option>Cedar</option><option>Maple</option><option>Willow</option></select></label>
+<label>People <input id="count" type="text" value="1"></label>
+<label><input type="checkbox" id="screen"> Needs a screen</label>
+<div id="notes" role="textbox" aria-multiline="true" contenteditable="true" aria-label="Notes">Please leave the room tidy.
+Front desk, extension 12</div>
+<p><button id="book">Book room</button> <button id="clear">Start over</button></p>
+<div id="state" role="status">Nothing booked yet</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const model = { name: "", room: "", count: "1", screen: "no", notes: $("notes").innerText };
+  $("name").oninput = () => { model.name = $("name").value; };
+  $("count").oninput = () => { model.count = $("count").value; };
+  $("room").onchange = () => { model.room = $("room").value; };
+  $("screen").onchange = () => { model.screen = $("screen").checked ? "yes" : "no"; };
+  $("notes").oninput = () => { model.notes = $("notes").innerText; };
+  $("clear").onclick = () => location.reload();
+  $("book").onclick = async () => {
+    await fetch("/submit/booking", { method: "POST", body: new URLSearchParams(model) });
+    $("state").textContent = "Room booked";
+  };
+</script>
+</html>

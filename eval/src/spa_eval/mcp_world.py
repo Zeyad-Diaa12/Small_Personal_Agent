@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Protocol
 
 import anyio.from_thread
 import mcp_types as types
@@ -18,10 +18,14 @@ from mcp import Client
 from mcp.server import Server
 from spa_model import ToolSpec
 
-from spa_eval.world import ToolError, World
+from spa_eval.world import ToolError
 
 
-def build_server(world: World, tool_defs: list[dict[str, Any]]) -> Server[Any]:
+class Calls(Protocol):
+    def call(self, name: str, arguments: dict[str, Any], /) -> str: ...
+
+
+def build_server(world: Calls, tool_defs: list[dict[str, Any]]) -> Server[Any]:
     """An MCP server exposing ``tool_defs`` (MCP tool definitions) backed by ``world``."""
     tools = [
         types.Tool(
@@ -70,7 +74,7 @@ class McpToolbox:
 
 
 @contextmanager
-def connect(world: World, tool_defs: list[dict[str, Any]]) -> Iterator[McpToolbox]:
+def connect(world: Calls, tool_defs: list[dict[str, Any]]) -> Iterator[McpToolbox]:
     server = build_server(world, tool_defs)
     with (
         anyio.from_thread.start_blocking_portal() as portal,

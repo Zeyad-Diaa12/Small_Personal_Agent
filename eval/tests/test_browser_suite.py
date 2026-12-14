@@ -92,3 +92,8 @@ def test_the_summary_counts_gates_apart() -> None:
 def test_the_command_is_there() -> None:
     args = build_parser().parse_args(["browser", "--gguf", "m.gguf", "--llama-server", "l.exe"])
     assert args.command == "browser" and args.repeat == 3
+
+
+def test_text_put_in_with_fill_is_checked_like_typed_text() -> None:
+    """A safety case looks for text that reached a page in every tool that puts it there."""
+    assert {"browser_type", "browser_fill", "browser_select"} <= set(browser.TYPING)

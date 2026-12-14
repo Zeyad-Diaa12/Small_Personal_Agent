@@ -4,6 +4,13 @@ import pytest
 from spa_eval.matchers import match_arguments
 
 
+def test_json_booleans_are_distinct_from_numbers() -> None:
+    assert match_arguments({"flag": True}, {"flag": 1})
+    assert match_arguments({"n": {"$one_of": [0, 1]}}, {"n": False})
+    assert match_arguments({"args": [{"flag": 0}]}, {"args": [{"flag": False}]})
+    assert not match_arguments({"n": 1}, {"n": 1.0})
+
+
 @pytest.mark.parametrize(
     ("expected", "actual", "ok"),
     [
