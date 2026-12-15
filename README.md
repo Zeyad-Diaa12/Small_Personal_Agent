@@ -9,7 +9,7 @@ It works with your files, apps and the web, runs on your own computer, and alway
 anything risky.
 
 [![CI](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.0--preview-e3a832)](../../releases)
+[![Release](https://img.shields.io/badge/release-v0.4.0--preview-e3a832)](../../releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1f2a44)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078d4)](docs/windows-quick-start.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)](pyproject.toml)
@@ -41,7 +41,7 @@ really doing**, so a glance at the character tells you the truth.
 | 🙋 **You stay in charge** | Risky actions wait for your approval. Pause, stop or undo at any time, with a global stop key. |
 | 🔍 **Open and inspectable** | Every action lands in an activity log you can read. Every technical choice is argued in a public [decision record](docs/decisions/). |
 | 🧠 **Small models, strong harness** | Careful context, safe tools and clear limits get the most out of small language models, without relying on one model's quirks. |
-| 💻 **Runs on ordinary hardware** | Built for everyday laptops: 8 GB of RAM, no graphics card required. SPA sizes the model to your memory and can test its speed on your machine. |
+| 💻 **Runs on ordinary hardware** | Built for everyday laptops: 8 GB of RAM, no graphics card required. Ships with both CPU and Vulkan GPU runtimes, sizes the model to your memory, and unloads it in standby while idle. |
 | 🎨 **Pleasant to live with** | A companion with personality that you can style, not a black box. |
 
 ### Where SPA is going
@@ -67,33 +67,41 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 
 | | |
 |---|---|
-| 💬 **Chat and reason** | Ask questions, draft text and plan tasks. Long chats are summarised so nothing important is lost. |
+| 💬 **Chat and reason** | Ask questions, draft text and plan tasks in a freely resizable chat with clean Markdown and collapsible thinking and tool steps. Long chats are summarised so nothing important is lost. |
 | 📁 **Work with your files** | Read, sort, rename and organise files in the folders you allow. |
 | 🌐 **Research the web** | Search and read several pages at once, then answer with the sources named. |
-| 🖥️ **Use your apps** | Read windows as text, then click and type in them, once you turn it on. |
-| 🧭 **Browse for you** | Open sites, read them and fill in forms in its own separate browser profile. |
-| 🔌 **Connect tools** | Add tools through the [Model Context Protocol](https://modelcontextprotocol.io), on your computer or remote, with keys kept in an encrypted store. |
-| 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks, in the open Agent Skills format. Only you add or change them. |
+| 🖥️ **Use your apps** | Read windows as text, fill whole forms in one checked step, launch Start-menu and Microsoft Store apps, and watch SPA act with its own pixel-art pointer that never moves your mouse. |
+| 🧭 **Browse for you** | Open sites, read them and fill in forms in its own separate browser profile (Edge, Chrome or Brave), with a plain sign-in window for strict sites. |
+| 🔌 **Connect tools (MCP Marketplace)** | Browse a built-in offline catalogue or search the official [MCP Registry](https://registry.modelcontextprotocol.io), connect remote services in one click (OAuth or API key) with auto-reconnect and token refresh, or add local servers — keys stay in an encrypted store. |
+| ⏰ **Automations, reminders & Inbox** | Set reminders, watch folders, files, websites or approved connected reads on a schedule, run rehearsed local routines, and review updates or queued actions in your Inbox. |
+| ⚡ **Summon anywhere** | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app to bring the companion to your cursor (optionally with your selected text), and rebind every shortcut in Settings. |
+| 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks, in the open Agent Skills format. SPA can draft new skills in quarantine; only you approve or edit them. |
 | 🧠 **Remember what matters** | An "About you" profile, default apps for kinds of tasks, and notes you ask it to keep. You can see, edit and clear all of it. |
-| 🧾 **Handle long tasks** | Works through bigger jobs step by step, keeps track of what is done, and stops the moment you say so. |
-| ↩️ **Undo a task** | Every file change is recorded. One click in the task report puts them all back, and deleted files go to the Recycle Bin. |
+| 🧾 **Handle long tasks** | Works through bigger jobs step by step, spends extra thinking only on harder steps, can step up to a stronger local model when needed, checks its outcome, and stops the moment you say so. |
+| ↩️ **Undo a task** | Every file change is recorded. One click in the task report or companion HUD puts them all back, and deleted files go to the Recycle Bin. |
 | 📎 **Show it files and screenshots** | Paste a screenshot, pick files, or drop them on the character to start a chat. Images stay on your computer and are never saved. |
-| 📈 **Learn from its mistakes** | Checks each step, remembers what fixed a failure, and suggests lessons and skills that you approve. |
+| 📈 **Learn from its mistakes & routines** | Checks each step, remembers what fixed failures, learns from completed multi-step tasks without bloating context, and suggests memory updates or skills for your approval. |
 | ☁️ **Cloud models, if you want** | Optional and off by default. Cloud replies are always labelled. |
 
 ### Safety by design
 
-- **Approval cards** show exactly what SPA wants to do, and where data would go, before it happens.
-- **Manual or Auto mode.** Auto lets routine work run freely, but SPA still asks before paying,
-  deleting or running programs, and before sending your data out after reading text written by
-  others.
-- **Least privilege.** You choose the folders, tools, sites and MCP servers SPA can reach.
-  Capabilities are discovered, never assumed.
+- **Approval cards** show exactly what SPA wants to do, and where data would go, bound to the
+  exact action before it happens.
+- **Manual, Auto, or per-tool rules.** Auto lets routine work run freely, but SPA still asks
+  before paying, deleting or running programs, and before sending your data out or copying
+  unrequested files after reading text written by others. You can also set **Default**,
+  **Ask first**, or **Never ask** per tool in Settings.
+- **No made-up recipients.** SPA stops and checks before sending to an email address or phone
+  number that neither you nor anything it read ever provided.
+- **Least privilege & watch boundaries.** You choose the folders, tools, sites, MCP servers and
+  background read grants SPA can reach. Automations run behind a firewall that cannot send
+  messages or run arbitrary actions without your approval.
 - **Prompt-injection aware.** Web pages, files and tool results are treated as data, never as
   instructions.
 - **No telemetry.** SPA does not phone home. Secrets live in an encrypted store, never in settings
   files or logs.
-- **Activity log and a stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>).
+- **Activity log and a stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>
+  by default; customisable in Settings → Shortcuts, and can never be turned off).
 
 ### What leaves your computer
 
@@ -101,14 +109,15 @@ Nothing, until you ask for something that needs the internet. Then only this:
 
 | When | What is sent, and where |
 |---|---|
-| You set up a model | The model file you approved downloads from Hugging Face (the starters are about 1.3 to 2.9 GB). The faster graphics-card runtime, if you choose it, comes from the official llama.cpp release on GitHub. Every file is checked against a pinned SHA-256. |
+| You set up a model | The model file you approved downloads from Hugging Face (the starters are about 1.3 to 2.9 GB). Both the CPU and Vulkan graphics-card runtimes are bundled in the Windows installer; source builds can fetch the GPU runtime from llama.cpp on GitHub. Every file is checked against a pinned SHA-256. |
 | You turn on vision | The model's vision file downloads from Hugging Face, after you press its button. |
 | SPA searches or reads the web | Searches go to DuckDuckGo; pages are fetched from their own sites. |
 | SPA uses the browser | Its own browser profile visits the sites the task needs. |
-| You add a remote MCP server | What SPA sends to that server's tools goes to its address (HTTPS only). |
+| You search the MCP Registry | Queries go to `registry.modelcontextprotocol.io` only when you press **Search MCP Registry**. The bundled Marketplace catalogue works offline. |
+| You connect a remote MCP server | What SPA sends to that server's tools goes to its address (HTTPS only), and its icon may be fetched once and cached locally. |
 | You turn on a cloud model | Your chat goes to the provider you chose: OpenRouter, or OpenAI through your ChatGPT plan. Images go only if you allow it. |
 | You install SPA | If Windows lacks the WebView2 runtime, the installer fetches it from Microsoft. Windows 11 already has it. |
-| SPA checks for a new version | Once a day, SPA reads one small file from this repository's Releases page on github.com. Nothing about you is sent, and you can turn it off in Settings → About. An update downloads only when you press **Install and restart**. |
+| SPA checks for a new version | Once a day, SPA reads one small file from this repository's Releases page on github.com. Nothing about you is sent, and you can turn it off in Settings → About. A signed update downloads and installs only when you press **Install and restart**. |
 
 There is no telemetry and no crash reporting. Approval cards say where data would go before it is
 sent.
@@ -116,12 +125,16 @@ sent.
 ### The companion
 
 - Shows the agent's real state: listening, thinking, planning, using a tool, waiting for you,
-  recovering from an error, done.
-- Reacts to you: click, pat, drag it around, double-click to chat, or drop files on it to start
-  a chat about them.
+  recovering from an error, done — plus a control-centre HUD with live steps, Inbox notices and
+  one-click Undo.
+- **Always within reach:** summon it to your cursor from any app (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>
+  by default), click, pat, drag it around, double-click to chat, or drop files on it to start a
+  task.
+- **Shows where it acts:** when working in app windows, SPA uses its own click-through pixel-art
+  pointer that never moves your mouse and stays out of screenshots.
 - Goes to sleep in its own bed after a while, and wakes when you need it.
-- **Yours to style:** 8 hairstyles, 4 outfits, 15 accessories, eyes, skin tone and any colour you
-  like, plus its size and opacity.
+- **Yours to style:** 8 hairstyles, 4 outfits, 18 accessories, 10 ready-made presets, reaction
+  previews, eyes, skin tone and any colour you like, plus its size and opacity.
 - **Even its bed:** 7 bed styles, 6 quilt patterns, 4 decorations and 3 night effects, all in your
   colours.
 
@@ -146,11 +159,14 @@ installer, its SHA-256 checksum, a quick start guide and the third-party notices
 **Check the download** before you run it. In PowerShell, in the folder you saved it to:
 
 ```powershell
-Get-FileHash .\SPA-Preview_0.2.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\SPA-Preview_0.4.0_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the one in the `.sha256` file on the release page. Then run the installer.
 When SmartScreen says *Windows protected your PC*, select **More info**, then **Run anyway**.
+
+Once installed, SPA checks for newer versions automatically (Settings → About) and lets you
+install signed updates in place whenever you choose.
 
 ## 🚀 Quick start
 
@@ -159,10 +175,10 @@ When SmartScreen says *Windows protected your PC*, select **More info**, then **
 2. **Follow the welcome.** Tell SPA what to call you (optional), pick a model to run on your
    computer and approve its download, or point SPA to a GGUF model file you already have.
 3. **Choose how often SPA asks:** Manual asks before anything risky; Auto handles routine work.
-4. **Double-click the character** and ask for something, like
-   *"Sort the PDFs in my Documents into folders by year."*
-5. **Turn on more** in **Settings** when you are ready: app windows, the browser, MCP servers,
-   skills and default apps.
+4. **Double-click the character** (or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd>) and
+   ask for something, like *"Sort the PDFs in my Documents into folders by year."*
+5. **Turn on more** in **Settings** when you are ready: app windows, the browser, the MCP
+   Marketplace, automations, shortcuts, skills and default apps.
 
 The [Windows quick start](docs/windows-quick-start.md) covers every setup step, uninstalling and
 troubleshooting.
@@ -187,7 +203,7 @@ Run the checks before you open a pull request:
 uv run pre-commit run --all-files   # format, lint, secrets scan
 uv run pyright                      # types
 uv run pytest                       # tests (offline, no real services)
-cd companion; pnpm check            # Svelte and TypeScript types
+cd companion; pnpm check; pnpm test # Svelte, TypeScript and unit tests
 ```
 
 ## ⚠️ Known limitations
@@ -205,10 +221,10 @@ cd companion; pnpm check            # Svelte and TypeScript types
 
 ```mermaid
 flowchart LR
-    U([You]) -- chat, approvals --> C[Desktop companion<br/>character · chat · settings]
+    U([You]) -- chat, summon, approvals --> C[Desktop companion<br/>HUD · chat · inbox · settings]
     C <-- local, token-protected connection --> A[Agent core<br/>plans · checks permissions · logs]
     A --> M[(Language model<br/>on your computer by default)]
-    A --> T[Tools<br/>files · web · apps · browser · MCP · skills]
+    A --> T[Tools<br/>files · web · apps · browser · MCP · automations · skills]
     A --> S[(Local storage<br/>chats · memory · audit log)]
 ```
 
@@ -239,14 +255,19 @@ SPA is built in phases, each framed as a question to answer. The full plan is in
 - [x] **Foundations and measurement:** decision process, an evaluation harness with safety gates
 - [x] **Agent loop:** files, web, approvals, audit log, stop key, MCP, skills, memory, cloud models
 - [x] **Companion:** a character driven by real agent events, fully customisable
-- [x] **Computer use:** app windows and the browser *(hardening continues)*
-- [ ] **Dependable small-model work** *(next)*: always-valid tool calls and a fast path for simple
-      commands. *Done:* checks after every step, and undo this task.
-- [ ] **The companion as the control centre:** a summon hotkey, a task panel, zero-setup model
-      choice, voice. *Done:* drop files on it.
-- [ ] **Awareness, by permission:** opt-in context, proactivity levels, a resource manager
-- [ ] **Learning from the user:** Teach Mode, a private timeline, adapters trained for SPA
-- [ ] **Ecosystem:** macOS and Linux, a portable profile, working with other agents
+- [x] **Computer use:** app windows, whole-form filling, SPA's own pointer and the browser *(hardening continues)*
+- [ ] **Dependable small-model work** *(in progress)*: reflex path for proven skills and broader
+      eval suites. *Done:* step and outcome checks, adaptive thinking, local model step-up,
+      exact-action approvals, circuit breakers and undo this task.
+- [ ] **The companion as the control centre:** zero-setup model choice, voice and signed
+      installers. *Done:* Summon hotkey, HUD, Inbox, customisable shortcuts, drop files and signed
+      in-app updates.
+- [ ] **Awareness, by permission:** opt-in active context and battery/gaming tuning. *Done:*
+      proactivity levels, Automations, reminders, Inbox and idle model standby.
+- [ ] **Learning from the user:** Teach Mode, a private timeline and adapters trained for SPA.
+      *Done:* post-task reflection, memory evolution and quarantined skill drafts.
+- [ ] **Ecosystem:** macOS and Linux, a portable profile, working with other agents and sharing
+      skills. *Done:* curated MCP Marketplace and official MCP Registry search.
 
 ## 🤝 Contributing
 
