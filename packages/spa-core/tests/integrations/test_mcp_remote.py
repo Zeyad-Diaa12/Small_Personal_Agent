@@ -277,3 +277,193 @@ def test_settings_never_carry_secret_values(tmp_path: Path) -> None:
     store.set(f"mcp/{server.id}/header/Authorization", "Bearer sk-very-secret")
     text = json.dumps(Settings(mcp_servers=[server]).to_dict())
     assert "sk-very-secret" not in text and "Authorization" in text
+
+
+def test_oauth_connect_refreshes_expired_token_on_401_using_discovered_endpoint() -> None:
+    import httpx2
+    from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+
+    store = SecretStore()
+    storage = mcp_oauth.SecretTokenStorage(store, "s-oauth", "https://mcp.example/mcp")
+    anyio.run(
+        storage.set_tokens,
+        OAuthToken.model_validate(
+            {
+                "access_token": "expired-access",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "refresh_token": "refresh-keep-me",
+                "scope": "mcp:tools",
+            }
+        ),
+    )
+    anyio.run(
+        storage.set_client_info,
+        OAuthClientInformationFull.model_validate(
+            {
+                "client_id": "cid-1",
+                "redirect_uris": ["http://127.0.0.1:12345/callback"],
+                "token_endpoint_auth_method": "none",
+            }
+        ),
+    )
+    assert storage.get_expiry() is not None
+
+    refreshed_calls: list[str] = []
+    reject_refresh = False
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if url.endswith("/.well-known/oauth-protected-resource/mcp") or url.endswith(
+            "/.well-known/oauth-protected-resource"
+        ):
+            return httpx2.Response(
+                200,
+                json={
+                    "resource": "https://mcp.example/mcp",
+                    "authorization_servers": ["https://auth.example"],
+                },
+            )
+        if url == "https://auth.example/.well-known/oauth-authorization-server":
+            return httpx2.Response(
+                200,
+                json={
+                    "issuer": "https://auth.example",
+                    "authorization_endpoint": "https://auth.example/oauth/authorize",
+                    "token_endpoint": "https://auth.example/oauth/token",
+                    "response_types_supported": ["code"],
+                },
+            )
+        if url == "https://auth.example/oauth/token":
+            refreshed_calls.append(request.content.decode("utf-8"))
+            if reject_refresh:
+                return httpx2.Response(400, json={"error": "invalid_grant"})
+            # Non-rotating refresh response omits refresh_token; storage must preserve it.
+            return httpx2.Response(
+                200,
+                json={"access_token": "fresh-access", "token_type": "Bearer", "expires_in": 3600},
+            )
+        if url == "https://mcp.example/mcp":
+            if request.headers.get("Authorization") == "Bearer fresh-access":
+                return httpx2.Response(200, json={"ok": True})
+            return httpx2.Response(401, json={"error": "invalid_token"})
+        return httpx2.Response(404)
+
+    async def call_once() -> httpx2.Response:
+        auth = mcp_oauth.connect_auth("https://mcp.example/mcp", storage)
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler), auth=auth) as client:
+            return await client.get("https://mcp.example/mcp")
+
+    resp = anyio.run(call_once)
+    assert resp.status_code == 200
+    assert len(refreshed_calls) == 1
+    assert "grant_type=refresh_token" in refreshed_calls[0]
+    assert "refresh_token=refresh-keep-me" in refreshed_calls[0]
+    saved = anyio.run(storage.get_tokens)
+    assert saved is not None
+    dumped = saved.model_dump()
+    assert dumped.get("access_token") == "fresh-access"
+    assert dumped.get("refresh_token") == "refresh-keep-me"
+
+    # When the refresh token itself is rejected, SignInNeeded is raised cleanly.
+    anyio.run(
+        storage.set_tokens,
+        OAuthToken.model_validate(
+            {
+                "access_token": "expired-again",
+                "token_type": "Bearer",
+                "refresh_token": "revoked-refresh",
+            }
+        ),
+    )
+    reject_refresh = True
+    with pytest.raises(mcp_oauth.SignInNeeded):
+        anyio.run(call_once)
+
+
+def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from mcp import types as mcp_types
+    from spa_core.integrations import mcp as mcp_mod
+    from spa_core.integrations import mcp_icon as mcp_icon_mod
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    sessions_created = 0
+    fail_first_call = True
+
+    class FakeClient:
+        server_info = None
+
+        def __init__(self, target: Any, **kwargs: Any) -> None:
+            nonlocal sessions_created
+            sessions_created += 1
+            self._gen = sessions_created
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *exc: Any) -> None:
+            return None
+
+        async def list_tools(self, **kwargs: Any) -> Any:
+            return mcp_types.ListToolsResult(
+                tools=[
+                    mcp_types.Tool(
+                        name="ping",
+                        description="Ping remote service",
+                        input_schema={"type": "object", "properties": {}},
+                    )
+                ]
+            )
+
+        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+            nonlocal fail_first_call
+            if self._gen == 1 and fail_first_call:
+                fail_first_call = False
+                raise anyio.ClosedResourceError("stream dropped")
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text=f"pong-{self._gen}")]
+            )
+
+    async def boom_icon(*args: Any, **kwargs: Any) -> str | None:
+        raise RuntimeError("icon fetch exploded")
+
+    monkeypatch.setattr(mcp_mod, "Client", FakeClient)
+    monkeypatch.setattr(mcp_icon_mod, "fetch_server_icon", boom_icon)
+
+    mgr = McpManager(lambda m, p: events.append((m, p)), SecretStore())
+    mgr._reconnect_delays = (0.05,)
+    server = McpServerSettings(name="gw", url="https://gw.example/mcp")
+    try:
+        mgr.start([server])
+        assert mgr.status["gw"]["state"] == "connected"
+        assert mgr.status["gw"]["tools"] == 1
+        assert len(mgr.tools) == 1
+
+        # Wait briefly to confirm icon fetch failure did NOT kill the session or wipe tools.
+        time.sleep(0.15)
+        assert mgr.status["gw"]["state"] == "connected"
+        assert len(mgr.tools) == 1
+
+        # Simulate a dead remote transport during a tool call -> triggers automatic reconnect.
+        with pytest.raises(anyio.ClosedResourceError):
+            mgr.tools[0].run({})
+
+        deadline = time.monotonic() + 3.0
+        while sessions_created < 2 and time.monotonic() < deadline:
+            time.sleep(0.03)
+        while (
+            mgr.status.get("gw", {}).get("state") != "connected" or not mgr.tools
+        ) and time.monotonic() < deadline:
+            time.sleep(0.03)
+
+        assert sessions_created >= 2
+        assert mgr.status["gw"]["state"] == "connected"
+        assert mgr.status["gw"]["tools"] == 1
+        assert len(mgr.tools) == 1
+        assert mgr.tools[0].run({}) == "pong-2"
+    finally:
+        mgr.stop()

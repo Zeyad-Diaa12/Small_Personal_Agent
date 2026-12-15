@@ -65,11 +65,41 @@
     type LayoutMode,
   } from "../platform/window";
 
-  const CHAT_W_NARROW = 360;
-  const CHAT_W_WIDE = 480;
-  const CHAT_H = 540;
+  const CHAT_W_MIN = 340;
+  const CHAT_W_MAX = 960;
+  const CHAT_W_DEFAULT = 440;
+  const CHAT_W_WIDE = 620;
+  const CHAT_H_MIN = 400;
+  const CHAT_H_MAX = 960;
+  const CHAT_H_DEFAULT = 580;
+  const CHAT_H_WIDE = 680;
+  const CHAT_SIZE_KEY = "spa.chat.size";
   const HUD_W = 336;
   const HUD_H = 380;
+  const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
+  function loadChatSize(): { w: number; h: number } {
+    try {
+      const raw = localStorage.getItem(CHAT_SIZE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const w = Number(parsed?.w);
+        const h = Number(parsed?.h);
+        if (Number.isFinite(w) && Number.isFinite(h)) {
+          return { w: clamp(w, CHAT_W_MIN, CHAT_W_MAX), h: clamp(h, CHAT_H_MIN, CHAT_H_MAX) };
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return { w: CHAT_W_DEFAULT, h: CHAT_H_DEFAULT };
+  }
+  function saveChatSize(w: number, h: number): void {
+    try {
+      localStorage.setItem(CHAT_SIZE_KEY, JSON.stringify({ w, h }));
+    } catch {
+      /* ignore */
+    }
+  }
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -90,8 +120,11 @@
   const headTop = $derived(stageH - 8 - 47 * scale);
 
   let mode = $state<LayoutMode>("closed");
-  let wideChat = $state(false);
-  const chatW = $derived(wideChat ? CHAT_W_WIDE : CHAT_W_NARROW);
+  const initialSize = loadChatSize();
+  let chatW = $state(initialSize.w);
+  let chatH = $state(initialSize.h);
+  let compactSize = $state<{ w: number; h: number }>({ w: CHAT_W_DEFAULT, h: CHAT_H_DEFAULT });
+  const wideChat = $derived(chatW >= CHAT_W_WIDE - 20);
   const chatOpen = $derived(mode === "chat");
   const hudOpen = $derived(mode === "hud");
   const panelOpen = $derived(mode !== "closed");
@@ -143,13 +176,13 @@
         stageH,
         measuredH,
         fallbackChatW: chatW,
-        fallbackChatH: CHAT_H,
+        fallbackChatH: chatH,
       });
       await placement.place({ chat: req.chat, stageW, stageH, chatW: req.chatW, chatH: req.chatH });
     } else if (nextMode === "hud") {
       await placement.place({ chat: true, stageW, stageH, chatW: HUD_W, chatH: HUD_H });
     } else {
-      await placement.place({ chat: true, stageW, stageH, chatW, chatH: CHAT_H });
+      await placement.place({ chat: true, stageW, stageH, chatW, chatH });
     }
   }
 
@@ -205,14 +238,33 @@
 
   const toggleChat = () => (chatOpen ? closePanel() : openChat());
 
+  async function resizeChat(nextW: number, nextH: number, persist = false): Promise<void> {
+    const w = clamp(nextW, CHAT_W_MIN, CHAT_W_MAX);
+    const h = clamp(nextH, CHAT_H_MIN, CHAT_H_MAX);
+    if (w !== chatW || h !== chatH) {
+      chatW = w;
+      chatH = h;
+      if (chatOpen) await placeFor("chat");
+    }
+    if (persist) saveChatSize(chatW, chatH);
+  }
+
   async function toggleChatWidth(): Promise<void> {
-    wideChat = !wideChat;
-    if (chatOpen) await placeFor("chat");
+    if (wideChat) {
+      await resizeChat(compactSize.w, compactSize.h, true);
+    } else {
+      compactSize = { w: chatW, h: chatH };
+      await resizeChat(CHAT_W_WIDE, Math.max(chatH, CHAT_H_WIDE), true);
+    }
   }
 
   async function handleSummon(payload: SummonEventPayload): Promise<void> {
     sleepCtrl.rise(); // straight to the cursor, not back to its old spot first
     menu = false;
+    // Summon always starts a fresh chat when idle so prior chat history/taint never bleeds in.
+    if (core.connected && !core.busy && (core.chatId !== null || core.chat.length > 0)) {
+      await core.request("chats.new").catch(() => {});
+    }
     const allowSelection = prefs.summon_read_selection === true;
     if (allowSelection && payload.selection) {
       selection = {
@@ -294,7 +346,7 @@
     isChatOpen: () => chatOpen,
     closeChat: async () => {
       await closePanel();
-      if (sideOverlay !== null) await placement.place({ chat: false, stageW, stageH, chatW, chatH: CHAT_H });
+      if (sideOverlay !== null) await placement.place({ chat: false, stageW, stageH, chatW, chatH });
     },
     openChat: (focus = true) => openChat(focus),
     clearMenu: () => {
@@ -675,7 +727,7 @@
               ? noticeHeight
               : 0,
       fallbackChatW: chatW,
-      fallbackChatH: CHAT_H,
+      fallbackChatH: chatH,
     }),
   );
   const stackOverlay = $derived(
@@ -863,7 +915,7 @@
 <main
   class:chat-left={placement.chatLeft}
   class:stack-overlay={stackOverlay}
-  style="--stage-w:{stageW}px; --stage-h:{stageH}px; --chat-w:{chatW}px; --chat-h:{CHAT_H}px; --hud-w:{HUD_W}px; --hud-h:{HUD_H}px; --body-x:{bodyX}px; --head-top:{headTop}px; --say-top:{sayTop}px; --head-bottom:{headFromBottom}px; --side-w:{sideRoomReq.chatW}px; --side-h:{sideRoomReq.chatH}px"
+  style="--stage-w:{stageW}px; --stage-h:{stageH}px; --chat-w:{chatW}px; --chat-h:{chatH}px; --hud-w:{HUD_W}px; --hud-h:{HUD_H}px; --body-x:{bodyX}px; --head-top:{headTop}px; --say-top:{sayTop}px; --head-bottom:{headFromBottom}px; --side-w:{sideRoomReq.chatW}px; --side-h:{sideRoomReq.chatH}px"
 >
   {#if panelOpen}
     <div class="side-slot" class:left={placement.chatLeft}>
@@ -875,6 +927,9 @@
           left={placement.chatLeft}
           dropping={dropOnChat}
           wide={wideChat}
+          width={chatW}
+          height={chatH}
+          onresize={resizeChat}
           onwidth={toggleChatWidth}
           onclose={closePanel}
         />

@@ -1,5 +1,27 @@
 # ADR-0072: Resilient recovery, anchored context compaction, and verified gates
 
+## Amendment on 2026-12-15 — Service discovery and conversation context
+
+For a requested service action, prefer live direct tools and compatible gateway discovery.
+Keep explicit app and browser choices. Briefly defer desktop fallback during discovery.
+Do not infer the sending service from a destination or initiate account setup as a side
+effect of discovery. Surface structured connection evidence before clipping long results.
+Discovery alone cannot prove completion. Use a bounded correction for redundant questions
+about delegated writing and leave decisions about missing facts to the user.
+
+Keep a short, expiring clarification chain in chat RAM. Clear it on a new selection,
+chat switch, cancellation, unrelated request or completed action. Keep selections outside
+the saved task context. Check required source references before dispatch where supported.
+For recognized service requests, only give the model selected text when the request refers to
+that material. A selection can be incidental. Keep the same privacy checks in either case.
+
+Under ADR-0041 and ADR-0051, an Auto-trusted gateway may receive a fixed capability query
+derived from an explicit user request. Rebuild the entire query before dispatch and validate
+it again in policy. It contains no free text, addresses, selection, session IDs or model
+parameters. This avoids the private-data prompt for this narrow lookup only. Preserve
+explicit approval rules, watch restrictions and private egress checks on payloads.
+Broad exemptions based on server labels or read-only hints would permit data leakage.
+
 - **Status:** Accepted
 - **Date:** 2026-12-14
 - **Deciders:** maintainer

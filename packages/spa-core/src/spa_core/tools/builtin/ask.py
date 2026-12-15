@@ -114,7 +114,11 @@ def wants_to_ask(text: str) -> bool:
 
 def asked(args: dict[str, Any]) -> tuple[str, list[str]]:
     """The question and its choices, each once and short."""
-    question = " ".join(str(args.get("question") or "").split())
+    # Keep generated paragraphs, indentation and fenced examples intact. Only
+    # single-line questions use the same whitespace cleanup as choice labels.
+    question = str(args.get("question") or "").strip().replace("\r\n", "\n")
+    if "\n" not in question:
+        question = _clean(question)
     raw = args.get("choices")
     cleaned = (" ".join(str(c).split()) for c in (raw if isinstance(raw, list) else []))
     choices = list(dict.fromkeys(c for c in cleaned if 0 < len(c) <= MAX_CHOICE_CHARS))

@@ -129,6 +129,82 @@ def test_blocking_selection_persistence_only_contains_metadata(offline_agent) ->
     assert all(SELECTION not in output and ADDRESS not in output for output in outputs)
 
 
+def test_blocking_selection_carries_across_one_confirmation_turn_without_persisting(
+    offline_agent,
+) -> None:
+    seen_prompts: list[str] = []
+    replies = iter(
+        [
+            ModelResponse.of_text("Would you like me to summarize this selected text?"),
+            ModelResponse.of_text("Summary complete."),
+            ModelResponse.of_text("Anything else."),
+        ]
+    )
+
+    def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ModelResponse:
+        seen_prompts.append(messages[-1].content)
+        return next(replies)
+
+    h = offline_agent(ScriptedBackend(respond), [])
+    h.submit("Summarize this.", [{"kind": "selection", "text": SELECTION, "app": APP}])
+    h.submit("yes")
+    h.submit("thanks")
+
+    # Turn 1 and the immediate confirmation turn ("yes") see the selection in RAM; Turn 3 does not.
+    assert SELECTION in seen_prompts[0]
+    assert SELECTION in seen_prompts[1]
+    assert SELECTION not in seen_prompts[2]
+    assert h.agent.tainted and h.agent.private
+
+    # Privacy gate (ADR-0059): selection text NEVER enters audit, events, or saved chat history.
+    chat_id = h.chat.active
+    assert chat_id is not None
+    outputs = (
+        h.audit.path.read_text(encoding="utf-8"),
+        json.dumps(h.events),
+        repr(h.store.history(chat_id)),
+        repr(h.store.events(chat_id)),
+    )
+    assert all(SELECTION not in output and ADDRESS not in output for output in outputs)
+
+
+def test_service_clarification_retains_original_goal_and_expires_after_answer(
+    offline_agent,
+) -> None:
+    prompts: list[str] = []
+    request = "Send this in an email including the original link."
+    replies = iter(["Which recipient and subject should I use?", "I need a source.", "Okay."])
+
+    def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ModelResponse:
+        prompts.append(messages[-1].content)
+        return ModelResponse.of_text(next(replies))
+
+    h = offline_agent(ScriptedBackend(respond), [])
+    h.submit(request, [{"kind": "selection", "text": SELECTION, "app": APP}])
+    h.submit("Write it yourself for team@example.org")
+    h.submit("thanks")
+    assert request in prompts[1] and "team@example.org" in prompts[1]
+    assert SELECTION in prompts[1] and SELECTION not in prompts[2]
+    assert h.chat.active is not None
+    assert SELECTION not in repr(h.store.history(h.chat.active))
+
+
+def test_incidental_selection_stays_out_of_unrelated_service_request(offline_agent) -> None:
+    prompts: list[str] = []
+
+    def respond(messages: Sequence[Message], tools: Sequence[ToolSpec]) -> ModelResponse:
+        prompts.append(messages[-1].content)
+        return ModelResponse.of_text("Which calendar?")
+
+    h = offline_agent(ScriptedBackend(respond), [])
+    h.submit(
+        "Schedule a meeting called Design at noon.",
+        [{"kind": "selection", "text": SELECTION, "app": APP}],
+    )
+    assert SELECTION not in prompts[0] and "<selected_text" not in prompts[0]
+    assert h.agent.tainted and h.agent.private
+
+
 def test_blocking_rust_private_apps_cover_python_blocklist() -> None:
     root = Path(__file__).resolve().parents[2]
     python_path = root / "packages/spa-core/src/spa_core/integrations/private_windows.py"

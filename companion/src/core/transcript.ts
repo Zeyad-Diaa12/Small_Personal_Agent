@@ -2,6 +2,7 @@
 // live events and the stored events of a past chat, so a reopened chat looks exactly as it did.
 
 import { explain } from "./errors";
+import { summarizeToolCall } from "../features/chat/format";
 import type { ChatItem, LearningSuggestion, SkillDraft, TaskReport, UndoResult } from "./types";
 
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
@@ -12,7 +13,11 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "user", text: p.text ?? "", ...(p.attachments?.length ? { attachments: p.attachments } : {}) });
       break;
     case "agent.message":
-      add({ kind: "agent", text: p.text, ...(p.notice_source ? { noticeSource: p.notice_source } : {}) });
+      if (p.intermediate && !p.notice_source) {
+        add({ kind: "thought", text: p.text ?? "" });
+      } else {
+        add({ kind: "agent", text: p.text, ...(p.notice_source ? { noticeSource: p.notice_source } : {}) });
+      }
       break;
     case "tool.started":
       // recall_chat shows as its "Looked back" step (agent.recalled), with what it found; a
@@ -22,30 +27,53 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({
         kind: "tool",
         text: p.tool,
-        detail: summarize(p.arguments),
+        detail: summarizeToolCall(p.tool, p.arguments),
+        ...(p.arguments && typeof p.arguments === "object" ? { args: p.arguments } : {}),
+        ...(typeof p.risk === "string" ? { risk: p.risk } : {}),
         status: "running",
         ...(typeof p.effort_rung === "number" && p.effort_rung > 0 ? { effort_rung: p.effort_rung } : {}),
       });
       break;
     case "agent.effort": {
       const rung = Number(p.rung ?? 0);
+      const reason = typeof p.reason === "string" ? p.reason : undefined;
       if (rung > 0) {
+        let attached = false;
         for (let i = chat.length - 1; i >= 0; i--) {
           const c = chat[i];
           if (c.kind === "tool" && c.status === "running") {
             c.effort_rung = Math.max(c.effort_rung ?? 0, rung);
+            if (reason) c.effort_reason = reason;
+            attached = true;
             break;
           }
           if (c.kind === "user" || c.kind === "agent") break;
+        }
+        if (!attached && rung >= 2 && p.model_label) {
+          add({
+            kind: "thought",
+            text: `Stepped up to ${p.model_label} for harder steps.`,
+            effort_rung: rung,
+            effort_reason: reason,
+          });
         }
       }
       break;
     }
     case "tool.finished":
-      finishTool(chat, p.tool, "ok", p.preview);
+      finishTool(chat, p.tool, "ok", p.preview, p.duration_ms, time);
       break;
     case "tool.failed":
-      if (!finishTool(chat, p.tool, "failed", p.preview)) add({ kind: "tool", text: p.tool, detail: p.preview, status: "failed" });
+      if (!finishTool(chat, p.tool, "failed", p.preview, p.duration_ms, time)) {
+        add({
+          kind: "tool",
+          text: p.tool,
+          detail: p.preview,
+          output: p.preview,
+          status: "failed",
+          ...(typeof p.duration_ms === "number" ? { duration_ms: p.duration_ms } : {}),
+        });
+      }
       break;
     case "tool.blocked":
       add({ kind: "error", text: `Blocked ${p.tool}`, detail: p.reason });
@@ -54,16 +82,18 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       if (p.answer === "reject") add({ kind: "info", text: "You rejected the action." });
       break;
     case "task.completed":
-      add({
-        kind: "agent",
-        text: p.answer,
-        task_id: p.task_id ?? undefined,
-        saveable: Boolean(p.saveable),
-        outcome: p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done",
-        // Old chat events can contain model-invented buttons, including a literal "Other".
-        ...(p.outcome === "asked" && p.choices_grounded === true && p.choices?.length
-          ? { choices: p.choices.map(String) } : {}),
-      });
+      if (typeof p.answer === "string" && p.answer.trim()) {
+        add({
+          kind: "agent",
+          text: p.answer,
+          task_id: p.task_id ?? undefined,
+          saveable: Boolean(p.saveable),
+          outcome: p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done",
+          // Old chat events can contain model-invented buttons, including a literal "Other".
+          ...(p.outcome === "asked" && p.choices_grounded === true && p.choices?.length
+            ? { choices: p.choices.map(String) } : {}),
+        });
+      }
       break;
     case "task.failed": {
       const why = explain(p.error);
@@ -131,7 +161,7 @@ const ASK_TOOL = "ask_user";
 export const MEMORY_TOOLS = new Set(["remember", "forget", "set_profile", "set_default_app"]);
 
 function memoryText(p: any): string {
-  if (p.action === "episode_saved") return "Learned a fix";
+  if (p.action === "episode_saved") return p.kind === "lesson" ? "Learned a lesson" : "Learned a fix";
   if (p.action === "saved") return p.learned ? "Learned preference" : "Saved to memory";
   if (p.action === "default") return "Saved as a default app"; // ADR-0044
   if (p.action === "forgot") return "Forgot";
@@ -163,12 +193,25 @@ export function replay(events: { method: string; params: any; time: number }[], 
   return chat;
 }
 
-function finishTool(chat: ChatItem[], tool: string, status: "ok" | "failed", preview: string): boolean {
+function finishTool(
+  chat: ChatItem[],
+  tool: string,
+  status: "ok" | "failed",
+  preview: string,
+  durationMs?: number,
+  finishTime?: number,
+): boolean {
   for (let i = chat.length - 1; i >= 0; i--) {
     const c = chat[i];
     if (c.kind === "tool" && c.text === tool && c.status === "running") {
       c.status = status;
-      if (status === "failed") c.detail = preview;
+      if (preview) c.output = preview;
+      if (status === "failed" && preview && !c.detail) c.detail = preview;
+      if (typeof durationMs === "number" && Number.isFinite(durationMs)) {
+        c.duration_ms = durationMs;
+      } else if (typeof finishTime === "number" && c.time) {
+        c.duration_ms = Math.max(0, finishTime - c.time);
+      }
       return true;
     }
   }
@@ -179,8 +222,4 @@ export function summarizeArgs(args: Record<string, unknown> | undefined): string
   const v = Object.values(args ?? {}).filter((x) => typeof x === "string") as string[];
   const s = v[0] ?? (args ? JSON.stringify(args) : "");
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
-}
-
-function summarize(args: Record<string, unknown>): string {
-  return summarizeArgs(args);
 }

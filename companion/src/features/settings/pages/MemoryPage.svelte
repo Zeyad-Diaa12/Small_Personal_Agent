@@ -134,16 +134,16 @@
     <div class="field">
       <div class="lbl">
         <b>Learn from tasks</b>
-        <small>After error recoveries or corrections, SPA distills reusable fixes and preferences locally. Skill drafts always wait for your approval.</small>
+        <small>After new workflows, corrections, or error recoveries, SPA distills reusable lessons locally—skipping quick lookups and tasks it already learned. Skill drafts always wait for your approval.</small>
       </div>
       <select bind:value={s.learning_mode} aria-label="Learn from tasks mode">
-        <option value="auto">Auto (ask when tainted)</option>
-        <option value="suggest">Always ask first</option>
+        <option value="auto">Learn with notice (ask after web/app content)</option>
+        <option value="suggest">Always ask before learning</option>
         <option value="off">Off</option>
       </select>
     </div>
   {/if}
-  <p class="note how">In a chat with only your words, SPA saves right away and shows Undo. Once a chat has read a web page, another app or the clipboard, it asks you first.</p>
+  <p class="note how">In Learn with notice mode, SPA saves quietly with a chat notice and Undo, and only asks for approval if the task read outside content or edits a fact you added.</p>
 </section>
 
 {#if suggestions.length}
@@ -156,7 +156,7 @@
         <li>
           <span class="mtext">
             {sg.summary}
-            <small>{sg.kind === "error_fix" ? "Error fix" : "Memory update"}{sg.tainted ? " · Read outside content" : ""} · {when(sg.created)}</small>
+            <small>{sg.kind === "error_fix" ? "Error fix" : sg.kind === "task_lesson" ? "Task lesson" : "Memory update"}{sg.tainted ? " · Read outside content" : ""} · {when(sg.created)}</small>
           </span>
           <button class="primary" onclick={() => decideSuggestion(sg.id, true)}>Approve</button>
           <button class="ghost" onclick={() => decideSuggestion(sg.id, false)}>Dismiss</button>
@@ -206,12 +206,12 @@
       <li>
         <span class="mtext">
           {ep.lesson}
-          <small>{ep.tool ? `${ep.tool} · ` : ""}{ep.active ? `used ${ep.uses}×` : "inactive"} · {when(ep.created)}</small>
+          <small>{ep.kind === "lesson" ? "Lesson · " : "Fix · "}{ep.tool ? `${ep.tool} · ` : ""}{ep.active ? `used ${ep.uses}×` : "inactive"} · {when(ep.created)}</small>
         </span>
         <button class="ghost icon" onclick={() => removeEpisode(ep.id)} aria-label="Delete lesson"><Icon name="trash" size={12} /></button>
       </li>
     {:else}
-      <li class="empty">No learned error fixes yet. When SPA recovers from a tool failure on this computer, it records the fix here.</li>
+      <li class="empty">No learned lessons or fixes yet. As you complete tasks, SPA records reusable takeaways and error fixes here.</li>
     {/each}
   </ul>
 </section>

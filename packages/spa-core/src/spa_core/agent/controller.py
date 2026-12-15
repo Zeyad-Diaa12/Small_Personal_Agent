@@ -68,6 +68,7 @@ from spa_core.agent.prompt import (
     with_notes,
 )
 from spa_core.agent.report import task_report
+from spa_core.agent.service_task import ServiceTask, discovery
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.state import (
     Cancelled as Cancelled,
@@ -92,6 +93,7 @@ from spa_core.tools.base import NeedsUser, Tool, decision_image, images_of
 from spa_core.tools.builtin import ask
 from spa_core.tools.builtin.apps import listed_apps, task_app_catalog
 from spa_core.tools.changes import preview_change
+from spa_core.tools.discovery import is_lookup
 
 # Tools loaded with find_tools stay loaded for the chat, up to this many (oldest dropped).
 MAX_LOADED = 16
@@ -530,6 +532,26 @@ class Agent:
 
     def _loop(self, run: TaskRun, text: str, attached: Attached | None = None) -> str:
         attached = attached or Attached()
+        pending_question = self._session.pending_question
+        self._session.pending_question = None
+        if (
+            run.initiator != "user"
+            or attached.meta
+            or not pending_question
+            or not pending_question.continues(text)
+        ):
+            pending_question = None
+        active_selection = attached.selection or (
+            pending_question.selection if pending_question else None
+        )
+        request = pending_question.request if pending_question else text
+        if pending_question:
+            run.discovery_request = request
+        guide = (
+            ServiceTask("", "", False, False)
+            if run.initiator == "watch"
+            else ServiceTask(request, text, active_selection is not None, False)
+        )
         s = self._settings()
         backend = self._backend()
         if backend is None:
@@ -560,26 +582,44 @@ class Agent:
         )
         shown = self._session.pieces.shorten(text, piece, with_end=True)
         # What was attached is named in the message, and so in the saved chat (ADR-0049).
+        live = {t.name: t for t in self._tools() if t.server_identity}
+        if run.initiator != "watch":
+            guide.bind(live)
+        if active_selection is not None:
+            self._session.tainted = True
+            self._session.private = True
+            if not guide.selected:
+                active_selection = None
+                attached = replace(attached, selection=None)
         note = attached.note()
         shown = shown + note if shown else note.lstrip("\n")
-        # A selection goes to the model in this task's first message only, never into the
-        # saved chat, the audit log or events (ADR-0059).
+        # The raw selection stays out of the saved user message (ADR-0059).
         said = shown
-        if attached.selection is not None:
+        if pending_question:
+            said = f"Original request: {request}\nClarification: {shown}"
+        if active_selection is not None:
             # Cut to one piece, never kept aside for read_more: what that reads comes back as a
             # tool result, which events, the audit log and the saved chat keep.
-            selection = attached.selection
+            selection = active_selection
             if len(selection.text) > piece:
                 selection = replace(selection, text=selection.text[:piece], cut=True)
-            said = f"{shown}\n\n{selection.block()}"
+            said = f"{said}\n\n{selection.block()}"
         # Which way the request probably goes, when the user turned that on (ADR-0054).
-        way = judge.route(backend, text) if s.routing else None
+        has_mcp = bool(live)
+        prefer_services = guide.prefer(live)
+        way = (
+            "connected"
+            if prefer_services
+            else (judge.route(backend, request, has_mcp=has_mcp) if s.routing else None)
+        )
         if way:
             self._audit.write("route", task_id=run.id, route=way)
+        lessons = self._lessons(text)
+        run.recalled_lessons = [int(ep["id"]) for ep in lessons if ep.get("id") is not None]
         first = (
-            with_lessons(with_notes(said, notes), self._lessons(text))
+            with_lessons(with_notes(said, notes), lessons)
             + reply_language(text)
-            + default_note(text, defaults)
+            + ("" if prefer_services else default_note(text, defaults))
             + (judge.hint(way) if way else "")
         )
         turn: list[Message] = [Message("user", first, images=attached.images)]
@@ -609,6 +649,7 @@ class Agent:
                 self._checkpoint()
                 run.info["steps"] = step
                 tools, specs = self._available_tools(summary, history, piece)
+                specs = guide.focus(tools, specs)
                 self._set_state("thinking")
                 self._event("agent.thinking", {"step": step})
                 summary = self._context.compact(
@@ -648,12 +689,22 @@ class Agent:
                     specs,
                     asked,
                     ladder,
-                    progress=judge.progress(done, run),
+                    progress=judge.progress(done, run) + guide.note(tools),
                 )
                 seen = self._context.expire_screenshot(turn)
                 think_tokens = response.usage.reasoning_tokens
                 ladder.spend(think_tokens)
                 self._checkpoint()
+                if step < s.max_steps and not run.rejected and not any(t.commit for t in run.steps):
+                    correction = guide.correction(response, tools, s.approval_mode == "auto")
+                    if correction:
+                        self._audit.write("clarification_avoided", task_id=run.id)
+                        # Do not add invented choices or an uncalled tool to the transcript.
+                        turn += [
+                            Message("assistant", "(Reconsidering.)"),
+                            Message("user", f"{judge.RETRY_START} {correction}"),
+                        ]
+                        continue
                 if not response.tool_calls:
                     answer = response.text.strip()
                     if specs and has_tool_markup(answer):
@@ -682,7 +733,9 @@ class Agent:
                         turn += [Message("assistant", answer), Message("user", CANNOT_NUDGE)]
                         continue
                     if step < s.max_steps and guard.calls_left > 0:
-                        hook = judge.finish_hook(run, done, tuple(tools), text, answer, fired_hooks)
+                        hook = judge.finish_hook(
+                            run, done, tuple(tools), request, answer, fired_hooks
+                        )
                         if hook is not None:
                             hook_name, hook_note = hook
                             fired_hooks.add(hook_name)
@@ -702,7 +755,10 @@ class Agent:
                         if verdict == "retry":
                             retried = True
                             ladder.note("outcome_retry")
-                            self._event("agent.message", {"text": judge.checking(text)})
+                            self._event(
+                                "agent.message",
+                                {"text": judge.checking(text), "intermediate": True},
+                            )
                             note = judge.retry_note(text)
                             turn += [Message("assistant", answer), Message("user", note)]
                             continue
@@ -721,8 +777,21 @@ class Agent:
                             status=pending.status,
                         )
                     answer = judge.with_receipt_warning(run, text, answer)
-                    answer = judge.with_claim_warning(run, text, answer)
+                    answer = judge.with_claim_warning(run, request, answer)
+                    if (
+                        (active_selection is not None or guide.action or guide.matches)
+                        and not any(s.mutation for s in done)
+                        and judge.asks_user(answer)
+                        and not run.rejected
+                    ):
+                        self._session.pending_question = guide.pending(answer, active_selection)
                     return self._finish(answer, summary, history, turn, shown)
+                response = replace(
+                    response,
+                    tool_calls=tuple(
+                        guide.prepare(c, tools.get(c.name)) for c in response.tool_calls
+                    ),
+                )
                 if any(c.name == ask.NAME for c in response.tool_calls):
                     # Only sources available before this question can justify an answer.
                     # Do not echo the model's preamble or raw, unchecked arguments.
@@ -764,7 +833,9 @@ class Agent:
                 traces: list[StepTrace] = []
                 turn.append(Message("assistant", response.text, tool_calls=calls))
                 if response.text.strip():
-                    self._event("agent.message", {"text": response.text.strip()})
+                    self._event(
+                        "agent.message", {"text": response.text.strip(), "intermediate": True}
+                    )
                 shots: list[tuple[str, Image]] = []
                 pause_batch = ""
                 for call in calls:
@@ -783,9 +854,12 @@ class Agent:
                     traced, outside = len(run.steps), self._session.tainted
                     token = decision_image.set(seen)
                     try:
-                        result = self._executor.execute(
-                            call, tools, session=self._session, task=run, guard=guard
-                        )
+                        if reason := guide.block(call, tools):
+                            result = self._executor.refuse_plan(call, guard, reason)
+                        else:
+                            result = self._executor.execute(
+                                call, tools, session=self._session, task=run, guard=guard
+                            )
                     finally:
                         decision_image.reset(token)
                         seen = None
@@ -819,6 +893,14 @@ class Agent:
                     elif not step_ok:
                         pause_batch = f"Replan after the failed {call.name} call."
                     called = tools.get(call.name)
+                    if called and step_ok:
+                        guide.observe(called, str(result))
+                        if run.steps[-1].commit and called.server_identity:
+                            guide.note_execution(call)
+                        if is_lookup(called):
+                            pause_batch = (
+                                "Inspect the available tools and connections before acting."
+                            )
                     done.append(
                         judge.Step(
                             call.name,
@@ -826,6 +908,7 @@ class Agent:
                             str(result),
                             status,
                             mutation=called is not None
+                            and not discovery(called)
                             and called.risk != "read_only"
                             and not called.declared_read,
                         )
@@ -844,6 +927,15 @@ class Agent:
                         raise
                     if call.name == ask.NAME and step_ok:
                         turn.append(Message("tool", str(result), tool_call_id=call.id))
+                        if (
+                            (active_selection is not None or guide.action or guide.matches)
+                            and not any(s.mutation for s in done)
+                            and not run.rejected
+                        ):
+                            question, _ = ask.asked(call.arguments or {})
+                            self._session.pending_question = guide.pending(
+                                question, active_selection
+                            )
                         return self._asked(run, call, calls, summary, history, turn, shown)
                     if call.name == "use_skill" and step_ok:
                         self._session.skills_used[str((call.arguments or {}).get("name"))] = None
@@ -1011,7 +1103,8 @@ class Agent:
             t.name: t if t.offered(words) else replace(t, deferred=True) for t in self._tools()
         }
         run = self._active_run
-        tools = defer_large_catalog(tools, run.info["instruction"] if run else words)
+        query_words = f"{run.info['instruction']} {words}".strip() if run else words
+        tools = defer_large_catalog(tools, query_words)
         if summary:
             tools[recall.NAME] = self._context.recall_tool(history)
         if run is not None and run.initiator == "watch":
@@ -1111,6 +1204,7 @@ class Agent:
             if not answer:
                 raise RuntimeError(stop.error)
         answer = judge.with_receipt_warning(run, shown, answer)
+        answer = judge.with_claim_warning(run, run.discovery_request or shown, answer)
         return self._finish(answer, summary, history, turn, shown)
 
     def _start_skill(self, name: str, run: TaskRun, guard: LoopGuard) -> list[Message]:

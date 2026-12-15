@@ -120,3 +120,40 @@ The project owner decided (2026-12-06):
   `learning_refused`.
 - **Save as skill** is refused while a task runs.
 - `<past_lessons>` is one of the tags `shield()` makes inert, as §5 says.
+
+## Note (2026-12-14): smart low-noise adaptation, reuse, and precision-gated recall
+
+- **Low-noise reflection gate & pacing.** Limiting reflection to error recoveries, explicit
+  corrections, and ≥4-step workflows meant SPA did not adapt after normal successful tasks, while
+  reflecting on every 1-step lookup would be noisy. The 0-token gate (`agent/learning/gate.py`)
+  now triggers (`completed_task`) for **multi-step substantive tasks** (≥2 substantive steps) or
+  **active/external actions** (e.g. launching apps, writing files, MCP tools, browser/UI actions),
+  while skipping:
+  - pure no-tool greetings/Q&A and trivial utility/explicit-memory calls (`get_time`,
+    `find_tools`, `read_more`, `recall_chat`, `ask_user`, `use_skill`, `remember`, `forget`,
+    `set_profile`, `set_default`),
+  - single-step passive inspection lookups (`read_file`, `list_files`, `file_info`,
+    `search_files`, `find_app`, `fetch_url`, `browser_read`, `browser_tabs`,
+    `computer__get_window_state`, `computer__get_desktop_state`, `computer__screenshot`),
+  - tasks already learned and executed cleanly (an installed skill via `use_skill` with zero
+    failures, or active learned `lesson` episodes covering the task's specific intent and tools
+    via `EpisodeStore.has_covering_lesson`).
+  - Non-urgent background learning also observes a 3-minute routine cooldown
+    (`ROUTINE_COOLDOWN_S = 180.0`) so SPA never spams notices on back-to-back routine tasks.
+    Urgent signals (`error_recovery`, `user_correction`, `skill_friction`, `explicit_save`)
+    always bypass both the routine cooldown and the already-covered skip.
+- **User-controlled notice vs. approval.** `learning_mode = "auto"` saves untainted lessons,
+  fixes, and SPA-learned fact updates automatically with a chat notice + one-click Undo, and
+  asks for approval whenever a task read outside content (`tainted=True`) or modifies a user-added
+  fact; `learning_mode = "suggest"` always asks for approval before saving; skill drafts always
+  wait for user approval.
+- **Precision-gated recall & bounded storage (no context bloat).** `EpisodeStore.recall_lessons`
+  uses stemmed content-token matching with a specificity gate so generic verbs alone (e.g.
+  `"open"` or `"send"`) never inject unrelated lessons into `<past_lessons>`. Active episodes are
+  capped at `MAX_ACTIVE_EPISODES = 100` (archiving the oldest least-used entries automatically).
+  `with_lessons()` tags recalled entries with `[tool]` and guides the model to reuse fitting
+  approaches instead of redoing discovery (keeping `shield()`, KV-cache placement, and
+  untrusted-data verification intact). `reflector.py` distills optional `task_lesson` entries
+  (rejecting short filler `< 18` chars, secrets, and shell/URL patterns), peeks at existing facts,
+  lessons (`record_use=False`), and installed skills, and `EpisodeStore.save_lesson()` /
+  `LearningCoordinator` deduplicate exact and near-duplicate lessons deterministically.

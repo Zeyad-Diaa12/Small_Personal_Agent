@@ -6,12 +6,13 @@ from spa_core.agent.learning.distiller import (
     prepare_skill_draft,
     validate_draft_text,
 )
-from spa_core.agent.learning.gate import GateDecision, should_reflect
+from spa_core.agent.learning.gate import GateDecision, should_reflect, substantive_tools
 from spa_core.agent.learning.reflector import (
     ErrorFixProposal,
     MemoryPatchProposal,
     ReflectionResult,
     SkillActionProposal,
+    TaskLessonProposal,
     parse_reflection,
     reflect,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "PreparedDraft",
     "ReflectionResult",
     "SkillActionProposal",
+    "TaskLessonProposal",
     "TaskTrace",
     "build_trace",
     "parse_reflection",
@@ -32,5 +34,6 @@ __all__ = [
     "reflect",
     "scrub_secrets",
     "should_reflect",
+    "substantive_tools",
     "validate_draft_text",
 ]

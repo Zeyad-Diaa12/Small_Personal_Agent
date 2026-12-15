@@ -345,10 +345,10 @@ export interface SummonEventPayload {
   blocked_reason: string | null;
 }
 
-/** A staged memory patch or error-fix waiting for user approval (ADR-0047). */
+/** A staged memory patch, task lesson, or error-fix waiting for user approval (ADR-0047). */
 export interface LearningSuggestion {
   id: string;
-  kind: "error_fix" | "memory_patch";
+  kind: "error_fix" | "task_lesson" | "memory_patch";
   summary: string;
   payload: Record<string, unknown>;
   tainted: boolean;
@@ -375,6 +375,7 @@ export interface ChatItem {
   kind:
     | "user"
     | "agent"
+    | "thought"
     | "tool"
     | "error"
     | "info"
@@ -386,10 +387,20 @@ export interface ChatItem {
     | "draft";
   text: string;
   detail?: string;
+  /** Full structured arguments passed to a tool call (for expandable step inspection). */
+  args?: Record<string, unknown>;
+  /** Preview of what the tool returned or why it failed. */
+  output?: string;
+  /** Tool execution time in milliseconds, when reported or measured. */
+  duration_ms?: number;
+  /** Tool risk level reported on `tool.started`. */
+  risk?: string;
   raw?: string; // technical text behind a "Details" fold
   status?: "running" | "ok" | "failed";
   /** Adaptive effort rung active on this step (ADR-0056). */
   effort_rung?: number;
+  /** Reason code for an adaptive effort escalation (e.g. `verify_failed`, `outcome_retry`). */
+  effort_reason?: string;
   /** Outcome reported by `task.completed` (ADR-0054). */
   outcome?: "done" | "unsure" | "asked";
   /** Answers SPA offered with its question (ADR-0066). */

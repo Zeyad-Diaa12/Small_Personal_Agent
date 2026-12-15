@@ -18,6 +18,7 @@ from spa_model import BackendError, ModelBackend
 
 from spa_core.agent.state import TaskRun
 from spa_core.shared.intents import asks_to_commit, claims_done
+from spa_core.tools.discovery import operation
 
 _SYSTEM = (
     "Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. "
@@ -59,18 +60,25 @@ _ROUTES = {
     "app": "needs operating an installed program or a Windows setting by clicking and typing in "
     "its window",
 }
+_CONNECTED_ROUTE = (
+    "needs a connected service or MCP tool (such as email, calendar, messaging, docs, issues, "
+    "or cloud apps) rather than clicking a desktop app window"
+)
 _HINTS = {
     "chat": "this can probably be answered without any tool",
     "files": "this is probably about files on this computer",
     "web": "this probably needs the internet",
     "app": "this probably needs a program on this computer",
+    "connected": "this can probably use a connected MCP tool (check connected tools or "
+    "find_tools before computer use)",
 }
 ROUTE_SURE = 0.9  # below this, no guess is passed on
 
 
-def route(backend: ModelBackend, request: str) -> str | None:
+def route(backend: ModelBackend, request: str, *, has_mcp: bool = False) -> str | None:
     """Which way ``request`` probably goes, or None when the model is not sure."""
-    chances = _ask(backend, {"request": request[:1500]}, _ROUTE_QUESTION, _ROUTES)
+    options = {**_ROUTES, "connected": _CONNECTED_ROUTE} if has_mcp else _ROUTES
+    chances = _ask(backend, {"request": request[:1500]}, _ROUTE_QUESTION, options)
     if not chances:
         return None
     best = max(chances, key=lambda name: chances[name])
@@ -197,11 +205,17 @@ def unbacked_claim(run: TaskRun, request: str, answer: str) -> bool:
     have done it: a model said an email was sent after it pressed the button that opens a
     new one (2026-12-14). Code, not the judging model, which agreed with it."""
     steps = run.steps
+    if not steps or any(s.commit and s.ok for s in steps):
+        return False
+    if asks_to_commit(request) and claims_done(answer):
+        return True
+    # Creating a local draft/file is different from creating a remote resource.
+    # Require positive completion language and evidence of a discovery-only route.
     return (
-        bool(steps)
-        and asks_to_commit(request)
-        and claims_done(answer)
-        and not any(s.commit and s.ok for s in steps)
+        any(s.discovery for s in steps)
+        and operation(request).startswith("create ")
+        and bool(re.search(r"\b(created|scheduled|booked|filed|added)\b", answer, re.I))
+        and not re.search(r"\b(not|never|cannot|couldn't|failed|unable|before|yet)\b", answer, re.I)
     )
 
 
@@ -209,10 +223,13 @@ def with_claim_warning(run: TaskRun, request: str, answer: str) -> str:
     """Say so first when the answer claims something no step did."""
     if not unbacked_claim(run, request, answer):
         return answer
+    run.doubted = True
     if _ARABIC.search(request):
         warning = (
             "لم يرسل SPA أو يقدّم أو يدفع أي شيء في هذه المهمة، فتحقق قبل الاعتماد على هذا الرد."
         )
+    elif operation(request).startswith("create "):
+        warning = "SPA found no evidence that the requested change was made."
     else:
         warning = (
             "SPA did not send, submit, pay or order anything in this task, so check before "
@@ -349,8 +366,8 @@ RETRY_START = "Check your work before finishing."
 
 CLAIM_NOTE = (
     f"{RETRY_START} No step in this task sent, submitted, paid or ordered anything, so what "
-    "your answer says was done has not happened. Read the window again and press the button "
-    "that does it, if the user asked for it. If it was done in an earlier message, or it is not "
+    "your answer says was done has no evidence. Check the requested service for a receipt. "
+    "Do not repeat an uncertain action. If it was done in an earlier message, or it is not "
     "done, say exactly that."
 )
 

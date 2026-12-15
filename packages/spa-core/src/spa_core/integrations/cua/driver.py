@@ -968,6 +968,12 @@ class CuaDriver:
                 return choice, ""
         if isinstance(label, str) and label.strip():
             if not rows:
+                if view is not None:
+                    raise ToolFailed(
+                        "This window exposes no readable controls right now. Try a connected "
+                        "tool, SPA's browser, or a screenshot if enabled; do not keep re-reading "
+                        "the same empty window."
+                    )
                 raise ToolFailed(
                     "Read this window again with computer__get_window_state: its controls "
                     "changed since the last read."

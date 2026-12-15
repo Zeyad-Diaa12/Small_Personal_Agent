@@ -55,3 +55,19 @@ def test_the_browser_note_is_there_only_when_browser_use_is_on() -> None:
     assert "browser_open" not in system_prompt(Settings())
     note = system_prompt(Settings(browser_use=True))
     assert "browser_open" in note and "<web_page>" in note and "password" in note
+
+
+def test_connected_mcp_tools_are_prioritized_before_computer_use() -> None:
+    from spa_core.config import McpServerSettings
+
+    s = Settings(
+        computer_use=True,
+        browser_use=True,
+        mcp_servers=[McpServerSettings(name="hub", url="https://hub.example/mcp")],
+    )
+    full = system_prompt(s)
+    rule = full[full.index("Which way to act") :]
+    assert "Connected MCP/API tools first (hub)" in rule
+    assert "ALWAYS prefer these over desktop apps" in rule
+    assert rule.index("Connected MCP/API tools first") < rule.index("computer__get_window_state")
+    assert "Never invent URLs" in full

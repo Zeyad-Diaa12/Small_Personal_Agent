@@ -1,4 +1,5 @@
-// Display helpers for the chat: tool names, risk labels, approval scopes and arguments.
+// Display helpers for the chat: tool names, risk labels, approval scopes, arguments, and row grouping.
+import type { ChatItem } from "../../core/types";
 
 export const RISK: Record<string, { label: string; tone: string }> = {
   read_only: { label: "Read-only", tone: "ok" },
@@ -55,4 +56,161 @@ export function when(ms: number): string {
 export function argRows(args: Record<string, unknown>): [string, string][] {
   return Object.entries(args).filter(([key]) => !key.startsWith("_"))
     .map(([k, v]) => [k.replaceAll("_", " "), typeof v === "string" ? v : JSON.stringify(v)]);
+}
+
+export interface FormattedArg {
+  key: string;
+  value: string;
+  multiline: boolean;
+}
+
+/** Structured argument rows for approval cards and step details, pretty-printing nested JSON. */
+export function formattedArgs(args: Record<string, unknown> | undefined): FormattedArg[] {
+  if (!args || typeof args !== "object") return [];
+  return Object.entries(args)
+    .filter(([key]) => !key.startsWith("_"))
+    .map(([key, v]) => {
+      if (typeof v === "string") {
+        return { key: key.replaceAll("_", " "), value: v, multiline: v.includes("\n") || v.length > 72 };
+      }
+      if (v !== null && typeof v === "object") {
+        const pretty = JSON.stringify(v, null, 2);
+        return { key: key.replaceAll("_", " "), value: pretty, multiline: pretty.includes("\n") || pretty.length > 60 };
+      }
+      return { key: key.replaceAll("_", " "), value: String(v), multiline: false };
+    });
+}
+
+const FILE_TOOLS = new Set([
+  "read_file", "write_file", "append_to_file", "edit_file", "delete_file",
+  "list_folder", "create_folder", "search_files", "copy_file", "move_file", "open_file",
+]);
+
+/** Clean, human-readable one-line summary for a tool call header (never mid-JSON gibberish). */
+export function summarizeToolCall(tool: string, args: Record<string, unknown> | undefined): string {
+  if (!args || typeof args !== "object") return "";
+  const cleanEntries = Object.entries(args).filter(([k]) => !k.startsWith("_"));
+  if (!cleanEntries.length) return "";
+
+  if (tool === "run_command" && typeof args.command === "string") {
+    return headOf(args.command, 64);
+  }
+  if (FILE_TOOLS.has(tool)) {
+    const p = args.path ?? args.source ?? args.folder ?? args.destination;
+    if (typeof p === "string" && p.trim()) return tailOf(p.trim(), 42);
+  }
+  if (typeof args.url === "string" && args.url.trim()) {
+    return headOf(args.url.trim().replace(/^https?:\/\//i, ""), 52);
+  }
+  if (typeof args.query === "string" && args.query.trim()) {
+    return headOf(args.query.trim(), 52);
+  }
+  if (typeof args.name === "string" && args.name.trim()) {
+    return headOf(args.name.trim(), 48);
+  }
+
+  // Extract meaningful hints from nested MCP tool payloads (e.g. tools: [{tool_slug/name, ...}]).
+  const hints: string[] = [];
+  for (const [k, v] of cleanEntries) {
+    if (typeof v === "string" && v.trim()) {
+      hints.push(cleanEntries.length === 1 ? headOf(v.trim(), 56) : `${k}: ${headOf(v.trim(), 28)}`);
+    } else if (typeof v === "number" || typeof v === "boolean") {
+      hints.push(`${k}: ${v}`);
+    } else if (Array.isArray(v) && v.length > 0) {
+      const names = v
+        .map((item) => {
+          if (typeof item === "string") return item;
+          if (item && typeof item === "object") {
+            const obj = item as Record<string, unknown>;
+            const picked = obj.tool_slug ?? obj.slug ?? obj.name ?? obj.toolkit ?? obj.action;
+            if (typeof picked === "string" && picked.trim()) return picked.trim();
+          }
+          return null;
+        })
+        .filter((x): x is string => Boolean(x));
+      if (names.length) {
+        const preview = names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
+        hints.push(headOf(preview, 54));
+      } else {
+        hints.push(`${k}: ${v.length} item${v.length === 1 ? "" : "s"}`);
+      }
+    } else if (v && typeof v === "object") {
+      const sub = Object.entries(v as Record<string, unknown>)
+        .filter(([, sv]) => typeof sv === "string" && sv.trim())
+        .slice(0, 2)
+        .map(([sk, sv]) => `${sk}: ${headOf(String(sv).trim(), 20)}`);
+      if (sub.length) hints.push(sub.join(", "));
+    }
+    if (hints.length >= 2) break;
+  }
+  if (hints.length) return headOf(hints.join(" · "), 64);
+  return `${cleanEntries.length} arg${cleanEntries.length === 1 ? "" : "s"}`;
+}
+
+/** Human-friendly duration label for completed steps ("420ms", "1.8s"). */
+export function formatDuration(ms: number | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
+  const m = Math.floor(ms / 60_000);
+  const s = Math.round((ms % 60_000) / 1000);
+  return s ? `${m}m ${s}s` : `${m}m`;
+}
+
+const EFFORT_REASON: Record<string, string> = {
+  verify_failed: "after verification check",
+  recovery_error: "after an error",
+  loop_nudge: "to break a repeat",
+  invalid_twice: "after invalid tool call",
+  outcome_retry: "double-checking result",
+  read_others_text: "careful after outside text",
+  step_up: "stepped up to stronger local model",
+};
+
+export function effortReasonLabel(reason: string | undefined): string {
+  if (!reason) return "";
+  return EFFORT_REASON[reason] ?? reason.replaceAll("_", " ");
+}
+
+export type ChatRow =
+  | { kind: "activity"; items: ChatItem[]; key: string }
+  | { kind: "one"; item: ChatItem; key: string };
+
+const ACTIVITY_KINDS = new Set<ChatItem["kind"]>(["thought", "tool", "recall"]);
+
+/** Group consecutive turn activity (thoughts, tool calls, commands, recalls) into one
+ * collapsible dropdown row above the final reply. Also folds legacy intermediate `agent`
+ * narration messages (no task_id/outcome/noticeSource) that directly precede a tool/recall. */
+export function groupChatRows(chat: ChatItem[]): ChatRow[] {
+  const out: ChatRow[] = [];
+  for (let i = 0; i < chat.length; i++) {
+    const item = chat[i];
+    const key = `${item.time}:${i}`;
+    let asActivity: ChatItem | null = null;
+    if (ACTIVITY_KINDS.has(item.kind)) {
+      asActivity = item;
+    } else if (
+      item.kind === "agent" &&
+      !item.task_id &&
+      !item.outcome &&
+      !item.noticeSource
+    ) {
+      const next = chat[i + 1];
+      const prev = out[out.length - 1];
+      if (
+        (next && ACTIVITY_KINDS.has(next.kind)) ||
+        (prev?.kind === "activity" && next && (ACTIVITY_KINDS.has(next.kind) || next.kind === "agent"))
+      ) {
+        asActivity = { ...item, kind: "thought" };
+      }
+    }
+    if (asActivity) {
+      const last = out[out.length - 1];
+      if (last?.kind === "activity") last.items.push(asActivity);
+      else out.push({ kind: "activity", items: [asActivity], key });
+    } else {
+      out.push({ kind: "one", item, key });
+    }
+  }
+  return out;
 }

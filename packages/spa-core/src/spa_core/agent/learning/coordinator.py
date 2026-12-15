@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 from spa_model import ModelBackend
 
 from spa_core.agent.learning.distiller import prepare_skill_draft
-from spa_core.agent.learning.gate import should_reflect
+from spa_core.agent.learning.gate import should_reflect, substantive_tools
 from spa_core.agent.learning.reflector import ReflectionResult, reflect
 from spa_core.agent.learning.trace import TaskTrace, build_trace
 from spa_core.agent.recovery import RecoveryAdvisor
@@ -33,6 +33,10 @@ MAX_RECENT_TRACES = 10
 # Reflection starts only after SPA has been idle this long, so a quick follow-up message does
 # not wait behind it (llama-server serves one request at a time).
 IDLE_BEFORE_REFLECT_S = 20.0
+# Minimum gap between non-urgent routine background reflections so SPA stays quiet and never
+# spams notices on back-to-back everyday actions. Urgent signals (errors, corrections, skill
+# friction, explicit saves) bypass this cooldown.
+ROUTINE_COOLDOWN_S = 180.0
 MAX_PENDING = 3  # older gated tasks are dropped first
 ROUTINE_ARGS = {"list_files": "path", "file_info": "path", "read_file": "path", "fetch_url": "url"}
 
@@ -73,6 +77,7 @@ class LearningCoordinator:
         audit: AuditLog,
         emit: Callable[[str, dict[str, Any]], None],
         idle_s: float = IDLE_BEFORE_REFLECT_S,
+        routine_cooldown_s: float = ROUTINE_COOLDOWN_S,
         arbiter: InferenceArbiter | None = None,
         on_routine_candidate: Callable[[str, str], None] | None = None,
     ) -> None:
@@ -90,11 +95,13 @@ class LearningCoordinator:
         self._on_routine_candidate = on_routine_candidate
 
         self._idle_s = idle_s
+        self._routine_cooldown_s = routine_cooldown_s
         self._lock = threading.Lock()
         self._changed = threading.Condition(self._lock)
         self._busy = False  # a user task is running
         self._stopped = False
         self._last_finished = time.monotonic()
+        self._last_routine_queued = -1e9
         self._pending: deque[tuple[TaskTrace, tuple[str, ...]]] = deque(maxlen=MAX_PENDING)
         self._worker: threading.Thread | None = None
         self._recent: OrderedDict[str, TaskTrace] = OrderedDict()
@@ -166,7 +173,14 @@ class LearningCoordinator:
         proactivity = getattr(settings, "proactivity_level", "off")
         if proactivity != "off" and not settings.memory_paused and worked and not run.cancelled:
             self._record_routine_candidates(trace)
-        decision = should_reflect(trace, settings)
+        already_covered = (
+            False
+            if settings.memory_paused or settings.learning_mode == "off"
+            else self._memory.episodes.has_covering_lesson(
+                trace.instruction, substantive_tools(trace)
+            )
+        )
+        decision = should_reflect(trace, settings, already_covered=already_covered)
         if not decision.run:
             return
         if self._backend() is None:
@@ -176,6 +190,11 @@ class LearningCoordinator:
         with self._changed:
             if self._stopped:
                 return
+            if not decision.urgent:
+                now = time.monotonic()
+                if (now - self._last_routine_queued) < self._routine_cooldown_s:
+                    return
+                self._last_routine_queued = now
             self._pending.append((trace, decision.reasons))
             self._changed.notify_all()
             if self._worker is not None:
@@ -213,12 +232,22 @@ class LearningCoordinator:
                 existing = (
                     [] if focus_skill_only else self._memory.search(trace.instruction, limit=3)
                 )
+                existing_lessons = (
+                    []
+                    if focus_skill_only
+                    else self._memory.episodes.recall_lessons(
+                        trace.instruction, limit=3, record_use=False
+                    )
+                )
+                existing_skills = [(sk.name, sk.description) for sk in self._skills.list()[:12]]
                 if lease is not None and lease.preempt_event.is_set():
                     return {"skipped": True, "reason": "preempted"}
                 result = reflect(
                     backend,
                     trace,
                     existing_facts=existing,
+                    existing_lessons=existing_lessons,
+                    existing_skills=existing_skills,
                     reasons=reasons,
                     focus_skill_only=focus_skill_only,
                 )
@@ -333,6 +362,7 @@ class LearningCoordinator:
         auto_save = (not trace.tainted) and settings.learning_mode == "auto"
         summary: dict[str, Any] = {
             "auto_saved_fixes": 0,
+            "auto_saved_lessons": 0,
             "auto_saved_facts": 0,
             "staged_suggestions": 0,
             "draft": None,
@@ -368,6 +398,50 @@ class LearningCoordinator:
                         "error_signature": ef.error_signature,
                         "symptom": ef.symptom,
                         "fix": ef.fix,
+                    },
+                    summary,
+                )
+
+        # 1b. Task lesson (what worked on a completed task, ADR-0047 amended 2026-12-14)
+        if result.task_lesson is not None:
+            tl = result.task_lesson
+            already_known = self._memory.episodes.find_similar_lesson(tl.lesson, tool=tl.tool)
+            already_pending = any(
+                sg["kind"] == "task_lesson"
+                and str(sg["summary"]).strip().casefold() == tl.lesson.strip().casefold()
+                for sg in self._memory.suggestions.list()
+            )
+            if already_known is not None or already_pending:
+                self._audit.write(
+                    "learning_lesson_skipped_duplicate",
+                    task_id=trace.task_id,
+                    tool=tl.tool,
+                )
+            elif auto_save:
+                try:
+                    ep_id = self._memory.episodes.save_lesson(
+                        task_summary=tl.task_summary,
+                        lesson=tl.lesson,
+                        tool=tl.tool,
+                    )
+                    summary["auto_saved_lessons"] += 1
+                    self._audit.write(
+                        "learning_lesson_saved",
+                        task_id=trace.task_id,
+                        episode_id=ep_id,
+                        tool=tl.tool,
+                    )
+                except MemoryRefused as exc:
+                    self._refused(trace, "task_lesson", exc)
+            else:
+                self._stage(
+                    trace,
+                    "task_lesson",
+                    tl.lesson,
+                    {
+                        "tool": tl.tool,
+                        "task_summary": tl.task_summary,
+                        "lesson": tl.lesson,
                     },
                     summary,
                 )
@@ -450,4 +524,6 @@ class LearningCoordinator:
                     reason=str(exc),
                 )
 
+        if summary["auto_saved_fixes"] or summary["auto_saved_lessons"]:
+            self._emit("learning.changed", {})
         return summary

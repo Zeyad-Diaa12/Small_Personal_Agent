@@ -42,6 +42,7 @@ FACT_CATEGORIES = ("fact", "preference", "environment", "workflow")
 EPISODE_CHARS = 300
 EPISODES_PROMPT_CHARS = 500
 MAX_EPISODES_RECALL = 3
+MAX_ACTIVE_EPISODES = 100
 MAX_SUGGESTIONS = 20
 UNDO_KEPT = 50
 
@@ -110,9 +111,88 @@ def check_episode_text(text: str, *, kind: str = "error_fix") -> str:
     cleaned = check_text(text, EPISODE_CHARS)
     if not cleaned:
         raise MemoryRefused("Nothing to save as a lesson.")
-    if kind == "error_fix" and has_unsafe_fix_pattern(cleaned):
-        raise MemoryRefused("Error fixes cannot contain shell commands or external web addresses.")
+    if kind in ("error_fix", "lesson") and has_unsafe_fix_pattern(cleaned):
+        raise MemoryRefused(
+            "Lessons and fixes cannot contain shell commands or external web addresses."
+        )
     return cleaned
+
+
+_GENERIC_TASK_WORDS = frozenset(
+    {
+        "open",
+        "close",
+        "run",
+        "start",
+        "launch",
+        "send",
+        "read",
+        "write",
+        "save",
+        "check",
+        "find",
+        "list",
+        "show",
+        "get",
+        "make",
+        "create",
+        "edit",
+        "delete",
+        "remove",
+        "move",
+        "copy",
+        "use",
+        "using",
+        "used",
+        "help",
+        "please",
+        "task",
+        "file",
+        "files",
+        "folder",
+        "folders",
+        "app",
+        "apps",
+        "page",
+        "site",
+        "window",
+        "text",
+        "data",
+        "item",
+        "items",
+        "new",
+        "last",
+        "next",
+        "first",
+    }
+)
+
+
+def _stem_token(word: str) -> str:
+    """Light suffix folding so plurals and simple verb forms match (reports -> report)."""
+    if len(word) >= 6 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) >= 6 and word.endswith("ing"):
+        return word[:-3]
+    if len(word) >= 5 and word.endswith("es") and word[-3] in "sxzho":
+        return word[:-2]
+    if len(word) >= 5 and word.endswith("ed"):
+        return word[:-2]
+    if len(word) >= 4 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
+
+
+GENERIC_TASK_STEMS = frozenset(_stem_token(w) for w in _GENERIC_TASK_WORDS)
+
+
+def meaningful_tokens(text: str) -> frozenset[str]:
+    """Lowercase stemmed content tokens, omitting short filler and common stop words."""
+    return frozenset(
+        _stem_token(w)
+        for w in re.findall(r"\w+", text.casefold())
+        if (len(w) > 2 or w.isdigit()) and w not in _COMMON
+    )
 
 
 def fts_query(text: str) -> str | None:

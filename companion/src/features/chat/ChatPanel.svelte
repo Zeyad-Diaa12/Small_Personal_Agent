@@ -23,6 +23,9 @@
     selection = $bindable<SelectionAttachment | null>(null),
     dropping = false,
     wide = false,
+    width = 440,
+    height = 580,
+    onresize,
     onwidth,
     onclose,
   }: {
@@ -31,9 +34,70 @@
     selection?: SelectionAttachment | null;
     dropping?: boolean;
     wide?: boolean;
+    width?: number;
+    height?: number;
+    onresize?: (w: number, h: number, persist?: boolean) => void | Promise<void>;
     onwidth?: () => void;
     onclose: () => void;
   } = $props();
+
+  let resizing = $state(false);
+  type ResizeAxis = "x" | "y" | "xy";
+
+  function startResize(axis: ResizeAxis, e: PointerEvent) {
+    if (!onresize || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    resizing = true;
+    const startX = e.screenX;
+    const startY = e.screenY;
+    const startW = width;
+    const startH = height;
+    const isLeft = left;
+    let raf = 0;
+    let pendingW = startW;
+    let pendingH = startH;
+
+    const compute = (ev: PointerEvent) => {
+      const dx = ev.screenX - startX;
+      const dy = ev.screenY - startY;
+      pendingW = axis === "y" ? startW : isLeft ? startW - dx : startW + dx;
+      pendingH = axis === "x" ? startH : startH - dy;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      compute(ev);
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        void onresize(pendingW, pendingH, false);
+      });
+    };
+
+    const finish = (ev: PointerEvent) => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      compute(ev);
+      resizing = false;
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", finish);
+      target.removeEventListener("pointercancel", finish);
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {
+        /* already released */
+      }
+      void onresize(pendingW, pendingH, true);
+    };
+
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", finish);
+    target.addEventListener("pointercancel", finish);
+  }
 
   let composer: Composer | undefined = $state();
   let activeTab = $state<"chat" | "inbox">("chat");
@@ -89,7 +153,7 @@
   }
 </script>
 
-<div class="bubble" class:left>
+<div class="bubble" class:left class:resizing>
   <section class="panel" aria-label="SPA chat">
     <ChatHeader
       pendingActions={core.pendingActions}
@@ -165,6 +229,34 @@
       <!-- Files dragged over the chat: show they will join the message being written. -->
       <div class="drop-over" role="status"><span><Icon name="clip" size={11} />Drop to attach to your message</span></div>
     {/if}
+
+    {#if onresize}
+      <div
+        class="resize-edge top"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize chat height"
+        title="Drag to resize height"
+        onpointerdown={(e) => startResize("y", e)}
+      ></div>
+      <div
+        class="resize-edge side"
+        class:left
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize chat width"
+        title="Drag to resize width"
+        onpointerdown={(e) => startResize("x", e)}
+      ></div>
+      <div
+        class="resize-corner"
+        class:left
+        role="separator"
+        aria-label="Resize chat window"
+        title="Drag corner to resize chat"
+        onpointerdown={(e) => startResize("xy", e)}
+      ></div>
+    {/if}
   </section>
   <span class="tail" aria-hidden="true"></span>
 </div>
@@ -230,6 +322,38 @@
     left: 5px; clip-path: polygon(100% 0, 0 50%, 100% 100%);
   }
   .bubble.left .tail { left: auto; right: 5px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+  .bubble.resizing { user-select: none; }
+
+  /* Tactile edge & corner resize handles away from the character tail */
+  .resize-edge {
+    position: absolute; z-index: 25; touch-action: none;
+  }
+  .resize-edge.top {
+    top: 0; left: 14px; right: 14px; height: 7px; cursor: ns-resize;
+  }
+  .resize-edge.side {
+    top: 14px; bottom: 14px; width: 7px; right: 0; cursor: ew-resize;
+  }
+  .resize-edge.side.left {
+    right: auto; left: 0;
+  }
+  .resize-edge:hover { background: rgba(245, 200, 76, 0.35); }
+  .resize-corner {
+    position: absolute; top: 0; right: 0; width: 16px; height: 16px; z-index: 26;
+    cursor: nesw-resize; touch-action: none;
+  }
+  .resize-corner.left {
+    right: auto; left: 0; cursor: nwse-resize;
+  }
+  .resize-corner::after {
+    content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px;
+    border-top: 2px solid var(--gold); border-right: 2px solid var(--gold); opacity: 0.65;
+    transition: opacity 120ms ease-out;
+  }
+  .resize-corner.left::after {
+    right: auto; left: 4px; border-right: 0; border-left: 2px solid var(--gold);
+  }
+  .resize-corner:hover::after { opacity: 1; }
 
   @media (prefers-reduced-motion: reduce) {
     .bubble, .drop-over { animation: none !important; }

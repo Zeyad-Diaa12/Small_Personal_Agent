@@ -14,6 +14,13 @@ def probe(ran: list[str], **kw) -> Tool:
                 run=lambda a: ran.append("ran") or "ok", **kw)  # fmt: skip
 
 
+def test_question_preserves_multiline_preview_and_nested_list(harness) -> None:
+    preview = "## Changes\n\n- First\n  - Details\n\nWhich part needs work?"
+    h = harness([ModelResponse.of_call("ask_user", {"question": preview})])
+    h.agent.submit("Show the preview and ask me for feedback")
+    assert h.wait_for("task.completed")["answer"] == preview
+
+
 def test_a_question_ends_the_task_and_the_answer_starts_the_next(harness) -> None:
     ran: list[str] = []
     question = {"question": "Which  app?", "choices": ["Notes", "Notes", "Journal", ""]}

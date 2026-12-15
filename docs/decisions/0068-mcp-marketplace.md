@@ -197,3 +197,21 @@ Connect is untested and may be refused.
 
 **Revisit triggers:** letting the user enter their own OAuth client ID and secret, which would make
 the Google, Zoom, Slack, Box and HubSpot servers possible; a hosted Client ID Metadata Document.
+
+## Note — 2026-12-14: connected server logos, tool inspection and sign-in callback page
+
+- **Connected server logos:** Browsing the bundled catalog and registry search remain offline with
+  bundled marks only. Once a user explicitly connects an MCP server that has no bundled catalog
+  mark, `spa-core` checks `server_info.icons` from the MCP handshake and, for remote `https://`
+  servers, falls back to standard raster icons on the connected server's own origin (or its
+  parent registrable domain when on a subdomain like `connect.example.dev`, skipping shared
+  hosting suffixes). Only verified raster formats (PNG, ICO, JPEG, WebP, GIF — never SVG) up to
+  128 KiB are accepted, cached in memory as `data:` URIs, and passed through `state.get` so the
+  companion web view never performs external network requests.
+- **Inspecting connected tools:** Connected servers in **Your servers** (and connected catalog
+  cards) let the user expand the server's tool count badge to inspect every tool's name,
+  description, approval state, and input parameters, with an inline filter for large servers.
+- **Sign-in callback page:** Both MCP OAuth (`mcp_oauth.py`) and ChatGPT OAuth (`chatgpt_auth.py`)
+  render one shared, offline, self-contained HTML page (`shared/oauth_page.py`) matching SPA's
+  visual style, scrubbing `?code=` and `?state=` from the browser URL bar with
+  `history.replaceState`, and offering a close-tab action.

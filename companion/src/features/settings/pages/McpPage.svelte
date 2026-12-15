@@ -67,8 +67,72 @@
   let busy = $state("");
   let message = $state<Record<string, string>>({});
   let expanded = $state<Record<string, boolean>>({}); // server id -> its settings are open
+  let toolsOpen = $state<Record<string, boolean>>({}); // server id -> its tools drawer is open
+  let toolFilter = $state<Record<string, string>>({}); // server id -> search query in tools drawer
   let showAllServers = $state(false);
   const SERVERS_SHOWN = 5;
+
+  type ToolParam = { name: string; type: string; required: boolean; description: string };
+
+  function serverTools(serverName: string): any[] {
+    if (!serverName) return [];
+    return (store.tools ?? [])
+      .filter((t: any) => t?.spa?.source === serverName)
+      .sort((a: any, b: any) =>
+        String(a.remote_name || a.name).localeCompare(String(b.remote_name || b.name)),
+      );
+  }
+
+  function filteredServerTools(serverId: string, serverName: string): any[] {
+    const all = serverTools(serverName);
+    const q = (toolFilter[serverId] ?? "").trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((t: any) => {
+      const text = `${t.remote_name ?? ""} ${t.name ?? ""} ${t.description ?? ""}`.toLowerCase();
+      return text.includes(q);
+    });
+  }
+
+  function toolParams(tool: any): ToolParam[] {
+    const schema = tool?.inputSchema;
+    const props = schema && typeof schema === "object" ? schema.properties : null;
+    if (!props || typeof props !== "object") return [];
+    const req = new Set<string>(Array.isArray(schema.required) ? schema.required : []);
+    return Object.entries(props).map(([name, raw]: [string, any]) => {
+      const typ =
+        typeof raw?.type === "string"
+          ? raw.type
+          : Array.isArray(raw?.type)
+            ? raw.type.join("|")
+            : Array.isArray(raw?.anyOf)
+              ? raw.anyOf.map((x: any) => x?.type).filter(Boolean).join("|") || "any"
+              : "any";
+      return {
+        name,
+        type: typ,
+        required: req.has(name),
+        description: typeof raw?.description === "string" ? raw.description : "",
+      };
+    });
+  }
+
+  async function toggleTools(m: any): Promise<void> {
+    const next = !toolsOpen[m.id];
+    toolsOpen[m.id] = next;
+    if (next) {
+      await store.loadTools().catch(() => {});
+    }
+  }
+
+  async function inspectEntryTools(entry: MarketplaceEntry): Promise<void> {
+    if (!entry.server_id) return;
+    const idx = s.mcp_servers.findIndex((m: any) => m.id === entry.server_id);
+    if (idx >= SERVERS_SHOWN) showAllServers = true;
+    toolsOpen[entry.server_id] = true;
+    await store.loadTools().catch(() => {});
+    await tick();
+    document.getElementById(`mcp-tools-${entry.server_id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
   const saved = $derived.by(() => {
     try {
@@ -448,6 +512,7 @@
   onMount(() => {
     void loadCatalog();
     void loadSecrets();
+    void store.loadTools().catch(() => {});
     return core.onEvent((method, p: any) => {
       if (method === "mcp.connect" && p?.url) {
         const norm = normalizeUrl(String(p.url));
@@ -478,13 +543,26 @@
         void loadCatalog();
       }
       if (method === "mcp.connected" || method === "mcp.error" || method === "mcp.tools_changed") {
-        void refreshState().then(() => loadCatalog());
+        void Promise.all([refreshState(), store.loadTools().catch(() => {})]).then(() => loadCatalog());
+      }
+      if (method === "mcp.icon") {
+        void refreshState();
       }
     });
   });
 
-  const STATE: Record<string, string> = { connected: "connected", error: "error", sign_in: "sign in needed" };
-  const TONE: Record<string, string> = { connected: "ok", error: "bad", sign_in: "warn" };
+  const STATE: Record<string, string> = {
+    connected: "connected",
+    reconnecting: "reconnecting",
+    error: "error",
+    sign_in: "sign in needed",
+  };
+  const TONE: Record<string, string> = {
+    connected: "ok",
+    reconnecting: "warn",
+    error: "bad",
+    sign_in: "warn",
+  };
 </script>
 
 {#snippet docsLink(entry: MarketplaceEntry)}
@@ -504,17 +582,31 @@
   {@const safeKeyUrl = safeHttpsUrl(entry.key_url)}
   <article class="mkt-card" class:connected={st === "connected"} class:waiting={st === "waiting" || st === "connecting"} class:errored={st === "error"}>
     <div class="mkt-head">
-      <McpServerIcon name={entry.name} catalogId={catalogIdFor(entry.url, catalog)} unchecked={entry.unverified} />
+      <McpServerIcon
+        name={entry.name}
+        catalogId={catalogIdFor(entry.url, catalog)}
+        iconData={entry.server_name ? (coreState?.mcp?.[entry.server_name]?.icon_data ?? null) : null}
+        unchecked={entry.unverified}
+      />
       <div class="mkt-title">
         <b>{entry.name}</b>
         <span class="mono host">{entry.host}</span>
       </div>
       {#if st === "connected"}
-        <span class="chip ok">{toolCountLabel(tools)}</span>
+        {#if tools > 0 && entry.server_id}
+          <button
+            type="button"
+            class="chip ok tools-toggle"
+            title="View all tools from this server"
+            onclick={() => inspectEntryTools(entry)}
+          >{toolCountLabel(tools)}</button>
+        {:else}
+          <span class="chip ok">{toolCountLabel(tools)}</span>
+        {/if}
       {:else if st === "waiting"}
         <span class="chip warn">Waiting</span>
-      {:else if st === "connecting"}
-        <span class="chip warn">Connecting</span>
+      {:else if st === "connecting" || st === "reconnecting"}
+        <span class="chip warn">{st === "reconnecting" ? "Reconnecting" : "Connecting"}</span>
       {:else if st === "sign_in"}
         <span class="chip warn">Sign in needed</span>
       {:else if st === "error"}
@@ -711,14 +803,35 @@
         {@const si = signIn[m.name]}
         {@const status = serverStatus(m)}
         {@const open = Boolean(expanded[m.id])}
+        {@const showTools = Boolean(toolsOpen[m.id])}
+        {@const canInspectTools = saved.has(m.id) && m.enabled && st?.state === "connected" && st.tools > 0}
         <li class="server" class:open>
           <div class="server-row">
-            <McpServerIcon name={m.name || "New server"} catalogId={m.command ? null : catalogIdFor(m.url, catalog)} />
+            <McpServerIcon
+              name={m.name || "New server"}
+              catalogId={m.command ? null : catalogIdFor(m.url, catalog)}
+              iconData={st?.icon_data ?? null}
+            />
             <div class="server-title">
               <b class="name">{m.name || "New server"}</b>
               <span class="mono where">{mode(m) === "program" ? "Program on this computer" : rh ? rh : "URL on this computer"}</span>
             </div>
-            <span class="chip {status.tone}">{status.label}</span>
+            {#if canInspectTools}
+              <button
+                type="button"
+                class="chip ok tools-toggle"
+                class:open={showTools}
+                aria-expanded={showTools}
+                aria-controls={`mcp-tools-${m.id}`}
+                title="Show all tools exposed by this server"
+                onclick={() => toggleTools(m)}
+              >
+                <span>{status.label}</span>
+                <span class="chev" class:open={showTools}><Icon name="chevron" size={10} /></span>
+              </button>
+            {:else}
+              <span class="chip {status.tone}">{status.label}</span>
+            {/if}
             {#if m.enabled && st?.state === "sign_in" && saved.get(m.id)?.auth === "oauth" && si?.state !== "waiting"}
               <button type="button" class="primary" onclick={() => startSignIn(m)}>Sign in</button>
             {/if}
@@ -732,6 +845,67 @@
               onclick={() => (expanded[m.id] = !open)}
             >{open ? "Close" : "Edit"}</button>
           </div>
+
+          {#if showTools && canInspectTools}
+            {@const allTools = serverTools(m.name)}
+            {@const visibleTools = filteredServerTools(m.id, m.name)}
+            <div class="tools-drawer" id={`mcp-tools-${m.id}`}>
+              <div class="tools-drawer-head">
+                <b>Tools ({visibleTools.length}{visibleTools.length !== allTools.length ? ` of ${allTools.length}` : ""})</b>
+                {#if allTools.length > 5}
+                  <div class="search-box tools-search">
+                    <Icon name="search" size={12} />
+                    <input
+                      type="search"
+                      placeholder="Filter tools…"
+                      aria-label={`Filter tools for ${m.name}`}
+                      bind:value={toolFilter[m.id]}
+                    />
+                  </div>
+                {/if}
+                <button type="button" class="ghost small-btn" onclick={() => (toolsOpen[m.id] = false)}>Hide</button>
+              </div>
+              {#if allTools.length === 0}
+                <p class="note">
+                  {st?.state === "reconnecting" ? "Reconnecting to server…" : "No tools loaded yet."}
+                  <button type="button" class="textbtn" onclick={() => refreshConnections()}>Refresh</button>
+                </p>
+              {:else if visibleTools.length === 0}
+                <p class="note">No tools match "{toolFilter[m.id]}".</p>
+              {:else}
+                <ul class="tools-list">
+                  {#each visibleTools as tool (tool.name)}
+                    {@const params = toolParams(tool)}
+                    <li class="tool-item" class:disabled={!tool.enabled}>
+                      <div class="tool-head">
+                        <code class="tool-name">{tool.remote_name || tool.name}</code>
+                        <div class="tool-badges">
+                          {#if !tool.enabled}
+                            <span class="chip">Off</span>
+                          {:else if tool.always_allow}
+                            <span class="chip ok">Never ask</span>
+                          {/if}
+                        </div>
+                      </div>
+                      {#if tool.description}
+                        <p class="tool-desc">{tool.description}</p>
+                      {/if}
+                      {#if params.length > 0}
+                        <div class="tool-params" aria-label="Parameters">
+                          {#each params as param (param.name)}
+                            <span class="param-pill" class:req={param.required} title={param.description || param.type}>
+                              <code>{param.name}{param.required ? "*" : ""}</code>
+                              <span class="ptype">{param.type}</span>
+                            </span>
+                          {/each}
+                        </div>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          {/if}
 
           {#if confirming[m.id]}
             <div class="confirm" role="alert">
@@ -933,6 +1107,49 @@
   .server-title .where { color: var(--muted); overflow-wrap: anywhere; }
   .edit { min-width: 62px; }
   .server-settings { margin-top: 12px; padding: 14px; background: var(--paper); border: 2px solid var(--line); }
+  .tools-toggle {
+    display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+    min-height: 24px !important; padding: 2px 8px; box-shadow: none;
+  }
+  .tools-toggle:hover { filter: brightness(0.96); box-shadow: none; }
+  .tools-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .chev { display: inline-grid; place-items: center; transition: transform 120ms ease-out; }
+  .chev.open { transform: rotate(180deg); }
+  .tools-drawer {
+    margin-top: 10px; padding: 12px 14px;
+    background: var(--paper); border: 2px solid var(--line-strong);
+  }
+  .tools-drawer-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .tools-drawer-head b { font-size: 13px; color: var(--navy); }
+  .tools-search { flex: 1 1 180px; max-width: 280px; }
+  .tools-search input { padding: 4px 0; font-size: 12.5px; }
+  .small-btn { min-height: 26px !important; padding: 2px 10px; font-size: 12px; }
+  .tools-list {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; gap: 8px;
+    max-height: 360px; overflow-y: auto;
+  }
+  .tool-item {
+    padding: 9px 11px; background: var(--surface-raised); border: 2px solid var(--line);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .tool-item.disabled { opacity: 0.65; }
+  .tool-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .tool-name { font-size: 12.5px; font-weight: 700; color: var(--navy); overflow-wrap: anywhere; }
+  .tool-badges { display: flex; align-items: center; gap: 6px; }
+  .tool-desc { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink); white-space: pre-line; }
+  .tool-params { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 2px; }
+  .param-pill {
+    display: inline-flex; align-items: baseline; gap: 4px;
+    padding: 1px 6px; font-size: 11px;
+    background: var(--cream); border: 1px solid var(--line-strong); color: var(--navy);
+  }
+  .param-pill.req { border-color: var(--navy); background: var(--gold-soft); }
+  .param-pill code { font-size: 11px; font-weight: 650; }
+  .ptype { color: var(--muted); font-size: 10.5px; }
   .more { margin-top: 10px; }
 
   .mkt-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }

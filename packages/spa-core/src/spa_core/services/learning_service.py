@@ -77,6 +77,13 @@ class LearningService:
                 lesson=str(payload.get("fix", "")),
                 source="approved",
             )
+        elif kind == "task_lesson":
+            saved_id = self._memory.episodes.save_lesson(
+                task_summary=str(payload.get("task_summary", "")),
+                lesson=str(payload.get("lesson", "")),
+                tool=str(payload.get("tool", "")),
+                source="approved",
+            )
         elif kind == "memory_patch":
             raw_tid = payload.get("target_id")
             tid = int(raw_tid) if isinstance(raw_tid, int) else None

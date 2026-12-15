@@ -16,6 +16,7 @@ from spa_model import Message
 from spa_core.agent.context import EARLIER
 from spa_core.agent.pieces import Pieces
 from spa_core.agent.report import Untracked
+from spa_core.agent.service_task import Pending
 from spa_core.policy import addresses
 from spa_core.tools.changes import Journal
 
@@ -65,6 +66,7 @@ class StepTrace:
     uncertain_effect: bool = False
     # It could send, submit, pay or change something outside SPA (a commit, ADR-0070).
     commit: bool = False
+    discovery: bool = False
 
 
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
@@ -111,6 +113,8 @@ class SessionState:
     clarified: set[str] = field(default_factory=set)
     # True if the previous task ended with an undo or rejected approval (ADR-0047 signal).
     after_undo_or_reject: bool = False
+    # Short-lived clarification only. Never included in saved history or events.
+    pending_question: Pending | None = None
 
     def load_history(
         self,
@@ -134,6 +138,7 @@ class SessionState:
             if c.name == "use_skill"
         }
         self.after_undo_or_reject = False
+        self.pending_question = None
 
     def add_note(self, text: str) -> list[Message] | None:
         """Append SPA's own note to the end of its last answer (ADR-0045 Undo task)."""
@@ -170,6 +175,8 @@ class TaskRun:
             "key": undo_key,
         }
         self.journal = Journal(lambda c: record_change(undo_key, c.to_dict()))
+        # User-authored goal for a clarification. Never use it to grant general permissions.
+        self.discovery_request = ""
         self.untracked = Untracked()
         self.grants: set[str] = set()
         self.rejected: set[str] = set()
@@ -177,6 +184,7 @@ class TaskRun:
         self.steps: list[StepTrace] = []
         self.skills_used: list[str] = []
         self.applied_fixes: list[int] = []
+        self.recalled_lessons: list[int] = []
         self.after_undo_or_reject: bool = False
         # False once the task did something that must not happen twice (ADR-0054).
         self.repeatable: bool = True
