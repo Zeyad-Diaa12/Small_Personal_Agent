@@ -15,6 +15,7 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
         args: [--maxkb=1024]   # ADR-0009: weights and datasets never go in git
+        exclude: ^docs/media/spa-demo\.gif$   # the README tour, the one allowed exception
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6

@@ -21,7 +21,9 @@ anything risky.
 
 </div>
 
-https://github.com/user-attachments/assets/67de92e5-a619-4e1c-b588-fcd97dde02a0
+<div align="center">
+<img src="docs/media/spa-demo.gif" alt="Animated tour of SPA: your computer just got a roommate. It sorts files, uses apps with its own pointer, browses, researches the web, connects tools, learns skills, remembers you, handles long tasks, checks its work, undoes a whole task, keeps watch and comes when called. Auto mode still asks before deleting, paying or running code. It runs on your PC with no telemetry, and you can style the character and its bed." width="960" />
+</div>
 
 ## Overview
 
@@ -256,9 +258,10 @@ SPA is built in phases, each framed as a question to answer. The full plan is in
 - [x] **Agent loop:** files, web, approvals, audit log, stop key, MCP, skills, memory, cloud models
 - [x] **Companion:** a character driven by real agent events, fully customisable
 - [x] **Computer use:** app windows, whole-form filling, SPA's own pointer and the browser *(hardening continues)*
-- [ ] **Dependable small-model work** *(in progress)*: reflex path for proven skills and broader
-      eval suites. *Done:* step and outcome checks, adaptive thinking, local model step-up,
-      exact-action approvals, circuit breakers and undo this task.
+- [ ] **Dependable small-model work** *(in progress)*: instant plain commands without the model
+      and broader eval suites. *Done:* step and outcome checks, adaptive thinking, local model
+      step-up, reflexes for proven skills, exact-action approvals, circuit breakers and undo this
+      task.
 - [ ] **The companion as the control centre:** zero-setup model choice, voice and signed
       installers. *Done:* Summon hotkey, HUD, Inbox, customisable shortcuts, drop files and signed
       in-app updates.

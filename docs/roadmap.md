@@ -6,7 +6,7 @@ Every item marked *ADR* is a technical commitment that needs a decision record b
 built. Why this order, and how each idea compares with what exists, is in
 [research/positioning.md](research/positioning.md).
 
-## Where SPA stands (2026-12-14)
+## Where SPA stands (2026-12-17)
 
 SPA is a Windows developer preview, version 0.4.0. Phases 0–4 below are done or nearly done:
 the agent loop, the companion, computer use, the browser, MCP, skills, memory and approvals all
@@ -76,9 +76,14 @@ check and undo what it did?*
       model sent a call that broke its schema. Forcing a schema turned wrong values into valid
       but different ones, so SPA keeps checking every call and reporting errors to the model,
       and never forces values ([experiment](../experiments/2026-12-06-tool-call-constraints/README.md)).
-- [ ] **Reflex path:** simple, unambiguous commands handled by deterministic code before the
-      model is called; proven skills compiled into reflexes
-      ([ADR-0061](decisions/0061-approved-local-routines-and-reflex.md), proposed).
+- [x] **Reflexes for proven skills:** a skill that worked the same way several times can run as
+      code, off until the user turns it on, plus a few exact slash commands
+      ([ADR-0061](decisions/0061-approved-local-routines-and-reflex.md)).
+- [ ] **Instant commands:** simple, unambiguous requests (scroll, switch tab, open an app)
+      handled by deterministic code before the model is called, through the same permission
+      policy (*ADR*).
+- [ ] **Steering mid-task:** a correction typed or said while SPA works reaches the running task
+      between two steps, without starting over (*ADR*).
 - [x] **Undoable file work:** deletes go to the Recycle Bin; moves, renames and new files are
       recorded so "undo this task" restores them, with a task report written by code
       ([ADR-0045](decisions/0045-undo-and-task-report.md)).
@@ -86,12 +91,11 @@ check and undo what it did?*
       with failures classified and past fixes recalled
       ([ADR-0046](decisions/0046-step-verification-and-error-recovery.md)); an outcome check by
       the loaded model at the end ([ADR-0054](decisions/0054-routing-and-outcome-check.md)).
-- [ ] **Escalation:** a step the small model keeps failing first thinks harder, chosen by code
-      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md));
-      stepping up to a bigger local model, or a cloud model if the user turned one on, with the
-      switch shown, follows once models can be swapped
+- [x] **Escalation:** a step the small model keeps failing first thinks harder, chosen by code
+      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md)),
+      and can then step up to a stronger local model
       ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)).
-- [ ] **Planted copies:** after outside text, a copy the user did not ask for asks first
+- [x] **Planted copies:** after outside text, a copy the user did not ask for asks first
       ([ADR-0057](decisions/0057-unrequested-copy-and-initiator.md)).
 - [ ] Eval suites that measure all of the above, as blocking gates where they guard safety.
 
@@ -102,11 +106,16 @@ check and undo what it did?*
       ([ADR-0059](decisions/0059-control-center-summon-and-presence.md)).
 - [ ] **Drop onto the character:** files, folders or text dropped on it become a task (organise
       this folder, summarise this PDF).
-- [ ] **Summon hotkey:** brings the character next to the cursor, with the selected text when
+- [x] **Summon hotkey:** brings the character next to the cursor, with the selected text when
       the user turned that on ([ADR-0059](decisions/0059-control-center-summon-and-presence.md)).
 - [ ] **Zero-setup:** the welcome picks the model that fits the PC and sets it up after one
       confirmation.
-- [ ] **Voice:** local speech in and out, push-to-talk first (*ADR*).
+- [ ] **Voice:** local speech in and out, push-to-talk first, with the microphone closed
+      otherwise (*ADR*).
+- [ ] **Show me how:** SPA's own pointer highlights what to click while the user does the
+      clicking, and a rehearsal plays a task without touching anything; every action is refused
+      by the permission policy while either is on (*ADR*, builds on
+      [ADR-0071](decisions/0071-spas-own-pointer.md)).
 - [ ] Signed installers and a user-controlled updater (ADR-0020, still open).
 
 ## Phase 7 — Awareness, by permission
@@ -145,6 +154,12 @@ without draining the battery?*
 
 ## Phase 9 — Ecosystem
 *Can SPA reach more people and work alongside other tools without giving up privacy?*
+- [x] **MCP Marketplace:** a curated offline catalogue plus opt-in search of the official registry
+      ([ADR-0068](decisions/0068-mcp-marketplace.md)).
+- [ ] **Easier MCP connections:** sign-in with the user's own client ID and secret, testing a
+      server before it is saved, importing an `mcpServers` snippet, and logs and Restart for local
+      servers (*ADR*, amends [ADR-0031](decisions/0031-remote-mcp-servers-and-secrets.md) and
+      ADR-0068).
 - [ ] **macOS, then Linux** ([ADR-0005](decisions/0005-os-targets.md)).
 - [ ] **Portable profile:** export and import memory, skills, settings and character as one
       encrypted file; it survives a model change or a new PC (*ADR*).
