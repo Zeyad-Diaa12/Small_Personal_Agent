@@ -71,6 +71,7 @@ class PolicyContext:
     read_text: bool = False
     approved_routine: bool = False
     rehearsal_source: Path | None = None
+    attached: tuple[Path, ...] = ()  # files and folders the user attached in this chat
 
 
 PolicyRule = Callable[[PolicyContext], Decision | None]

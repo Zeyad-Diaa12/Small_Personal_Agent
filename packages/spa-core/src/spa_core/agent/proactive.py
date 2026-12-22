@@ -37,7 +37,7 @@ from spa_core.agent.chats import ChatBusy, ChatSession
 from spa_core.agent.reflex import Step, StepsOutcome, run_steps
 from spa_core.agent.report import Untracked, task_report
 from spa_core.config import Settings
-from spa_core.policy import Decision, Grants, decide, effective_risk
+from spa_core.policy import Decision, Grants, decide, effective_risk, prepare_checked
 from spa_core.policy.rules import automation_path_problem, watch_forbidden
 from spa_core.runtime.lifecycle import P1_PROACTIVE, InferenceArbiter
 from spa_core.shared.paths import file_version, is_inside, normalize, plain_local_path
@@ -516,10 +516,10 @@ class ProactiveRunner:
         if sample is not None and not sample.exists():
             return args
         if tool.source != "builtin" or tool.name not in {"move_file", "copy_file"}:
-            return tool.prepare(deepcopy(args))
+            return prepare_checked(tool, deepcopy(args))
         source, dest = normalize(args["source"]), normalize(args["destination"])
         effective = dest / source.name if dest.is_dir() else dest
-        prepared = tool.prepare(deepcopy(args))
+        prepared = prepare_checked(tool, deepcopy(args))
         prepared_paths = normalize(prepared["source"]), normalize(prepared["destination"])
         if prepared_paths != (source, effective):
             raise ValueError("The file transfer paths changed during preparation.")

@@ -39,7 +39,7 @@ from spa_core.integrations.browser.session import BrowserSession
 from spa_core.integrations.cua.constants import SERVER as CUA_SERVER
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
-from spa_core.policy import Decision, Grants, decide
+from spa_core.policy import Decision, Grants, decide, prepare_checked
 from spa_core.runtime.cloud import CloudModels
 from spa_core.runtime.downloads import Downloads
 from spa_core.runtime.lifecycle import LeasedBackend, ModelLifecycle
@@ -63,7 +63,7 @@ from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
 from spa_core.storage.watches import WatchStore, canonical_hash
 from spa_core.tools import builtin_tools
-from spa_core.tools.base import Tool
+from spa_core.tools.base import Tool, ToolFailed
 from spa_core.tools.builtin.browser import browser_tools
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
@@ -809,11 +809,7 @@ class Application:
         self, text: str, trust: dict[str, bool] | None = None
     ) -> Callable[[Tool, dict[str, Any]], Decision]:
         s = self.settings
-        state = (
-            trust
-            if trust is not None
-            else {"tainted": self.agent.tainted, "private": self.agent.private}
-        )
+        state = trust if trust is not None else self._chat_marks()
 
         def check(tool: Tool, args: dict[str, Any]) -> Decision:
             return decide(
@@ -825,6 +821,7 @@ class Application:
                 mode=s.approval_mode,
                 tainted=state["tainted"],
                 private=state["private"],
+                read_text=state["read_text"],
                 trusted_sources=frozenset(
                     m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
                 ),
@@ -836,18 +833,32 @@ class Application:
 
         return check
 
+    def _chat_marks(self) -> dict[str, bool]:
+        """What the policy needs to know about the chat a reflex runs in (ADR-0057)."""
+        agent = self.agent
+        return {"tainted": agent.tainted, "private": agent.private, "read_text": agent.read_text}
+
     def _run_reflex(
         self, text: str, reflex: dict[str, Any], steps: list[Step]
     ) -> dict[str, Any] | None:
         skill = str(reflex["skill"])
         tools = {t.name: t for t in self.tools.enabled()}
-        trust = {"tainted": self.agent.tainted, "private": self.agent.private}
+        trust = self._chat_marks()
         check = self._reflex_check(text, trust)
-        for step in steps:  # anything that would ask goes to the model, which asks properly
+
+        def would_run(step: Step) -> bool:
             tool = tools.get(step.tool)
-            if tool is None or check(tool, tool.prepare(dict(step.args))).action != "allow":
-                self.reflexes.fell_back(skill)
-                return None
+            if tool is None:
+                return False
+            try:
+                args = prepare_checked(tool, dict(step.args))
+            except (ToolFailed, OSError, ValueError):
+                return False  # the model meets the refusal or the error and can say so
+            return check(tool, args).action == "allow"
+
+        if not all(map(would_run, steps)):  # what would ask goes to the model, which asks
+            self.reflexes.fell_back(skill)
+            return None
         allowed = [Path(f) for f in self.settings.allowed_folders]
 
         def on_step_done(tool: Tool, args: dict[str, Any]) -> None:
@@ -856,6 +867,8 @@ class Application:
                 trust["tainted"] = True
             if tool.private(args) or reads:
                 trust["private"] = True
+            if tool.reads_text:
+                trust["read_text"] = True
 
         key = uuid.uuid4().hex[:12]
         task_id = f"reflex-{key}"
@@ -867,6 +880,7 @@ class Application:
             check=check,
             on_change=lambda change: self.chats.record_change(key, change, chat_id),
             on_step_done=on_step_done,
+            prepare_step=prepare_checked,
         )
         self.audit.write(
             "reflex_ran", skill=skill, ok=outcome.ok, steps=len(outcome.ran), why=outcome.why

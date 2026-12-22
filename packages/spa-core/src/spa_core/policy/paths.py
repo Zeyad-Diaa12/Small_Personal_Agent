@@ -1,4 +1,5 @@
-"""Folders and files the agent never touches: system folders and secrets (ADR-0012 §3)."""
+"""Folders and files the agent never touches, or asks about: system folders, secrets and
+files that often hold keys (ADR-0012 §3, ADR-0073)."""
 
 from __future__ import annotations
 
@@ -8,22 +9,35 @@ from pathlib import Path
 
 from spa_core.config.store import data_dir
 from spa_core.shared.paths import is_inside, normalize
+from spa_core.shared.secret_paths import is_folder, is_secret, path_parts
 
 __all__ = [
     "AUTOSTART_NAMES",
     "AUTOSTART_SUBPATHS",
-    "SECRET_NAMES",
-    "SECRET_SUBPATHS",
+    "NOT_SENSITIVE",
+    "SENSITIVE_NAMES",
+    "SENSITIVE_PREFIX",
+    "SENSITIVE_SUFFIXES",
     "is_autostart",
+    "is_broad_folder",
     "is_inside",
     "is_secret",
+    "is_sensitive_file",
     "normalize",
     "off_limits_folders",
+    "system_folders",
 ]
 
 
-def off_limits_folders() -> list[Path]:
-    """System folders and other users' data, always off-limits for changes (§3)."""
+# Files that often hold keys beside ordinary work: reading or writing one asks each time.
+SENSITIVE_NAMES = (".env", ".npmrc", ".pypirc")
+SENSITIVE_PREFIX = ".env."
+SENSITIVE_SUFFIXES = (".pem", ".pfx", ".p12", ".key")
+NOT_SENSITIVE = (".env.example", ".env.sample")  # templates without real values
+
+
+def system_folders() -> list[Path]:
+    """Windows and the installed programs, or their like elsewhere."""
     if sys.platform == "win32":
         env = os.environ
         roots = [
@@ -34,7 +48,12 @@ def off_limits_folders() -> list[Path]:
         ]
     else:
         roots = ["/bin", "/boot", "/etc", "/lib", "/sbin", "/usr", "/var", "/System", "/Library"]
-    paths = [Path(r) for r in roots]
+    return [Path(r) for r in roots]
+
+
+def off_limits_folders() -> list[Path]:
+    """System folders and other users' data, always off-limits for changes (§3)."""
+    paths = system_folders()
     # SPA's own settings, chats, memory and audit log: no tool may change them, so nothing
     # the model reads can grant itself permissions or erase its trail (ADR-0027).
     paths.append(data_dir())
@@ -45,31 +64,28 @@ def off_limits_folders() -> list[Path]:
     return paths
 
 
-SECRET_NAMES = (
-    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", "id_rsa", "id_ed25519", ".netrc",
-    ".git-credentials", ".pgpass", "gh",  # gh: ~/.config/gh
-)  # fmt: skip
+def is_broad_folder(folder: Path) -> bool:
+    """A folder too wide to open for a whole task (ADR-0073): a drive root, the home folder or
+    one above it, and anything among the system folders."""
+    real = folder.resolve(strict=False)
+    return (
+        real.parent == real
+        or Path.home().resolve().is_relative_to(real)
+        or any(is_inside(real, root) for root in system_folders())
+    )
 
 
-# Browser profiles hold cookies and saved passwords.
-SECRET_SUBPATHS = (
-    ("google", "chrome", "user data"), ("microsoft", "edge", "user data"),
-    ("mozilla", "firefox", "profiles"), ("bravesoftware",),
-)  # fmt: skip
-
-
-def is_secret(path: Path) -> bool:
-    """Checks the canonical path, so ``..``, links and ``.ssh.`` spellings cannot slip past."""
-    for p in (path, path.resolve(strict=False)):
-        parts = [part.casefold().rstrip(" .") for part in p.parts]
-        if any(part in SECRET_NAMES for part in parts if part != "gh") or (
-            "gh" in parts and ".config" in parts
-        ):
-            return True
-        joined = "/".join(parts)
-        if any("/".join(sub) in joined for sub in SECRET_SUBPATHS):
-            return True
-    return False
+def is_sensitive_file(path: Path) -> bool:
+    """A file that often holds keys (ADR-0073), judged by its own name as written and where it
+    leads. A folder is not one, and a refused file is ``is_secret``'s."""
+    named = any(
+        name in SENSITIVE_NAMES
+        or name.endswith(SENSITIVE_SUFFIXES)
+        or (name.startswith(SENSITIVE_PREFIX) and name not in NOT_SENSITIVE)
+        for p in (path, path.resolve(strict=False))
+        for name in path_parts(p)[-1:]
+    )
+    return named and not is_folder(path) and not is_secret(path)
 
 
 # Places whose files run on their own later: at login, when a shell starts, or on a git

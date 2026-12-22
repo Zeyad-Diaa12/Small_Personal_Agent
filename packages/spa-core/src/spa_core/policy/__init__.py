@@ -2,10 +2,12 @@
 
 from spa_core.policy.engine import (
     Decision,
+    Refused,
     always_asks,
     decide,
     effective_risk,
     may_always_allow,
+    prepare_checked,
 )
 from spa_core.policy.grants import Grants
 from spa_core.policy.rules import RULES
@@ -17,8 +19,10 @@ __all__ = [
     "Grants",
     "PolicyContext",
     "PolicyRule",
+    "Refused",
     "always_asks",
     "decide",
     "effective_risk",
     "may_always_allow",
+    "prepare_checked",
 ]

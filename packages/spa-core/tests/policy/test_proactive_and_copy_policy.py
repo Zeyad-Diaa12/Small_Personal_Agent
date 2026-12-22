@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from spa_core.policy import RULES, Decision, Grants, PolicyContext, effective_risk
 from spa_core.policy.rules import (
+    ask_sensitive_files,
     ask_unrequested_copy,
     decide_auto_mode,
     decide_user_tool_approval,
@@ -73,7 +74,9 @@ def _order(rule: object) -> int:
 
 def test_new_rules_run_before_overrides_and_auto_mode() -> None:
     assert _order(deny_secrets_and_own_data) < _order(limit_watch_runs)
-    assert _order(limit_watch_runs) == _order(deny_secrets_and_own_data) + 1
+    # Only the key-file rule sits between, and it denies a watch.
+    assert _order(ask_sensitive_files) == _order(deny_secrets_and_own_data) + 1
+    assert _order(limit_watch_runs) == _order(ask_sensitive_files) + 1
     for later in (decide_user_tool_approval, decide_auto_mode):
         assert _order(limit_watch_runs) < _order(later)
         assert _order(ask_unrequested_copy) < _order(later)
@@ -94,7 +97,8 @@ def ok(tmp_path: Path) -> Path:
 
 def test_a_watch_may_look(tools, tmp_path: Path, ok: Path) -> None:
     (ok / "a.txt").write_text("x")
-    d = _evaluate(tools["read_file"], {"path": str(ok / "a.txt")}, tmp_path, initiator="watch")
+    args = {"path": str(ok / "a.txt")}
+    d = _evaluate(tools["read_file"], args, tmp_path, initiator="watch", allowed=(ok,))
     assert d.action == "allow"
     recall = _evaluate(tools["recall"], {"query": "tea"}, tmp_path, initiator="watch")
     assert recall.action == "allow"

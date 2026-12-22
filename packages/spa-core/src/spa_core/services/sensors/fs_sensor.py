@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_core.config.store import data_dir
-from spa_core.policy.paths import is_secret, off_limits_folders
+from spa_core.policy.paths import is_secret, is_sensitive_file, off_limits_folders
 from spa_core.services.sensors.base import Reading, SensorError, TargetRefused, fingerprint
 from spa_core.shared.paths import file_version
 
@@ -179,8 +179,8 @@ class FolderSensor:
                     if is_temporary(entry.name):
                         continue  # still being written: its final name comes later
                     entry_path = Path(entry.path)
-                    if is_secret(entry_path):
-                        continue  # never expose protected/secret filenames in watch evidence
+                    if is_secret(entry_path) or is_sensitive_file(entry_path):
+                        continue  # never expose secret or key files in watch evidence
                 except OSError:
                     continue
                 rel = entry_path.relative_to(root).as_posix()

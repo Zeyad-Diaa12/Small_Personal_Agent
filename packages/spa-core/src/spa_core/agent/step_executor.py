@@ -27,7 +27,7 @@ from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace,
 from spa_core.agent.tool_finder import parameters, rank
 from spa_core.agent.verifier import commit_scope, requires_receipt, unchanged_click, verify_step
 from spa_core.config import Settings
-from spa_core.policy import Decision, Grants, addresses, decide
+from spa_core.policy import Decision, Grants, Refused, addresses, decide, prepare_checked
 from spa_core.shared.paths import is_inside, normalize
 from spa_core.shared.text import shield
 from spa_core.shared.urls import url_host
@@ -167,9 +167,26 @@ class StepExecutor:
             return self._refuse(call, guard, message)
 
         try:
-            args = tool.prepare(call.arguments)
+            args = prepare_checked(tool, call.arguments)
+        except Refused as exc:
+            d = exc.decision
+            self._audit.write(
+                "tool_check",
+                task_id=task.id if task is not None else None,
+                tool=tool.name,
+                arguments=call.arguments,
+                decision=d.action,
+                risk=d.risk,
+                reason=d.reason,
+                rule=d.rule,
+            )
+            return self._blocked(tool, d.reason, guard)
         except (ToolFailed, OSError, ValueError) as exc:
             return self._refuse(call, guard, f"Error: {exc}")
+        except Cancelled:
+            raise
+        except Exception as exc:
+            return self._unchecked(tool, exc, task.id if task is not None else None, guard)
 
         s = self._settings()
         if tool.server_identity and not any(
@@ -320,6 +337,7 @@ class StepExecutor:
                 tool_approvals=s.tool_approvals,
                 seen_addresses=self._seen_addresses(session),
                 initiator=task.initiator if task else "user",
+                attached=tuple(session.attached),
             )
         except Cancelled:
             raise
@@ -372,11 +390,7 @@ class StepExecutor:
             rule=decision.rule,
         )
         if decision.action == "deny":
-            self._emit_task("tool.blocked", {"tool": tool.name, "reason": decision.reason})
-            return guard.record_failure(
-                tool.name,
-                f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry.",
-            )
+            return self._blocked(tool, decision.reason, guard)
         approved_by = "auto" if decision.reason == "auto mode" else "policy"
         approved_digest = ""
         if decision.action == "ask":
@@ -622,6 +636,13 @@ class StepExecutor:
             {"tool": tool.name, "preview": message, "companion_state": tool.companion_state},
         )
         return guard.record_failure(tool.name, message)
+
+    def _blocked(self, tool: Tool, reason: str, guard: LoopGuard) -> str:
+        """A call the policy denied: the companion shows it and the model is told not to retry."""
+        self._emit_task("tool.blocked", {"tool": tool.name, "reason": reason})
+        return guard.record_failure(
+            tool.name, f"Error: blocked by SPA's safety policy: {reason}. Do not retry."
+        )
 
     def _seen_addresses(self, session: SessionState) -> frozenset[str]:
         """Addresses from tool results, About you, saved facts and default apps."""

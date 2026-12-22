@@ -251,7 +251,7 @@ def test_auto_mode_asks_again_after_reading_text_from_outside(harness, tmp_path:
         ],
     )
     h.settings.approval_mode = "auto"
-    h.agent.submit("read the note")
+    h.agent.submit(f"read the note at {outside}")  # typed, so the read itself is quiet
     req = h.wait_for("approval.requested")
     assert req["tool"] == "delete_file" and "deleting" in req["reason"]  # ADR-0041
     h.agent.respond(req["approval_id"], "reject")
@@ -280,7 +280,7 @@ def test_auto_mode_keeps_asking_for_the_rest_of_a_chat_that_read_outside_text(
 
     h = harness(script)
     h.settings.approval_mode = "auto"
-    h.agent.submit("read the note")
+    h.agent.submit(f"read the note at {outside}")  # typed, so the read itself is quiet
     h.wait_for("task.completed")
     assert h.agent.tainted
     h.events.clear()

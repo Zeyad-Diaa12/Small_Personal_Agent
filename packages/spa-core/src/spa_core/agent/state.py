@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from spa_model import Message
@@ -119,6 +120,9 @@ class SessionState:
     after_undo_or_reject: bool = False
     # Short-lived clarification only. Never included in saved history or events.
     pending_question: Pending | None = None
+    # Files and folders the user attached in this chat: reading them does not ask (ADR-0073).
+    # Kept apart from ``said``, whose words other rules read.
+    attached: list[Path] = field(default_factory=list)
 
     def load_history(
         self,
@@ -135,6 +139,7 @@ class SessionState:
         self.read_text = bool(messages) if read_text is None else read_text
         self.loaded = {}
         self.said = []
+        self.attached = []
         self.addresses, self.guessed = _addresses_in(messages)
         self.pieces.clear()
         self.skills_used = {

@@ -14,6 +14,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from spa_model import (
@@ -298,6 +299,7 @@ class Agent:
             if text:
                 # Only what the user typed: a selection is never their own words (ADR-0059).
                 self._session.said.append(text)
+            self._session.attached += [Path(m["path"]) for m in attached.meta if "path" in m]
             if attached.images or attached.selection is not None:
                 # An image or a selection may hold text written by others and the user's own
                 # data (ADR-0049, ADR-0059).

@@ -13,7 +13,7 @@ from typing import Any
 from spa_core.config.store import data_dir
 from spa_core.policy.grants import Grants
 from spa_core.policy.paths import off_limits_folders
-from spa_core.policy.rules import RULES
+from spa_core.policy.rules import REFUSALS, RULES
 from spa_core.policy.types import (
     NEVER_ALWAYS as NEVER_ALWAYS,
 )
@@ -70,6 +70,42 @@ def always_asks(tool: Tool) -> str | None:
     return None
 
 
+class Refused(ValueError):
+    """A call denied on the paths the model wrote, before its tool opened anything."""
+
+    def __init__(self, decision: Decision) -> None:
+        super().__init__(decision.reason)
+        self.decision = decision
+
+
+def prepare_checked(tool: Tool, args: dict[str, Any]) -> dict[str, Any]:
+    """``tool.prepare``, run only once the refusal rules passed the paths the model wrote
+    (ADR-0073). Every call is prepared here; ``decide`` then judges each file found."""
+    written = tool.shown_args(args)  # ``_`` notes are for ``prepare`` to make, not the model
+    ctx = PolicyContext(
+        tool=tool,
+        args=written,
+        risk=tool.risk,
+        key=tool.permission_key,
+        reads=tuple(normalize(p) for p in tool.reads(written)),
+        writes=tuple(normalize(p) for p in tool.writes(written)),
+        allowed_folders=(),
+        forbidden_folders=tuple(off_limits_folders()),
+        own_data=data_dir(),
+        grants=Grants(),
+        mode="manual",
+        tainted=False,
+        private=False,
+        trusted_sources=frozenset(),
+        user_words="",
+        profile_values=(),
+    )
+    for rule in REFUSALS:
+        if decision := rule(ctx):
+            raise Refused(replace(decision, rule=rule.__name__))
+    return tool.prepare(args)
+
+
 def decide(
     tool: Tool, args: dict[str, Any], *, approved_routine: bool = False, **kw: Any
 ) -> Decision:
@@ -112,6 +148,7 @@ def _evaluate(
     read_text: bool = False,
     approved_routine: bool = False,
     rehearsal_source: Path | None = None,
+    attached: tuple[Path, ...] = (),
 ) -> Decision:
     risk = effective_risk(tool, args, overrides)
     key = tool.permission_key
@@ -147,6 +184,7 @@ def _evaluate(
         read_text=read_text,
         approved_routine=approved_routine,
         rehearsal_source=rehearsal_source,
+        attached=attached,
     )
     for rule in RULES:
         decision = rule(ctx)

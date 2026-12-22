@@ -38,7 +38,8 @@ def test_many_failures_in_a_row_stop_early_with_an_answer(harness, tmp_path) -> 
         if not tools:
             return ModelResponse.of_text("I could not read any of the files.")
         calls += 1
-        return ModelResponse.of_call("read_file", {"path": str(tmp_path / f"missing-{calls}.txt")})
+        missing = tmp_path / "ok" / f"missing-{calls}.txt"
+        return ModelResponse.of_call("read_file", {"path": str(missing)})
 
     h = harness(script)
     assert h.settings.max_steps == 50
