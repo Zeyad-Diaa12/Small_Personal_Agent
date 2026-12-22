@@ -132,8 +132,8 @@ structured compaction, task working ledgers, evidence-based finish hooks, tool c
 cross-step schema learning, strategy escalation, exact-action approval digest binding, and
 incident-to-eval / consequence-coverage gates (ADR-0072), and approval floors no setting removes
 (payments, running code, startup files), sensitive files that always ask, reads outside the allowed
-folders asked once per folder per task, and an activity log without file or page text, kept 30 days
-(ADR-0073).
+folders asked once per folder per task, computer use that stays out of SPA's own windows, and an
+activity log without file or page text, kept 30 days (ADR-0073).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
