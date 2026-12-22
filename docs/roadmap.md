@@ -6,11 +6,11 @@ Every item marked *ADR* is a technical commitment that needs a decision record b
 built. Why this order, and how each idea compares with what exists, is in
 [research/positioning.md](research/positioning.md).
 
-## Where SPA stands (2026-12-17)
+## Where SPA stands (2026-12-22)
 
-SPA is a Windows developer preview, version 0.4.0. Phases 0–4 below are done or nearly done:
+SPA is a Windows developer preview, version 0.4.1. Phases 0–4 below are done or nearly done:
 the agent loop, the companion, computer use, the browser, MCP, skills, memory and approvals all
-ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0072), and ADR-0057–0065
+ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0073), and ADR-0057–0065
 decide the first parts of Phases 6 and 7. From Phase 5 on, the plan follows SPA's positioning in
 [vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small models, a
 companion that is the control center, execution the user can check and undo, and intelligence
