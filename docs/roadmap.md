@@ -92,8 +92,9 @@ check and undo what it did?*
       ([ADR-0046](decisions/0046-step-verification-and-error-recovery.md)); an outcome check by
       the loaded model at the end ([ADR-0054](decisions/0054-routing-and-outcome-check.md)).
 - [x] **Escalation:** a step the small model keeps failing first thinks harder, chosen by code
-      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md)),
-      and can then step up to a stronger local model
+      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md);
+      no model has been measured yet, so Auto does not think harder today), and can then step up
+      to a stronger local model
       ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)).
 - [x] **Planted copies:** after outside text, a copy the user did not ask for asks first
       ([ADR-0057](decisions/0057-unrequested-copy-and-initiator.md)).

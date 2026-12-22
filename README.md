@@ -79,7 +79,7 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 | ⚡ **Summon anywhere** | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app to bring the companion to your cursor (optionally with your selected text), and rebind every shortcut in Settings. |
 | 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks, in the open Agent Skills format. SPA can draft new skills in quarantine; only you approve or edit them. |
 | 🧠 **Remember what matters** | An "About you" profile, default apps for kinds of tasks, and notes you ask it to keep. You can see, edit and clear all of it. |
-| 🧾 **Handle long tasks** | Works through bigger jobs step by step, spends extra thinking only on harder steps, can step up to a stronger local model when needed, checks its outcome, and stops the moment you say so. |
+| 🧾 **Handle long tasks** | Works through bigger jobs step by step, can think longer if you turn that on, can switch to a stronger model you have downloaded when a task keeps failing, checks its outcome, and stops the moment you say so. |
 | ↩️ **Undo a task** | Every file change is recorded. One click in the task report or companion HUD puts them all back, and deleted files go to the Recycle Bin. |
 | 📎 **Show it files and screenshots** | Paste a screenshot, pick files, or drop them on the character to start a chat. Images stay on your computer and are never saved. |
 | 📈 **Learn from its mistakes & routines** | Checks each step, remembers what fixed failures, learns from completed multi-step tasks without bloating context, and suggests memory updates or skills for your approval. |
