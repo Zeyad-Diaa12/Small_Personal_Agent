@@ -46,10 +46,6 @@ class GgufInfo:
         """A model-specific value, e.g. ``get("block_count")`` for ``<arch>.block_count``."""
         return self.metadata.get(f"{self.arch}.{key}", default)
 
-    @property
-    def block_count(self) -> int:
-        return int(self.get("block_count", len(self.layer_bytes)) or 0)
-
 
 class _Reader:
     def __init__(self, stream: BinaryIO) -> None:

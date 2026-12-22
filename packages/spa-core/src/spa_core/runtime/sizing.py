@@ -22,6 +22,7 @@ from spa_core.runtime.gguf import GgufError, GgufInfo
 MIB = 1 << 20
 # Bytes per cached value, relative to f16. q8_0 stores 32 values in 34 bytes.
 CACHE_FACTOR = {"f16": 1.0, "q8_0": 34 / 64}
+MAX_LAYERS = 1024  # far above any model; a file that claims more is damaged or hostile
 GPU_RESERVE = 1024 * MIB  # what llama.cpp leaves free on the GPU by default
 CHECKPOINTS = 6
 """Snapshots of the state llama-server may keep per prompt, to go back to an earlier point of it
@@ -53,38 +54,49 @@ class Shape:
         return sum(self.layer_bytes)
 
 
+def _whole(value: object, most: int = 1 << 24) -> int:
+    """A size read from the file. A model file is untrusted input: a number that no model has must
+    not decide how much SPA allocates."""
+    if not isinstance(value, int) or not 0 <= value <= most:
+        raise GgufError("The model file has an impossible size in its header.")
+    return int(value)
+
+
 def _per_layer(value: object, n: int, default: int) -> list[int]:
     if isinstance(value, list) and len(value) == n:
-        return [int(v) for v in value]
-    return [int(value) if isinstance(value, int) else default] * n
+        return [_whole(v) for v in value]
+    return [_whole(value) if isinstance(value, int) else default] * n
 
 
 def shape_of(info: GgufInfo) -> Shape:
-    n = info.block_count
+    """GgufError if the file is not a language model or its numbers make no sense."""
+
+    def number(key: str, default: int = 0) -> int:
+        return _whole(info.get(key) or default)
+
+    n = _whole(info.get("block_count", len(info.layer_bytes)) or 0, MAX_LAYERS)
     if n < 1:
         raise GgufError("This file has no model layers, so it is not a language model.")
     layer_bytes = tuple(info.layer_bytes.get(i, 0) for i in range(n))
-    embd = int(info.get("embedding_length", 0) or 0)
+    embd = number("embedding_length")
     heads = _per_layer(info.get("attention.head_count"), n, 1)
     kv_heads = _per_layer(info.get("attention.head_count_kv"), n, heads[0])
-    head_dim = embd // max(1, heads[0])
-    key = int(info.get("attention.key_length", head_dim) or head_dim)
-    value = int(info.get("attention.value_length", key) or key)
-    key_swa = int(info.get("attention.key_length_swa", key) or key)
-    value_swa = int(info.get("attention.value_length_swa", value) or value)
-    window = int(info.get("attention.sliding_window", 0) or 0)
+    key = number("attention.key_length", embd // max(1, heads[0]))
+    value = number("attention.value_length", key)
+    key_swa = number("attention.key_length_swa", key)
+    value_swa = number("attention.value_length_swa", value)
+    window = number("attention.sliding_window")
     swa = info.get("attention.sliding_window_pattern")
     swa = swa if isinstance(swa, list) and len(swa) == n else [False] * n
-    interval = int(info.get("full_attention_interval", 0) or 0)
-    shared = int(info.get("attention.shared_kv_layers", 0) or 0)
+    interval = number("full_attention_interval")
+    shared = number("attention.shared_kv_layers")
 
     kv: list[int] = []
     windows: list[int] = []
     state = 0
     for i in range(n):
         if interval and (i + 1) % interval:  # a linear-attention layer: fixed-size state
-            inner = int(info.get("ssm.inner_size", 0) or 0)
-            state += inner * int(info.get("ssm.state_size", 0) or 0) * 4
+            state += number("ssm.inner_size") * number("ssm.state_size") * 4
             kv.append(0)
             windows.append(0)
         elif shared and i >= n - shared:  # reuses an earlier layer's cache

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from spa_core.runtime.gguf import GgufError, GgufInfo
 from spa_core.runtime.sizing import (
@@ -69,6 +71,28 @@ def test_a_file_without_a_language_model_is_refused() -> None:
     """A vision file is a GGUF file too, and a user can pick it by mistake."""
     with pytest.raises(GgufError, match="layers"):
         shape_of(GgufInfo("clip", {"clip.projector_type": "qwen3vl_merger"}, 1))
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("block_count", 1 << 60),  # sizing it would need memory for every claimed layer
+        ("block_count", -1),
+        ("block_count", "24"),
+        ("block_count", float("inf")),
+        ("embedding_length", 1 << 62),
+        ("attention.head_count_kv", -2),
+        ("attention.head_count_kv", [2] * 23 + ["x"]),
+        ("attention.key_length", [256]),
+        ("full_attention_interval", -4),
+        ("ssm.state_size", 1e300),
+    ],
+)
+def test_a_model_file_with_impossible_numbers_is_refused(key: str, value: object) -> None:
+    """A model file is untrusted input (ADR-0033): it must not decide how much SPA allocates."""
+    broken = replace(QWEN_2B, metadata={**QWEN_2B.metadata, f"qwen35.{key}": value})
+    with pytest.raises(GgufError):
+        shape_of(broken)
 
 
 def test_q8_cache_is_about_half() -> None:

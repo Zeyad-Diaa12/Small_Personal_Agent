@@ -62,7 +62,7 @@ def test_reads_architecture_metadata_and_sizes(tmp_path: Path) -> None:
         ("blk.1.attn_q.weight", 500), ("output.weight", 64),
     ]  # fmt: skip
     info = read_gguf(gguf(tmp_path / "m.gguf", META, tensors))
-    assert info.arch == "qwen35" and info.block_count == 2
+    assert info.arch == "qwen35" and info.get("block_count") == 2
     assert info.get("attention.head_count_kv") == 2
     assert info.layer_bytes == {0: 500, 1: 500}
     assert info.other_bytes == 1064
