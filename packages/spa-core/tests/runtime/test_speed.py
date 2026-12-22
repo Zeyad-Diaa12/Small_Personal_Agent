@@ -138,7 +138,7 @@ def test_llama_server_gets_a_limit_that_fits_this_computer(
     for ram in (8, 16, 32):
         monkeypatch.setattr(llama, "total_ram", lambda ram=ram: ram * GIB)
         rooms[ram], checkpoints = _limits(server_env(gpu, m, "key"))
-        assert 0 < rooms[ram] <= ram * 1024 // 16 and 0 < checkpoints < 32
+        assert 0 < rooms[ram] <= ram * 1024 // 8 and 0 < checkpoints < 32
         # On the processor the model itself is in system memory, so less is left.
         assert 0 < _limits(server_env(cpu, m, "key"))[0] <= rooms[ram]
     assert rooms[8] < rooms[16] <= rooms[32]

@@ -29,7 +29,9 @@ CHECKPOINTS = 6
 (ADR-0074). Every step of a task adds two. Its default of 32 took 1.6 GB per prompt on the 4B
 model; with 2, the end of SPA's instructions was dropped and every new task read them again."""
 SAVED_PROMPTS = 2  # the user's chat and the call that interrupts it (routing, checking, a summary)
-RAM_SHARE = 16  # old prompts get at most this fraction of the computer's memory
+RAM_SHARE = 16  # old prompts get at most this fraction of the computer's memory ...
+RAM_SHARE_MOST = 8  # ... or this one, if a full chat and a short check would not fit otherwise
+CHECK_TOKENS = 2048  # a short check: the longest that SPA made in the browser suite was 1,340
 CACHE_LEAST = 128 * MIB  # below this, only the running chat would ever be kept
 CACHE_UNKNOWN = 512 * MIB  # when the model file or the computer's memory cannot be read
 
@@ -179,23 +181,28 @@ def ram_bytes(shape: Shape, context: int, cache: str, gpu_layers: int) -> int:
     return ram if gpu_layers else ram + compute_bytes(shape) + shape.state_bytes
 
 
-def saved_prompt_bytes(shape: Shape, context: int, cache: str) -> int:
+def saved_prompt_bytes(
+    shape: Shape, context: int, cache: str, checkpoints: int = CHECKPOINTS
+) -> int:
     """System memory of one full prompt that llama-server put aside: the cached tokens, the
     recurrent state, and the checkpoints (the parts of the state that cannot be rewound)."""
     fixed = shape.state_bytes + sum(
         int(b * w * CACHE_FACTOR[cache])
         for b, w in zip(shape.kv_per_token, shape.window, strict=True)
     )
-    return kv_bytes(shape, context, cache) + shape.state_bytes + CHECKPOINTS * fixed
+    return kv_bytes(shape, context, cache) + shape.state_bytes + checkpoints * fixed
 
 
 def prompt_cache_bytes(
     shape: Shape | None, context: int, cache: str, *, ram: int, model_ram: int
 ) -> int:
     """The most system memory for old prompts (ADR-0074), always above zero. Room for the chat
-    and one more prompt, but never more than a sixteenth of the computer's memory, nor than what
-    the model leaves of the half that SPA allows itself (ADR-0033)."""
+    and one more prompt, within a sixteenth of the computer's memory. If not even the chat and a
+    short check fit in that, the chat would be read again after every check, so they may take up to
+    an eighth. Never more than what the model leaves of the half that SPA allows itself."""
     if shape is None or ram <= 0:
         return CACHE_UNKNOWN
-    wanted = SAVED_PROMPTS * saved_prompt_bytes(shape, context, cache)
-    return max(CACHE_LEAST, min(wanted, ram // RAM_SHARE, ram // 2 - model_ram))
+    chat = saved_prompt_bytes(shape, context, cache)
+    check = saved_prompt_bytes(shape, min(context, CHECK_TOKENS), cache, checkpoints=2)
+    share = max(ram // RAM_SHARE, min(chat + check, ram // RAM_SHARE_MOST))
+    return max(CACHE_LEAST, min(SAVED_PROMPTS * chat, share, ram // 2 - model_ram))

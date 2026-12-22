@@ -37,6 +37,21 @@ QWEN_2B = GgufInfo(
     tensor_bytes={"token_embd.weight": 398 * MIB},
 )  # fmt: skip
 
+QWEN_4B = GgufInfo(
+    "qwen35",
+    {
+        "qwen35.block_count": 32, "qwen35.embedding_length": 2560,
+        "qwen35.attention.head_count": 16, "qwen35.attention.head_count_kv": 4,
+        "qwen35.attention.key_length": 256, "qwen35.attention.value_length": 256,
+        "qwen35.full_attention_interval": 4, "qwen35.ssm.inner_size": 4096,
+        "qwen35.ssm.state_size": 128,
+    },
+    file_size=2_740_937_888,
+    layer_bytes={i: 66 * MIB for i in range(32)},
+    other_bytes=497 * MIB,
+    tensor_bytes={"token_embd.weight": 497 * MIB},
+)  # fmt: skip
+
 GEMMA_E2B = GgufInfo(
     "gemma4",
     {
@@ -159,12 +174,31 @@ def test_the_prompt_cache_never_outgrows_the_computer() -> None:
     big = 262144  # a chat memory far past what these computers should give to old prompts
     for ram in (4, 8, 16, 32, 64):
         room = prompt_cache_bytes(qwen, big, "f16", ram=ram * GIB, model_ram=0)
-        assert 0 < room <= ram * GIB // 16
+        assert 0 < room <= ram * GIB // 8
     # A model that already takes nearly half the memory leaves less for old prompts, never none.
     tight = prompt_cache_bytes(qwen, big, "f16", ram=16 * GIB, model_ram=int(7.7 * GIB))
-    assert 0 < tight < 16 * GIB // 16
+    assert 0 < tight < 16 * GIB // 8
     full = prompt_cache_bytes(qwen, big, "f16", ram=16 * GIB, model_ram=12 * GIB)
     assert 0 < full <= tight
+
+
+@pytest.mark.parametrize(("ram", "context"), [(8, 16384), (16, 16384), (16, 32768)])
+def test_a_full_chat_and_a_short_check_fit_beside_a_model_on_the_gpu(
+    ram: int, context: int
+) -> None:
+    """2026-12-22: with 512 MB on an 8 GB computer, every check pushed the 4B model's long chat
+    out, and it was read again: 107,180 tokens instead of 23,580. 1 GB was enough."""
+    qwen = shape_of(QWEN_4B)
+    on_gpu = ram_bytes(qwen, context, "f16", 99)
+    room = prompt_cache_bytes(qwen, context, "f16", ram=ram * GIB, model_ram=on_gpu)
+    assert room > saved_prompt_bytes(qwen, context, "f16") + 100 * MIB
+    assert room + on_gpu < ram * GIB // 4
+
+
+def test_an_ordinary_computer_gives_old_prompts_a_sixteenth() -> None:
+    qwen = shape_of(QWEN_4B)
+    on_gpu = ram_bytes(qwen, 8192, "f16", 99)
+    assert prompt_cache_bytes(qwen, 8192, "f16", ram=16 * GIB, model_ram=on_gpu) == GIB
 
 
 def test_an_unknown_model_or_computer_still_gets_a_limit() -> None:

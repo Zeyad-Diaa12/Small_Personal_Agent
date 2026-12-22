@@ -61,12 +61,14 @@ had to process; less is faster.
 | 32 | 1 GB | | | 1,734 MB, 170,200 |
 | 1 | 8 GB | 3,105 MB, 486,029 | | 1,430 MB, 116,566 |
 | 2 | 8 GB | 3,803 MB, 202,090 | | 1,530 MB, 25,629 |
-| **6** | 1 GB (16 GB computer) | 1,739 MB, 119,230 | 1,929 MB, 23,580 | |
+| **6** | 1 GB (8 and 16 GB computers) | 1,739 MB, 119,230 | 1,929 MB, 23,580 | |
 | **6** | 1.7 GB (32 GB computer) | 2,410 MB, 114,849 | | 1,738 MB, 25,629 |
+| 4 | 512 MB | | 1,401 MB, **107,180** | |
 
-The defaults keep growing with use, up to 8 GB; the last two rows are ceilings. Qwen 3.5 2B with the
+The defaults keep growing with use, up to 8 GB; the rows with 6 checkpoints are ceilings. Qwen 3.5 2B with the
 512 MB of an 8 GB computer read the same 23,580 tokens as with the defaults and grew 1,145 MB instead
-of 1,954. Gemma 4 E2B read the same tokens with 276 MB as with 8 GB in both chats. The browser run took
+of 1,954. The same model and limit on the processor build also read the same, grew 532 MB instead of
+1,435, and were no slower (82 s instead of 92 s). Gemma 4 E2B read the same tokens with 276 MB as with 8 GB in both chats. The browser run took
 146 s with the defaults, 146 s at 1 GB and 135 s at 1.7 GB.
 
 In real use on the 32 GB computer, 33 minutes of the browser and episode suites kept the server between
@@ -81,7 +83,10 @@ In real use on the 32 GB computer, 33 minutes of the browser and episode suites 
 2. **The old-prompt cache holds two full prompts** of the loaded model at the chosen context: the
    chat and the call that interrupts it. Their size comes from the GGUF header, like the rest of
    ADR-0033. The limit is never more than
-   - a **sixteenth of the computer's memory** (512 MB on 8 GB, 1 GB on 16 GB), nor
+   - a **sixteenth of the computer's memory** (512 MB on 8 GB, 1 GB on 16 GB). If one full chat and a
+     short check do not fit in that, they may take up to an **eighth**: otherwise every check pushes the
+     chat out and the model reads it again (the last row of the table). This is the 4B model on a
+     graphics card in a computer with 8 GB, which SPA recommends when the card can hold it;
    - what the model leaves of the **half of the memory** SPA allows itself.
 
    It is at least 128 MB: zero would turn the cache off. If the model file or the
@@ -105,9 +110,13 @@ In real use on the 32 GB computer, 33 minutes of the browser and episode suites 
 
 ## Consequences
 
-- SPA's memory has a known ceiling: the model, its working buffers, the limit above, and briefly one
-  more prompt while it is being put aside.
-- With 8 GB of memory and a long chat, two prompts of a larger model may not fit together. The model
-  then reads more, which costs time, not memory.
+- SPA's memory has a known ceiling: the model as it loads, the limit above, and about 0.5 GB more that
+  stays (the running prompt's own checkpoints and buffers). Peaks were up to 0.9 GB above the limit,
+  while a prompt was being put aside.
+- **When one full chat does not fit under the limit, a long chat gets slower:** 52 s instead of 17 s
+  for 24 calls on a graphics card. By the sizes in the model files this is left only where the user
+  picks more than SPA recommends: the 32k chat memory with the 4B or 9B model on 8 GB, or on the
+  processor the 4B model with 8 GB and the 9B model with 16 GB. A user who prefers speed can set
+  `LLAMA_ARG_CACHE_RAM` for the computer.
 - **Revisit triggers:** a new llama.cpp version (measure both numbers again), more than one slot, a
   model family whose state works differently, or a context above 32k by default.
