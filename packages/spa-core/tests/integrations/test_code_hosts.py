@@ -20,6 +20,7 @@ WINDOWS = {100: (10, "Command Prompt"), 101: (11, "notes.txt - Notepad"), 102: (
 def fake_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(private_windows, "process_exe", PROCESSES.get)
     monkeypatch.setattr(private_windows, "window_owner_and_title", lambda w: WINDOWS[w])
+    monkeypatch.setattr(private_windows, "visible_windows", lambda minimized=False: [*WINDOWS])
     monkeypatch.setattr(private_windows, "private_reason", lambda pid, window: None)
 
 

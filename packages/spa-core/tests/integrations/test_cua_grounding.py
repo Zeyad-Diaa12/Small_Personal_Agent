@@ -501,7 +501,7 @@ def test_a_waiting_private_window_is_not_described(monkeypatch) -> None:
     monkeypatch.setattr(private_windows, "private_reason", lambda pid, hwnd: "a sign-in")
     d = cua.CuaDriver(Path("cua-driver.exe"), run=lambda a: "")
     out = d._waiting({"pid": 1, "window_id": 2})
-    assert "private window" in out and "Sign in" not in out
+    assert "does not read or control" in out and "Sign in" not in out
 
 
 def test_the_window_manager_names_classic_controls() -> None:

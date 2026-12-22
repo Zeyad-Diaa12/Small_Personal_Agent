@@ -27,7 +27,10 @@ def private_target(remote: str, args: dict[str, Any]) -> str | None:
     if remote == "get_desktop_state":
         return private_windows.private_on_screen()
     for t, named in _targets(remote, args):
-        reason = private_windows.private_reason(as_int(t.get("pid")), as_int(t.get("window_id")))
+        pid, window = as_int(t.get("pid")), as_int(t.get("window_id"))
+        reason = private_windows.private_reason(pid, window)
+        if reason is None and pid and window is None and remote != "kill_app":
+            reason = private_windows.private_window_of(pid)
         if reason:
             return reason
         for key in ("app", "window"):

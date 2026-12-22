@@ -75,9 +75,10 @@ sent to a connected server.
   tool then finds.
 
 **SPA's own windows.** Computer use never reads or controls SPA's windows, so settings, approval
-cards and chats are only the user's to press. A window or app name that also fits one of them, or a
-private window (ADR-0017), is refused, and the model names the window by its number instead. SPA's
-character may be in a picture of the screen.
+cards and chats are only the user's to press. A name or a process that also fits one of them, or a
+private window (ADR-0017), is refused, and the model gives the window's number instead. A picture of
+the whole screen may still show SPA's windows: the character is nearly always there and the user
+asks from the chat, so refusing would stop every picture.
 
 **What SPA keeps.**
 - The log keeps what was decided, the size, status, failure kind and a short hash. It does not keep

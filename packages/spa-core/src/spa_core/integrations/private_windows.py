@@ -91,7 +91,7 @@ if sys.platform == "win32":
     _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     _user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     _user32.GetAncestor.restype = wintypes.HWND
-    _GA_ROOT = 2
+    _GA_ROOT, _GA_ROOTOWNER = 2, 3
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     _kernel32.QueryFullProcessImageNameW.argtypes = [
@@ -136,10 +136,11 @@ if sys.platform == "win32":
         _user32.GetWindowTextW(hwnd, buf, len(buf))
         return pid.value, buf.value
 
-    def root_window(hwnd: int) -> int:
-        """The top-level window that ``hwnd`` is part of: a web view inside an app's window
-        belongs to another process."""
-        return int(_user32.GetAncestor(hwnd, _GA_ROOT) or hwnd)
+    def window_family(hwnd: int) -> set[int]:
+        """``hwnd``, the top-level window it is part of and the window that opened that one: a
+        web view, and the lists it opens, belong to another process than the app."""
+        above = (_user32.GetAncestor(hwnd, flag) for flag in (_GA_ROOT, _GA_ROOTOWNER))
+        return {hwnd, *(int(h) for h in above if h)}
 
 else:
 
@@ -152,14 +153,14 @@ else:
     def window_owner_and_title(hwnd: int) -> tuple[int, str]:
         return 0, ""
 
-    def root_window(hwnd: int) -> int:
-        return hwnd
+    def window_family(hwnd: int) -> set[int]:
+        return {hwnd}
 
 
 def private_reason(pid: int | None, window_id: int | None) -> str | None:
     """Why this process or window is off-limits, or None if it is not."""
     pids = {pid} if pid else set()
-    for window in {int(window_id), root_window(int(window_id))} if window_id else ():
+    for window in window_family(int(window_id)) if window_id else ():
         owner, title = window_owner_and_title(window)
         if is_private_title(title):
             return "it is a private browsing window"
@@ -201,9 +202,22 @@ def private_named(name: str, acts: bool = True) -> str | None:
     return None
 
 
+def private_window_of(pid: int) -> str | None:
+    """Why acting in this process without naming a window is off-limits, or None if it is not:
+    the driver picks one of its windows itself."""
+    for hwnd in visible_windows(minimized=True):
+        if window_owner_and_title(hwnd)[0] == pid and private_reason(None, hwnd):
+            return (
+                "one of this program's windows is off-limits. Give the window_id from "
+                "computer__list_windows too"
+            )
+    return None
+
+
 def private_on_screen() -> str | None:
-    """Why a full-screen capture would show something private, or None. SPA's character is
-    nearly always on screen, and a picture of it changes nothing."""
+    """Why a full-screen capture would show something private, or None. SPA's own windows do not
+    count: the character is nearly always there and the user asks from the chat, so they would
+    stop every picture, and seeing them changes nothing."""
     for hwnd in visible_windows():
         reason = private_reason(None, hwnd)
         if reason and reason != OWN_WINDOW:

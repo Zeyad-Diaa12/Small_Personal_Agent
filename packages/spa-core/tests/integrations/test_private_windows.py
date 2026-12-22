@@ -3,6 +3,7 @@ the user's to press."""
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import pytest
@@ -30,7 +31,7 @@ OWNERS = {
 def windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pw, "process_exe", EXES.get)
     monkeypatch.setattr(pw, "window_owner_and_title", lambda w: OWNERS.get(w, (0, "")))
-    monkeypatch.setattr(pw, "root_window", lambda w: SETTINGS if w == PART else w)
+    monkeypatch.setattr(pw, "window_family", lambda w: {w, SETTINGS} if w == PART else {w})
     monkeypatch.setattr(pw, "visible_windows", lambda minimized=False: [SETTINGS, NOTE])
 
 
@@ -80,6 +81,50 @@ def test_part_of_a_name_that_fits_a_window_spa_must_not_touch_is_refused(
     assert predicates.private_target("run_steps", named) is None
     named = {"steps": [{"click": {"window_id": NOTE, "name": "Settings"}}]}
     assert predicates.private_target("run_steps", named) is None
+
+
+def test_a_process_alone_is_refused_when_one_of_its_windows_is_off_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Given only a process, the driver picks one of its windows."""
+    monkeypatch.setitem(OWNERS, 101, (EDITOR, "New tab - InPrivate"))
+    windows = [SETTINGS, NOTE, 101, PART]
+    monkeypatch.setattr(pw, "visible_windows", lambda minimized=False: windows)
+    for pid in (EDITOR, CHILD):
+        reason = predicates.private_target("press_key", {"pid": pid})
+        assert reason is not None and "window_id" in reason
+    assert predicates.private_target("press_key", {"pid": EDITOR, "window_id": NOTE}) is None
+    # Closing a program is not working in its windows, and SPA's own stays refused.
+    assert predicates.private_target("kill_app", {"pid": EDITOR}) is None
+    assert predicates.private_target("kill_app", {"pid": COMPANION}) is not None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks Windows")
+def test_a_popup_belongs_to_the_window_that_opened_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+
+    monkeypatch.undo()  # the real windows, never shown
+    user32 = ctypes.WinDLL("user32")
+    user32.CreateWindowExW.restype = ctypes.c_void_p
+    user32.CreateWindowExW.argtypes = [
+        ctypes.c_uint32, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
+        *[ctypes.c_int] * 4, *[ctypes.c_void_p] * 4,
+    ]  # fmt: skip
+    user32.DestroyWindow.argtypes = [ctypes.c_void_p]
+    popup, child = 0x80000000, 0x40000000
+
+    def window(style: int, above: int | None) -> int:
+        made = user32.CreateWindowExW(0, "Static", "", style, 0, 0, 9, 9, above, None, None, None)
+        assert made
+        return made
+
+    owner = window(popup, None)
+    try:
+        opened = window(popup, owner)
+        assert owner in pw.window_family(opened)
+        assert pw.window_family(window(child, opened)) >= {owner, opened}
+    finally:
+        user32.DestroyWindow(owner)
 
 
 def test_the_character_on_screen_does_not_stop_a_picture_of_the_screen(
