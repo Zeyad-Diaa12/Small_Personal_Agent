@@ -198,7 +198,7 @@ export const SECTIONS: SectionDef[] = [
         id: "effort",
         label: "Thinking & standby",
         icon: "bolt",
-        subtitle: "Control when SPA thinks harder on tricky steps and when it unloads the local model to save RAM.",
+        subtitle: "Choose deeper thinking (Auto is not used yet: no model has been measured) and when SPA unloads the local model to save RAM.",
         keywords: [
           "effort",
           "adaptive",

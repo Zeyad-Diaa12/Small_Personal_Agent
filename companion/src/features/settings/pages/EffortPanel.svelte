@@ -13,7 +13,7 @@
 
   const EFFORT_MODES: [EffortMode, string, string][] = [
     ["off", "Off", "Fastest replies. Never escalates into deeper thinking."],
-    ["auto", "Auto", "Starts fast and steps up to deep thinking only when a task hits a snag or verification fails."],
+    ["auto", "Auto", "Not used yet: no model has been measured for it."],
     ["always", "Always", "Uses deeper thinking on every step. Slower, sometimes more thorough."],
   ];
 
@@ -68,7 +68,7 @@
 <section class="panel">
   <h2><Icon name="bolt" size={14} /> Adaptive thinking effort</h2>
   <p class="note top">
-    Code — not the model — decides per step when to spend extra thinking budget. Real failures raise effort; verified steps bring it back down.
+    Auto thinking is not used yet because no model has been measured for it. You can keep it Off for faster replies or choose Always to use deeper thinking on every step.
   </p>
   <div class="field stack">
     <div class="lbl">

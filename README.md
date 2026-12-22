@@ -258,8 +258,9 @@ SPA is built in phases, each framed as a question to answer. The full plan is in
 - [x] **Agent loop:** files, web, approvals, audit log, stop key, MCP, skills, memory, cloud models
 - [x] **Companion:** a character driven by real agent events, fully customisable
 - [x] **Computer use:** app windows, whole-form filling, SPA's own pointer and the browser *(hardening continues)*
-- [ ] **Dependable small-model work** *(in progress)*: instant plain commands without the model
-      and broader eval suites. *Done:* step and outcome checks, adaptive thinking, local model
+- [ ] **Dependable small-model work** *(in progress)*: instant plain commands without the model,
+      measured Auto thinking profiles and broader eval suites. *Done:* step and outcome checks,
+      thinking effort controls (Auto is not used for any model yet), local model
       step-up, reflexes for proven skills, exact-action approvals, circuit breakers and undo this
       task.
 - [ ] **The companion as the control centre:** zero-setup model choice, voice and signed
