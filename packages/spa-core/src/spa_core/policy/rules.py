@@ -1,5 +1,5 @@
 """Ordered permission-policy rules (ADR-0012, ADR-0027, ADR-0036, ADR-0041, ADR-0045,
-ADR-0057, ADR-0060, ADR-0066).
+ADR-0057, ADR-0060, ADR-0066, ADR-0073).
 
 Each rule inspects a ``PolicyContext`` and returns either a ``Decision`` or ``None`` to pass to
 the next rule. ``RULES`` defines the exact evaluation priority in one place.
@@ -274,17 +274,28 @@ def ask_automation_removal(ctx: PolicyContext) -> Decision | None:
     return None
 
 
+def ask_tainted_floor(ctx: PolicyContext) -> Decision | None:
+    """After outside text, "Never ask" does not cover deleting or overwriting, an address
+    nobody gave (ADR-0055), or what an app's Send or Delete finishes (ADR-0066, ADR-0073)."""
+    if not ctx.tainted or ctx.tool_approval != "never":
+        return None
+    return ask_destructive(ctx) or ask_unseen_address(ctx) or ask_app_commit(ctx)
+
+
 def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
     """Explicit per-tool approval override set by the user in Settings (ADR-0051).
 
-    Hard denies (protected system folders and secrets) always run before this rule, and
-    prompt-injection taint guards remain enforced when a tool is set to ``never``.
+    Hard denies, watch limits, payments, running code and startup files are decided before this
+    rule, so no setting removes them (ADR-0073). The taint guards stay on for ``never``.
     """
     if ctx.tool_approval == "default":
         return None
     if ctx.tool_approval == "ask":
         return Decision("ask", ctx.risk, "you set this tool to ask first in Settings", ("once",))
     if ctx.tool_approval == "never":
+        # Deleting or overwriting goes ahead only when Undo can bring the old file back.
+        if ctx.risk == "destructive" and ctx.tool.undoable(ctx.args) is not True:
+            return ask_destructive(ctx)
         for guard in (ask_tainted_uploads, ask_tainted_private_egress):
             blocked = guard(ctx)
             if blocked is not None:
@@ -296,14 +307,15 @@ def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
 
 
 def ask_payments(ctx: PolicyContext) -> Decision | None:
-    """Payments always ask once, in Manual and Auto mode (ADR-0027, ADR-0041)."""
+    """Payments always ask once, in both modes and under every tool setting (ADR-0073)."""
     if "money" in ctx.tool.side_effects or ctx.tool.pays(ctx.args):
         return Decision("ask", ctx.risk, "payments always need approval", ("once",))
     return None
 
 
 def ask_code_execution(ctx: PolicyContext) -> Decision | None:
-    """Code and program execution always asks once, in both modes (ADR-0027)."""
+    """Running code or programs always asks once, in both modes and under every tool setting
+    (ADR-0027, ADR-0073)."""
     if ctx.tool.executes(ctx.args):
         return Decision(
             "ask", ctx.risk, "it can run programs or code, so it always asks", ("once",)
@@ -312,7 +324,8 @@ def ask_code_execution(ctx: PolicyContext) -> Decision | None:
 
 
 def ask_autostart_writes(ctx: PolicyContext) -> Decision | None:
-    """Writing into startup, shell-rc, or hook paths always asks once (ADR-0027)."""
+    """Writing into startup, shell-rc, or hook paths always asks once, under every tool setting
+    (ADR-0027, ADR-0073)."""
     if any(is_autostart(p) for p in ctx.writes):
         return Decision(
             "ask", ctx.risk, "files there run on their own later, so it always asks", ("once",)
@@ -557,10 +570,11 @@ RULES: tuple[PolicyRule, ...] = (
     limit_watch_runs,
     ask_unrequested_copy,
     ask_automation_removal,
-    decide_user_tool_approval,
     ask_payments,
     ask_code_execution,
     ask_autostart_writes,
+    ask_tainted_floor,
+    decide_user_tool_approval,
     ask_destructive,
     clarify_unnamed_creations,
     ask_unasked_clipboard,

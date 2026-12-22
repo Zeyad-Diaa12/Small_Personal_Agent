@@ -43,6 +43,8 @@ def effective_risk(tool: Tool, args: dict[str, Any], overrides: dict[str, str]) 
     risk = overrides.get(tool.permission_key, tool.risk)
     if risk not in RISKS:
         risk = "unknown"
+    if tool.risk == "destructive":  # a setting can raise a risk, never lower this one (ADR-0073)
+        risk = tool.risk
     raised = tool.risk_for(args)
     order = {"read_only": 0, "reversible": 1, "sensitive": 2, "unknown": 2, "destructive": 3}
     if raised and order.get(raised, 0) > order.get(risk, 0):
@@ -55,6 +57,17 @@ def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
     if tool.always_ask or any(e in TASK_AT_MOST for e in tool.side_effects):
         return False
     return effective_risk(tool, {}, overrides) not in NEVER_ALWAYS
+
+
+def always_asks(tool: Tool) -> str | None:
+    """Why every call of this tool asks, whatever is set for it (ADR-0073): by its nature it
+    pays or runs code. ``None`` when that depends on the call, such as a click that pays."""
+    if "money" in tool.side_effects:
+        return "it can pay money"
+    # A predicate that reads the arguments finds nothing in an empty call, so yes means always.
+    if tool.executes({}):
+        return "it can run programs or code"
+    return None
 
 
 def decide(

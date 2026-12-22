@@ -10,7 +10,7 @@ from spa_core.config import Settings, mcp_url_problem
 from spa_core.config.companion import check_shortcuts
 from spa_core.config.settings import APPROVAL_MODES
 from spa_core.integrations.mcp import server_name_problem
-from spa_core.policy import effective_risk, may_always_allow
+from spa_core.policy import always_asks, effective_risk, may_always_allow
 from spa_core.storage import AuditLog
 from spa_core.tools.base import RISKS
 from spa_core.tools.registry import ToolRegistry
@@ -37,6 +37,7 @@ def tools_list(app: SettingsApi) -> dict[str, Any]:
         d["enabled"] = t.name not in off
         d["effective_risk"] = effective_risk(t, {}, settings.risk_overrides)
         d["always_allow"] = t.permission_key in settings.always_allow
+        d["spa"]["always_asks"] = always_asks(t)
         tools.append(d)
     return {"tools": tools}
 
