@@ -52,9 +52,12 @@ Option C.
 2. `Never ask` covers deleting or overwriting only when the old file goes to the Recycle Bin and the
    chat has not read outside text.
 3. After outside text, `Never ask` does not cover an address nobody gave (ADR-0055) or an app's
-   Send, Delete or Pay (ADR-0066).
+   Send, Delete or Pay (ADR-0066). It is never stricter than the default for the same mode: in Auto
+   mode an app's Send still runs unless the user's own data could go with it (ADR-0041).
 4. A risk set in Settings can raise a tool's risk. It cannot take a tool that is destructive by
    nature below `destructive`.
+5. A connected server's tool has an unknown risk until the user sets one, so floor 2 covers it only
+   once it is marked destructive. SPA does not guess from a server's own description.
 
 **Marks.** Command output and skill script output count as outside text and as the user's own data.
 Moving a file counts as reading it. "This chat read a file" is saved with the chat, and an unknown
