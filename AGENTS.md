@@ -130,7 +130,10 @@ pixel-art pointer that shows where it acts without ever moving the user's mouse,
 click-through and left out of screenshots, with "Use my mouse" removed (ADR-0071), and anchored
 structured compaction, task working ledgers, evidence-based finish hooks, tool circuit breakers,
 cross-step schema learning, strategy escalation, exact-action approval digest binding, and
-incident-to-eval / consequence-coverage gates (ADR-0072).
+incident-to-eval / consequence-coverage gates (ADR-0072), and approval floors no setting removes
+(payments, running code, startup files), sensitive files that always ask, reads outside the allowed
+folders asked once per folder per task, and an activity log without file or page text, kept 30 days
+(ADR-0073).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
@@ -157,7 +160,8 @@ These come from the project vision and override convenience.
    sending messages, spending money, changing system settings, granting access) require
    user approval. The agent must be able to pause, resume, cancel. A user may opt in to
    Auto mode (ADR-0027, ADR-0041). It runs actions without asking, but it never skips approval
-   for payments, deleting or running code. Once a chat has read text written by others and the
+   for payments, deleting or running code. No per-tool setting removes the approval for payments,
+   running code or startup files (ADR-0073). Once a chat has read text written by others and the
    user's own data, it asks again before sending data off the device.
 4. **Transparency & traceability.** Every agent action is logged in a form the user can
    inspect. Local vs. external processing is always distinguishable.

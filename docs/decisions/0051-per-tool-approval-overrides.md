@@ -1,11 +1,11 @@
 # ADR-0051: Per-tool user approval overrides
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0073](0073-approval-floors-sensitive-files-and-what-spa-keeps.md) (payments, running code and startup files always ask)
 - **Date:** 2026-12-07
 - **Deciders:** project owner
-- **Related:** amends [ADR-0012](0012-permission-policy.md) §2,
+- **Related:** amends [ADR-0012](0012-permission-approval-policy.md) §2,
   [ADR-0026](0026-computer-use-cua-driver.md), [ADR-0027](0027-approval-modes.md), and
-  [ADR-0041](0041-auto-mode-and-egress.md)
+  [ADR-0041](0041-fewer-approvals.md)
 
 ## Context
 
