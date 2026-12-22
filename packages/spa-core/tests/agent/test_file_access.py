@@ -61,6 +61,7 @@ def test_the_neighbour_of_an_attached_file_asks(harness, tmp_path: Path) -> None
     h.agent.submit("summarize this", [{"kind": "file", "path": str(attached)}])
     card = h.wait_for("approval.requested")
     assert card["scopes"] == ["once", "task"] and "allowed folders" in card["reason"]
+    assert card["for_folder"] == str(other.resolve().parent)  # the button names what it opens
     h.agent.respond(card["approval_id"], "reject")
     h.wait_for("task.completed")
 

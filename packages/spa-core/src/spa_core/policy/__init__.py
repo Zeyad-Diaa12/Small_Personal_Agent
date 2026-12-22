@@ -10,10 +10,11 @@ from spa_core.policy.engine import (
     prepare_checked,
 )
 from spa_core.policy.grants import Grants
-from spa_core.policy.rules import RULES
+from spa_core.policy.rules import READ_GRANT, RULES
 from spa_core.policy.types import PolicyContext, PolicyRule
 
 __all__ = [
+    "READ_GRANT",
     "RULES",
     "Decision",
     "Grants",

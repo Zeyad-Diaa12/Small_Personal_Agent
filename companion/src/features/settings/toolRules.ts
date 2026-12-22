@@ -66,10 +66,6 @@ export function defaultBehavior(t: any, risk: string): string {
 export function warningForNeverAsk(t: any, risk: string): string | null {
   const effects: string[] = Array.isArray(t?.spa?.side_effects) ? t.spa.side_effects : [];
   if (risk === "read_only") return null;
-  if (effects.includes("money"))
-    return "Your risk: payments will run without asking. Protected folders, the extra check after reading others' text and Stop everything stay active.";
-  if (t?.spa?.always_ask)
-    return "Your risk: this can run programs or code without asking. Protected folders, the extra check after reading others' text and Stop everything stay active.";
   if (risk === "destructive")
     return "Your risk: deletes or overwrites can run without asking. SPA still asks when this chat has read outside text or the file cannot go to the Recycle Bin.";
   if (effects.includes("computer"))

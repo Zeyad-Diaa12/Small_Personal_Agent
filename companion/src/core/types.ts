@@ -32,8 +32,6 @@ export interface Approval {
   for_site?: string;
   /** The one folder a "task" read answer covers (ADR-0073). */
   for_folder?: string;
-  /** Optional grant token (e.g. `read:<folder>`) when supplied by the core. */
-  grant?: string;
   /** The "task" answer covers working in ``for_app`` with every computer-use tool (ADR-0066). */
   app_session?: boolean;
   data_egress?: string | null;

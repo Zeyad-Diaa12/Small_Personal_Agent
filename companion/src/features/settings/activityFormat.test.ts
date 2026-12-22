@@ -77,7 +77,7 @@ eq(entryTone({ kind: "tool_result", ok: false }), "bad", "failed result with ok=
 
 // 4. sent values in plain words.
 eq(formatSent("submitted"), "A form was sent", "submitted");
-eq(formatSent("requested"), "A request was sent", "requested");
+eq(formatSent("requested"), "Something may have been sent", "requested");
 eq(formatSent("pressed"), "Something may have been sent", "pressed");
 eq(formatSent("other"), "Something may have been sent", "unknown sent fallback");
 eq(formatSent(undefined), null, "absent sent");

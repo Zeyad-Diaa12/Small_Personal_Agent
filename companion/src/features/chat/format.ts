@@ -36,20 +36,6 @@ export function scopeLabel(scope: string, forWhat?: string): string {
   return scope === "task" && forWhat ? `Allow ${forWhat} for this task` : (SCOPE[scope] ?? scope);
 }
 
-/** The folder a read-outside-allowed-folders approval covers for this task, if any (ADR-0073). */
-export function approvalFolder(a: { for_folder?: string; grant?: string; reason?: string }): string | undefined {
-  if (typeof a.for_folder === "string" && a.for_folder.trim()) return a.for_folder.trim();
-  if (typeof a.grant === "string" && a.grant.startsWith("read:")) {
-    const rest = a.grant.slice("read:".length).trim();
-    if (rest) return rest;
-  }
-  const m =
-    typeof a.reason === "string"
-      ? a.reason.match(/^(.+?) is outside your allowed folders; for this task covers it and its subfolders\b/i)
-      : null;
-  return m?.[1]?.trim() || undefined;
-}
-
 /** Who wrote a recalled excerpt (ADR-0034). A tool result may hold text written by others. */
 export function speakerLabel(speaker: string): string {
   if (speaker === "user") return "You";

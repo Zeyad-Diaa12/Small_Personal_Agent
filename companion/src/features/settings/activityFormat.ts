@@ -112,14 +112,13 @@ export function errorSummary(e: any): ErrorSummary | null {
   return { ...(category ? { category } : {}), ...(text ? { text } : {}) };
 }
 
-/** Plain-word summary for `tool_result.sent` (`submitted`, `requested`, or `pressed`). */
+/** What SPA saw a press send (`tool_result.sent`), in plain words. */
 export function formatSent(sent: unknown): string | null {
   if (typeof sent !== "string" || !sent.trim()) return null;
   switch (sent.trim().toLowerCase()) {
     case "submitted":
       return "A form was sent";
-    case "requested":
-      return "A request was sent";
+    case "requested": // it left, but SPA cannot say that it was taken
     case "pressed":
     default:
       return "Something may have been sent";

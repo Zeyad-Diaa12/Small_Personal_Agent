@@ -86,7 +86,7 @@ from spa_core.agent.state import (
 from spa_core.agent.step_executor import StepExecutor
 from spa_core.agent.tool_finder import defer_large_catalog, tool_finder
 from spa_core.config import Settings
-from spa_core.policy import Decision
+from spa_core.policy import READ_GRANT, Decision
 from spa_core.shared.intents import says_cannot
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
@@ -1310,6 +1310,8 @@ class Agent:
             details["app_session"] = True
         elif decision.grant and decision.grant.startswith("site:"):
             details["for_site"] = decision.grant.removeprefix("site:")
+        elif decision.grant and decision.grant.startswith(READ_GRANT):
+            details["for_folder"] = decision.grant.removeprefix(READ_GRANT)
         digest = action_digest(tool, args, decision.risk, s.approval_mode)
         with self._lock:
             if self._cancel.is_set():
