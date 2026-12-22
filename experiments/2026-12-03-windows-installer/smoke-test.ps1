@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
 Installs the SPA Preview setup silently, checks what it installs and that the core, llama.cpp,
-cua-driver and Playwright's driver start, installs it again over itself (an upgrade), then
-uninstalls it and checks that nothing is left but the user's data (ADR-0020).
+cua-driver and Playwright's driver start, installs it again over itself (an upgrade) and checks that
+files of an older version are gone, then uninstalls it and checks that nothing is left but the user's data (ADR-0020).
 
 .DESCRIPTION
 Meant for a clean Windows runner (the release workflow) or a throwaway VM: it installs for the
@@ -56,6 +56,12 @@ function Uninstall-Spa([string[]]$Arguments, [string]$What) {
     Assert-That (-not (Test-Path -LiteralPath $app)) 'the app is removed'
 }
 
+# Every program file under the install folder, as paths relative to it.
+function Get-InstalledFiles {
+    @(Get-ChildItem -LiteralPath $installDir -Recurse -File -Force |
+        ForEach-Object { $_.FullName.Substring($installDir.Length + 1) } | Sort-Object)
+}
+
 # SPA's processes still running from the install folder (none should be after an uninstall).
 function Get-InstalledProcesses {
     @(Get-CimInstance Win32_Process | Where-Object {
@@ -81,6 +87,7 @@ if ($Previous) {
 }
 Write-Host "Installing $(Split-Path $Installer -Leaf) ($([math]::Round((Get-Item $Installer).Length / 1MB, 1)) MB)..."
 Install-Setup $Installer $(if ($Previous) { 'the setup, as an upgrade,' } else { 'the setup' })
+$installed = Get-InstalledFiles
 $app = Get-ChildItem -LiteralPath $installDir -Filter '*.exe' |
     Where-Object { $_.Name -notmatch '^uninstall' } | Select-Object -First 1
 Assert-That ($null -ne $app) 'the app is installed'
@@ -147,7 +154,14 @@ try {
 }
 
 Write-Host 'Installing again over it...'
+# An upgrade clears what an older version left: one planted file in each of SPA's program folders.
+$old = foreach ($folder in 'spa-core/_internal', 'llama', 'llama-vulkan', 'cua-driver') {
+    $path = Join-Path $installDir "runtime/$folder/left-by-an-older-version.dll"
+    Set-Content -LiteralPath $path -Value 'old'
+    $path
+}
 Install-Setup $Installer 'the setup, over an installed SPA,'
+Assert-That (@($old | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'files of an older version are gone'
 Assert-That (Test-Starts $core) 'the core still starts'
 
 Write-Host 'Uninstalling...'
@@ -171,6 +185,8 @@ if ($ownData) {
 
 Write-Host 'Installing once more, then uninstalling with "remove my data"...'
 Install-Setup $Installer 'the setup'
+$extra = @(Compare-Object $installed (Get-InstalledFiles) | ForEach-Object { $_.InputObject })
+Assert-That ($extra.Count -eq 0) "$(if ($Previous) { 'the upgrade' } else { 'the first install' }) left exactly the files of a clean install $($extra | Select-Object -First 5)"
 $fake = Join-Path ([IO.Path]::GetTempPath()) ('spa-smoke-data-' + [guid]::NewGuid().ToString('N'))
 $fakeData = Join-Path $fake 'Local\SPA'
 foreach ($file in 'config.json', 'chats.db', 'models\starter.gguf', 'browser\Default\Cookies', 'performance.json') {

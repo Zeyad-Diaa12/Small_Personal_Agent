@@ -48,6 +48,11 @@ four minutes).
 - **Browser use (ADR-0040):** the frozen core carries Playwright with its Node.js driver and
   SPA's page reader (`reader.js`); this adds about 28 MB to the installer (71.6 MB on
   2026-12-05). No browser is bundled: SPA drives the installed Edge.
+- **Upgrades clear the version before.** After the check that closes a running SPA and before the
+  first file is copied, the setup removes SPA's four program folders under `runtime`
+  (`SPA_CLEAR_PREVIOUS_FILES` in `uninstaller.nsh`, put there by `build.ps1`). Without it, files
+  a new version no longer has stayed on the disk, and the uninstaller did not know them. The
+  user's data and downloaded models are in `%LOCALAPPDATA%\SPA` and are not touched.
 - **Smoke test:** `smoke-test.ps1` checks the whole lifecycle on a clean machine or VM (it
   refuses to run where SPA Preview is installed):
   - it installs the setup silently, optionally as an upgrade over an earlier one (`-Previous`);
@@ -55,7 +60,8 @@ four minutes).
     publisher "SPA project", version);
   - it checks that the installed core, llama.cpp, cua-driver and Playwright's driver start (the
     core on a scratch data folder);
-  - it installs again over the install;
+  - it installs again over the install and checks that files left by an older version are gone,
+    then compares the first install with a clean one: an upgrade must leave the same files;
   - it uninstalls and checks that the folder, shortcut and entry are gone, no SPA process is
     left, and the data folder stays;
   - last, it uninstalls with `/DELETEAPPDATA` against fake data, by pointing LOCALAPPDATA and

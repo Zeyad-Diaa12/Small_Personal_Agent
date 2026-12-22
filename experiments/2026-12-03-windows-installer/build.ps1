@@ -100,6 +100,14 @@ function New-PreviewNsisTemplate([string]$Directory) {
     $welcome = '!insertmacro MUI_PAGE_WELCOME'
     if ($text.IndexOf($welcome, [StringComparison]::Ordinal) -lt 0) { throw 'The upstream welcome page changed.' }
     $text = $text.Replace($welcome, "!insertmacro SPA_WELCOME_TEXT`n$welcome")
+    # An upgrade first clears the program files of the version before it, so files a new version
+    # no longer has do not pile up. It comes after the check that closes a running SPA.
+    $running = '!insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"'
+    $install = $text.IndexOf('Section Install', [StringComparison]::Ordinal)
+    $check = if ($install -ge 0) { $text.IndexOf($running, $install, [StringComparison]::Ordinal) } else { -1 }
+    $firstFile = $text.IndexOf('; Copy main executable', [StringComparison]::Ordinal)
+    if ($check -lt 0 -or $firstFile -le $check) { throw 'The upstream install section changed.' }
+    $text = $text.Insert($check + $running.Length, "`n  !insertmacro SPA_CLEAR_PREVIOUS_FILES")
     [IO.File]::WriteAllText($template, $text, [Text.UTF8Encoding]::new($false))
     return $template
 }

@@ -1,4 +1,6 @@
-; SPA's uninstall page: the user chooses which of SPA's data to remove. Everything starts
+; SPA's additions to Tauri's installer.
+;
+; The uninstall page: the user chooses which of SPA's data to remove. Everything starts
 ; unchecked, updates never remove data, and the installed core does the removal so it holds
 ; the same lock as a running SPA (storage/preview_cleanup.py).
 !include nsDialogs.nsh
@@ -139,6 +141,18 @@ UninstPage custom un.SpaDataPage un.SpaDataLeave
       DeleteRegKey /ifempty SHCTX "${MANUKEY}"
     ${EndIf}
   ${EndIf}
+!macroend
+
+; Before an upgrade copies its files: the installer only adds and overwrites, and the uninstaller
+; only knows its own version's files, so a file a new version dropped would stay for good. Each
+; folder below is written by this installer alone. The user's data is never here: it is in
+; $LOCALAPPDATA\SPA (and an install into that folder has none of these names under runtime).
+!macro SPA_CLEAR_PREVIOUS_FILES
+  RMDir /r "$INSTDIR\runtime\spa-core"
+  RMDir /r "$INSTDIR\runtime\llama"
+  RMDir /r "$INSTDIR\runtime\llama-vulkan"
+  RMDir /r "$INSTDIR\runtime\cua-driver"
+  ClearErrors
 !macroend
 
 ; SPA's welcome and finish pages: what the setup installs, what happens next (ADR-0039 bundles
