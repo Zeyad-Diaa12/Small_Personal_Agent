@@ -59,10 +59,17 @@ def navigation_tools(
             return [str(x) for x in got]
 
         try:
+            target = urljoin(b.current.url, url)
             here = b.session.call(links, timeout=10)
-        except (Error, TimeoutError, BrowserUnavailable):
+        except (Error, TimeoutError, BrowserUnavailable, ValueError):
             return False
-        return urljoin(b.current.url, url) in here
+        return target in here
+
+    def open_site(a: dict[str, Any]) -> str | None:
+        try:
+            return f"site:{host_of(str(a.get('url', '')))}"
+        except ValueError:
+            return None
 
     def read(a: dict[str, Any]) -> str:
         query = a.get("query") or None
@@ -151,7 +158,7 @@ def navigation_tools(
             steer=lambda a, words, latest: own_browser_steer(latest, spa_browser()),
             side_effects=("network",),
             sends=lambda a: not is_link_here(a),
-            sends_to=lambda a: f"site:{host_of(str(a.get('url', '')))}",
+            sends_to=open_site,
             **{
                 **common,
                 "private": lambda a: b.is_user_site(url_domain(a)) or b.page_private(a),

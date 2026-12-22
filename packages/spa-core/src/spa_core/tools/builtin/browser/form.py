@@ -56,6 +56,15 @@ def wanted(a: dict[str, Any]) -> dict[str, str]:
     return {str(k).strip(): str(v) for k, v in given.items()}
 
 
+def typed(a: dict[str, Any]) -> str:
+    """Text a ``browser_fill`` call would type, for the policy; empty on unusable input."""
+    try:
+        items = wanted(a)
+    except ToolFailed:
+        return ""
+    return "\n".join(f"{k}: {v}" for k, v in items.items())
+
+
 def resolve(b: BrowserRunner, label: str) -> Element:
     """The one field a name or a number means, or ToolFailed with the fields there are."""
     if b.current is None:

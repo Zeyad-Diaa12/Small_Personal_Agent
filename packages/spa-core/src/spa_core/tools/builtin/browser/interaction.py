@@ -338,7 +338,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             run=fill,
             sends=lambda a: True,
             sends_to=b.site,
-            typed=lambda a: "\n".join(f"{k}: {v}" for k, v in form.wanted(a).items()),
+            typed=form.typed,
             **common,
         ),
         tool(

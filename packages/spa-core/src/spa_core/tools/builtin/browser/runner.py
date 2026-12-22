@@ -49,7 +49,10 @@ def number_param(description: str = "The element's number from the latest page r
 
 def url_domain(a: dict[str, Any]) -> str:
     """The registrable domain of a call's url argument."""
-    return registrable_domain(str(a.get("url", "")))
+    try:
+        return registrable_domain(str(a.get("url", "")))
+    except ValueError:
+        return ""
 
 
 def _near(elements: list[reader.Element], old: reader.Element) -> list[reader.Element]:
@@ -104,7 +107,7 @@ class BrowserRunner:
     def element(self, n: Any) -> reader.Element | None:
         try:
             return self.current.element(int(n)) if self.current else None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     def page_private(self, a: dict[str, Any]) -> bool:
