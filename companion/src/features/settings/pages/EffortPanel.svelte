@@ -13,7 +13,7 @@
 
   const EFFORT_MODES: [EffortMode, string, string][] = [
     ["off", "Off", "Fastest replies. Never escalates into deeper thinking."],
-    ["auto", "Auto", "Not used yet: no model has been measured for it."],
+    ["auto", "Auto", "Works like Off for now: no model has been measured for it yet."],
     ["always", "Always", "Uses deeper thinking on every step. Slower, sometimes more thorough."],
   ];
 
@@ -68,7 +68,7 @@
 <section class="panel">
   <h2><Icon name="bolt" size={14} /> Adaptive thinking effort</h2>
   <p class="note top">
-    Auto thinking is not used yet because no model has been measured for it. You can keep it Off for faster replies or choose Always to use deeper thinking on every step.
+    Deeper thinking can help on hard tasks but makes every step slower. Auto will raise it only where it was measured to help. No model has been measured yet, so today Auto works like Off.
   </p>
   <div class="field stack">
     <div class="lbl">
