@@ -1146,17 +1146,35 @@ class Application:
         await self.shutdown()
 
     def _tidy_log(self) -> None:
-        """What SPA keeps, looked after in the background: old data is cleaned once after an
-        upgrade, then log entries past the chosen age go, at start and once a day (ADR-0073)."""
-        try:
-            if not self.chat_store.cleaned() and self.audit.upgrade(self._closing):
-                self.chat_store.clean(self._closing)
-        except Exception as exc:  # SPA works meanwhile, and the next start tries again
-            self.audit.write("cleanup_failed", error=type(exc).__name__)
+        """What SPA keeps, looked after in the background, at start and once a day: old data is
+        cleaned after an upgrade and log entries past the chosen age go (ADR-0073)."""
         while True:
+            self._clean_old_data()
             self.audit.prune(self.settings.log_days)
             if self._closing.wait(LOG_TIDY_SECONDS):
                 return
+
+    def _clean_old_data(self) -> None:
+        """Clean what an earlier version saved. The log and the chats are done apart, so one
+        that can't be done yet never holds back the other; what failed is tried again."""
+        parts = (
+            ("log", self._clean_old_log),
+            ("chats", lambda: self.chat_store.clean(self._closing)),
+        )
+        for part, clean in parts:
+            try:
+                if not clean() and not self._closing.is_set():
+                    self.audit.write("cleanup_failed", part=part)
+            except Exception as exc:  # SPA works meanwhile
+                self.audit.write("cleanup_failed", part=part, error=type(exc).__name__)
+
+    def _clean_old_log(self) -> bool:
+        if self.chat_store.log_cleaned():
+            return True
+        if not self.audit.upgrade(self._closing):
+            return False
+        self.chat_store.set_log_cleaned()
+        return True
 
     async def shutdown(self) -> None:
         self._closing.set()

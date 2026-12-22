@@ -1,7 +1,7 @@
 # storage/
 
 What the core keeps on disk: the audit log (`audit.py`: decisions, sizes and short hashes,
-not the text of files, pages or commands; four files of 5 MB at most, dropped after the
+not the text of files, pages or command output; four files of 5 MB at most, dropped after the
 time the user chooses, ADR-0073), the one scrubber that masks keys in everything kept
 (`redact.py`), the user's profile, saved facts
 and default apps (`memory.py`, ADR-0036, ADR-0044) and past chats (`chats.py`, with a full-text index of their messages

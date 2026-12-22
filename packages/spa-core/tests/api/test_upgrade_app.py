@@ -88,14 +88,62 @@ def test_the_first_start_cleans_old_data_and_undo_still_works(app: Any, tmp_path
     assert target.read_text(encoding="utf-8") == "original"
 
 
-def test_a_clean_up_that_fails_is_noted_and_tried_again(
+def _failures(app: Any) -> list[tuple[str, str]]:
+    return [
+        (e["part"], e.get("error", ""))
+        for e in app.audit.tail(200)
+        if e["kind"] == "cleanup_failed"
+    ]
+
+
+def test_a_log_that_cannot_be_cleaned_does_not_hold_back_the_chats(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.audit, "upgrade", lambda stop: False)  # a file is held
+    _tidy(app, app.chat_store.cleaned)
+    assert _failures(app) == [("log", "")]
+    assert not app.chat_store.log_cleaned()
+
+
+def test_a_part_that_raises_is_noted_and_the_other_still_runs(
     app: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fails(stop: Any) -> bool:
         raise OSError("the disk is full")
 
     monkeypatch.setattr(app.chat_store, "clean", fails)
-    _tidy(app, lambda: any(e["kind"] == "cleanup_failed" for e in app.audit.tail()))
-    failed = [e for e in app.audit.tail() if e["kind"] == "cleanup_failed"]
-    assert [e["error"] for e in failed] == ["OSError"]
-    assert not app.chat_store.cleaned()
+    _tidy(app, lambda: bool(_failures(app)))
+    assert _failures(app) == [("chats", "OSError")]
+    assert app.chat_store.log_cleaned() and not app.chat_store.cleaned()
+
+
+def test_a_failed_part_is_tried_again_while_spa_runs(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from spa_core import app as app_module
+
+    monkeypatch.setattr(app_module, "LOG_TIDY_SECONDS", 0.02)
+    upgrade, tries = app.audit.upgrade, []
+
+    def held_once(stop: Any) -> bool:
+        tries.append(True)
+        return len(tries) > 1 and upgrade(stop)
+
+    monkeypatch.setattr(app.audit, "upgrade", held_once)
+    _tidy(app, app.chat_store.log_cleaned)
+    assert len(tries) == 2
+
+
+def test_a_log_once_cleaned_is_not_rewritten_again(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean = app.chat_store.clean
+    monkeypatch.setattr(app.chat_store, "clean", lambda stop: False)  # chats cut short
+    _tidy(app, app.chat_store.log_cleaned)
+    app.audit.write("tool_result", tool="find_app", ok=True, result="Calculator")
+    monkeypatch.setattr(app.chat_store, "clean", clean)
+    app._closing.clear()
+    _tidy(app, app.chat_store.cleaned)
+    assert [e["result"] for e in app.audit.tail(200) if e["kind"] == "tool_result"] == [
+        "Calculator"
+    ]

@@ -222,6 +222,14 @@ class ChatStore:
     def cleaned(self) -> bool:
         return self._meta("cleaned") == "done"
 
+    def log_cleaned(self) -> bool:
+        """Whether the older activity log has been cleaned; kept here with the chats' mark."""
+        return self._meta("log_cleaned") == "done"
+
+    def set_log_cleaned(self) -> None:
+        with self._tx():
+            self._set_meta("log_cleaned", "done")
+
     def clean(self, stop: threading.Event) -> bool:
         """Once: mask keys in what was saved before keys were masked, index it again and write
         the file anew, so nothing stays in freed space. Rows change one at a time, so chats stay

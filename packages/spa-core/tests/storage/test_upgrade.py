@@ -247,11 +247,18 @@ def test_it_runs_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert store.clean(threading.Event()) is True
 
 
-def test_a_start_that_is_interrupted_finishes_the_next_time(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("checks", "indexed"),
+    [(4, True), (16, False)],  # among the 15 rows; after the old index is dropped
+)
+def test_a_start_that_is_interrupted_finishes_the_next_time(
+    tmp_path: Path, checks: int, indexed: bool
+) -> None:
     store = ChatStore(tmp_path / "chats.db")
     kept = [_old_chat(store) for _ in range(5)]
-    assert store.clean(StopAfter(4)) is False
+    assert store.clean(StopAfter(checks)) is False
     assert not store.cleaned()
+    assert bool(store.search(kept[-1], "welcome")) is indexed
     store.close()
     store = ChatStore(tmp_path / "chats.db")
     assert store.clean(threading.Event()) is True
