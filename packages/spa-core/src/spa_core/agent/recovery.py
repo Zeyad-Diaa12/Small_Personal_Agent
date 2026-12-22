@@ -57,6 +57,12 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         ),
     ),
     (
+        # Before the rules that read output: the limit is why it failed, whatever was printed.
+        "EXTERNAL_RATE_OR_BLOCK",
+        re.compile(r"(?i)\[stopped after \d+ seconds\]\s*$|^The script was stopped after \d+ "),
+        "It ran past SPA's time limit. Do less in one run, or tell the user it takes longer.",
+    ),
+    (
         "VERIFICATION_FAILED",
         re.compile(r"(?i)verification failed"),
         (
@@ -68,7 +74,7 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "INVALID_ARGS",
         re.compile(
             r"(?i)(invalid arguments|not a json object|required property|is not of type|"
-            r"absolute path|empty command|invalid .*argument)"
+            r"absolute path|empty command|command is empty|invalid .*argument)"
         ),
         "Check the tool's parameter names and types (use full absolute paths where required).",
     ),
@@ -85,7 +91,8 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         re.compile(
             r"(?i)(permission denied|access is denied|blocked by spa|being used by another process|"
             r"winerror 32|winerror 5|eacces|eperm|read-only|not inside your allowed folders|"
-            r"cannot access)"
+            r"cannot access|only run inside your allowed folders|never runs commands as|"
+            r"only reaches public websites|non-public address)"
         ),
         (
             "Do not repeat the same blocked or locked call; "
@@ -96,7 +103,8 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "ENVIRONMENT_MISSING",
         re.compile(
             r"(?i)(is not recognized as|command not found|no module named|not installed|"
-            r"enoent.*(?:python|node|npm|pnpm|git|uv)|there is no tool named|could not find .*app)"
+            r"enoent.*(?:python|node|npm|pnpm|git|uv)|there is no tool named|could not find .*app|"
+            r"no app called .* is installed|install python|powershell is not available)"
         ),
         (
             "Check what tools or commands are available (or use find_tools) "
@@ -106,13 +114,25 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "EXTERNAL_RATE_OR_BLOCK",
         re.compile(
-            r"(?i)(http\s*(?:401|403|429|50[0-4])|rate limit|timed out|timeout|"
-            r"connection refused|captcha|sign in required)"
+            r"(?i)(http(?: error)?\s*(?:401|403|429|50[0-4])|rate limit|too many requests|"
+            r"timed out|timeout|did not answer|does not answer|"
+            r"connection (?:refused|reset|aborted)|"
+            r"actively refused|forcibly closed|getaddrinfo|urlopen error|"
+            r"^error: cannot resolve \S+$|"  # SPA's own text; compilers say this of names
+            r"net::err_(?:name_not_resolved|connection_\w+|internet_disconnected|timed_out|"
+            r"address_unreachable|network_changed)|cannot search right now|captcha|"
+            r"sign in required)"
         ),
         (
             "The external service rejected or timed out; "
             "try a different source or tell the user clearly."
         ),
+    ),
+    (
+        # A missing web page: the generic hint below talks about folders and windows.
+        "NOT_FOUND",
+        re.compile(r"(?i)\bhttp(?: error)?\s*(?:404|410)\b"),
+        "That page is not there. Use another result, or search for it.",
     ),
     (
         "NOT_FOUND",
@@ -126,12 +146,18 @@ _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "NOT_FOUND",
         re.compile(
             r"(?i)(not found|does not exist|no such file|cannot find the path|file not found|"
-            r"folder not found|no window|has no file|winerror 2|winerror 3)"
+            r"folder not found|no window|has no file|winerror 2|winerror 3|"
+            r"there is no (?:fact|tab)\b|no skill named|no file at\b)"
         ),
         "List the parent folder or check open windows to confirm the exact name before retrying.",
     ),
 )
 
+# A status that answers the request: the site is up, and asking it for something else may work.
+_ANSWERED = re.compile(
+    r"(?i)\bhttp(?: error)?\s*(?:401|403|404|410)\b|"
+    r"\b(?:401 unauthorized|403 forbidden|404 not found|410 gone)\b"
+)
 _TOKEN_CLEAN = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{1,28}")
 _PATH_LIKE = re.compile(r"(?:[A-Za-z]:\\|/)[^\s'\"]+")
 _QUOTED_CMD = re.compile(
@@ -201,6 +227,16 @@ def classify_error(tool_name: str, error_text: str) -> ClassifiedError:
         category="UNKNOWN",
         signature=f"{tool_name}:UNKNOWN:{_key_token(text)}",
         hint="Read the error carefully and adjust your approach before trying again.",
+    )
+
+
+def is_outage(category: str, error_text: str) -> bool:
+    """Whether a failure says the endpoint itself is in trouble, so repeating it can pause the
+    tool (ADR-0072). Being told no, or that there is no such page, does not."""
+    if _ANSWERED.search(error_text):
+        return False
+    return category == "EXTERNAL_RATE_OR_BLOCK" or error_text.startswith(
+        ("Error: Connection", "Error: Timeout")
     )
 
 

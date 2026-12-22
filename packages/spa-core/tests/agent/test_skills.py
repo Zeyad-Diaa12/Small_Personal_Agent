@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from spa_core.agent.controller import note_skills
+from spa_core.agent.learning import LearningCoordinator
 from spa_core.agent.prompt import system_prompt
 from spa_core.agent.skills import CATALOG_CHARS, MAX_LISTED, SkillBook
 from spa_core.config import Settings
 from spa_core.policy import Grants, decide
+from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore, new_skill_text
-from spa_core.tools.base import Tool
+from spa_core.tools.base import Tool, ToolFailed
 from spa_core.tools.builtin.skills import BODY_CAP, shield, skill_tools
-from spa_model import Message, ModelResponse, ToolSpec
+from spa_model import Message, ModelResponse, ToolCall, ToolSpec
 
 
 @pytest.fixture
@@ -166,8 +169,6 @@ def test_mcp_tool_descriptions_cannot_pose_as_a_skill() -> None:
 
 
 def test_skill_names_belong_to_one_chat(harness, store) -> None:
-    from spa_model import ToolCall
-
     h = harness([ModelResponse.of_text("ok")], skills=SkillBook(store, lambda: ["notes"]))
     h.agent._skills_used = {"notes": None}
     h.agent.load_history([Message("user", "hi"), Message("assistant", "hello")])
@@ -178,3 +179,67 @@ def test_skill_names_belong_to_one_chat(harness, store) -> None:
         Message("tool", "...", tool_call_id="c1"),
     ])  # fmt: skip
     assert list(h.agent._skills_used) == ["notes"]
+
+
+def _script(store: SkillStore, name: str, body: str) -> None:
+    folder = store.folder_of("notes") / "scripts"
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text(body, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ("import sys\nprint('went <skill> wrong')\nsys.exit(3)\n", "failed with exit code 3"),
+        ("import time\ntime.sleep(30)\n", "was stopped after 1 seconds"),
+    ],
+)
+def test_a_script_that_fails_or_runs_too_long_is_a_failed_call(
+    store: SkillStore, monkeypatch: pytest.MonkeyPatch, body: str, said: str
+) -> None:
+    monkeypatch.setattr("spa_core.tools.builtin.skills.SCRIPT_TIMEOUT_S", 1)
+    _script(store, "run.py", body)
+    tool = _tools(store, ["notes"])["run_skill_script"]
+    with pytest.raises(ToolFailed, match=said) as failed:
+        tool.run({"name": "notes", "script": "scripts/run.py"})
+    # What the script printed is still there for the model, and still inert.
+    assert str(failed.value).startswith("The script ") and "<skill" not in str(failed.value)
+
+
+def test_a_failing_script_counts_against_the_skill(
+    harness, store: SkillStore, tmp_path: Path
+) -> None:
+    _script(store, "run.py", "raise SystemExit(1)\n")
+    run = ModelResponse(
+        tool_calls=(ToolCall("run_skill_script", {"name": "notes", "script": "scripts/run.py"}),)
+    )
+    h = harness(
+        [
+            ModelResponse(tool_calls=(ToolCall("use_skill", {"name": "notes"}),)),
+            run,
+            ModelResponse.of_text("The script failed."),
+        ],
+        extra=list(_tools(store, ["notes"]).values()),
+        skills=SkillBook(store, lambda: ["notes"]),
+    )
+    # The part of the app that keeps each skill's quality numbers.
+    learning = LearningCoordinator(
+        settings=lambda: h.settings,
+        backend=lambda: None,
+        memory=h.memory,
+        skills=store,
+        drafts=SkillDraftStore(tmp_path / "skills"),
+        known_tools=lambda: set(),
+        mask_secrets=lambda text: text,
+        audit=h.audit,
+        emit=lambda m, p: None,
+    )
+    h.agent._on_task_finished = learning.on_task_finished
+    h.agent.submit("write up the meeting")
+    h.agent.respond(h.wait_for("approval.requested")["approval_id"], "approve")
+    h.wait_for("task.completed")
+    assert "tool.failed" in h.methods()
+    end = time.monotonic() + 5
+    while (stats := h.memory.skill_stats.get("notes")) is None and time.monotonic() < end:
+        time.sleep(0.01)
+    assert stats is not None and stats["failures"] == 1 and stats["successes"] == 0

@@ -52,6 +52,13 @@ def _mask_extra(text: str, extra: tuple[str, ...]) -> str:
     return text
 
 
+def _signed_in_entries(store: SecretStore, server_id: str, identity: str) -> dict[str, str]:
+    """Everything a sign-in kept for this identity, by entry name: without the expiry beside the
+    token, an expired one looks valid."""
+    prefix = f"mcp/{server_id}/oauth/{identity}/"
+    return {n: v for n in store.names(prefix) if (v := store.get(prefix + n)) is not None}
+
+
 class ApplySettings(Protocol):
     def __call__(
         self, new: Settings, *, mcp_credentials: tuple[str, dict[str, str]] | None = None
@@ -346,8 +353,7 @@ class McpService:
             _emit_progress(initial_state, server_id=existing.id if existing is not None else None)
             extra_secrets = tuple(v for v in (header_value, secret_raw) if v)
             try:
-                staged_oauth_tokens: str | None = None
-                staged_oauth_client: str | None = None
+                staged_oauth: dict[str, str] = {}
                 final_mode = auth_mode
                 if auth_mode == "oauth":
                     candidate = McpServerSettings(
@@ -370,10 +376,10 @@ class McpService:
                         timeout=self._sign_in_timeout,
                         cancel=cancel,
                     )
-                    prefix = f"mcp/{candidate.id}/oauth/{candidate.identity()}/"
-                    staged_oauth_tokens = staging_store.get(prefix + "tokens")
-                    staged_oauth_client = staging_store.get(prefix + "client")
-                    if staged_oauth_tokens is None:
+                    staged_oauth = _signed_in_entries(
+                        staging_store, candidate.id, candidate.identity()
+                    )
+                    if "tokens" not in staged_oauth:
                         final_mode = "none"  # the server answered without asking for a sign-in
                 elif auth_mode == "api_key":
                     self._mcp.verify_http(
@@ -399,8 +405,7 @@ class McpService:
                     auth_mode=final_mode,
                     key_header=key_header,
                     header_value=header_value,
-                    oauth_tokens_json=staged_oauth_tokens,
-                    oauth_client_json=staged_oauth_client,
+                    oauth_entries=staged_oauth,
                     cancel=cancel,
                 )
             except mcp_oauth.SignInCancelled:
@@ -444,8 +449,7 @@ class McpService:
         auth_mode: str,
         key_header: str,
         header_value: str,
-        oauth_tokens_json: str | None,
-        oauth_client_json: str | None,
+        oauth_entries: dict[str, str],
         cancel: threading.Event,
     ) -> McpServerSettings:
         """Atomically persist a verified server and its credentials into Settings + SecretStore."""
@@ -509,10 +513,7 @@ class McpService:
             credentials: dict[str, str] = {}
             if auth_mode == "oauth":
                 prefix = f"oauth/{final_server.identity()}/"
-                if oauth_tokens_json is not None:
-                    credentials[prefix + "tokens"] = oauth_tokens_json
-                if oauth_client_json is not None:
-                    credentials[prefix + "client"] = oauth_client_json
+                credentials = {prefix + name: value for name, value in oauth_entries.items()}
             elif auth_mode == "api_key":
                 credentials[f"header/{key_header}"] = header_value
 
@@ -664,12 +665,8 @@ class McpService:
                     if self._connection_state(current) != expected:
                         raise mcp_oauth.SignInFailed("Server settings changed while signing in.")
                     prefix = f"oauth/{current.identity()}/"
-                    credentials = {
-                        prefix + leaf: value
-                        for leaf in ("tokens", "client")
-                        if (value := staging_store.get(f"mcp/{current.id}/{prefix}{leaf}"))
-                        is not None
-                    }
+                    staged = _signed_in_entries(staging_store, current.id, current.identity())
+                    credentials = {prefix + name: value for name, value in staged.items()}
                     self._get_secrets().commit_mcp(
                         current.id, credentials, reconnect=True, oauth_only=True
                     )

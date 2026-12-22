@@ -21,7 +21,7 @@ from spa_model import ToolCall
 
 from spa_core.agent.approvals import action_digest
 from spa_core.agent.guards import CircuitBreaker, LoopGuard
-from spa_core.agent.recovery import RecoveryAdvisor, classify_error
+from spa_core.agent.recovery import RecoveryAdvisor, classify_error, is_outage
 from spa_core.agent.service_task import discovery
 from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace, TaskRun
 from spa_core.agent.tool_finder import parameters, rank
@@ -30,6 +30,7 @@ from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, addresses, decide
 from spa_core.shared.paths import is_inside, normalize
 from spa_core.shared.text import shield
+from spa_core.shared.urls import url_host
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import (
@@ -102,11 +103,14 @@ class StepExecutor:
         self._breaker = CircuitBreaker()
 
     @staticmethod
-    def _breaker_key(tool: Tool) -> str | None:
+    def _breaker_key(tool: Tool, args: dict[str, Any]) -> str | None:
+        """What repeated outages pause: a connected server, or a built-in tool for the site the
+        call names, so one bad site leaves the others open."""
         if tool.server_identity:
             return f"mcp:{tool.source or tool.server_identity}"
         if tool.data_egress and tool.source == "builtin":
-            return tool.name
+            host = url_host(str(args.get("url") or ""))
+            return f"{tool.name}:{host}" if host else tool.name
         return None
 
     def execute(
@@ -171,7 +175,7 @@ class StepExecutor:
             m.enabled and m.identity() == tool.server_identity for m in s.mcp_servers
         ):
             return self._invalid(call, "Error: the MCP server configuration changed.")
-        breaker_key = self._breaker_key(tool)
+        breaker_key = self._breaker_key(tool, args)
         if breaker_key is not None and (tripped := self._breaker.check(breaker_key)):
             self._audit.write(
                 "circuit_open",
@@ -189,6 +193,29 @@ class StepExecutor:
             )
             return guard.record_failure(call.name, tripped)
 
+        try:
+            return self._let_through(
+                call, tool, args, s, breaker_key, session=session, task=task, guard=guard
+            )
+        finally:
+            # A refusal, a no, Stop or an error says nothing about the site: without this a
+            # half-open probe that ends so would hold the only slot for the rest of the run.
+            if breaker_key is not None:
+                self._breaker.release(breaker_key)
+
+    def _let_through(
+        self,
+        call: ToolCall,
+        tool: Tool,
+        args: dict[str, Any],
+        s: Settings,
+        breaker_key: str | None,
+        *,
+        session: SessionState,
+        task: TaskRun | None,
+        guard: LoopGuard,
+    ) -> str:
+        """The loop guards, then the checked run of a call the breaker let through."""
         selection = (
             args.get("_selection") if call.name in ("computer__click", "browser_click") else None
         )
@@ -235,7 +262,9 @@ class StepExecutor:
             return duplicate
 
         traced = len(task.steps) if task else 0
-        result = self._checked(call, tool, args, s, session=session, task=task, guard=guard)
+        result = self._checked(
+            call, tool, args, s, breaker_key, session=session, task=task, guard=guard
+        )
         last_step = task.steps[-1] if task is not None and len(task.steps) > traced else None
         succeeded = last_step is not None and last_step.ok
         if last_step is not None and last_step.uncertain_effect:
@@ -254,6 +283,7 @@ class StepExecutor:
         tool: Tool,
         args: dict[str, Any],
         s: Settings,
+        breaker_key: str | None,
         *,
         session: SessionState,
         task: TaskRun | None,
@@ -265,30 +295,35 @@ class StepExecutor:
         rejected = task.rejected if task is not None else set()
 
         grants = Grants(always=set(s.always_allow), task=task_grants)
-        decision = decide(
-            tool,
-            args,
-            allowed_folders=s.allowed_folders,
-            overrides=s.risk_overrides,
-            grants=grants,
-            mode=s.approval_mode,
-            tainted=session.tainted,
-            trusted_sources=frozenset(
-                m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
-            ),
-            private=session.private,
-            read_text=session.read_text,
-            user_words=self._user_words(),
-            # This task's message; one with only an attachment says nothing.
-            latest_words=str(task.info.get("instruction", "")) if task else None,
-            discovery_request=task.discovery_request if task else "",
-            # Apps the user chose as defaults count as named (ADR-0044).
-            chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
-            profile_values=self._profile_values() if session.tainted else (),
-            tool_approvals=s.tool_approvals,
-            seen_addresses=self._seen_addresses(session),
-            initiator=task.initiator if task else "user",
-        )
+        try:
+            decision = decide(
+                tool,
+                args,
+                allowed_folders=s.allowed_folders,
+                overrides=s.risk_overrides,
+                grants=grants,
+                mode=s.approval_mode,
+                tainted=session.tainted,
+                trusted_sources=frozenset(
+                    m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
+                ),
+                private=session.private,
+                read_text=session.read_text,
+                user_words=self._user_words(),
+                # This task's message; one with only an attachment says nothing.
+                latest_words=str(task.info.get("instruction", "")) if task else None,
+                discovery_request=task.discovery_request if task else "",
+                # Apps the user chose as defaults count as named (ADR-0044).
+                chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
+                profile_values=self._profile_values() if session.tainted else (),
+                tool_approvals=s.tool_approvals,
+                seen_addresses=self._seen_addresses(session),
+                initiator=task.initiator if task else "user",
+            )
+        except Cancelled:
+            raise
+        except Exception as exc:
+            return self._unchecked(tool, exc, task_id, guard)
         key = decision.clarify_key
         if decision.action != "deny" and decision.clarify and key and key not in session.clarified:
             # A question for the user in chat before any card (ADR-0027 note), or a hint
@@ -480,7 +515,7 @@ class StepExecutor:
         applied_fix_id: int | None = None
         raw_error = str(result) if not ok else ""
         if ok:
-            if breaker_key := self._breaker_key(tool):
+            if breaker_key:
                 self._breaker.record_success(breaker_key)
             if task is not None:
                 task.clear_schema_mistake(tool.name)
@@ -498,12 +533,8 @@ class StepExecutor:
             if task is not None and applied_fix_id is not None:
                 task.applied_fixes.append(applied_fix_id)
             if (
-                (breaker_key := self._breaker_key(tool))
-                and (
-                    classified.category == "EXTERNAL_RATE_OR_BLOCK"
-                    or raw_error.startswith("Error: Connection")
-                    or raw_error.startswith("Error: Timeout")
-                )
+                breaker_key
+                and is_outage(classified.category, raw_error)
                 and self._breaker.record_failure(breaker_key)
             ):
                 self._audit.write(
@@ -569,6 +600,18 @@ class StepExecutor:
             return result
         # Identical failures are counted by the error alone; the model also gets the hint.
         return guard.record_failure(tool.name, raw_error, shown=result)
+
+    def _unchecked(self, tool: Tool, exc: Exception, task_id: str | None, guard: LoopGuard) -> str:
+        """The policy check itself failed: an ordinary failed call, never an allow. Only the
+        kind of error is named, because its text can carry what the call was given."""
+        kind = type(exc).__name__
+        self._audit.write("policy_error", task_id=task_id, tool=tool.name, error=kind)
+        message = f"Error: SPA could not check this call ({kind}). Nothing ran."
+        self._emit_task(
+            "tool.failed",
+            {"tool": tool.name, "preview": message, "companion_state": tool.companion_state},
+        )
+        return guard.record_failure(tool.name, message)
 
     def _seen_addresses(self, session: SessionState) -> frozenset[str]:
         """Addresses from tool results, About you, saved facts and default apps."""

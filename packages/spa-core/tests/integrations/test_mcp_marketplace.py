@@ -15,14 +15,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+import anyio
 import httpx2
 import pytest
 import uvicorn
 from mcp.server.mcpserver import MCPServer
+from mcp.shared.auth import OAuthMetadata
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import RpcError
 from spa_core.config import McpServerSettings, Settings
-from spa_core.integrations import mcp_catalog
+from spa_core.integrations import mcp_catalog, mcp_oauth
 from spa_core.integrations.mcp_catalog import (
     AUTH_MODES,
     BundledCatalog,
@@ -845,8 +847,61 @@ def test_manual_oauth_saves_credentials_together_and_keeps_custom_headers(
     assert app.secrets.get("mcp/s-manual/header/X-Test") == "test-header"
     assert (app.secrets.get("mcp-poll/s-manual") == "old-generation") == disk_error
     stored = app.secrets.names(f"mcp/s-manual/oauth/{server.identity()}/")
-    assert stored == ([] if disk_error else ["client", "tokens"])
+    assert stored == ([] if disk_error else ["client", "expires_at", "tokens"])
     assert invalidated == ([] if disk_error else [server.identity()])
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_signing_in_again_keeps_when_the_token_expires(
+    app_ctx, fake_server: FakeOAuthMcpServer, manual: bool
+) -> None:
+    app, events, _ = app_ctx
+    server = McpServerSettings(
+        id="s-again", name="Sample", url=fake_server.oauth_url, enabled=False, auth="oauth"
+    )
+    app.apply_settings(Settings(mcp_servers=[server]))
+    app.mcp_service._open_browser = _simulate_browser_visit
+
+    started = time.time()
+    if manual:
+        app.mcp_sign_in(server.id)
+    else:
+        app.mcp_connect({"url": server.url, "name": server.name, "auth_mode": "oauth"})
+    method = "mcp.sign_in" if manual else "mcp.connect"
+    _wait_for_event(events, method, lambda p: p.get("state") == "done")
+
+    prefix = f"mcp/{server.id}/oauth/{server.identity()}/"
+    storage = mcp_oauth.SecretTokenStorage(app.secrets, server.id, server.identity())
+    expiry = storage.get_expiry()
+    assert expiry is not None and started + 3500 < expiry < time.time() + 3700
+
+    # Two hours on, the next connection renews the token before it sends the old one.
+    app.secrets.set(prefix + "expires_at", str(expiry - 7200))
+    provider = mcp_oauth.connect_auth(server.url, storage)
+    provider.context.oauth_metadata = OAuthMetadata.model_validate(
+        {
+            "issuer": fake_server.base,
+            "authorization_endpoint": f"{fake_server.base}/authorize",
+            "token_endpoint": f"{fake_server.base}/token",
+            "response_types_supported": ["code"],
+        }
+    )
+    sent: list[tuple[str, str]] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        sent.append((request.url.path, request.headers.get("Authorization", "")))
+        fresh = {"access_token": "fresh-access", "token_type": "Bearer", "expires_in": 3600}
+        return httpx2.Response(200, json=fresh if request.url.path == "/token" else {})
+
+    async def call() -> None:
+        transport = httpx2.MockTransport(answer)
+        async with httpx2.AsyncClient(transport=transport, auth=provider) as client:
+            await client.get(server.url)
+
+    anyio.run(call)
+    assert [path for path, _ in sent] == ["/token", "/mcp"]
+    assert sent[1][1] == "Bearer fresh-access"
+    assert (storage.get_expiry() or 0) > time.time()
 
 
 @pytest.mark.parametrize("change", ["remove", "sign_out"])
@@ -1059,8 +1114,7 @@ def test_failed_reconnection_preserves_credentials_and_grants(
             auth_mode=mode,
             key_header="X-Key",
             header_value="replacement",
-            oauth_tokens_json="new tokens",
-            oauth_client_json="new client",
+            oauth_entries={"tokens": "new tokens", "client": "new client"},
             cancel=threading.Event(),
         )
     assert app.settings.mcp_servers == [old]
