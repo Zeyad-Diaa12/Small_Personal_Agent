@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from playwright.sync_api import BrowserContext, Dialog, Download, Error, Page, Request
+from playwright.sync_api import BrowserContext, Dialog, Download, Error, Page, Request, Response
 
 from spa_core.config.settings import MAX_USER_SITES
 from spa_core.integrations.browser import reader
@@ -81,9 +81,18 @@ class PressWatch:
     is kept: no address, body or field value."""
 
     def __init__(self) -> None:
-        self.sent = ""  # "", "requested" or "submitted" (``tools.base.sent_by``)
         self._context: BrowserContext | None = None
         self._other_tabs: set[Page] = set()
+        self._requested = False
+        self._form: Request | None = None  # the last form that left, and whether it was refused
+        self._refused = False
+
+    @property
+    def sent(self) -> str:
+        """What was sent: "submitted", "requested" or "" (``tools.base.sent_by``)."""
+        if self._form is not None and not self._refused:
+            return "submitted"
+        return "requested" if self._form is not None or self._requested else ""
 
     def start(self, page: Page) -> None:
         """Listen to the whole browser, so a form that posts into a new tab is seen too. Tabs
@@ -92,10 +101,14 @@ class PressWatch:
             self._context = page.context
             self._other_tabs = set(self._context.pages) - {page}
             self._context.on("request", self._saw)
+            self._context.on("response", self._answered)
+            self._context.on("requestfailed", self._lost)
 
     def stop(self) -> None:
         if self._context is not None:
             self._context.remove_listener("request", self._saw)
+            self._context.remove_listener("response", self._answered)
+            self._context.remove_listener("requestfailed", self._lost)
             self._context = None
 
     def _saw(self, request: Request) -> None:
@@ -106,9 +119,18 @@ class PressWatch:
             pass  # the first load of a new tab has no frame yet
         if request.is_navigation_request():  # only a form goes somewhere by another method
             if request.method != "GET":
-                self.sent = "submitted"
+                self._form, self._refused = request, False
         elif request.resource_type in ("fetch", "xhr") and request.method not in READ_METHODS:
-            self.sent = self.sent or "requested"
+            self._requested = True
+
+    def _answered(self, response: Response) -> None:
+        """A site that answers a form with an error did not take it, as far as SPA can tell."""
+        if response.status >= 400 and response.request == self._form:
+            self._refused = True
+
+    def _lost(self, request: Request) -> None:
+        if request == self._form:
+            self._refused = True
 
 
 class BrowserRunner:

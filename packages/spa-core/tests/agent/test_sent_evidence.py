@@ -12,7 +12,7 @@ import pytest
 from spa_core.agent import judge
 from spa_core.agent.state import StepTrace
 from spa_core.integrations.browser.session import BrowserSession
-from spa_core.tools.base import ToolFailed, object_schema, tool
+from spa_core.tools.base import ToolFailed, ToolText, object_schema, tool
 from spa_core.tools.builtin.browser import browser_tools
 from spa_model import Message, ModelResponse
 
@@ -173,6 +173,31 @@ def test_a_press_that_posted_and_then_failed_may_have_sent(harness) -> None:
     assert h.wait_for("task.completed")["answer"] == f"{UNCONFIRMED}\n\n{CLAIM}"
     assert not h.agent._last_run.steps[-1].ok
     assert _outcome(h) == (True, True) and not _claim_round(h)
+
+
+@pytest.mark.parametrize(("sent", "asked"), [("", 3), ("requested", 2)])
+def test_a_question_after_something_may_have_been_sent_reaches_the_user(
+    harness, sent: str, asked: int
+) -> None:
+    """SPA answers a needless question for the user and lets the model go on, but not once
+    something may have left: going on could send it again."""
+    replies: list[int] = []
+
+    def script(messages, tools):
+        replies.append(1)
+        if len(replies) == 1:
+            return ModelResponse.of_call("press_it", {})
+        return ModelResponse.of_text("Which title would you like?")
+
+    press = tool(
+        "press_it", "Press it.", object_schema([]), risk="read_only",
+        run=lambda args: ToolText("Pressed.", sent=sent),
+    )  # fmt: skip
+    h = harness(script, extra=[press])
+    h.settings.approval_mode = "auto"
+    h.agent.submit("Write a short note about the hall and post it. You choose the wording.")
+    assert h.wait_for("task.completed")["answer"].startswith("Which title would you like?")
+    assert len(replies) == asked
 
 
 @pytest.mark.parametrize(

@@ -67,8 +67,9 @@ class StepTrace:
     # It could send, submit, pay or change something outside SPA (a commit, ADR-0070).
     commit: bool = False
     discovery: bool = False
-    # Something left a page, but SPA cannot say it was this: a script's request, or a form
-    # posted by a step that then failed. Trying again could send it twice.
+    # Something left a page, but SPA cannot say it was this or that it was taken: a script's
+    # request, a form the site refused, or one posted by a step that then failed. Trying again
+    # could send it twice.
     may_have_sent: bool = False
 
 

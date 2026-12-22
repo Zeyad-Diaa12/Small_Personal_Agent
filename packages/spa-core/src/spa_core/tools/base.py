@@ -83,8 +83,9 @@ def is_confirmed(result: str) -> bool:
 
 def sent_by(outcome: str | ToolFailed) -> str:
     """What left a page when SPA pressed something on it, as far as the adapter saw:
-    "submitted" (a form not sent by GET), "requested" (a script's request other than GET, HEAD
-    or OPTIONS) or "". Only that word: no address, body or field value."""
+    "submitted" (a form not sent by GET), "requested" (such a form that got an error or no
+    answer, or a script's request other than GET, HEAD or OPTIONS) or "". Only that word: no
+    address, body or field value."""
     return outcome.sent if isinstance(outcome, (ToolText, ToolFailed)) else ""
 
 

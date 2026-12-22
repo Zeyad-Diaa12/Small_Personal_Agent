@@ -79,6 +79,8 @@ nothing was sent, and the model posted it again.
   into a new tab, or sent a script request (fetch or XHR) other than GET, HEAD or OPTIONS. Only
   the word `submitted` or `requested` is kept: no address, body or field value. No waiting is
   added to a press.
+- A form that got an error (HTTP 4xx or 5xx) or no answer is noted as `requested`: it left, but
+  SPA cannot say the site took it.
 - `submitted` makes the step a commit. `requested`, and `submitted` on a step that then failed,
   mark it "may have sent". Approvals, confirmation and verification are unchanged.
 - The model is not sent back to check a claim when a step committed or may have sent, because
@@ -87,6 +89,6 @@ nothing was sent, and the model posted it again.
   sent" it says it could not confirm that it was sent. This replaces the sentence described above.
 - Desktop apps give no such signal, so their commit rule is unchanged.
 
-Limits: a request sent after the page has settled is missed; a post the server refused still
-counts as submitted; a page that sends a background request during a press counts as "may have
+Limits: a request sent after the page has settled is missed; a site that refuses a form on an
+ordinary page still counts as submitted; any posted form counts, also a search; a page that sends a background request during a press counts as "may have
 sent"; `browser_fill` and `browser_upload` are not watched.

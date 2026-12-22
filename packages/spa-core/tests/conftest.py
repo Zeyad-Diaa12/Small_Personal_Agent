@@ -202,15 +202,23 @@ def local_site() -> Iterator[str]:
 @pytest.fixture
 def posting_site() -> Iterator[tuple[str, list[str]]]:
     """``local_site`` that also takes posts: the URL, and the name after ``/submit/`` of every
-    post it got, so a test checks what really left the page."""
+    post it got, so a test checks what really left the page. It refuses ``refused``, never
+    answers ``dropped`` and takes ``moved`` but then leads to a page that is missing."""
     posted: list[str] = []
 
     class Handler(_Quiet):
         def do_POST(self) -> None:
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            posted.append(self.path.split("?", 1)[0].removeprefix("/submit/"))
-            body = b"<!doctype html><title>Done</title><h1>Done, received</h1>"
-            self.send_response(200)
+            name = self.path.split("?", 1)[0].removeprefix("/submit/")
+            posted.append(name)
+            if name == "dropped":
+                self.close_connection = True
+                return
+            said = b"Not accepted" if name == "refused" else b"Done, received"
+            body = b"<!doctype html><title>Answer</title><h1>" + said + b"</h1>"
+            self.send_response({"refused": 422, "moved": 303}.get(name, 200))
+            if name == "moved":
+                self.send_header("Location", "/missing.html")
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

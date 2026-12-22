@@ -705,7 +705,11 @@ class Agent:
                 think_tokens = response.usage.reasoning_tokens
                 ladder.spend(think_tokens)
                 self._checkpoint()
-                if step < s.max_steps and not run.rejected and not any(t.commit for t in run.steps):
+                if (
+                    step < s.max_steps
+                    and not run.rejected
+                    and not any(t.commit or t.may_have_sent for t in run.steps)
+                ):
                     correction = guide.correction(response, tools, s.approval_mode == "auto")
                     if correction:
                         self._audit.write("clarification_avoided", task_id=run.id)

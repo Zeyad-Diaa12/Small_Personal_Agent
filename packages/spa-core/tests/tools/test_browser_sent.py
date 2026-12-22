@@ -64,6 +64,25 @@ def test_a_click_says_what_it_sent(
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize(
+    ("name", "sent"),
+    [
+        ("Hand it in", "requested"),  # the site answers 422: it left, but was not accepted
+        ("Hand it over", "submitted"),  # taken; only the page after it is missing
+        ("Hand it out", "requested"),  # no answer at all
+    ],
+)
+def test_a_form_the_site_did_not_take_is_not_called_submitted(kit, name: str, sent: str) -> None:
+    _, tools, url, posted = kit
+    try:
+        outcome: str | ToolFailed = _press(tools, url, name, "sent_answers.html")
+    except ToolFailed as failed:
+        outcome = failed
+    assert posted, "the form left the page"
+    assert sent_by(outcome) == sent
+
+
+@pytest.mark.browser
 def test_enter_in_a_posted_form_says_it_was_submitted(kit) -> None:
     _, tools, url, posted = kit
     n = _n(_open(tools, url), "Name")
