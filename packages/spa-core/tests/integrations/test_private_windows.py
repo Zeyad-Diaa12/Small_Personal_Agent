@@ -93,6 +93,10 @@ def test_a_process_alone_is_refused_when_one_of_its_windows_is_off_limits(
     for pid in (EDITOR, CHILD):
         reason = predicates.private_target("press_key", {"pid": pid})
         assert reason is not None and "window_id" in reason
+    # A number that is no window, or another program's, does not say which one is meant.
+    for window in (0, 555, SAFE):
+        target = {"pid": EDITOR, "window_id": window}
+        assert predicates.private_target("press_key", target) is not None, window
     assert predicates.private_target("press_key", {"pid": EDITOR, "window_id": NOTE}) is None
     # Closing a program is not working in its windows, and SPA's own stays refused.
     assert predicates.private_target("kill_app", {"pid": EDITOR}) is None

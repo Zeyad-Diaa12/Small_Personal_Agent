@@ -202,9 +202,11 @@ def private_named(name: str, acts: bool = True) -> str | None:
     return None
 
 
-def private_window_of(pid: int) -> str | None:
-    """Why acting in this process without naming a window is off-limits, or None if it is not:
-    the driver picks one of its windows itself."""
+def private_window_of(pid: int, window_id: int | None = None) -> str | None:
+    """Why acting in this process is off-limits when ``window_id`` is not one of its windows, or
+    None if it is not: the driver may then pick the window itself."""
+    if window_id and window_owner_and_title(window_id)[0] == pid:
+        return None
     for hwnd in visible_windows(minimized=True):
         if window_owner_and_title(hwnd)[0] == pid and private_reason(None, hwnd):
             return (

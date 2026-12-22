@@ -29,8 +29,8 @@ def private_target(remote: str, args: dict[str, Any]) -> str | None:
     for t, named in _targets(remote, args):
         pid, window = as_int(t.get("pid")), as_int(t.get("window_id"))
         reason = private_windows.private_reason(pid, window)
-        if reason is None and pid and window is None and remote != "kill_app":
-            reason = private_windows.private_window_of(pid)
+        if reason is None and pid and remote != "kill_app":
+            reason = private_windows.private_window_of(pid, window)
         if reason:
             return reason
         for key in ("app", "window"):
