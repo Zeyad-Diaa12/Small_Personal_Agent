@@ -266,6 +266,19 @@ def test_a_call_that_cannot_run_keeps_no_argument_text(harness) -> None:
     assert KEY not in text and "private words private" not in text
 
 
+def test_no_entry_about_a_write_holds_the_key(harness, tmp_path) -> None:
+    ok = tmp_path / "ok"
+    ok.mkdir()
+    call = ModelResponse.of_call(
+        "write_file", {"path": str(ok / "key.txt"), "content": f"api_key={KEY}"}
+    )
+    h = harness([call, call, call, ModelResponse.of_text("Done.")])
+    _run(h, "write the file")
+    kinds = {e["kind"] for e in h.audit.tail(200)}
+    assert {"tool_check", "approval", "tool_result", "tool_refused"} <= kinds
+    assert KEY not in (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+
+
 def test_what_a_task_teaches_is_scrubbed() -> None:
     run = TaskRun("t1", f"use {KEY}", "k1", deadline=0.0, record_change=lambda k, c: None)
     run.answer = "x" * 380 + " " + KEY + " done"
