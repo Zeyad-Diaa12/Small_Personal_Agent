@@ -7,7 +7,9 @@ Each chat keeps two kinds of items:
   ``tool.finished`` and so on), with long strings clipped. Replaying them rebuilds the
   transcript.
 - ``history``: the model's own clipped history of the chat (one item, replaced after each task).
-- ``taint``: whether that history read text written by others (ADR-0027), saved with it.
+- ``taint``, ``private`` and ``read_text``: whether that history read text written by others
+  (ADR-0027), the user's own data (ADR-0041) or a file on this computer (ADR-0057), saved
+  with it.
 
 The messages a chat shows (the user's, SPA's and clipped tool results) are also indexed in an
 FTS5 table, ``recall``, so SPA can look back at the parts of a long chat it only has a summary of
@@ -226,6 +228,7 @@ class ChatStore:
                 ],
                 "taint": tainted,
                 "private": True,  # a local folder or MCP watch may contain the user's own data
+                "read_text": True,  # and the watch may have read files to write its notice
             }
             self._db.executemany(
                 "INSERT INTO items (chat_id, kind, payload) VALUES (?, ?, ?)",
@@ -432,26 +435,35 @@ class ChatStore:
         return [json.loads(r[0]) for r in rows]
 
     def save_history(
-        self, chat_id: str, messages: list[Message], tainted: bool = False, private: bool = False
+        self,
+        chat_id: str,
+        messages: list[Message],
+        tainted: bool = False,
+        private: bool = False,
+        read_text: bool | None = None,
     ) -> None:
         """Replace the chat's history; ``tainted`` records that it read text written by
-        others (ADR-0027) and ``private`` that it read the user's own data (ADR-0041), so the
-        policy keeps both when the chat is reopened."""
+        others (ADR-0027), ``private`` that it read the user's own data (ADR-0041) and
+        ``read_text`` that it read a file (ADR-0057), so the policy keeps all three when the
+        chat is reopened. A ``read_text`` of None stays unknown."""
         payload = json.dumps([message_to_dict(m) for m in messages], ensure_ascii=False)
+        marks = {"taint": tainted, "private": private, "read_text": read_text}
         with self._tx():
             self._db.execute(
-                "DELETE FROM items WHERE chat_id = ? AND kind IN ('history', 'taint', 'private')",
+                "DELETE FROM items WHERE chat_id = ?"
+                " AND kind IN ('history', 'taint', 'private', 'read_text')",
                 (chat_id,),
             )
             self._db.execute(
                 "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'history', ?)",
                 (chat_id, payload),
             )
-            for kind, value in (("taint", tainted), ("private", private)):
-                self._db.execute(
-                    "INSERT INTO items (chat_id, kind, payload) VALUES (?, ?, ?)",
-                    (chat_id, kind, json.dumps(bool(value))),
-                )
+            for kind, value in marks.items():
+                if value is not None:
+                    self._db.execute(
+                        "INSERT INTO items (chat_id, kind, payload) VALUES (?, ?, ?)",
+                        (chat_id, kind, json.dumps(bool(value))),
+                    )
 
     def append_history_note(self, chat_id: str, text: str) -> None:
         """Append an Undo note without changing the closed chat's trust flags."""
@@ -489,6 +501,11 @@ class ChatStore:
         """Whether the chat read the user's own data; None for a chat saved before SPA
         recorded it."""
         return self._mark(chat_id, "private")
+
+    def read_text(self, chat_id: str) -> bool | None:
+        """Whether the chat read a file on this computer; None for a chat saved before SPA
+        recorded it."""
+        return self._mark(chat_id, "read_text")
 
     def history(self, chat_id: str) -> list[Message]:
         with self._lock:

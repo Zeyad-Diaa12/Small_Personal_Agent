@@ -149,12 +149,13 @@ class Application:
         self.chats = ChatSession(
             ChatStore(folder / "chats.db"),
             emit=lambda m, p: self.server.emit(m, p),
-            load_history=lambda history, tainted, private: self.agent.load_history(
-                history, tainted, private
+            load_history=lambda history, tainted, private, read_text: self.agent.load_history(
+                history, tainted, private, read_text
             ),
             busy=lambda: self.agent.busy,
             tainted=lambda: self.agent.tainted,
             private=lambda: self.agent.private,
+            read_text=lambda: self.agent.read_text,
         )
         self.learning = LearningCoordinator(
             settings=lambda: self.settings.for_agent(),

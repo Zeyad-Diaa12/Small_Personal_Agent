@@ -172,5 +172,6 @@ def skill_tools(store: SkillStore, enabled: Callable[[], list[str]]) -> list[Too
             side_effects=("system",),
             source="skills",
             untrusted=True,  # its output can carry text from anywhere
+            private=lambda a: True,  # and the user's own data
         ),
     ]

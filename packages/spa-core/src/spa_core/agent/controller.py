@@ -249,6 +249,10 @@ class Agent:
     def private(self) -> bool:
         return self._session.private
 
+    @property
+    def read_text(self) -> bool:
+        return self._session.read_text
+
     # ---- commands -------------------------------------------------------------------------
     def submit(
         self,
@@ -382,13 +386,19 @@ class Agent:
         self._emit("agent.resumed", {})
 
     def load_history(
-        self, messages: list[Message], tainted: bool | None = None, private: bool | None = None
+        self,
+        messages: list[Message],
+        tainted: bool | None = None,
+        private: bool | None = None,
+        read_text: bool | None = None,
     ) -> None:
         """Replace the conversation the model remembers (a new or another chat)."""
         with self._lock:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with a task.")
-            self._session.load_history(messages, tainted=tainted, private=private)
+            self._session.load_history(
+                messages, tainted=tainted, private=private, read_text=read_text
+            )
         self._context.report_usage(None, self._session.history)
 
     def add_note(self, text: str) -> None:
@@ -1258,9 +1268,12 @@ class Agent:
 
     def _ask(self, tool: Tool, args: dict[str, Any], decision: Decision) -> str:
         s = self._settings()
-        app_name = str(args.get("_app_name") or "")
-        fields = args.get("_fields") or []
-        args = {k: v for k, v in args.items() if not k.startswith("_")}
+        # ``_`` names are SPA's notes about an app and its window, except when a connected
+        # server takes them as arguments of its own.
+        notes = {} if tool.server_identity else args
+        app_name = str(notes.get("_app_name") or "")
+        fields = notes.get("_fields") or []
+        args = tool.shown_args(args)
         cloud = bool(s.cloud.provider)
         details: dict[str, Any] = {
             "data_egress": tool.data_egress,
@@ -1291,7 +1304,7 @@ class Agent:
             details["app_session"] = True
         elif decision.grant and decision.grant.startswith("site:"):
             details["for_site"] = decision.grant.removeprefix("site:")
-        digest = action_digest(tool.name, tool.permission_key, args, decision.risk, s.approval_mode)
+        digest = action_digest(tool, args, decision.risk, s.approval_mode)
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled

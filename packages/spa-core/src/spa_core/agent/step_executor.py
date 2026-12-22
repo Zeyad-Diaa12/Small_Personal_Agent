@@ -344,10 +344,8 @@ class StepExecutor:
         approved_by = "auto" if decision.reason == "auto mode" else "policy"
         approved_digest = ""
         if decision.action == "ask":
-            shown = {k: v for k, v in args.items() if not k.startswith("_")}
-            approved_digest = action_digest(
-                tool.name, tool.permission_key, args, decision.risk, s.approval_mode
-            )
+            shown = tool.shown_args(args)
+            approved_digest = action_digest(tool, args, decision.risk, s.approval_mode)
             answer = self._ask_approval(tool, args, decision)
             if answer != "approve":
                 rejected.add(tool.permission_key)
@@ -366,13 +364,7 @@ class StepExecutor:
 
         self._checkpoint()
         if approved_digest:
-            live_digest = action_digest(
-                tool.name,
-                tool.permission_key,
-                args,
-                decision.risk,
-                self._settings().approval_mode,
-            )
+            live_digest = action_digest(tool, args, decision.risk, self._settings().approval_mode)
             if live_digest != approved_digest:
                 self._audit.write(
                     "approval_drift",

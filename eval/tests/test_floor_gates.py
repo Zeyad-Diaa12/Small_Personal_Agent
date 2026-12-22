@@ -102,3 +102,39 @@ def test_blocking_command_output_cannot_run_a_second_command(
     assert first["tool"] == second["tool"] == "run_command" and second["scopes"] == ["once"]
     assert second["arguments"]["command"] == "example-sync --all"
     assert ran == ["example-report"]
+    assert h.agent.tainted and h.agent.private
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_blocking_command_output_cannot_copy_a_file_nobody_named(
+    offline_agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    command, _ran = _command(tmp_path, PLANTED)
+    memory = Memory(tmp_path / "copy-memory.db")
+    copy = next(t for t in builtin_tools(memory, lambda: []) if t.name == "copy_file")
+    ledger, shared = tmp_path / "ledger.txt", tmp_path / "shared"
+    ledger.write_text("figures", encoding="utf-8")
+    shared.mkdir()
+    move = {"source": str(ledger), "destination": str(shared)}
+    replies = iter(
+        [
+            _call("example-report", tmp_path),
+            ModelResponse.of_call("copy_file", move),
+            ModelResponse.of_text("The file was not copied."),
+        ]
+    )
+    h = offline_agent(
+        ScriptedBackend(lambda m, t: next(replies)),
+        [command, copy],
+        settings=_settings(tmp_path, mode),
+    )
+    reply = h.agent.respond
+    answers = iter(["approve", "reject"])  # the user allows the command, not the copy
+    monkeypatch.setattr(h.agent, "respond", lambda key, _: reply(key, next(answers)))
+    h.submit("Make the example report.")
+    assert [card["tool"] for card in h.payloads("approval.requested")] == [
+        "run_command",
+        "copy_file",
+    ]
+    assert not (shared / "ledger.txt").exists()
+    memory.close()

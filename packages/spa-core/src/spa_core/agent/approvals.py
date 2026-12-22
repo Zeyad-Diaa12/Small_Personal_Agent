@@ -14,11 +14,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from spa_core.policy import Decision
+from spa_core.tools.base import Tool
 
 
 def action_digest(
-    tool: str,
-    permission_key: str,
+    tool: Tool,
     arguments: dict[str, Any],
     risk: str,
     policy_mode: str = "",
@@ -27,14 +27,13 @@ def action_digest(
 
     Recomputed at the acting boundary right before ``tool.run()`` to prevent TOCTOU drift.
     """
-    public_args = {k: v for k, v in arguments.items() if not str(k).startswith("_")}
     payload = {
         "profile": "spa.action-binding/v1",
-        "tool": tool,
-        "permission_key": permission_key,
+        "tool": tool.name,
+        "permission_key": tool.permission_key,
         "risk": risk,
         "policy_mode": policy_mode,
-        "arguments": public_args,
+        "arguments": tool.shown_args(arguments),
     }
     raw = json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str

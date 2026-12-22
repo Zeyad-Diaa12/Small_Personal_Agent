@@ -183,6 +183,14 @@ class Tool:
         """Whether the call sends data off this computer (a web request, an MCP server)."""
         return bool(self.data_egress) or self.sends(args)
 
+    def shown_args(self, args: dict[str, Any]) -> dict[str, Any]:
+        """What a card shows and an approval is bound to (ADR-0073). A connected server is sent
+        every argument, so all of them; in SPA's own tools ``_`` names are notes ``prepare``
+        made for SPA, which are not sent."""
+        if self.server_identity:
+            return dict(args)
+        return {k: v for k, v in args.items() if not k.startswith("_")}
+
     def describe(self) -> dict[str, Any]:
         return {
             **self.spec.to_mcp(),

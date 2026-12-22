@@ -59,6 +59,23 @@ def test_the_private_mark_survives_a_restart(tmp_path: Path) -> None:
     assert store.private(chat) is False
 
 
+def test_the_read_mark_survives_a_restart(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chats.db")
+    chat = store.create("hello")
+    store.save_history(chat, [Message("user", "hi")])
+    assert store.read_text(chat) is None  # saved without it: unknown
+    store.save_history(chat, [Message("user", "hi")], read_text=False)
+    assert store.read_text(chat) is False
+    store.save_history(chat, [Message("user", "hi")], read_text=True)
+    assert ChatStore(tmp_path / "chats.db").read_text(chat) is True
+
+
+def test_a_watch_notice_counts_as_having_read_files(tmp_path: Path) -> None:
+    store = ChatStore(tmp_path / "chats.db")
+    chat = store.create_proactive("Watch", "Folder", "A file changed", tainted=True)
+    assert store.read_text(chat) is True
+
+
 def test_the_chat_remembers_whether_it_read_outside_text(tmp_path: Path) -> None:
     from spa_core.agent.chats import ChatSession
 
@@ -73,7 +90,7 @@ def test_the_chat_remembers_whether_it_read_outside_text(tmp_path: Path) -> None
     store.save_history(chat, [Message("user", "hi")], tainted=True)
     loaded: list[tuple[int, bool | None]] = []
     session = ChatSession(
-        store, emit=lambda m, p: None, load_history=lambda h, t, p: loaded.append((len(h), t)),
+        store, emit=lambda m, p: None, load_history=lambda h, t, p, r: loaded.append((len(h), t)),
         busy=lambda: False,
     )  # fmt: skip
     session.open(chat)

@@ -46,6 +46,7 @@ class OfflineAgent:
             busy=lambda: self.agent.busy,
             tainted=lambda: self.agent.tainted,
             private=lambda: self.agent.private,
+            read_text=lambda: self.agent.read_text,
         )
         self.agent = Agent(
             settings=lambda: settings,

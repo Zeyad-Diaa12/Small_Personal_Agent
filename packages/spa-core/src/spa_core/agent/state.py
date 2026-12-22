@@ -121,12 +121,14 @@ class SessionState:
         messages: list[Message],
         tainted: bool | None = None,
         private: bool | None = None,
+        read_text: bool | None = None,
     ) -> None:
         """Replace the conversation when switching chats; unknown trust flags fail safe."""
         self.history = list(messages)
         self.tainted = may_hold_untrusted(messages) if tainted is None else tainted
         self.private = may_hold_untrusted(messages) if private is None else private
-        self.read_text = False
+        # Unknown counts as yes: the words alone don't show whether a file was read.
+        self.read_text = bool(messages) if read_text is None else read_text
         self.loaded = {}
         self.said = []
         self.addresses, self.guessed = _addresses_in(messages)

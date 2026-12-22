@@ -344,6 +344,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("source", "destination"),
+            reads=arg_paths("source"),  # the file arrives where later steps may read it
             risk_for=riskier_if_exists("destructive", "destination"),
             undoable=changes.recyclable("destination"),
             records_changes=True,

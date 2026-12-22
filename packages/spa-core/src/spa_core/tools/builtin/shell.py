@@ -109,5 +109,8 @@ def shell_tools(allowed: Callable[[], list[str]]) -> list[Tool]:
             companion_state="tool_use",
             writes=arg_paths("folder"),
             executes=lambda a: True,
+            # A command can print anything: a downloaded page or one of the user's own files.
+            untrusted=True,
+            private=lambda a: True,
         ),
     ]
