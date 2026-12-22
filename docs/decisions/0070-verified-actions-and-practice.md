@@ -87,8 +87,26 @@ nothing was sent, and the model posted it again.
   going on is what repeats the action.
 - SPA never says that nothing was sent. With no sign at all it says what it saw; with "may have
   sent" it says it could not confirm that it was sent. This replaces the sentence described above.
-- Desktop apps give no such signal, so their commit rule is unchanged.
+- In an app window SPA has no request to watch. A step there may have sent when it pressed a
+  button or link (never a tab, list or tree item, menu, check box, radio button, combo box or
+  field), or Enter with the cursor in a field, and an earlier step of the same task had put text
+  or a choice into the same window (a fill, typing, a paste, a ticked box). The press keeps the
+  word `pressed`. A press that failed or was refused counts as nothing. With nothing put into
+  the window first, it counts as nothing too, so a press that only opens a blank editor is still
+  checked.
+- Such a step never becomes a commit. SPA does not ask it to be confirmed from the window: the
+  rule that reads the window after a finishing click calls Cancel, Back and a saved draft done,
+  because the form is gone, and that would drop the warning about a claim of sending.
 
 Limits: a request sent after the page has settled is missed; a site that refuses a form on an
 ordinary page still counts as submitted; any posted form counts, also a search; a page that sends a background request during a press counts as "may have
 sent"; `browser_fill` and `browser_upload` are not watched.
+
+Limits in app windows: any button counts, also Cancel, Next or Browse, and Enter counts in any
+field, also a search box or a document, so the answer then only says that SPA could not confirm
+it; text typed into a search box counts as put into the window; once one step may have sent,
+the model is not sent back for the rest of the task; a press the app never answered counts; a
+dialog that is its own window is not linked to the window behind it; a press at a screenshot
+point, a menu item and `run_steps` are not noted; Enter is noted only where SPA knows which
+field the cursor is in (after typing or clicking into one); a fill stopped to wait for the user
+is not remembered.

@@ -344,7 +344,9 @@ class CuaDriver:
                     "Windows kept keyboard focus in another window. Bring the app you want "
                     "to use to the front, then press Continue. SPA will need to check it again."
                 ) from exc
-            raise ToolFailed(redact_text(str(exc))) from exc
+            failed = ToolFailed(redact_text(str(exc)))
+            failed.window, failed.entered = exc.window, exc.entered
+            raise failed from exc
 
     def _dispatch_inner(
         self,
@@ -428,6 +430,21 @@ class CuaDriver:
         if remote == "click":
             how = self._delivery(args, hit[0], driver_props)
         aimed = self._show_pointer(remote, args, hit[0])
+        # What this call does to the window, for the executor (ADR-0070). Worked out before the
+        # action: noting the cursor, or a hang, changes what SPA knows.
+        window = as_int(args.get("window_id")) or 0
+        cursor = self._cursor.get((as_int(args.get("pid")) or 0, window))
+        sent = "pressed" if predicates.presses(remote, args, hit[0], cursor) else ""
+        ticks = remote in ("click", "double_click") and hit[0] and hit[0].role in scene.TICKED
+        entered = bool(
+            remote == "type_text" or (remote in KEYS and predicates.pastes(args)) or ticks
+        )
+
+        def acted(text: str, images: tuple[Image, ...] = (), confirmed: bool = False) -> ToolText:
+            return ToolText(
+                text, images, confirmed=confirmed, sent=sent, window=window, entered=entered
+            )
+
         try:
             pressed = self._space(args, hit[0]) if remote == "click" and not how else None
             raw = pressed or json.loads(
@@ -440,7 +457,7 @@ class CuaDriver:
                 self._pointer_done(args, False)
             if "timed out" not in str(exc).lower():
                 raise
-            return ToolText(self._hung(remote, args, hit))
+            return acted(self._hung(remote, args, hit))
         if aimed:
             self._pointer_done(args, True)
         out = str(raw.get("text") or "(no result)")
@@ -491,14 +508,17 @@ class CuaDriver:
                     )
                 return ToolText(
                     f"Verified entry in {grounding.quote(name)}. "
-                    "Only the choice was made. Nothing submitted. Check the form."
+                    "Only the choice was made. Nothing submitted. Check the form.",
+                    window=window,
+                    entered=True,
                 )
             if remote == "click" and commit and hit[0] is not None and shown is not None:
                 out, confirmed = self._observe_commit(args, shown, hit[0], str(commit), out)
             choosing = remote == "click" and hit[0] and shown and hit[0].ref in shown.choice_refs
+            entered = entered or bool(choosing)
             if not choosing and not may_retry and grounding.NO_CHANGE in out:
                 self._note_cursor(remote, args, hit[0])
-                return ToolText(
+                return acted(
                     clip(redact_text(out))
                     + "\nThe action may have taken effect. Do not repeat it. Check the result."
                 )
@@ -542,7 +562,7 @@ class CuaDriver:
                 shown = self._look(args)
                 if shown:
                     self._looked.add(key)
-                    return ToolText(clip(redact_text(out)) + LOOKED, shown)
+                    return acted(clip(redact_text(out)) + LOOKED, shown)
         else:
             confirmed = False
         if remote == "list_windows" and isinstance(args.get("app"), str) and NONE_FOUND in out:
@@ -555,7 +575,7 @@ class CuaDriver:
         images = decode_images(raw.get("images"))
         if remote == "get_window_state" and images:
             images = self._marked(args, raw.get("structured") or {}, images)
-        return ToolText(out, images, confirmed=confirmed)
+        return acted(out, images, confirmed)
 
     def _marked(
         self, args: dict[str, Any], state: dict[str, Any], images: tuple[Image, ...]
@@ -652,7 +672,14 @@ class CuaDriver:
         form = filling.Form(
             self, args, inner, self._type or filling.unavailable, self._press or filling.unavailable
         )
-        return ToolText(clip(redact_text(filling.run(form))))
+        window = as_int(args.get("window_id")) or 0
+        try:
+            out = filling.run(form)
+        except ToolFailed as exc:
+            if form.done:  # the fields before the one it stopped at are in the window
+                exc.window, exc.entered = window, True
+            raise
+        return ToolText(clip(redact_text(out)), window=window, entered=True)
 
     def _set_last(self, key: tuple[int, int]) -> None:
         self.last = key

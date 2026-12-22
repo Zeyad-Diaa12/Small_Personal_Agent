@@ -39,9 +39,11 @@ from spa_core.tools.base import (
     Tool,
     ToolFailed,
     ToolText,
+    entered_by,
     images_of,
     is_confirmed,
     sent_by,
+    window_of,
 )
 from spa_core.tools.changes import recording
 
@@ -459,7 +461,8 @@ class StepExecutor:
         lookup = discovery(tool)
         external = requires_receipt(tool, args, decision.risk)
         verified = True
-        sent = ""  # what a press sent from a page, as far as the browser saw
+        sent = ""  # what a press may have sent, as far as the adapter saw
+        window, entered = 0, 0  # the app window acted in; the same one when text went into it
         try:
             self._checkpoint()
             # Something the user's message did not ask for, with no card approved: the tool
@@ -488,7 +491,9 @@ class StepExecutor:
                     looked = tool.risk == decision.risk == "read_only"
                     if not looked and not tool.records_changes:
                         task.repeatable = False
-            sent = sent_by(result)  # read before the result can be replaced below
+            # Read before the result can be replaced below.
+            sent, window = sent_by(result), window_of(result)
+            entered = window if entered_by(result) else 0
             if (external and not is_confirmed(result)) or unchanged_click(tool.name, str(result)):
                 verified = False
             if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
@@ -519,7 +524,8 @@ class StepExecutor:
         except ToolFailed as exc:
             if external and isinstance(exc, EffectUnknown):
                 verified = False
-            sent = sent_by(exc)
+            sent, window = sent_by(exc), window_of(exc)
+            entered = window if entered_by(exc) else 0
             result, ok = str(exc), False
         except Exception as exc:
             if external:
@@ -563,6 +569,10 @@ class StepExecutor:
                 )
 
         if task is not None:
+            # A press in an app window can only send what was put there before (ADR-0070).
+            after_entry = (
+                sent == "pressed" and window != 0 and any(s.entered == window for s in task.steps)
+            )
             task.steps.append(
                 StepTrace(
                     tool=tool.name,
@@ -590,7 +600,10 @@ class StepExecutor:
                             )
                         )
                     ),
-                    may_have_sent=sent == "requested" or (sent == "submitted" and not ok),
+                    may_have_sent=after_entry
+                    or sent == "requested"
+                    or (sent == "submitted" and not ok),
+                    entered=entered,
                     applied_fix_id=applied_fix_id,
                 )
             )

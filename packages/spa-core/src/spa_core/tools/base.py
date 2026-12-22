@@ -26,6 +26,8 @@ class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
 
     sent = ""  # what a press sent from a page before the tool failed (``sent_by``)
+    window = 0  # the app window the call acted in (``window_of``)
+    entered = False  # text or a choice went into it before the tool failed (``entered_by``)
 
 
 class EffectUnknown(ToolFailed):
@@ -55,20 +57,31 @@ class NeedsUser(Exception):
 
 class ToolText(str):
     """A tool result with optional images (ADR-0030), adapter-verified commit confirmation and
-    what a press sent from a page (ADR-0070). Everywhere else it is just its text, so logs and
+    what a press may have sent (ADR-0070). Everywhere else it is just its text, so logs and
     saved chats never see images."""
 
     images: tuple[Image, ...]
     confirmed: bool
     sent: str
+    window: int
+    entered: bool
 
     def __new__(
-        cls, text: str, images: tuple[Image, ...] = (), *, confirmed: bool = False, sent: str = ""
+        cls,
+        text: str,
+        images: tuple[Image, ...] = (),
+        *,
+        confirmed: bool = False,
+        sent: str = "",
+        window: int = 0,
+        entered: bool = False,
     ) -> ToolText:
         obj = super().__new__(cls, text)
         obj.images = tuple(images)
         obj.confirmed = bool(confirmed)
         obj.sent = sent
+        obj.window = window
+        obj.entered = entered
         return obj
 
 
@@ -82,11 +95,21 @@ def is_confirmed(result: str) -> bool:
 
 
 def sent_by(outcome: str | ToolFailed) -> str:
-    """What left a page when SPA pressed something on it, as far as the adapter saw:
-    "submitted" (a form not sent by GET), "requested" (such a form that got an error or no
-    answer, or a script's request other than GET, HEAD or OPTIONS) or "". Only that word: no
-    address, body or field value."""
+    """What a press did that could send, as far as the adapter saw. On a page: "submitted" (a
+    form not sent by GET) or "requested" (such a form that got an error or no answer, or a
+    script's request other than GET, HEAD or OPTIONS). In an app window: "pressed" (a button or
+    link, or Enter in a field). Otherwise "". Only that word: no address, body or field value."""
     return outcome.sent if isinstance(outcome, (ToolText, ToolFailed)) else ""
+
+
+def window_of(outcome: str | ToolFailed) -> int:
+    """The app window a call acted in; 0 when its adapter has none."""
+    return outcome.window if isinstance(outcome, (ToolText, ToolFailed)) else 0
+
+
+def entered_by(outcome: str | ToolFailed) -> bool:
+    """Whether the call put text or a choice into that window."""
+    return bool(isinstance(outcome, (ToolText, ToolFailed)) and outcome.entered)
 
 
 @dataclass

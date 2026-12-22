@@ -15,6 +15,9 @@ ADR-0069, ADR-0071):
   until the box shows the selected item. Button choices require a separate checked action.
 - `diffing.py` — what an action did, in words: windows that opened, dialogs that closed, hangs.
 - `driver.py` — `CuaDriver` MCP adapter, label/coordinate grounding, and delivery fallbacks.
+  Its results say which window a call acted in, whether text or a choice went in, and whether a
+  button or Enter in a field was pressed, so a claim of sending is not sent back to be redone
+  (ADR-0070).
   Before each press, typing or scroll on a control with a known place it tells the companion
   where (`computer.pointer`, a rectangle and a kind of action only, ADR-0071).
   If only a web window's frame is readable, the agent gets recovery instructions. Form filling

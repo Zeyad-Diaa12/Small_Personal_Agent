@@ -68,10 +68,12 @@ class StepTrace:
     # It could send, submit, pay or change something outside SPA (a commit, ADR-0070).
     commit: bool = False
     discovery: bool = False
-    # Something left a page, but SPA cannot say it was this or that it was taken: a script's
-    # request, a form the site refused, or one posted by a step that then failed. Trying again
-    # could send it twice.
+    # Something may have left, but SPA cannot say it was this or that it was taken: a script's
+    # request, a form the site refused or one posted by a step that then failed, or a button
+    # pressed in an app window after text went into it. Trying again could send it twice.
     may_have_sent: bool = False
+    # The app window this step put text or a choice into; 0 when it put none (ADR-0070).
+    entered: int = 0
 
 
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
