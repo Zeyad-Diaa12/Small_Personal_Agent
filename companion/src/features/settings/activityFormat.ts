@@ -71,6 +71,12 @@ export function argSummaryRows(args: unknown): ArgSummaryRow[] {
   });
 }
 
+/** What the log kept of a task's answer: the start of a short one, the size of a long one. */
+export function answerSummary(answer: unknown): string {
+  if (isHashedValue(answer)) return `Answer of ${formatCharCount(answer.chars)}`;
+  return typeof answer === "string" ? answer.slice(0, 300) : "";
+}
+
 export interface ResultSummary {
   text?: string;
   size?: string;

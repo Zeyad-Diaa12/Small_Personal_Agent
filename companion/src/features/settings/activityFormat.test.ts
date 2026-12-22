@@ -4,6 +4,7 @@
 const load = (rel: string) => import(new URL(rel, import.meta.url).href);
 const {
   LOG_DAY_OPTIONS,
+  answerSummary,
   argSummaryRows,
   entryTone,
   errorSummary,
@@ -82,7 +83,10 @@ eq(formatSent("pressed"), "Something may have been sent", "pressed");
 eq(formatSent("other"), "Something may have been sent", "unknown sent fallback");
 eq(formatSent(undefined), null, "absent sent");
 
-// 5. Long argument objects ({ chars, hash }) render as size.
+// 5. Long arguments and answers ({ chars, hash }) render as size.
+eq(answerSummary({ chars: 1234, hash: "deadbeef1234" }), "Answer of 1,234 characters", "long answer");
+eq(answerSummary("Done."), "Done.", "short answer");
+eq(answerSummary(undefined), "", "no answer");
 eq(formatArgValue({ chars: 1234, hash: "deadbeef1234" }), "1,234 characters", "hashed arg size");
 eq(formatArgValue("short.txt"), "short.txt", "short string arg");
 eq(formatArgValue({ nested: { chars: 500, hash: "001122334455" } }), '{"nested":"500 characters"}', "nested hashed arg");
