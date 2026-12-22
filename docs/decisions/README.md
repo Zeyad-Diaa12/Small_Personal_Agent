@@ -90,5 +90,6 @@ Every significant technical or design decision is recorded here as an
 | [0071](0071-spas-own-pointer.md) | SPA's own pointer for computer use | Accepted |
 | [0072](0072-resilient-recovery-anchored-context-and-verified-gates.md) | Resilient recovery, anchored context compaction, and verified gates | Accepted |
 | [0073](0073-approval-floors-sensitive-files-and-what-spa-keeps.md) | Approval floors, sensitive files and what SPA keeps | Accepted |
+| [0074](0074-memory-and-disk-budget.md) | A budget for the memory and disk SPA takes | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

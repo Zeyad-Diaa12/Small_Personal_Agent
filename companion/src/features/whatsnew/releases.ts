@@ -57,6 +57,13 @@ export const RELEASES: ReleaseNote[] = [
         tab: "computer",
         action: "Computer use",
       },
+      {
+        icon: "cpu",
+        title: "Less memory while you use it",
+        summary: "The local model could keep up to 8 GB of old prompts in memory. The limit now fits the model and your PC: at most 512 MB on a PC with 8 GB. Updates also clear the program files of the version before.",
+        tab: "model",
+        action: "Model",
+      },
     ],
   },
   {

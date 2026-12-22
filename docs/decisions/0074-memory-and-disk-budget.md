@@ -1,0 +1,107 @@
+# ADR-0074: A budget for the memory and disk SPA takes
+
+- **Status:** Accepted
+- **Date:** 2026-12-22
+- **Deciders:** project owner
+- **Related:** extends [ADR-0033](0033-hardware-aware-performance.md) (model sizing) and
+  [ADR-0058](0058-idle-standby-and-arbiter.md) (standby); [ADR-0003](0003-target-hardware-tiers.md)
+  (8 GB computers are supported), [ADR-0020](0020-packaging-distribution.md) (installer)
+
+## Context
+
+SPA sized the model, its context cache and its screenshots (ADR-0033). It did not size what
+llama-server adds while it runs:
+
+- **Old prompts.** When a different prompt arrives, llama-server puts the previous one aside in
+  system memory, so it does not have to read it again. SPA needs this: checking a task, choosing a
+  route and summarizing all interrupt the chat, and there is one slot. The default limit is
+  **8 GB on every computer**.
+- **Checkpoints.** Qwen 3.5 has a recurrent state that cannot be rewound, so llama-server saves
+  copies of it (50 MB each on the 4B model) to go back to an earlier point of a prompt. The
+  default is up to **32 per prompt**, and every prompt put aside keeps its own.
+
+On 2026-12-22 the server of the 4B model grew from 4.4 GB to 12.3 GB during the test suites, on a
+32 GB computer with 1.2 GB left free. On an 8 GB computer this pushes everything else out of
+memory. Graphics memory did not grow (4,047 to 4,053 MB).
+
+An upgrade had a similar gap on disk. The setup copies its files over the old ones, and the
+uninstaller knows only its own version's files. A file that a new version no longer has stayed on
+the disk for good.
+
+## Options considered
+
+### Option A: turn the old-prompt cache off
+- Pros: the least memory.
+- Cons: every check or summary makes the model read the whole chat again.
+
+### Option B: a lower limit only
+- Pros: one setting.
+- Cons: checkpoints fill the space. At 1 GB, two long prompts no longer fit together and each pushes
+  the other out: the model read 170,200 tokens instead of 25,629.
+
+### Option C: few checkpoints, and a limit sized from the model and the computer (chosen)
+- Pros: about the same reading as with 8 GB, in a fraction of the memory.
+- Cons: two numbers that depend on how llama.cpp works, so they are measured again when its
+  version changes.
+
+## Evidence
+
+Qwen 3.5 4B, 16k context, Vulkan, build b12870, RTX 4060 Laptop. "Growth" is the largest private
+memory of the server above its size after loading (4,419 MB). "Read" is the prompt tokens the model
+had to process; less is faster.
+
+- **Browser run:** the 150 model calls SPA really made in one pass of the browser suite, replayed.
+- **Typical chat:** one chat growing to 12,000 tokens, with one of SPA's own short checks after every
+  turn.
+- **Hard chat:** the same chat with a different 8,700-token question after every turn.
+
+| Checkpoints | Limit | Browser run: growth, read | Typical chat: growth, read | Hard chat: growth, read |
+| --- | --- | --- | --- | --- |
+| 32 (default) | 8 GB (default) | 4,355 MB, 109,800 | 4,319 MB, 23,580 | 3,048 MB, 25,629 |
+| 32 | 1 GB | | | 1,734 MB, 170,200 |
+| 1 | 8 GB | 3,105 MB, 486,029 | | 1,430 MB, 116,566 |
+| 2 | 8 GB | 3,803 MB, 202,090 | | 1,530 MB, 25,629 |
+| **6** | 1 GB (16 GB computer) | 1,739 MB, 119,230 | 1,929 MB, 23,580 | |
+| **6** | 1.7 GB (32 GB computer) | 2,410 MB, 114,849 | | 1,738 MB, 25,629 |
+
+The defaults keep growing with use, up to 8 GB; the last two rows are ceilings. Qwen 3.5 2B with the
+512 MB of an 8 GB computer read the same 23,580 tokens as with the defaults and grew 1,145 MB instead
+of 1,954. Gemma 4 E2B read the same tokens with 276 MB as with 8 GB in both chats. The browser run took
+146 s with the defaults, 146 s at 1 GB and 135 s at 1.7 GB.
+
+## Decision
+
+1. **Six checkpoints per prompt** (`CHECKPOINTS` in `runtime/sizing.py`). Every step of a task adds
+   two. With only two, the one at the end of SPA's instructions is dropped, and every new task reads the
+   instructions again. From three up, the browser run read about the same; six leaves room to spare.
+2. **The old-prompt cache holds two full prompts** of the loaded model at the chosen context: the
+   chat and the call that interrupts it. Their size comes from the GGUF header, like the rest of
+   ADR-0033. The limit is never more than
+   - a **sixteenth of the computer's memory** (512 MB on 8 GB, 1 GB on 16 GB), nor
+   - what the model leaves of the **half of the memory** SPA allows itself.
+
+   It is at least 128 MB: zero would turn the cache off. If the model file or the
+   computer's memory cannot be read, it is 512 MB.
+3. **Set as llama.cpp's own variables** (`LLAMA_ARG_CACHE_RAM`, `LLAMA_ARG_CTX_CHECKPOINTS`), not as
+   flags. A user may choose their own, older llama-server: it would stop at a flag it does not know
+   and ignores such a variable. A value the user set for the computer wins. The speed test starts
+   llama-server the same way.
+4. **The memory shown per model does not change.** The cache only uses what is left of SPA's half,
+   so it never makes a model "too big".
+5. **An upgrade clears the program files of the version before it.** After the check that closes a
+   running SPA and before the first file is copied, the setup removes the four folders under
+   `runtime` that only it writes. User data and downloaded models are in another folder
+   (`%LOCALAPPDATA%\SPA`) and are not touched. The smoke test plants old files and compares an
+   upgrade with a clean install.
+6. **A version that changes a pinned download removes the one it replaces.** Downloaded llama.cpp
+   builds are in folders named after their version. All releases so far use the same one, so there is
+   nothing to remove yet.
+
+## Consequences
+
+- SPA's memory has a known ceiling: the model, its working buffers, the limit above, and briefly one
+  more prompt while it is being put aside.
+- With 8 GB of memory and a long chat, two prompts of a larger model may not fit together. The model
+  then reads more, which costs time, not memory.
+- **Revisit triggers:** a new llama.cpp version (measure both numbers again), more than one slot, a
+  model family whose state works differently, or a context above 32k by default.

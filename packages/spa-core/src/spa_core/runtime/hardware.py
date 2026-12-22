@@ -36,7 +36,8 @@ class Hardware:
         return "T1"
 
 
-def _ram_bytes() -> int:
+def total_ram() -> int:
+    """This computer's memory in bytes; 0 when it cannot be read."""
     if sys.platform == "win32":
 
         class Status(ctypes.Structure):
@@ -111,7 +112,7 @@ def _physical_cores() -> int:
 
 
 def detect() -> Hardware:
-    ram = _ram_bytes() / GB
+    ram = total_ram() / GB
     threads = os.cpu_count() or 4
     if sys.platform == "darwin" and platform.machine() == "arm64":
         # Apple Silicon shares memory with the GPU; about two thirds is usable for a model.

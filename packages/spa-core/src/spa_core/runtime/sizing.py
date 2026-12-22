@@ -17,12 +17,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from spa_core.runtime.gguf import GgufInfo
+from spa_core.runtime.gguf import GgufError, GgufInfo
 
 MIB = 1 << 20
 # Bytes per cached value, relative to f16. q8_0 stores 32 values in 34 bytes.
 CACHE_FACTOR = {"f16": 1.0, "q8_0": 34 / 64}
 GPU_RESERVE = 1024 * MIB  # what llama.cpp leaves free on the GPU by default
+CHECKPOINTS = 6
+"""Snapshots of the state llama-server may keep per prompt, to go back to an earlier point of it
+(ADR-0074). Every step of a task adds two. Its default of 32 took 1.6 GB per prompt on the 4B
+model; with 2, the end of SPA's instructions was dropped and every new task read them again."""
+SAVED_PROMPTS = 2  # the user's chat and the call that interrupts it (routing, checking, a summary)
+RAM_SHARE = 16  # old prompts get at most this fraction of the computer's memory
+CACHE_LEAST = 128 * MIB  # below this, only the running chat would ever be kept
+CACHE_UNKNOWN = 512 * MIB  # when the model file or the computer's memory cannot be read
 
 
 @dataclass(frozen=True)
@@ -53,6 +61,8 @@ def _per_layer(value: object, n: int, default: int) -> list[int]:
 
 def shape_of(info: GgufInfo) -> Shape:
     n = info.block_count
+    if n < 1:
+        raise GgufError("This file has no model layers, so it is not a language model.")
     layer_bytes = tuple(info.layer_bytes.get(i, 0) for i in range(n))
     embd = int(info.get("embedding_length", 0) or 0)
     heads = _per_layer(info.get("attention.head_count"), n, 1)
@@ -137,15 +147,43 @@ def place(
             if used + cost > budget:
                 break
             used, n = used + cost, n + 1
-        rest = range(shape.layers - n)
-        ram = shape.cpu_bytes + shape.output_bytes + sum(shape.layer_bytes[i] for i in rest)
-        ram += kv_bytes(shape, context, kind, rest)
-        option = Placement(n, kind, used, ram)
+        option = Placement(n, kind, used, ram_bytes(shape, context, kind, n))
         if option.gpu_layers > best.gpu_layers:
             best = option
     return best
 
 
 def cpu_only(shape: Shape, context: int) -> Placement:
-    ram = shape.cpu_bytes + shape.weight_bytes + shape.output_bytes + kv_bytes(shape, context)
-    return Placement(0, "f16", 0, ram + compute_bytes(shape) + shape.state_bytes)
+    return Placement(0, "f16", 0, ram_bytes(shape, context, "f16", 0))
+
+
+def ram_bytes(shape: Shape, context: int, cache: str, gpu_layers: int) -> int:
+    """System memory the model itself takes with this many layers on the GPU."""
+    if gpu_layers > shape.layers:
+        return shape.cpu_bytes
+    rest = range(shape.layers - gpu_layers)
+    ram = shape.cpu_bytes + shape.output_bytes + sum(shape.layer_bytes[i] for i in rest)
+    ram += kv_bytes(shape, context, cache, rest)
+    return ram if gpu_layers else ram + compute_bytes(shape) + shape.state_bytes
+
+
+def saved_prompt_bytes(shape: Shape, context: int, cache: str) -> int:
+    """System memory of one full prompt that llama-server put aside: the cached tokens, the
+    recurrent state, and the checkpoints (the parts of the state that cannot be rewound)."""
+    fixed = shape.state_bytes + sum(
+        int(b * w * CACHE_FACTOR[cache])
+        for b, w in zip(shape.kv_per_token, shape.window, strict=True)
+    )
+    return kv_bytes(shape, context, cache) + shape.state_bytes + CHECKPOINTS * fixed
+
+
+def prompt_cache_bytes(
+    shape: Shape | None, context: int, cache: str, *, ram: int, model_ram: int
+) -> int:
+    """The most system memory for old prompts (ADR-0074), always above zero. Room for the chat
+    and one more prompt, but never more than a sixteenth of the computer's memory, nor than what
+    the model leaves of the half that SPA allows itself (ADR-0033)."""
+    if shape is None or ram <= 0:
+        return CACHE_UNKNOWN
+    wanted = SAVED_PROMPTS * saved_prompt_bytes(shape, context, cache)
+    return max(CACHE_LEAST, min(wanted, ram // RAM_SHARE, ram // 2 - model_ram))

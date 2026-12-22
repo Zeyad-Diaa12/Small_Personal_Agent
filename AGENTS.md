@@ -133,7 +133,9 @@ cross-step schema learning, strategy escalation, exact-action approval digest bi
 incident-to-eval / consequence-coverage gates (ADR-0072), and approval floors no setting removes
 (payments, running code, startup files), sensitive files that always ask, reads outside the allowed
 folders asked once per folder per task, computer use that stays out of SPA's own windows, and an
-activity log without file or page text, kept 30 days (ADR-0073).
+activity log without file or page text, kept 30 days (ADR-0073),
+and a budget for memory and disk: old prompts limited by the model's own size and the computer's
+memory, few checkpoints per prompt, and an upgrade that clears the version before it (ADR-0074).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 

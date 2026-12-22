@@ -2,8 +2,23 @@
 
 from __future__ import annotations
 
-from spa_core.runtime.gguf import GgufInfo
-from spa_core.runtime.sizing import GPU_RESERVE, MIB, cpu_only, kv_bytes, place, shape_of
+import pytest
+from spa_core.runtime.gguf import GgufError, GgufInfo
+from spa_core.runtime.sizing import (
+    CACHE_UNKNOWN,
+    CHECKPOINTS,
+    GPU_RESERVE,
+    MIB,
+    cpu_only,
+    kv_bytes,
+    place,
+    prompt_cache_bytes,
+    ram_bytes,
+    saved_prompt_bytes,
+    shape_of,
+)
+
+GIB = 1024 * MIB
 
 QWEN_2B = GgufInfo(
     "qwen35",
@@ -50,6 +65,12 @@ def test_kv_cache_matches_llama_cpp() -> None:
     assert all(b == 0 for b in gemma.kv_per_token[15:])  # shared with earlier layers
 
 
+def test_a_file_without_a_language_model_is_refused() -> None:
+    """A vision file is a GGUF file too, and a user can pick it by mistake."""
+    with pytest.raises(GgufError, match="layers"):
+        shape_of(GgufInfo("clip", {"clip.projector_type": "qwen3vl_merger"}, 1))
+
+
 def test_q8_cache_is_about_half() -> None:
     qwen = shape_of(QWEN_2B)
     assert kv_bytes(qwen, 16384, "q8_0") == int(192 * MIB * 34 / 64)
@@ -77,3 +98,55 @@ def test_vision_takes_its_share_first() -> None:
     free = 2900 * MIB
     assert place(qwen, 16384, free).gpu_layers == 25
     assert place(qwen, 16384, free, extra_gpu=900 * MIB).gpu_layers < 25
+
+
+def test_the_system_memory_of_a_model_follows_its_gpu_layers() -> None:
+    qwen = shape_of(QWEN_2B)
+    whole, some = place(qwen, 16384, 8 * GIB), place(qwen, 65536, GPU_RESERVE + 900 * MIB)
+    assert ram_bytes(qwen, 16384, "f16", whole.gpu_layers) == whole.ram_bytes == qwen.cpu_bytes
+    assert ram_bytes(qwen, 65536, some.cache, some.gpu_layers) == some.ram_bytes
+    assert ram_bytes(qwen, 16384, "f16", 0) == cpu_only(qwen, 16384).ram_bytes
+    assert ram_bytes(qwen, 16384, "f16", 99) == qwen.cpu_bytes  # SPA's "every layer"
+
+
+# ---- old prompts kept in memory (ADR-0074) ---------------------------------------------------
+def test_a_saved_prompt_is_its_cache_its_state_and_its_checkpoints() -> None:
+    qwen = shape_of(QWEN_2B)
+    assert (
+        saved_prompt_bytes(qwen, 16384, "f16") == 192 * MIB + (1 + CHECKPOINTS) * qwen.state_bytes
+    )
+    assert saved_prompt_bytes(qwen, 16384, "q8_0") < saved_prompt_bytes(qwen, 16384, "f16")
+    # A sliding-window layer cannot go back either: its window is in every checkpoint.
+    gemma = shape_of(GEMMA_E2B)
+    window = sum(b * w for b, w in zip(gemma.kv_per_token, gemma.window, strict=True))
+    assert window > 0
+    full = kv_bytes(gemma, 16384)
+    assert saved_prompt_bytes(gemma, 16384, "f16") == full + CHECKPOINTS * window
+
+
+def test_the_prompt_cache_holds_the_chat_and_one_more_prompt() -> None:
+    qwen = shape_of(QWEN_2B)
+    roomy = prompt_cache_bytes(qwen, 16384, "f16", ram=64 * GIB, model_ram=0)
+    assert roomy == 2 * saved_prompt_bytes(qwen, 16384, "f16")
+
+
+def test_the_prompt_cache_never_outgrows_the_computer() -> None:
+    qwen = shape_of(QWEN_2B)
+    big = 262144  # a chat memory far past what these computers should give to old prompts
+    for ram in (4, 8, 16, 32, 64):
+        room = prompt_cache_bytes(qwen, big, "f16", ram=ram * GIB, model_ram=0)
+        assert 0 < room <= ram * GIB // 16
+    # A model that already takes nearly half the memory leaves less for old prompts, never none.
+    tight = prompt_cache_bytes(qwen, big, "f16", ram=16 * GIB, model_ram=int(7.7 * GIB))
+    assert 0 < tight < 16 * GIB // 16
+    full = prompt_cache_bytes(qwen, big, "f16", ram=16 * GIB, model_ram=12 * GIB)
+    assert 0 < full <= tight
+
+
+def test_an_unknown_model_or_computer_still_gets_a_limit() -> None:
+    """0 would turn the cache off and -1 would remove the limit: neither may come out."""
+    qwen = shape_of(QWEN_2B)
+    assert prompt_cache_bytes(None, 16384, "f16", ram=0, model_ram=0) == CACHE_UNKNOWN
+    assert prompt_cache_bytes(None, 16384, "f16", ram=8 * GIB, model_ram=0) == CACHE_UNKNOWN
+    unknown_ram = prompt_cache_bytes(qwen, 262144, "f16", ram=0, model_ram=0)
+    assert unknown_ram == CACHE_UNKNOWN
