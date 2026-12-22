@@ -9,7 +9,7 @@ import sys
 from collections.abc import Iterator, Set
 from pathlib import Path
 
-from spa_core.storage.audit import log_files, rewrite_file
+from spa_core.storage.audit import all_log_files
 
 CATEGORIES = ("models", "history", "preferences")
 
@@ -75,8 +75,7 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
                 files += [folder / name for name in ("models", "runtime")]
                 files += [folder / name for name in ("performance.json", "speed-test.log")]
             if "history" in choices:
-                logs = log_files(folder / "audit.jsonl")
-                files += [*logs, *map(rewrite_file, logs), folder / "llama-server.log"]
+                files += [*all_log_files(folder / "audit.jsonl"), folder / "llama-server.log"]
                 files += [
                     folder / (db + suffix)
                     for db in ("chats.db", "memory.db")

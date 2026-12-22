@@ -103,6 +103,7 @@ class Application:
         self._hold_lock = threading.Lock()
         self._task_hold: AbstractContextManager[None] | None = None
         self._started = False
+        self._tidying: threading.Thread | None = None
         self.mcp = McpManager(
             lambda m, p: self.server.emit(m, p),
             self.secrets,
@@ -148,8 +149,9 @@ class Application:
             ],
             settings=lambda: self.settings,
         )
+        self.chat_store = ChatStore(folder / "chats.db")
         self.chats = ChatSession(
-            ChatStore(folder / "chats.db"),
+            self.chat_store,
             emit=lambda m, p: self.server.emit(m, p),
             load_history=lambda history, tainted, private, read_text: self.agent.load_history(
                 history, tainted, private, read_text
@@ -1123,7 +1125,8 @@ class Application:
         port = await self.server.start(port)
         write_connection(self.folder / "connection.json", port, self.server)
         self.audit.write("core_started", port=port, version=__version__)
-        threading.Thread(target=self._tidy_log, daemon=True, name="spa-log").start()
+        self._tidying = threading.Thread(target=self._tidy_log, daemon=True, name="spa-log")
+        self._tidying.start()
         print(f"spa-core {__version__} listening on 127.0.0.1:{port}", flush=True)
         self.restart_model()
         enabled_mcp = {server.identity() for server in self.settings.mcp_servers if server.enabled}
@@ -1143,7 +1146,13 @@ class Application:
         await self.shutdown()
 
     def _tidy_log(self) -> None:
-        """Drop log entries past the age the user chose: at start, then once a day (ADR-0073)."""
+        """What SPA keeps, looked after in the background: old data is cleaned once after an
+        upgrade, then log entries past the chosen age go, at start and once a day (ADR-0073)."""
+        try:
+            if not self.chat_store.cleaned() and self.audit.upgrade(self._closing):
+                self.chat_store.clean(self._closing)
+        except Exception as exc:  # SPA works meanwhile, and the next start tries again
+            self.audit.write("cleanup_failed", error=type(exc).__name__)
         while True:
             self.audit.prune(self.settings.log_days)
             if self._closing.wait(LOG_TIDY_SECONDS):
@@ -1164,6 +1173,8 @@ class Application:
         )
         await self.server.close()
         await asyncio.to_thread(self.proactive.wait_analysis)
+        if self._tidying:
+            await asyncio.to_thread(self._tidying.join, 10.0)
         if not self.agent.busy:
             self.memory.close()
             self.chats.close()

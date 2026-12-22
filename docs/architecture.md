@@ -73,7 +73,8 @@ Layers from top to bottom. A module imports only from its own layer or the layer
      what was decided, sizes and short hashes, not the text of files, pages or commands, and
      `storage/redact.py` masks key shapes in it, in chats and in saved lessons (ADR-0073). It
      rotates at 5 MB over four files, drops entries older than the `log_days` setting and can
-     be cleared by the user (`audit.clear`).
+     be cleared by the user (`audit.clear`). What an earlier version saved is masked once, in
+     the background after the first start; Undo records are left as they are.
 4. Every step is emitted as an event (`tool.started`, `approval.requested`,
    `task.completed`, …). The companion turns these events into what the character does.
 5. On the way out, `agent/chats.py` stores the events the chat shows with the open chat

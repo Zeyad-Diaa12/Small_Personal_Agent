@@ -34,7 +34,14 @@ def test_selected_categories_leave_other_data(tmp_path: Path) -> None:
 def test_every_log_file_goes_with_the_history(tmp_path: Path) -> None:
     local, roaming = tmp_path / "local", tmp_path / "roaming"
     core = local / "SPA"
-    names = ("audit.jsonl", "audit.1.jsonl", "audit.2.jsonl", "audit.3.jsonl", "audit.jsonl.tmp")
+    names = (
+        "audit.jsonl",
+        "audit.1.jsonl",
+        "audit.2.jsonl",
+        "audit.3.jsonl",
+        "audit.jsonl.tmp",
+        "audit.1.jsonl.new",
+    )
     logs = [_put(core / name) for name in names]
     remove_preview_data(local, roaming, {"history"})
     assert not any(p.exists() for p in logs)

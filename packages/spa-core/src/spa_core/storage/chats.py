@@ -51,6 +51,11 @@ INDEXED = {
 }
 NOT_INDEXED_TOOLS = frozenset({"recall_chat"})
 RECALL_VERSION = "1"  # bump to rebuild every chat's index on the next start
+_CREATE_RECALL = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS recall USING fts5("
+    "text, chat_id UNINDEXED, speaker UNINDEXED, time UNINDEXED,"
+    " tokenize = 'unicode61 remove_diacritics 2')"
+)
 
 
 def index_entry(method: str, params: dict[str, Any]) -> tuple[str, str] | None:
@@ -105,13 +110,30 @@ def _kept_json(text: str) -> str:
     return text if kept == parsed else json.dumps(kept, ensure_ascii=False)
 
 
-def _kept_message(m: Message) -> dict[str, Any]:
-    """A message as the chat keeps it, keys masked (ADR-0073)."""
-    data = scrub_value(message_to_dict(m))
-    for kept, call in zip(data["tool_calls"], m.tool_calls, strict=True):
-        if call.raw_arguments is not None:
-            kept["raw"] = _kept_json(call.raw_arguments)
+def _kept_dict(message: dict[str, Any]) -> dict[str, Any]:
+    """A saved message with its keys masked (ADR-0073)."""
+    data = scrub_value(message)
+    calls = zip(data.get("tool_calls") or [], message.get("tool_calls") or [], strict=True)
+    for kept, call in calls:
+        if isinstance(call.get("raw"), str):
+            kept["raw"] = _kept_json(call["raw"])
     return data
+
+
+def _kept_message(m: Message) -> dict[str, Any]:
+    """A message as the chat keeps it."""
+    return _kept_dict(message_to_dict(m))
+
+
+def _masked(kind: str, payload: str) -> str:
+    """A saved ``event`` or ``history`` row with its keys masked; a row that can't be read
+    stays as it is."""
+    try:
+        data = json.loads(payload)
+        kept = scrub_value(data) if kind == "event" else [_kept_dict(m) for m in data]
+    except (ValueError, TypeError, AttributeError):
+        return payload
+    return payload if kept == data else json.dumps(kept, ensure_ascii=False)
 
 
 def title_from(text: str) -> str:
@@ -163,11 +185,7 @@ class ChatStore:
             existed = self._db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recall'"
             ).fetchone()
-            self._db.execute(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS recall USING fts5("
-                "text, chat_id UNINDEXED, speaker UNINDEXED, time UNINDEXED,"
-                " tokenize = 'unicode61 remove_diacritics 2')"
-            )
+            self._db.execute(_CREATE_RECALL)
         except sqlite3.OperationalError:
             return False
         row = self._db.execute("SELECT value FROM meta WHERE key = 'recall_version'").fetchone()
@@ -180,16 +198,15 @@ class ChatStore:
         rows = self._db.execute(
             "SELECT seq, chat_id, payload FROM items WHERE kind = 'event' ORDER BY seq"
         ).fetchall()
-        for seq, chat_id, payload in rows:
-            event = json.loads(payload)
-            method, params = event.get("method", ""), event.get("params") or {}
-            self._index(seq, chat_id, method, params, int(event.get("time") or 0))
-        self._db.execute(
-            "INSERT INTO meta (key, value) VALUES ('recall_version', ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (RECALL_VERSION,),
-        )
+        for row in rows:
+            self._index_row(*row)
+        self._set_meta("recall_version", RECALL_VERSION)
         self._db.commit()
+
+    def _index_row(self, seq: int, chat_id: str, payload: str) -> None:
+        event = json.loads(payload)
+        method, params = event.get("method", ""), event.get("params") or {}
+        self._index(seq, chat_id, method, params, int(event.get("time") or 0))
 
     def _index(
         self, seq: int, chat_id: str, method: str, params: dict[str, Any], time_ms: int
@@ -200,6 +217,83 @@ class ChatStore:
                 "INSERT INTO recall (rowid, text, chat_id, speaker, time) VALUES (?, ?, ?, ?, ?)",
                 (seq, entry[1], chat_id, entry[0], time_ms),
             )
+
+    # ---- the one-time clean-up (ADR-0073) ------------------------------------------------------
+    def cleaned(self) -> bool:
+        return self._meta("cleaned") == "done"
+
+    def clean(self, stop: threading.Event) -> bool:
+        """Once: mask keys in what was saved before keys were masked, index it again and write
+        the file anew, so nothing stays in freed space. Rows change one at a time, so chats stay
+        usable, and it goes on where it stopped. Undo records stay as they are. True when done."""
+        state = self._meta("cleaned")
+        if state == "done":
+            return True
+        seq = int(state or 0)
+        while True:
+            if stop.is_set():
+                return False
+            with self._tx():
+                row = self._db.execute(
+                    "SELECT seq, kind, payload FROM items WHERE seq > ?"
+                    " AND kind IN ('event', 'history') ORDER BY seq LIMIT 1",
+                    (seq,),
+                ).fetchone()
+                if row is None:
+                    break
+                seq, kind, payload = row
+                kept = _masked(kind, payload)
+                if kept != payload:
+                    self._db.execute("UPDATE items SET payload = ? WHERE seq = ?", (kept, seq))
+                self._set_meta("cleaned", str(seq))
+        with self._tx():
+            for chat_id, title in self._db.execute("SELECT id, title FROM chats").fetchall():
+                if (kept := scrub(title)) != title:
+                    self._db.execute("UPDATE chats SET title = ? WHERE id = ?", (kept, chat_id))
+        if self.recall_ready and not self._index_again(stop):
+            return False
+        with self._lock:
+            self._db.execute("VACUUM")
+            if self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                return False  # another program is reading the file: next start
+        with self._tx():
+            self._set_meta("cleaned", "done")
+        return True
+
+    def _index_again(self, stop: threading.Event) -> bool:
+        """Make the recall index anew from the stored events: dropping it takes the old text
+        with it."""
+        with self._tx():
+            self._db.execute("DROP TABLE IF EXISTS recall")
+            self._db.execute(_CREATE_RECALL)
+            last = self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM items").fetchone()[0]
+        seq = 0
+        while not stop.is_set():
+            with self._tx():
+                rows = self._db.execute(
+                    "SELECT seq, chat_id, payload FROM items WHERE kind = 'event'"
+                    " AND seq > ? AND seq <= ? ORDER BY seq LIMIT 100",
+                    (seq, last),
+                ).fetchall()
+                for seq, chat_id, payload in rows:
+                    with contextlib.suppress(ValueError, TypeError, AttributeError):
+                        self._index_row(seq, chat_id, payload)
+            if not rows:
+                return True
+        return False
+
+    def _meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def _set_meta(self, key: str, value: str) -> None:
+        """Inside a transaction."""
+        self._db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
 
     # ---- chats ---------------------------------------------------------------------------------
     def create(self, title: str) -> str:
