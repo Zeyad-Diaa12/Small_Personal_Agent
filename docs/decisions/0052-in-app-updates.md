@@ -40,8 +40,10 @@ Options considered for where the update information lives:
 2. **Signing.** Tauri's updater key (minisign), separate from the Windows code-signing
    certificate, which is still on hold.
    - The maintainer generates the key pair and keeps the private key and its password as the
-     repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. They
-     are never committed, printed or sent anywhere else.
+     secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. They are never
+     committed, printed or sent anywhere else. The signing job runs in the GitHub environment
+     `release-signing` (not in the build job), so the maintainer should create that environment,
+     limit it to tags matching `v*`, move both secrets there, and delete the repository copies.
    - The public key is in `tauri.conf.json`. SPA installs only an installer whose signature
      matches it.
    - CI signs the installer with `tauri signer sign --app-version <version>` after the smoke test
