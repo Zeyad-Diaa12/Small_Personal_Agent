@@ -5,6 +5,7 @@ const load = (rel: string) => import(new URL(rel, import.meta.url).href);
 const {
   LOG_DAY_OPTIONS,
   answerSummary,
+  entryNote,
   argSummaryRows,
   entryTone,
   errorSummary,
@@ -87,6 +88,9 @@ eq(formatSent(undefined), null, "absent sent");
 eq(answerSummary({ chars: 1234, hash: "deadbeef1234" }), "Answer of 1,234 characters", "long answer");
 eq(answerSummary("Done."), "Done.", "short answer");
 eq(answerSummary(undefined), "", "no answer");
+eq(entryNote({ kind: "task_completed", answer: "Done." }), "Done.", "a finished task shows its answer");
+eq(entryNote({ kind: "cleanup_failed", part: "chats" }).includes("saved chats"), true, "what was not cleaned");
+eq(entryNote({ kind: "tool_result", answer: "x" }), "", "other entries have no note");
 eq(formatArgValue({ chars: 1234, hash: "deadbeef1234" }), "1,234 characters", "hashed arg size");
 eq(formatArgValue("short.txt"), "short.txt", "short string arg");
 eq(formatArgValue({ nested: { chars: 500, hash: "001122334455" } }), '{"nested":"500 characters"}', "nested hashed arg");

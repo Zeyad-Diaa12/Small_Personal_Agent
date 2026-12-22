@@ -77,6 +77,14 @@ export function answerSummary(answer: unknown): string {
   return typeof answer === "string" ? answer.slice(0, 300) : "";
 }
 
+/** What an entry says in words of its own, below its kind. */
+export function entryNote(entry: Record<string, unknown>): string {
+  if (entry.kind === "task_completed") return answerSummary(entry.answer);
+  if (entry.kind !== "cleanup_failed") return "";
+  const where = entry.part === "chats" ? "saved chats" : "older activity";
+  return `SPA could not finish hiding keys in ${where}. It tries again within a day, or when SPA starts.`;
+}
+
 export interface ResultSummary {
   text?: string;
   size?: string;

@@ -4,7 +4,7 @@
   import Icon from "../../../ui/Icon.svelte";
   import {
     LOG_DAY_OPTIONS,
-    answerSummary,
+    entryNote,
     argSummaryRows,
     entryTone,
     errorSummary,
@@ -180,7 +180,7 @@
             {#if sentText}<span class="sent-badge">{sentText}</span>{/if}
           </div>
           {#if e.text}<div>{e.text}</div>{/if}
-          {#if e.kind === "task_completed" && e.answer}<div class="answer">{answerSummary(e.answer)}</div>{/if}
+          {#if entryNote(e)}<div class="answer">{entryNote(e)}</div>{/if}
           {#if e.reason}<div class="muted">{e.reason}</div>{/if}
           {#if args.length}
             <div class="args mono">
