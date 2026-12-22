@@ -129,7 +129,7 @@
             <code class="arg-v">{[label(a.tool), ...rows.map(([k, v]) => `${k}: ${v}`)].join(" · ")}</code>
           </div>
         {:else}
-          {#each prettyRows as row (row.key)}
+          {#each prettyRows as row}
             <div class="arg-entry" class:multiline={row.multiline}>
               <span class="arg-k">{row.key}</span>
               {#if row.multiline}

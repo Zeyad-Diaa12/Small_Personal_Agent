@@ -53,7 +53,7 @@
   function hasDetails(item: ChatItem): boolean {
     if (item.kind !== "tool") return false;
     return Boolean(
-      (item.args && Object.keys(item.args).some((k) => !k.startsWith("_"))) ||
+      (item.args && Object.keys(item.args).length) ||
         item.output ||
         item.detail,
     );
@@ -173,7 +173,7 @@
                     <div class="detail-block">
                       <span class="detail-label">Arguments</span>
                       <div class="arg-rows">
-                        {#each argList as row (row.key)}
+                        {#each argList as row}
                           <div class="arg-row" class:multiline={row.multiline}>
                             <span class="arg-k">{row.key}</span>
                             {#if row.multiline}

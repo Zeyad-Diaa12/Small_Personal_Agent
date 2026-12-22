@@ -4,7 +4,7 @@
 import type { ChatItem } from "../../core/types";
 
 const load = (rel: string) => import(new URL(rel, import.meta.url).href);
-const { formatDuration, formattedArgs, groupChatRows, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
+const { argRows, formatDuration, formattedArgs, groupChatRows, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
 
 function eq(actual: unknown, expected: unknown, what: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -36,13 +36,17 @@ eq(
   "string array summary",
 );
 
-// 2. Pretty-printed arguments hide internal keys and flag nested JSON as multiline.
+// 2. Every argument the core sends is shown, under its own name (ADR-0073): the core has already
+// taken out SPA's internal notes, so a name with a leading underscore is really sent.
 const args = formattedArgs({
   to: "user@example.com",
   payload: { subject: "Hello", body: "World" },
-  _internal: "hidden",
+  _note: "for Alex Doe",
+  reply_to: "",
 });
-eq(args.length, 2, "internal keys excluded");
+eq(args.map((a) => a.key), ["to", "payload", "_note", "reply to"], "no argument is left out");
+eq(argRows({ _note: "for Alex Doe" }), [["_note", "for Alex Doe"]], "one-line rows show it too");
+eq(summarizeToolCall("service__post", { _note: "for Alex Doe" }), "for Alex Doe", "and the step summary");
 eq(args[0].multiline, false, "short scalar single-line");
 eq(args[1].multiline, true, "nested object multiline");
 ok(args[1].value.includes('\n  "subject": "Hello"'), "nested object pretty-printed");

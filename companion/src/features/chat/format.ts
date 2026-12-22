@@ -52,10 +52,16 @@ export function when(ms: number): string {
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 
-/** An approval's arguments as [name, value] rows. */
+/** An argument's name to read. One that starts with an underscore stays as it is: SPA's own notes
+ * never reach the companion, so it is really sent and must not look like something else. */
+function argName(key: string): string {
+  return key.startsWith("_") ? key : key.replaceAll("_", " ");
+}
+
+/** An approval's arguments as [name, value] rows, every one of them (ADR-0073). */
 export function argRows(args: Record<string, unknown>): [string, string][] {
-  return Object.entries(args).filter(([key]) => !key.startsWith("_"))
-    .map(([k, v]) => [k.replaceAll("_", " "), typeof v === "string" ? v : JSON.stringify(v)]);
+  return Object.entries(args)
+    .map(([k, v]) => [argName(k), typeof v === "string" ? v : JSON.stringify(v)]);
 }
 
 export interface FormattedArg {
@@ -68,16 +74,15 @@ export interface FormattedArg {
 export function formattedArgs(args: Record<string, unknown> | undefined): FormattedArg[] {
   if (!args || typeof args !== "object") return [];
   return Object.entries(args)
-    .filter(([key]) => !key.startsWith("_"))
     .map(([key, v]) => {
       if (typeof v === "string") {
-        return { key: key.replaceAll("_", " "), value: v, multiline: v.includes("\n") || v.length > 72 };
+        return { key: argName(key), value: v, multiline: v.includes("\n") || v.length > 72 };
       }
       if (v !== null && typeof v === "object") {
         const pretty = JSON.stringify(v, null, 2);
-        return { key: key.replaceAll("_", " "), value: pretty, multiline: pretty.includes("\n") || pretty.length > 60 };
+        return { key: argName(key), value: pretty, multiline: pretty.includes("\n") || pretty.length > 60 };
       }
-      return { key: key.replaceAll("_", " "), value: String(v), multiline: false };
+      return { key: argName(key), value: String(v), multiline: false };
     });
 }
 
@@ -89,8 +94,8 @@ const FILE_TOOLS = new Set([
 /** Clean, human-readable one-line summary for a tool call header (never mid-JSON gibberish). */
 export function summarizeToolCall(tool: string, args: Record<string, unknown> | undefined): string {
   if (!args || typeof args !== "object") return "";
-  const cleanEntries = Object.entries(args).filter(([k]) => !k.startsWith("_"));
-  if (!cleanEntries.length) return "";
+  const entries = Object.entries(args);
+  if (!entries.length) return "";
 
   if (tool === "run_command" && typeof args.command === "string") {
     return headOf(args.command, 64);
@@ -111,9 +116,9 @@ export function summarizeToolCall(tool: string, args: Record<string, unknown> | 
 
   // Extract meaningful hints from nested MCP tool payloads (e.g. tools: [{tool_slug/name, ...}]).
   const hints: string[] = [];
-  for (const [k, v] of cleanEntries) {
+  for (const [k, v] of entries) {
     if (typeof v === "string" && v.trim()) {
-      hints.push(cleanEntries.length === 1 ? headOf(v.trim(), 56) : `${k}: ${headOf(v.trim(), 28)}`);
+      hints.push(entries.length === 1 ? headOf(v.trim(), 56) : `${k}: ${headOf(v.trim(), 28)}`);
     } else if (typeof v === "number" || typeof v === "boolean") {
       hints.push(`${k}: ${v}`);
     } else if (Array.isArray(v) && v.length > 0) {
@@ -144,7 +149,7 @@ export function summarizeToolCall(tool: string, args: Record<string, unknown> | 
     if (hints.length >= 2) break;
   }
   if (hints.length) return headOf(hints.join(" · "), 64);
-  return `${cleanEntries.length} arg${cleanEntries.length === 1 ? "" : "s"}`;
+  return `${entries.length} arg${entries.length === 1 ? "" : "s"}`;
 }
 
 /** Human-friendly duration label for completed steps ("420ms", "1.8s"). */
