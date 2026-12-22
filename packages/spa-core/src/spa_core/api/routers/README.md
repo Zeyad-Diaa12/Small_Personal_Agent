@@ -6,7 +6,7 @@ Focused JSON-RPC route groups split by domain (ADR-0013, ADR-0025):
   `task.*`, `agent.*` (the kill switch also pauses watches), `chats.*`, `tasks.undo` (alias
   `task.undo`, optional `chat_id`), `tasks.undoable`.
 - `settings_rpc.py` — `settings.*` (including `settings.patch`), `approvals.set_mode`,
-  `tools.list`, `audit.tail`.
+  `tools.list`, `audit.tail`, `audit.clear`.
 - `memory_rpc.py` — `memory.*`, `profile.*`, `defaults.*`.
 - `model_rpc.py` — `model.*` (including `model.warm`), `cloud.*`.
 - `resource_rpc.py` — `runtime.resources`.

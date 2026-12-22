@@ -33,7 +33,7 @@ Later, **Settings → Getting started** shows a checklist of what is left, and *
 ## 4. Try your first task
 
 - Double-click the character to open chat. Try “Give me three ideas for a quick lunch” or “Draft a friendly reminder about tomorrow’s meeting.” Press **Enter** to send.
-- In **Manual** mode, review an approval card when SPA asks to use a tool. Use **Settings → Allowed folders** to manage where it may work. Outside them SPA asks before it reads, once per folder and task, unless you typed or attached the file yourself. Files that hold keys, such as `.env`, ask every time. **Settings → Activity log** shows tool use and approvals.
+- In **Manual** mode, review an approval card when SPA asks to use a tool. Use **Settings → Allowed folders** to manage where it may work. Outside them SPA asks before it reads, once per folder and task, unless you typed or attached the file yourself. Files that hold keys, such as `.env`, ask every time. **Settings → Activity log** shows tool use and approvals. It keeps what was decided and how big things were, not the text of your files or pages, hides keys and passwords, and drops entries after 30 days unless you choose another time.
 - Use the chat controls to pause or stop a task. The global **Ctrl+Alt+Shift+K** shortcut stops the agent by default; you can change it in **Settings → Shortcuts**. Choose **Quit SPA** from the character’s right-click menu when you want it to exit.
 - Ordinary local chats work offline after setup. Web tools and remote integrations require their own connection. You can revisit this walkthrough under **Settings → Getting started**.
 

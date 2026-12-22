@@ -124,6 +124,7 @@ MAX_USER_SITES = 200
 EFFORT_MODES = ("off", "auto", "always")  # ADR-0056
 PROACTIVITY_LEVELS = ("off", "notice", "suggest", "act")  # ADR-0060, ADR-0061
 DEFAULT_IDLE_UNLOAD, MAX_IDLE_UNLOAD = 15, 24 * 60  # minutes; 0 = stay loaded (ADR-0058)
+LOG_DAYS, DEFAULT_LOG_DAYS = (7, 30, 90, 0), 30  # activity log age; 0 = no limit (ADR-0073)
 _CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -209,6 +210,8 @@ class Settings:
     quiet_hours_enabled: bool = True
     quiet_hours_start: str = "22:00"
     quiet_hours_end: str = "08:00"
+    # ADR-0073: days an entry stays in the activity log; 0 = no age limit.
+    log_days: int = DEFAULT_LOG_DAYS
 
     def __post_init__(self) -> None:
         self.max_steps = max(1, min(int(self.max_steps), MAX_STEPS))
@@ -231,6 +234,8 @@ class Settings:
         self.quiet_hours_enabled = self.quiet_hours_enabled is not False
         self.quiet_hours_start = clock_time(self.quiet_hours_start, "22:00")
         self.quiet_hours_end = clock_time(self.quiet_hours_end, "08:00")
+        if type(self.log_days) is not int or self.log_days not in LOG_DAYS:
+            self.log_days = DEFAULT_LOG_DAYS
         self.local_apps = clean_app_names(self.local_apps)
         self.browser_use = self.browser_use is True
         if self.browser not in BROWSERS:

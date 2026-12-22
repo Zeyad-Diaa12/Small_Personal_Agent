@@ -68,6 +68,8 @@ from spa_core.tools.builtin.browser import browser_tools
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
+LOG_TIDY_SECONDS = 24 * 3600.0  # how often old log entries are dropped while SPA runs
+
 
 class Application:
     """Composition root owning settings, storage, domain services, the agent, and RPC."""
@@ -400,6 +402,8 @@ class Application:
             self.settings = new
             self.settings_revision = uuid.uuid4().hex
             self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
+            if old.log_days != new.log_days:
+                self.audit.prune(new.log_days)
             self.models.switch_model(old, new)
             self.mcp_service.reconcile_secrets_on_settings_change(
                 old, new, connected_id=connected_id
@@ -1119,6 +1123,7 @@ class Application:
         port = await self.server.start(port)
         write_connection(self.folder / "connection.json", port, self.server)
         self.audit.write("core_started", port=port, version=__version__)
+        threading.Thread(target=self._tidy_log, daemon=True, name="spa-log").start()
         print(f"spa-core {__version__} listening on 127.0.0.1:{port}", flush=True)
         self.restart_model()
         enabled_mcp = {server.identity() for server in self.settings.mcp_servers if server.enabled}
@@ -1136,6 +1141,13 @@ class Application:
                 signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
         await stop.wait()
         await self.shutdown()
+
+    def _tidy_log(self) -> None:
+        """Drop log entries past the age the user chose: at start, then once a day (ADR-0073)."""
+        while True:
+            self.audit.prune(self.settings.log_days)
+            if self._closing.wait(LOG_TIDY_SECONDS):
+                return
 
     async def shutdown(self) -> None:
         self._closing.set()

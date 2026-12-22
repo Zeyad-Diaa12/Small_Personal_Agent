@@ -169,14 +169,18 @@ def test_audit_slice_reads_only_new_entries(tmp_path: Path) -> None:
         json.dumps({"kind": "tool_check", "decision": "deny", "tool": "old"}) + "\n",
         encoding="utf-8",
     )
-    offset = desktop.log_offset(audit)
+    mark = desktop.audit_mark(audit)
     with audit.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"kind": "last_answer", "reason": "this is the step limit"}) + "\n")
         fh.write("not json\n")
         fh.write(json.dumps({"kind": "tool_result", "tool": "browser_click", "ok": True}) + "\n")
-    rows = desktop.read_audit_since(audit, offset)
+    rows = desktop.read_audit_since(audit, mark)
     assert [r["kind"] for r in rows] == ["last_answer", "tool_result"]
-    assert desktop.read_audit_since(tmp_path / "missing.jsonl", 0) == []
+    assert desktop.read_audit_since(tmp_path / "missing.jsonl", (0, 0)) == []
+    audit.replace(tmp_path / "audit.1.jsonl")  # the log rotated during the task
+    audit.write_text(json.dumps({"kind": "task_completed"}) + "\n", encoding="utf-8")
+    rows = desktop.read_audit_since(audit, mark)
+    assert [r["kind"] for r in rows] == ["last_answer", "tool_result", "task_completed"]
 
 
 def test_matching_digits_in_a_different_number_are_not_a_correct_result() -> None:

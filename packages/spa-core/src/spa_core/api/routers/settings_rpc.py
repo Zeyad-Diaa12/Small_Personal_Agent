@@ -155,6 +155,15 @@ def set_approval_mode(app: SettingsApi, params: dict[str, Any]) -> dict[str, Any
     return {"mode": mode}
 
 
+def clear_log(app: SettingsApi) -> dict[str, Any]:
+    """Remove the activity log (ADR-0073). Only the user asks for this: no tool can."""
+    try:
+        app.audit.clear()
+    except OSError as exc:
+        raise RpcError(-32000, str(exc)) from exc
+    return {"ok": True}
+
+
 def register(server: EventServer, app: SettingsApi) -> None:
     h = server.handle
     h("settings.get", lambda p: app.settings.to_dict())
@@ -164,3 +173,4 @@ def register(server: EventServer, app: SettingsApi) -> None:
     h("approvals.set_mode", lambda p: set_approval_mode(app, p))
     h("tools.list", lambda p: tools_list(app))
     h("audit.tail", lambda p: {"entries": app.audit.tail(int(p.get("n", 100)))})
+    h("audit.clear", lambda p: clear_log(app))

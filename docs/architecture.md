@@ -69,7 +69,11 @@ Layers from top to bottom. A module imports only from its own layer or the layer
    - asks `policy.decide` whether to allow, ask or deny;
    - when the answer is "ask", opens an approval card (`agent/approvals.py`) and waits for
      the user;
-   - runs the tool and writes every step to the audit log (`storage/audit.py`).
+   - runs the tool and writes every step to the audit log (`storage/audit.py`). The log keeps
+     what was decided, sizes and short hashes, not the text of files, pages or commands, and
+     `storage/redact.py` masks key shapes in it, in chats and in saved lessons (ADR-0073). It
+     rotates at 5 MB over four files, drops entries older than the `log_days` setting and can
+     be cleared by the user (`audit.clear`).
 4. Every step is emitted as an event (`tool.started`, `approval.requested`,
    `task.completed`, …). The companion turns these events into what the character does.
 5. On the way out, `agent/chats.py` stores the events the chat shows with the open chat

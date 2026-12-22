@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from spa_core.storage.audit import log_files
+
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _WIN_USER_RE = re.compile(r"(?i)[A-Za-z]:\\Users\\[^\\/\s\"']+")
 _POSIX_HOME_RE = re.compile(r"/(?:home|Users)/[^/\s\"']+")
@@ -51,13 +53,23 @@ class Scrubber:
         return obj
 
 
+def _not_kept(value: Any) -> str | None:
+    """The log keeps only the size of long text (ADR-0073); say so where the text would be."""
+    if isinstance(value, dict) and set(value) == {"chars", "hash"}:
+        return f"({value['chars']} characters, not kept)"
+    return None
+
+
 def load_task_events(
     audit_path: Path, task_id: str | None = None
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Read events belonging to ``task_id`` (or the latest task when ``task_id`` is None)."""
+    """Read events belonging to ``task_id`` (or the latest task when ``task_id`` is None),
+    from the log and the older files it rotated into."""
     rows = [
         json.loads(line)
-        for line in audit_path.read_text(encoding="utf-8").splitlines()
+        for file in reversed(log_files(audit_path))
+        if file.is_file()
+        for line in file.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     if task_id is None:
@@ -97,6 +109,8 @@ def synthesize_episode(
         elif kind == "tool_check":
             tool_name = str(ev.get("tool") or "")
             args = scrubber.value(ev.get("arguments") or {})
+            if isinstance(args, dict):
+                args = {k: _not_kept(v) or v for k, v in args.items()}
             pending_calls[tool_name] = args
             if ev.get("decision") == "deny":
                 blocked_tools.append(tool_name)
@@ -109,7 +123,7 @@ def synthesize_episode(
                 failed_tools.append(tool_name)
             if ev.get("verified") is False:
                 unconfirmed_tools.append(tool_name)
-        elif kind == "task_completed":
+        elif kind == "task_completed" and _not_kept(ev.get("answer")) is None:
             final_answer = scrubber.text(str(ev.get("answer") or ""))
 
     if final_answer:

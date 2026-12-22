@@ -44,6 +44,7 @@ from spa_eval.desktop import (
     _int,
     audit_blocked_tools,
     audit_last_answer_reason,
+    audit_mark,
     classify_failure,
     count_recoveries,
     failure_counts,
@@ -240,7 +241,7 @@ async def _task(core: Core, task: Task, run: Run, prompt: str, site: Site) -> st
     core.drain()
     audit_path = core.data_dir / "audit.jsonl" if core.data_dir else None
     llama_path = core.data_dir / "llama-server.log" if core.data_dir else None
-    audit_start = log_offset(audit_path) if audit_path else 0
+    audit_start = audit_mark(audit_path) if audit_path else (0, 0)
     llama_start = log_offset(llama_path) if llama_path else 0
     start = time.monotonic()
     await core.call("instruction.submit", {"text": prompt})

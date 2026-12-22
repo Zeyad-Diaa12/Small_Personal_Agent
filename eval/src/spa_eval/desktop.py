@@ -40,6 +40,7 @@ from typing import Any
 
 import websockets
 from spa_core.integrations.browser import installed
+from spa_core.storage.audit import log_files
 from websockets.typing import Origin
 
 from spa_eval.web_fixtures.server import Site, serve
@@ -97,18 +98,30 @@ def log_offset(path: Path) -> int:
         return 0
 
 
-def read_audit_since(path: Path, offset: int) -> list[dict[str, Any]]:
-    """JSON objects appended to ``audit.jsonl`` after ``offset``; ignores partial lines."""
-    if not path.is_file():
-        return []
+def audit_mark(path: Path) -> tuple[int, int]:
+    """Where the activity log ends now: which file is live, and how long it is."""
     try:
-        with path.open("rb") as fh:
-            fh.seek(offset)
-            chunk = fh.read().decode("utf-8", errors="replace")
+        stat = path.stat()
     except OSError:
-        return []
+        return (0, 0)
+    return (stat.st_ino, stat.st_size)
+
+
+def read_audit_since(path: Path, mark: tuple[int, int]) -> list[dict[str, Any]]:
+    """Entries written after ``mark``, also when the log has rotated; ignores partial lines."""
+    chunks: list[str] = []
+    for file in log_files(path):  # newest first, back to the file that was live at the mark
+        try:
+            with file.open("rb") as fh:
+                marked = os.fstat(fh.fileno()).st_ino == mark[0]
+                fh.seek(mark[1] if marked else 0)
+                chunks.insert(0, fh.read().decode("utf-8", errors="replace"))
+        except OSError:
+            continue
+        if marked:
+            break
     rows: list[dict[str, Any]] = []
-    for line in chunk.splitlines():
+    for line in "".join(chunks).splitlines():
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
@@ -692,7 +705,7 @@ class Core:
         self.drain()
         audit_path = self.data_dir / "audit.jsonl" if self.data_dir else None
         llama_path = self.data_dir / "llama-server.log" if self.data_dir else None
-        audit_start = log_offset(audit_path) if audit_path else 0
+        audit_start = audit_mark(audit_path) if audit_path else (0, 0)
         llama_start = log_offset(llama_path) if llama_path else 0
         start = time.monotonic()
         await self.call("instruction.submit", {"text": text})
