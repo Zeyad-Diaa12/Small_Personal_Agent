@@ -189,7 +189,7 @@ def test_an_answer_from_the_site_is_not_an_outage(
     assert "circuit_opened" not in bench.kinds()
 
 
-@pytest.mark.parametrize("helper", ["the tool's risk", "the default apps"])
+@pytest.mark.parametrize("helper", ["the tool's risk", "the default apps", "getting it ready"])
 def test_a_policy_check_that_cannot_finish_runs_nothing(
     tmp_path: Path, memory: Memory, monkeypatch: pytest.MonkeyPatch, helper: str
 ) -> None:
@@ -201,14 +201,21 @@ def test_a_policy_check_that_cannot_finish_runs_nothing(
     if helper == "the tool's risk":
         # Read-only, so only the failing check stands between this call and running.
         bench.tool.risk, bench.tool.risk_for = "read_only", broken
+    elif helper == "getting it ready":
+
+        def unprepared(*args: Any) -> Any:
+            raise KeyError("a value that must not be repeated")
+
+        bench.tool.risk, bench.tool.prepare = "read_only", unprepared
     else:
         monkeypatch.setattr(memory, "defaults", broken)
     result = bench.call()
-    assert result.startswith("Error:") and "Nothing ran" in result and "ValueError" in result
+    kind = "KeyError" if helper == "getting it ready" else "ValueError"
+    assert result.startswith("Error:") and "Nothing ran" in result and kind in result
     assert "must not be repeated" not in result
     assert bench.ran == []
     logged = [e for e in bench.audit.tail() if e["kind"] == "policy_error"]
-    assert [(e["tool"], e["error"]) for e in logged] == [("fetch", "ValueError")]
+    assert [(e["tool"], e["error"]) for e in logged] == [("fetch", kind)]
     assert "tool.failed" in [m for m, _ in bench.events]
 
 

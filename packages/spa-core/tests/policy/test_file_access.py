@@ -45,6 +45,16 @@ REFUSE = (
     "AppData/Local/Google/Chrome Beta/User Data/Default/Cookies",
     "AppData/Roaming/Code/User/globalStorage/state.vscdb",
     "AppData/Roaming/discord/Local Storage/leveldb/000003.log",
+    # the same stores under another release channel, an older name or a backup's name
+    "AppData/Local/Google/Chrome Dev/User Data/Default/Cookies",
+    "AppData/Local/Google/Chrome SxS/User Data/Default/Cookies",
+    "AppData/Local/Microsoft/Edge Beta/User Data/Default/Cookies",
+    "AppData/Local/Microsoft/Edge Dev/User Data/Default/Cookies",
+    "AppData/Local/Microsoft/Edge SxS/User Data/Default/Cookies",
+    "AppData/Local/Chromium/User Data/Default/Cookies",
+    "AppData/Roaming/Code/User/globalStorage/state.vscdb.backup",
+    ".cargo/credentials",
+    ".m2/settings-security.xml",
     # refused before ADR-0073 too
     "AppData/Local/Google/Chrome/User Data/Default/Cookies",
     "AppData/Local/Microsoft/Edge/User Data/Default/Cookies",
@@ -76,6 +86,7 @@ FREE = (
     "keys/id_ed25519.pub",
     "project/.m2/settings.xml",
     "project/.cargo/config.toml",
+    "project/.cargo/credentials",
     "docs/microsoft/credentials-guide.txt",
     "site/google/chrome user data notes.txt",
     ".env/lib/site.py",  # a folder named .env does not make what is in it sensitive

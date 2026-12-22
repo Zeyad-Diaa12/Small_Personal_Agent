@@ -17,16 +17,23 @@ SECRET_SUFFIXES = (".kdbx",)  # password vaults
 # passwords; the rest are the logins that Windows, command line tools and apps keep.
 SECRET_SUBPATHS = (
     ("google", "chrome", "user data"), ("google", "chrome beta", "user data"),
-    ("microsoft", "edge", "user data"), ("mozilla", "firefox", "profiles"), ("bravesoftware",),
+    ("google", "chrome dev", "user data"), ("google", "chrome sxs", "user data"),
+    ("microsoft", "edge", "user data"), ("microsoft", "edge beta", "user data"),
+    ("microsoft", "edge dev", "user data"), ("microsoft", "edge sxs", "user data"),
+    ("chromium", "user data"), ("mozilla", "firefox", "profiles"), ("bravesoftware",),
     ("opera software",), ("vivaldi", "user data"),
     ("microsoft", "credentials"), ("microsoft", "protect"),
     ("github cli", "hosts.yml"), ("gcloud", "credentials.db"),
     (".terraform.d", "credentials.tfrc.json"), ("rclone", "rclone.conf"),
     (".cache", "huggingface", "token"), (".claude", ".credentials.json"), (".codex", "auth.json"),
-    ("code", "user", "globalstorage", "state.vscdb"), ("discord", "local storage"),
+    ("code", "user", "globalstorage", "state.vscdb"),
+    ("code", "user", "globalstorage", "state.vscdb.backup"), ("discord", "local storage"),
 )  # fmt: skip
 # Secrets only in the user's home folder: a project's file of the same name is ordinary.
-SECRET_HOME_FILES = ((".m2", "settings.xml"), (".cargo", "credentials.toml"))
+SECRET_HOME_FILES = (
+    (".m2", "settings.xml"), (".m2", "settings-security.xml"),
+    (".cargo", "credentials.toml"), (".cargo", "credentials"),
+)  # fmt: skip
 
 
 def is_folder(path: Path) -> bool:

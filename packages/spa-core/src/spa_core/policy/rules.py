@@ -322,7 +322,7 @@ def _user_gave(path: Path, ctx: PolicyContext, named: Callable[[Path], bool]) ->
     ``named`` says whether their words name a folder. A file they gave covers that file only."""
     real = path.resolve(strict=False)
     attached = [a.resolve(strict=False) for a in ctx.attached]
-    if real in attached or any(a.is_dir() and real.is_relative_to(a) for a in attached):
+    if real in attached or any(is_folder(a) and real.is_relative_to(a) for a in attached):
         return True
     gave = gave_folder if is_folder(real) else gave_file
     return gave(real, ctx.user_words) or any(map(named, real.parents))
