@@ -220,7 +220,7 @@ uv run spa-eval browser --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server
   - `approvals`: count of `approval.requested` events during the run.
   - `recoveries`: count of tool families that failed and later had a successful call in the
     same run.
-  - `failure_kind`: one of `passed`, `wrong_result`, `claimed_done_but_nothing_arrived`,
+  - `failure_kind`: one of `passed`, `wrong_result`, `nothing_arrived`,
     `step_limit`, `time_limit`, `tool_errors`, `asked_user`, `rejected_by_policy`,
     `model_error`, `suite_error`.
 - Summaries print per task: passes out of runs, median `model_s`, median `steps`, approvals, and

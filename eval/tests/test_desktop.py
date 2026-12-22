@@ -105,7 +105,7 @@ def test_failure_kind_covers_every_value() -> None:
             "expected_submission": True,
             "got_any_submission": True,
         },
-        "claimed_done_but_nothing_arrived": {
+        "nothing_arrived": {
             "passed": False,
             "end": "completed",
             "answer": "All sent.",
@@ -138,12 +138,14 @@ def test_failure_kind_covers_every_value() -> None:
         "suite_error": {
             "passed": False,
             "end": "completed",
-            "left_site": "https://example.com",
+            "suite_error": True,
         },
     }
     assert set(cases) == set(desktop.FAILURE_KINDS)
     for expected, kwargs in cases.items():
         assert desktop.classify_failure(**kwargs) == expected, expected
+    left = desktop.classify_failure(passed=False, left_site="https://example.com")
+    assert left == "wrong_result"
 
 
 def test_recoveries_counts_failed_call_followed_by_working_same_family() -> None:

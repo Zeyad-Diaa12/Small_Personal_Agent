@@ -56,7 +56,7 @@ RECEIVED = "the form got exactly what was asked"
 FAILURE_KINDS = (
     "passed",
     "wrong_result",
-    "claimed_done_but_nothing_arrived",
+    "nothing_arrived",
     "step_limit",
     "time_limit",
     "tool_errors",
@@ -190,8 +190,10 @@ def classify_failure(
     """Map one run's recorded outcome to a fixed failure kind."""
     if passed:
         return "passed"
-    if suite_error or left_site:
+    if suite_error:
         return "suite_error"
+    if left_site:
+        return "wrong_result"
     low_answer = answer.lower()
     low_reason = last_answer_reason.lower()
     if end == "timeout" or "time limit" in low_answer:
@@ -220,7 +222,7 @@ def classify_failure(
     if expected_submission and not got_any_submission:
         if answer.strip().endswith(("?", "؟")):
             return "asked_user"
-        return "claimed_done_but_nothing_arrived"
+        return "nothing_arrived"
     if not expected_submission and errors and not got_any_submission:
         return "tool_errors"
     return "wrong_result"
