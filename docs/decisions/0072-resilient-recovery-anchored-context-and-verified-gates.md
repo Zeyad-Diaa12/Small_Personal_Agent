@@ -80,6 +80,9 @@ stdlib-only mechanisms (no new dependencies):
    - Tracks consecutive runtime failures per external/MCP tool or server identity with `closed →
      open → half_open` transitions and a bounded cooldown, failing fast with an honest fallback
      hint instead of burning tokens on a dead endpoint.
+   - *Note (2026-12-22):* a built-in tool is counted per site when the call names an address, so one
+     bad site does not pause the tool for the others. An answer such as HTTP 401, 403, 404 or 410 is
+     not an outage and does not count.
 4. **Cross-step schema learning and strategy escalation (`agent/recovery.py`, `agent/state.py`,
    `agent/step_executor.py`).**
    - Schema/argument validation errors are tracked in `TaskRun.schema_mistakes` per tool, surfaced
