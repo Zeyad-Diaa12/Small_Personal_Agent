@@ -69,6 +69,10 @@ The defaults keep growing with use, up to 8 GB; the last two rows are ceilings. 
 of 1,954. Gemma 4 E2B read the same tokens with 276 MB as with 8 GB in both chats. The browser run took
 146 s with the defaults, 146 s at 1 GB and 135 s at 1.7 GB.
 
+In real use on the 32 GB computer, 33 minutes of the browser and episode suites kept the server between
+4.5 and 6.7 GB, where the same suites had reached 12.3 GB. Results and model time did not change (55 of
+70 browser runs, 798 s instead of 796 s). SPA's core stayed at about 80 MB and its browser under 460 MB.
+
 ## Decision
 
 1. **Six checkpoints per prompt** (`CHECKPOINTS` in `runtime/sizing.py`). Every step of a task adds
