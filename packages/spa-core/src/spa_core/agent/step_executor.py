@@ -568,11 +568,12 @@ class StepExecutor:
                     breaker=breaker_key,
                 )
 
+        # A press in an app window can only send what this task put there before (ADR-0070).
+        if sent == "pressed" and not (
+            window and task is not None and any(s.entered == window for s in task.steps)
+        ):
+            sent = ""
         if task is not None:
-            # A press in an app window can only send what was put there before (ADR-0070).
-            after_entry = (
-                sent == "pressed" and window != 0 and any(s.entered == window for s in task.steps)
-            )
             task.steps.append(
                 StepTrace(
                     tool=tool.name,
@@ -600,8 +601,7 @@ class StepExecutor:
                             )
                         )
                     ),
-                    may_have_sent=after_entry
-                    or sent == "requested"
+                    may_have_sent=sent in ("pressed", "requested")
                     or (sent == "submitted" and not ok),
                     entered=entered,
                     applied_fix_id=applied_fix_id,

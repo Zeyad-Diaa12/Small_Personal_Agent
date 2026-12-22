@@ -90,8 +90,8 @@ nothing was sent, and the model posted it again.
 - In an app window SPA has no request to watch. A step there may have sent when it pressed a
   button or link (never a tab, list or tree item, menu, check box, radio button, combo box or
   field), or Enter with the cursor in a field, and an earlier step of the same task had put text
-  or a choice into the same window (a fill, typing, a paste, a ticked box). The press keeps the
-  word `pressed`. A press that failed or was refused counts as nothing. With nothing put into
+  or a choice into the same window (a fill, typing, a paste, a ticked box). Only such a press
+  keeps the word `pressed` in the log. A press that failed or was refused counts as nothing. With nothing put into
   the window first, it counts as nothing too, so a press that only opens a blank editor is still
   checked.
 - Such a step never becomes a commit. SPA does not ask it to be confirmed from the window: the

@@ -268,6 +268,7 @@ def test_a_press_with_nothing_put_in_leaves_the_claim_to_be_checked(harness) -> 
     assert app.editor
     assert outcome(h) == (False, False) and claim_round(h)
     assert (answer, replies) == (f"{NO_SIGN}\n\n{CLAIM}", 4)
+    assert sent_in_log(h) == []  # an ordinary press is not shown as one that sent something
 
 
 @pytest.mark.parametrize("name", ["History", "Urgent"], ids=["tab", "tick-box"])
