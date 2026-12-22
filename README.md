@@ -92,7 +92,11 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 - **Manual, Auto, or per-tool rules.** Auto lets routine work run freely, but SPA still asks
   before paying, deleting or running programs, and before sending your data out or copying
   unrequested files after reading text written by others. You can also set **Default**,
-  **Ask first**, or **Never ask** per tool in Settings.
+  **Ask first**, or **Never ask** per tool in Settings. No setting turns off the question before
+  a payment, before running code or before a change to what starts with Windows.
+- **Your files stay yours.** SPA asks before it reads outside the folders you allowed, once per
+  folder and task, and every time for files that hold keys, such as `.env`. Password stores,
+  SSH keys and browser profiles are refused.
 - **No made-up recipients.** SPA stops and checks before sending to an email address or phone
   number that neither you nor anything it read ever provided.
 - **Least privilege & watch boundaries.** You choose the folders, tools, sites, MCP servers and

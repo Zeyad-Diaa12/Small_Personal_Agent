@@ -26,7 +26,7 @@
   let editRisk = $state(false);
 
   const RISKS: [string, string, string][] = [
-    ["read_only", "Only reads", "Runs on its own by default — never modifies anything."],
+    ["read_only", "Only reads", "Runs on its own, never modifies anything. Files outside your Allowed folders ask first."],
     ["reversible", "Changes things", "Free inside Allowed folders; asks elsewhere in Manual mode."],
     ["sensitive", "Sensitive", "Acts on apps, runs programs, or sends data — asks in Manual mode."],
     ["destructive", "Can't be undone", "Deletes or overwrites — asks every time by default."],

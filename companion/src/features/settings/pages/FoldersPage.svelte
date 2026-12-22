@@ -65,7 +65,7 @@
     {#each s.allowed_folders as f, i}
       <li><Icon name="folder" size={14} /><code>{f}</code><button class="ghost" aria-label={`Remove ${f}`} onclick={() => s.allowed_folders.splice(i, 1)}>Remove</button></li>
     {:else}
-      <li class="empty">No folders yet. SPA will ask before changing any file.</li>
+      <li class="empty">No folders yet. SPA asks before it reads or changes a file.</li>
     {/each}
   </ul>
   <form class="add" onsubmit={add}>
@@ -74,4 +74,4 @@
   </form>
   {#if already}<p class="note" role="status">This folder is already allowed.</p>{/if}
 </section>
-<p class="note">Deleting or overwriting always asks, even in these folders. System folders and secret files (keys, browser profiles) are always off-limits.</p>
+<p class="note">Outside these folders SPA asks before it reads, once per folder and task, unless you typed or attached the file yourself. Deleting or overwriting asks in these folders too, and so does every file that holds keys, such as .env. SPA never changes system folders, and password stores and browser profiles are always off-limits.</p>
