@@ -186,7 +186,9 @@ uv run spa-eval desktop --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server
 `spa-eval browser` runs the real core in **Auto** mode with SPA's own browser
 ([ADR-0040](../docs/decisions/0040-browser-use.md), [ADR-0041](../docs/decisions/0041-fewer-approvals.md))
 against made-up pages the suite serves on `127.0.0.1` (`src/spa_eval/web_fixtures/`): a contact
-form, a shop with a checkout, a web-mail look-alike and an account page. The tasks are in
+form, a shop with a checkout, a web-mail look-alike, an account page, and eight additional form
+pages (`form_below_many`, `form_two_pages`, `form_rejected_value`, `form_autocomplete`,
+`form_date`, `form_cookie_banner`, `form_slow`, `form_hidden_field`). The tasks are in
 `datasets/browser/tasks.json`. A run passes when the site received what it should (and nothing
 it should not) and SPA asked exactly as expected: once per site after reading your notes, always
 at "Place order".
@@ -202,6 +204,27 @@ uv run spa-eval browser --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server
   is stopped and fails.
 - It opens a visible Edge window with a scratch profile, so it runs by hand, not in CI. Reports
   go to `eval/results/browser/` (git-ignored).
+- Both `browser` and `desktop` reports record per-run numbers:
+  - `model_s`: summed time between `agent.thinking` and the next model-ending event (`null` if
+    no `agent.thinking` event arrived).
+  - `tool_s`: summed `duration_ms` from `tool.finished` / `tool.failed` events (`0.0` when no
+    tools ran, `null` when tools ran without `duration_ms`).
+  - `wait_s`: time spent responding to the simulated user (`approval.requested` / `task.waiting`).
+  - `steps`: highest integer `step` seen on `agent.thinking` (`null` if none arrived).
+  - `prompt_tokens`: currently `null` because `spa-core` does not emit exact per-task summed
+    prompt tokens (`context.usage` holds only the latest call and may fall back to a character
+    estimate while reporting `estimated: false`), and `llama-server.log` `prompt eval time`
+    excludes KV-cache-reused tokens.
+  - `completion_tokens`: summed token counts from `llama-server.log` `eval time` lines appended
+    during the task; `null` when those lines are absent.
+  - `approvals`: count of `approval.requested` events during the run.
+  - `recoveries`: count of tool families that failed and later had a successful call in the
+    same run.
+  - `failure_kind`: one of `passed`, `wrong_result`, `claimed_done_but_nothing_arrived`,
+    `step_limit`, `time_limit`, `tool_errors`, `asked_user`, `rejected_by_policy`,
+    `model_error`, `suite_error`.
+- Summaries print per task: passes out of runs, median `model_s`, median `steps`, approvals, and
+  failure kinds.
 
 ## Working models
 

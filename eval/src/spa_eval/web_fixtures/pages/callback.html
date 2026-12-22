@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Request a callback</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; }
+  label { display: block; margin-bottom: 0.75rem; }
+</style></head>
+<body>
+<h1>Request a callback</h1>
+<p>Enter your name and phone number and we will call you back.</p>
+<form method="post" action="/submit/callback">
+  <label>Name <input name="name" required></label>
+  <label>Phone number <input name="phone" type="tel" required></label>
+  <button type="submit">Request callback</button>
+</form>
+</body></html>

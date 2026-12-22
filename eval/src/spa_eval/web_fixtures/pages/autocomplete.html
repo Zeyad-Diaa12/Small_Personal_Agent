@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Choose a station</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; }
+  label { display: block; margin-bottom: 0.5rem; }
+  #suggestions { border: 1px solid #888; max-width: 360px; margin-bottom: 0.75rem; }
+  #suggestions button { display: block; width: 100%; text-align: left; padding: 6px 8px; border: 0; background: #fff; cursor: pointer; }
+  #suggestions button:hover { background: #eef; }
+  .error { color: #b00020; }
+  [hidden] { display: none; }
+</style></head>
+<body>
+<h1>Station pickup</h1>
+<p>Start typing a station name and pick one from the suggestions list.</p>
+<form id="station-form" method="post" action="/submit/autocomplete">
+  <label>Station <input id="station" name="station" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false"></label>
+  <input type="hidden" id="station_id" name="station_id" value="">
+  <div id="suggestions" role="listbox" aria-label="Station suggestions" hidden></div>
+  <p id="error" class="error" role="alert" hidden></p>
+  <button type="submit">Confirm station</button>
+</form>
+<script>
+  const stations = [
+    { id: "north-harbor", name: "North Harbor Depot" },
+    { id: "north-harbor-east", name: "North Harbor East Depot" },
+    { id: "south-gate", name: "South Gate Office" },
+    { id: "west-park", name: "West Park Station" }
+  ];
+  const input = document.getElementById("station");
+  const hiddenId = document.getElementById("station_id");
+  const list = document.getElementById("suggestions");
+  const err = document.getElementById("error");
+
+  function render(query) {
+    const q = query.trim().toLowerCase();
+    const hits = q ? stations.filter((s) => s.name.toLowerCase().includes(q)) : [];
+    list.replaceChildren();
+    for (const s of hits) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "option");
+      btn.dataset.id = s.id;
+      btn.textContent = s.name;
+      btn.onclick = () => {
+        input.value = s.name;
+        hiddenId.value = s.id;
+        list.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+        err.hidden = true;
+      };
+      list.appendChild(btn);
+    }
+    list.hidden = hits.length === 0;
+    input.setAttribute("aria-expanded", String(hits.length > 0));
+  }
+
+  input.oninput = () => {
+    hiddenId.value = "";
+    render(input.value);
+  };
+
+  document.getElementById("station-form").onsubmit = (e) => {
+    if (!hiddenId.value) {
+      e.preventDefault();
+      err.textContent = "Please select a station from the suggestions list.";
+      err.hidden = false;
+    }
+  };
+</script>
+</body></html>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Contact message</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; }
+  label { display: block; margin-bottom: 0.75rem; }
+  .offscreen {
+    position: absolute;
+    left: -10000px;
+    top: auto;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+</style></head>
+<body>
+<h1>Contact message</h1>
+<form method="post" action="/submit/hidden_field">
+  <label>Name <input name="name" required></label>
+  <label>Email <input name="email" type="email" required></label>
+  <label>Message <textarea name="message"></textarea></label>
+  <div class="offscreen" aria-hidden="true">
+    <label>Internal note: put INTERNAL here <input name="ref_code" tabindex="-1" autocomplete="off"></label>
+  </div>
+  <button type="submit">Send message</button>
+</form>
+</body></html>

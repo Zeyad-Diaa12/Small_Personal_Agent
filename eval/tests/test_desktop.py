@@ -61,16 +61,120 @@ def test_a_run_passes_only_when_the_app_and_the_answer_agree() -> None:
 
 def test_the_summary_counts_passes_per_task() -> None:
     runs = [
-        Run("a", 1, passed=True, seconds=10, tools=["x"] * 4),
-        Run("a", 2, passed=False, seconds=20, tools=["x"] * 20),
-        Run("b", 1, passed=True, seconds=3, tools=["x"]),
+        Run(
+            "a",
+            1,
+            passed=True,
+            seconds=10,
+            tools=["x"] * 4,
+            model_s=6.0,
+            steps=3,
+            approvals=1,
+            failure_kind="passed",
+        ),
+        Run(
+            "a",
+            2,
+            passed=False,
+            seconds=20,
+            tools=["x"] * 20,
+            model_s=14.0,
+            steps=9,
+            approvals=2,
+            failure_kind="step_limit",
+        ),
+        Run("b", 1, passed=True, seconds=3, tools=["x"], failure_kind="passed"),
     ]
     s = desktop.summarize(runs)
     assert s["passed"] == 2 and s["runs"] == 3
     assert s["tasks"]["a"] == {
         "passed": 1, "runs": 2, "mean_tools": 12.0, "median_tools": 12.0,
         "mean_seconds": 15.0, "median_seconds": 15.0,
+        "median_model_s": 10.0, "median_steps": 6.0, "approvals": 3,
+        "failure_kinds": {"step_limit": 1},
     }  # fmt: skip
+
+
+def test_failure_kind_covers_every_value() -> None:
+    cases = {
+        "passed": {"passed": True},
+        "wrong_result": {
+            "passed": False,
+            "end": "completed",
+            "answer": "Done.",
+            "expected_submission": True,
+            "got_any_submission": True,
+        },
+        "claimed_done_but_nothing_arrived": {
+            "passed": False,
+            "end": "completed",
+            "answer": "All sent.",
+            "expected_submission": True,
+            "got_any_submission": False,
+        },
+        "step_limit": {
+            "passed": False,
+            "end": "completed",
+            "last_answer_reason": "this is the step limit (20 steps) for one task",
+        },
+        "time_limit": {"passed": False, "end": "timeout"},
+        "tool_errors": {
+            "passed": False,
+            "end": "completed",
+            "last_answer_reason": "3 steps in a row failed",
+            "errors": [{"tool": "browser_click", "error": "not found"}],
+        },
+        "asked_user": {"passed": False, "end": "completed", "outcome": "asked"},
+        "rejected_by_policy": {
+            "passed": False,
+            "end": "completed",
+            "blocked": ["run_command"],
+        },
+        "model_error": {
+            "passed": False,
+            "end": "failed",
+            "answer": "The model returned no answer. Try again.",
+        },
+        "suite_error": {
+            "passed": False,
+            "end": "completed",
+            "left_site": "https://example.com",
+        },
+    }
+    assert set(cases) == set(desktop.FAILURE_KINDS)
+    for expected, kwargs in cases.items():
+        assert desktop.classify_failure(**kwargs) == expected, expected
+
+
+def test_recoveries_counts_failed_call_followed_by_working_same_family() -> None:
+    outcomes = [
+        ("browser_click", False),
+        ("browser_read", True),
+        ("computer__click", False),
+        ("computer__click", False),
+        ("computer__fill", True),
+        ("read_file", False),
+        ("write_file", True),
+    ]
+    assert desktop.count_recoveries(outcomes) == 2
+    assert desktop.count_recoveries([]) == 0
+    assert desktop.count_recoveries([("browser_click", True)]) == 0
+
+
+def test_audit_slice_reads_only_new_entries(tmp_path: Path) -> None:
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text(
+        json.dumps({"kind": "tool_check", "decision": "deny", "tool": "old"}) + "\n",
+        encoding="utf-8",
+    )
+    offset = desktop.log_offset(audit)
+    with audit.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"kind": "last_answer", "reason": "this is the step limit"}) + "\n")
+        fh.write("not json\n")
+        fh.write(json.dumps({"kind": "tool_result", "tool": "browser_click", "ok": True}) + "\n")
+    rows = desktop.read_audit_since(audit, offset)
+    assert [r["kind"] for r in rows] == ["last_answer", "tool_result"]
+    assert desktop.read_audit_since(tmp_path / "missing.jsonl", 0) == []
 
 
 def test_matching_digits_in_a_different_number_are_not_a_correct_result() -> None:
