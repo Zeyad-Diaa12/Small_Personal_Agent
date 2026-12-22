@@ -4,7 +4,7 @@
 import type { ChatItem } from "../../core/types";
 
 const load = (rel: string) => import(new URL(rel, import.meta.url).href);
-const { argRows, formatDuration, formattedArgs, groupChatRows, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
+const { approvalFolder, argRows, formatDuration, formattedArgs, groupChatRows, scopeLabel, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
 
 function eq(actual: unknown, expected: unknown, what: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -92,5 +92,23 @@ if (legacyRows[1].kind === "activity") {
   eq(formatDuration(legacyRows[1].items[1].duration_ms), "500ms", "ms duration formatting");
 }
 eq(formatDuration(2450), "2.5s", "seconds duration formatting");
+
+// 5. Outside-folder read approvals name the folder in "Allow <folder> for this task" (ADR-0073).
+const folderFromReason = approvalFolder({
+  reason: "C:\\Users\\Alex\\Notes is outside your allowed folders; for this task covers it and its subfolders",
+});
+eq(folderFromReason, "C:\\Users\\Alex\\Notes", "folder extracted from reason");
+eq(scopeLabel("task", folderFromReason), "Allow C:\\Users\\Alex\\Notes for this task", "task button names folder");
+eq(
+  approvalFolder({ grant: "read:D:\\Projects\\Docs", reason: "other" }),
+  "D:\\Projects\\Docs",
+  "folder extracted from grant",
+);
+eq(
+  approvalFolder({ for_folder: "C:\\Work", grant: "read:D:\\Other" }),
+  "C:\\Work",
+  "explicit for_folder wins",
+);
+eq(approvalFolder({ reason: "it can run programs or code" }), undefined, "non-folder reason returns undefined");
 
 console.log("transcript: all tests passed");

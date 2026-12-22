@@ -4,7 +4,7 @@
   import { core } from "../../core/client.svelte";
   import type { Approval, ApprovalPreviewDiff } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
-  import { argRows, formattedArgs, label, RISK, scopeLabel } from "./format";
+  import { approvalFolder, argRows, formattedArgs, label, RISK, scopeLabel } from "./format";
 
   type ApprovalWithMeta = Approval & {
     model_label?: string | null;
@@ -31,7 +31,8 @@
   const scopes = $derived(a.app_session ? a.scopes : [...a.scopes].reverse());
   const primaryScope = $derived(scopes[scopes.length - 1] ?? "once");
   const secondaryScopes = $derived(scopes.slice(0, -1));
-  const targetName = $derived(a.app_session ? undefined : a.for_app || a.for_site);
+  const targetFolder = $derived(a.app_session ? undefined : approvalFolder(a));
+  const targetName = $derived(a.app_session ? undefined : a.for_app || a.for_site || targetFolder);
   const effectiveModelLabel = $derived(a.model_label ?? modelLabel ?? null);
   const effectiveIsCloud = $derived(Boolean(a.is_cloud || a.cloud || (!a.model_label && isCloud)));
   const modelBadge = $derived.by(() => {
@@ -421,7 +422,7 @@
     line-height: 1.25;
     white-space: normal;
     text-align: center;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     display: inline-flex;
     align-items: center;
     justify-content: center;

@@ -1,11 +1,20 @@
 <script lang="ts">
-  // Every tool: on or off, and whether SPA asks before using it (ADR-0051).
-  // Users can set Default / Ask first / Never ask on ANY tool — including computer-use (CUA)
-  // and destructive tools — with a clear warning when bypassing safety prompts.
+  // Every tool: on or off, and whether SPA asks before using it (ADR-0051, ADR-0073).
+  // Tools with `spa.always_asks` stay locked to "Always asks" with the policy's reason.
   import { shortcutLabel } from "../../../platform/shortcuts.svelte";
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
   import type { SettingsStore } from "../store.svelte";
+  import {
+    alwaysAsksReason,
+    defaultBehavior,
+    effectiveApproval,
+    formatAlwaysAsks,
+    isCustomOverride,
+    isHighRisk,
+    warningForNeverAsk,
+    type ApprovalChoice,
+  } from "../toolRules";
 
   // The approval mode itself is set in Approvals & folders; this page only names it.
   let { store, onopen }: { store: SettingsStore; onopen?: (target: string) => void } = $props();
@@ -15,8 +24,6 @@
   let query = $state("");
   let sourceFilter = $state("all");
   let editRisk = $state(false);
-
-  type ApprovalChoice = "default" | "ask" | "never";
 
   const RISKS: [string, string, string][] = [
     ["read_only", "Only reads", "Runs on its own by default — never modifies anything."],
@@ -35,13 +42,6 @@
   function approvalsMap(): Record<string, string> {
     if (!s.tool_approvals || typeof s.tool_approvals !== "object") s.tool_approvals = {};
     return s.tool_approvals;
-  }
-
-  function currentApproval(key: string): ApprovalChoice {
-    const v = s.tool_approvals?.[key];
-    if (v === "ask" || v === "never") return v;
-    if ((s.always_allow ?? []).includes(key)) return "never";
-    return "default";
   }
 
   function setApproval(key: string, choice: ApprovalChoice) {
@@ -71,42 +71,6 @@
       : [...s.disabled_tools, name];
   }
 
-  function isHighRisk(t: any, risk: string): boolean {
-    return (
-      risk === "destructive" ||
-      risk === "sensitive" ||
-      risk === "unknown" ||
-      Boolean(t.spa.always_ask) ||
-      t.spa.side_effects.includes("computer") ||
-      t.spa.side_effects.includes("money")
-    );
-  }
-
-  function defaultBehavior(t: any, risk: string): string {
-    if (risk === "read_only") return "Default: never asks (only reads)";
-    if (t.spa.side_effects.includes("money")) return "Default: asks every time (payments)";
-    if (t.spa.always_ask) return "Default: asks every time (runs code / high impact)";
-    if (risk === "destructive") return "Default: asks every time (can't be undone)";
-    if (t.spa.side_effects.includes("computer")) return "Default: asks once per task in Manual";
-    if (risk === "reversible") return "Default: free in Allowed folders, asks elsewhere";
-    return "Default: asks in Manual, runs in Auto";
-  }
-
-  function warningForNeverAsk(t: any, risk: string): string | null {
-    if (risk === "read_only") return null;
-    if (t.spa.side_effects.includes("money"))
-      return "Your risk: payments will run without asking. Protected folders, the extra check after reading others' text and Stop everything stay active.";
-    if (t.spa.always_ask)
-      return "Your risk: this can run programs or code without asking. Protected folders, the extra check after reading others' text and Stop everything stay active.";
-    if (risk === "destructive")
-      return "Your risk: deletes/overwrites will run without asking (Recycle Bin & Undo still help where supported).";
-    if (t.spa.side_effects.includes("computer"))
-      return "Your risk: SPA will click/type in apps without asking. The extra check after reading others' text, the Activity log and Stop everything stay active.";
-    if (risk === "sensitive" || risk === "unknown")
-      return "Your risk: this tool will run without asking. Protected folders, the extra check after reading others' text and the Activity log stay active.";
-    return null;
-  }
-
   const pretty = (name: string) => name.replace(/^[^_]+__/, "").replaceAll("_", " ");
   const groupLabel = (src: string) =>
     src === "builtin" ? "Built in" : src === "computer" ? "Computer use (CUA)" : `MCP · ${src}`;
@@ -122,12 +86,12 @@
   const riskyNeverCount = $derived.by(() =>
     store.tools.filter((t) => {
       const risk = s.risk_overrides[t.spa.permission_key] ?? t.spa.risk;
-      return currentApproval(t.spa.permission_key) === "never" && isHighRisk(t, risk);
+      return effectiveApproval(t, s) === "never" && isHighRisk(t, risk);
     }).length,
   );
 
   const overrideCount = $derived.by(() =>
-    store.tools.filter((t) => currentApproval(t.spa.permission_key) !== "default").length,
+    store.tools.filter((t) => isCustomOverride(t, s)).length,
   );
 
   const groups = $derived.by(() => {
@@ -135,7 +99,7 @@
     const out = new Map<string, { src: string; items: any[] }>();
     for (const t of store.tools) {
       if (sourceFilter === "overrides") {
-        if (currentApproval(t.spa.permission_key) === "default" && !s.risk_overrides[t.spa.permission_key]) continue;
+        if (!isCustomOverride(t, s)) continue;
       } else if (sourceFilter !== "all" && t.spa.source !== sourceFilter) {
         continue;
       }
@@ -226,17 +190,18 @@
         {@const riskChanged = Boolean(s.risk_overrides[t.spa.permission_key])}
         {@const on = !s.disabled_tools.includes(t.name)}
         {@const onApps = t.spa.side_effects.includes("computer")}
-        {@const choice = currentApproval(t.spa.permission_key)}
-        {@const warn = choice === "never" ? warningForNeverAsk(t, risk) : null}
+        {@const floor = alwaysAsksReason(t)}
+        {@const choice = effectiveApproval(t, s)}
+        {@const warn = !floor && choice === "never" ? warningForNeverAsk(t, risk) : null}
         <li class:off={!on} class:warned={Boolean(warn)}>
           <Switch {on} set={(v) => toggleTool(t.name, v)} label={`Use ${pretty(t.name)}`} />
           <div class="tinfo">
             <b>
               {pretty(t.name)}
               <span class="tag r-{risk}" title={riskDesc(risk, onApps)}>{riskName(risk, onApps)}</span>
-              {#if choice === "never" && isHighRisk(t, risk)}
+              {#if !floor && choice === "never" && isHighRisk(t, risk)}
                 <span class="override-badge danger">Never asks</span>
-              {:else if choice === "ask"}
+              {:else if !floor && choice === "ask"}
                 <span class="override-badge">Always asks</span>
               {/if}
             </b>
@@ -260,22 +225,29 @@
               <p class="row-warn" role="note"><Icon name="warn" size={12} /><span>{warn}</span></p>
             {/if}
           </div>
-          <div class="asks">
-            <div class="seg small" role="radiogroup" aria-label="Approval for {pretty(t.name)}">
-              <button type="button" role="radio" aria-checked={choice === "default"} class:on={choice === "default"} onclick={() => setApproval(t.spa.permission_key, "default")} disabled={!on}>Default</button>
-              <button type="button" role="radio" aria-checked={choice === "ask"} class:on={choice === "ask"} onclick={() => setApproval(t.spa.permission_key, "ask")} disabled={!on}>Ask first</button>
-              <button type="button" role="radio" aria-checked={choice === "never"} class:on={choice === "never"} class:risky={choice === "never" && isHighRisk(t, risk)} onclick={() => setApproval(t.spa.permission_key, "never")} disabled={!on}>Never ask</button>
+          {#if floor}
+            <div class="asks floor" role="note" aria-label="Always asks for {pretty(t.name)}">
+              <span class="floor-pill"><Icon name="shield" size={12} /> Always asks</span>
+              <small class="hint">{formatAlwaysAsks(floor)}</small>
             </div>
-            <small class="hint">
-              {#if choice === "default"}
-                {defaultBehavior(t, risk)}
-              {:else if choice === "ask"}
-                Asks every time, even in Auto mode
-              {:else}
-                Runs without asking
-              {/if}
-            </small>
-          </div>
+          {:else}
+            <div class="asks">
+              <div class="seg small" role="radiogroup" aria-label="Approval for {pretty(t.name)}">
+                <button type="button" role="radio" aria-checked={choice === "default"} class:on={choice === "default"} onclick={() => setApproval(t.spa.permission_key, "default")} disabled={!on}>Default</button>
+                <button type="button" role="radio" aria-checked={choice === "ask"} class:on={choice === "ask"} onclick={() => setApproval(t.spa.permission_key, "ask")} disabled={!on}>Ask first</button>
+                <button type="button" role="radio" aria-checked={choice === "never"} class:on={choice === "never"} class:risky={choice === "never" && isHighRisk(t, risk)} onclick={() => setApproval(t.spa.permission_key, "never")} disabled={!on}>Never ask</button>
+              </div>
+              <small class="hint">
+                {#if choice === "default"}
+                  {defaultBehavior(t, risk)}
+                {:else if choice === "ask"}
+                  Asks every time, even in Auto mode
+                {:else}
+                  Runs without asking
+                {/if}
+              </small>
+            </div>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -373,6 +345,12 @@
   .asks button { min-width: 68px; padding: 4px 8px; }
   .asks button.on.risky { background: var(--dest); color: #fff; }
   .asks .hint { font-size: 11px; color: var(--muted); text-align: right; max-width: 240px; line-height: 1.3; }
+  .floor-pill {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px;
+    font-size: 11.5px; font-weight: 700; color: var(--navy);
+    background: var(--cream); border: 2px solid var(--line-strong);
+  }
+  .floor-pill :global(svg) { color: var(--navy); }
 
   @container page (max-width: 680px) {
     .tools li { grid-template-columns: auto minmax(0, 1fr); row-gap: 9px; }

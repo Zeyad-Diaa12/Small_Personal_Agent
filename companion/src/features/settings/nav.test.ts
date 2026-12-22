@@ -72,4 +72,11 @@ for (const sec of SECTIONS) {
   }
 }
 
+// 6. Search keywords cover the 0.4.1 Tools & Activity controls.
+const searchFor = (q: string) => index.filter((h) => h.haystack.includes(q.toLowerCase())).map((h) => h.key);
+ok(searchFor("always asks").includes("safety:tools"), "search finds tools for 'always asks'");
+ok(searchFor("keep activity").includes("safety:activity"), "search finds activity for 'keep activity'");
+ok(searchFor("clear activity").includes("safety:activity"), "search finds activity for 'clear activity'");
+ok(searchFor("retention").includes("safety:activity"), "search finds activity for 'retention'");
+
 console.log("settings nav: all tests passed");
