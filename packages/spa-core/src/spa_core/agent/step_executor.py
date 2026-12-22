@@ -33,6 +33,7 @@ from spa_core.shared.text import shield
 from spa_core.shared.urls import url_host
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
+from spa_core.storage.redact import scrub, scrub_value, size_and_hash
 from spa_core.tools.base import (
     EffectUnknown,
     NeedsUser,
@@ -69,6 +70,14 @@ def _duplicate_batch_arg(args: dict[str, Any]) -> tuple[str, int, int] | None:
         if len(seen) < len(value):
             return key, len(value), len(seen)
     return None
+
+
+def _says(mark: Callable[[dict[str, Any]], Any], args: dict[str, Any]) -> bool:
+    """What a tool says about a call; a mark that cannot be read counts as set (ADR-0073)."""
+    try:
+        return bool(mark(args))
+    except Exception:
+        return True
 
 
 def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
@@ -142,6 +151,8 @@ class StepExecutor:
             jsonschema.validate(call.arguments, tool.spec.input_schema)
         except jsonschema.ValidationError as exc:
             path = exc.json_path[:160]
+            # The model's message can repeat the value; the log names the rule only.
+            logged = f"Error: invalid arguments at {path} ({exc.validator}). Nothing ran."
             shape = parameters(exc.schema) if isinstance(exc.schema, dict) else ""
             if not shape:
                 shape = parameters(tool.spec.input_schema)
@@ -152,7 +163,7 @@ class StepExecutor:
             message = f"Error: invalid arguments at {path}: {detail}.{hint} Nothing ran."
             if task is not None:
                 task.note_schema_mistake(call.name, f"at {path}: {detail}")
-            return self._refuse(call, guard, shield(message))
+            return self._refuse(call, guard, shield(message), logged=logged)
 
         if (
             tool.risk != "read_only"
@@ -184,7 +195,9 @@ class StepExecutor:
             )
             return self._blocked(tool, d.reason, guard)
         except (ToolFailed, OSError, ValueError) as exc:
-            return self._refuse(call, guard, f"Error: {exc}")
+            # A tool that brings in outside text may quote it in why it could not prepare.
+            logged = f"Error: {type(exc).__name__} while preparing." if tool.untrusted else None
+            return self._refuse(call, guard, f"Error: {exc}", logged=logged)
         except Cancelled:
             raise
         except Exception as exc:
@@ -207,7 +220,7 @@ class StepExecutor:
                 "tool.failed",
                 {
                     "tool": call.name,
-                    "preview": tripped[:300],
+                    "preview": scrub(tripped)[:300],
                     "companion_state": tool.companion_state,
                 },
             )
@@ -258,7 +271,7 @@ class StepExecutor:
                 "tool.failed",
                 {
                     "tool": call.name,
-                    "preview": stop.error[:300],
+                    "preview": scrub(stop.error)[:300],
                     "companion_state": tool.companion_state,
                 },
             )
@@ -275,7 +288,7 @@ class StepExecutor:
                 "tool.failed",
                 {
                     "tool": call.name,
-                    "preview": duplicate[:300],
+                    "preview": scrub(duplicate)[:300],
                     "companion_state": tool.companion_state,
                 },
             )
@@ -448,9 +461,10 @@ class StepExecutor:
                 "source": tool.source,
             },
         )
-        if tool.untrusted or _reads_outside(tool, args, s.allowed_folders):
+        if tool.untrusted or _says(lambda a: _reads_outside(tool, a, s.allowed_folders), args):
             session.tainted = True
-        if tool.private(args) or tool.reads(args):
+        reads, private = _says(tool.reads, args), _says(tool.private, args)
+        if private or reads:
             session.private = True
         if tool.reads_text:
             session.read_text = True
@@ -463,6 +477,7 @@ class StepExecutor:
         verified = True
         sent = ""  # what a press may have sent, as far as the adapter saw
         window, entered = 0, 0  # the app window acted in; the same one when text went into it
+        said = ""  # an error SPA wrote itself, which the log may keep (ADR-0073)
         try:
             self._checkpoint()
             # Something the user's message did not ask for, with no card approved: the tool
@@ -496,8 +511,8 @@ class StepExecutor:
             entered = window if entered_by(result) else 0
             if (external and not is_confirmed(result)) or unchanged_click(tool.name, str(result)):
                 verified = False
-            if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
-                session.private = True
+            if _says(tool.private, args):  # asked again: where the call ended up (a click)
+                session.private = private = True
             # What came back counts as seen, but never what the model made up and put into
             # a call: a search or a saved file can repeat it back (ADR-0055).
             put_in = addresses.in_text(json.dumps(call.arguments, ensure_ascii=False))
@@ -512,6 +527,7 @@ class StepExecutor:
             else:
                 verified = False
                 ok = False
+                said = f"Error: {check.detail}"
                 result = check.error_text(str(result))
                 self._audit.write(
                     "step_verification_failed",
@@ -526,12 +542,13 @@ class StepExecutor:
                 verified = False
             sent, window = sent_by(exc), window_of(exc)
             entered = window if entered_by(exc) else 0
-            result, ok = str(exc), False
+            result, ok, said = str(exc), False, str(exc)
         except Exception as exc:
             if external:
                 # A connection may fail after the remote side committed.
                 verified = False
             result, ok = f"Error: {type(exc).__name__}: {exc}", False
+            said = f"Error: {type(exc).__name__}"
 
         duration_ms = int((time.monotonic() - started_at) * 1000)
         error_category = ""
@@ -582,7 +599,7 @@ class StepExecutor:
                     duration_ms=duration_ms,
                     error_category=error_category,
                     error_signature=error_signature,
-                    error_preview=raw_error[:240],
+                    error_preview=scrub(raw_error)[:240],
                     verified=verified,
                     uncertain_effect=external and not verified,
                     # A press in a window or page commits only when it is a finishing control
@@ -612,6 +629,17 @@ class StepExecutor:
                 if skill_name and skill_name not in task.skills_used:
                     task.skills_used.append(skill_name)
 
+        marked = tool.untrusted or tool.reads_text or tool.repeats or reads or private
+        if marked:  # text from a file, a page or a person: its size stands in for it
+            size = size_and_hash(str(result))
+            kept = {"result_chars": size["chars"], "result_hash": size["hash"]}
+            if not ok:
+                if error_category:
+                    kept["error_category"] = error_category
+                if said and not tool.untrusted:
+                    kept["error"] = said
+        else:
+            kept = {"result": str(result)}
         self._audit.write(
             "tool_result",
             task_id=task_id,
@@ -619,7 +647,7 @@ class StepExecutor:
             ok=ok,
             approved_by=approved_by,
             duration_ms=duration_ms,
-            result=str(result),
+            **kept,
             verified=verified and ok,
             images=len(images_of(result)),  # never the images themselves
             **({"sent": sent} if sent else {}),  # the word alone: no address or value
@@ -628,7 +656,7 @@ class StepExecutor:
             "tool.finished" if ok else "tool.failed",
             {
                 "tool": tool.name,
-                "preview": (result if ok else raw_error)[:600],
+                "preview": scrub(str(result if ok else raw_error))[:600],
                 "duration_ms": duration_ms,
                 "companion_state": tool.companion_state,
             },
@@ -670,18 +698,22 @@ class StepExecutor:
     def refuse_plan(self, call: ToolCall, guard: LoopGuard, reason: str) -> str:
         return self._refuse(call, guard, f"Error: {reason} Nothing ran.")
 
-    def _refuse(self, call: ToolCall, guard: LoopGuard, message: str) -> str:
+    def _refuse(
+        self, call: ToolCall, guard: LoopGuard, message: str, *, logged: str | None = None
+    ) -> str:
         """A call that cannot run. The exact same bad call over and over is a loop like any
         other; a corrected one is looked at again."""
         repeated = guard.check_duplicate_call(call)
         if repeated is not None:
             return repeated
-        result = self._invalid(call, message)
+        result = self._invalid(call, message, logged=logged)
         guard.record_call_result(call, result)
         return result
 
-    def _invalid(self, call: ToolCall, message: str) -> str:
-        self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)
+    def _invalid(self, call: ToolCall, message: str, *, logged: str | None = None) -> str:
+        self._audit.write(
+            "tool_invalid", tool=call.name, arguments=call.arguments, error=logged or message
+        )
         self._emit_task("tool.failed", {"tool": call.name, "preview": message})
         return message
 
@@ -691,9 +723,8 @@ def _preview_args(arguments: dict[str, Any] | None) -> str:
     if not arguments:
         return ""
     parts: list[str] = []
-    for k, v in arguments.items():
-        if str(k).startswith("_"):
-            continue
+    shown = {k: v for k, v in arguments.items() if not str(k).startswith("_")}
+    for k, v in scrub_value(shown).items():
         text = str(v).replace("\n", " ")
         if len(text) > 50:
             text = text[:47] + "..."

@@ -184,6 +184,10 @@ class Tool:
     # Whether the result returns text read from a file on this computer (even inside an allowed
     # folder, a saved attachment or shared document can plant copy/move instructions; ADR-0057).
     reads_text: bool = False
+    # Whether the result repeats text from somewhere else (an earlier result, the chat, what a
+    # server says about its tools), so the log keeps only its size (ADR-0073). No effect on
+    # what may run.
+    repeats: bool = False
     # Whether the result can carry the user's own data (the clipboard, recall, an MCP server
     # reaching the user's accounts, a page of the user's own sites). A call that reads files
     # counts without this (``reads``). Once a chat read both this and outside text, sending

@@ -36,6 +36,7 @@ from spa_model import Message, ToolCall
 from spa_core.shared.clock import utc_now
 from spa_core.shared.text import clip_strings as _clip_strings
 from spa_core.shared.text import shield
+from spa_core.storage.redact import scrub, scrub_value
 
 MAX_STRING = 2_000  # characters kept of any string in a stored event
 MAX_TITLE = 80
@@ -94,9 +95,28 @@ def message_from_dict(d: dict[str, Any]) -> Message:
     return Message(d["role"], d.get("content", ""), calls, d.get("tool_call_id"))
 
 
+def _kept_json(text: str) -> str:
+    """A call's arguments as the model wrote them, with whatever a secret name holds masked."""
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return scrub(text)
+    kept = scrub_value(parsed)
+    return text if kept == parsed else json.dumps(kept, ensure_ascii=False)
+
+
+def _kept_message(m: Message) -> dict[str, Any]:
+    """A message as the chat keeps it, keys masked (ADR-0073)."""
+    data = scrub_value(message_to_dict(m))
+    for kept, call in zip(data["tool_calls"], m.tool_calls, strict=True):
+        if call.raw_arguments is not None:
+            kept["raw"] = _kept_json(call.raw_arguments)
+    return data
+
+
 def title_from(text: str) -> str:
-    """A chat's first title: the start of its first message, on one line."""
-    one_line = " ".join(text.split())
+    """A chat's first title: the start of its first message, on one line, keys masked."""
+    one_line = " ".join(scrub(text).split())
     return one_line if len(one_line) <= MAX_TITLE else one_line[: MAX_TITLE - 1] + "…"
 
 
@@ -197,6 +217,7 @@ class ChatStore:
         """Create a chat with an outside notice and its trust state in one transaction."""
         chat_id = uuid.uuid4().hex[:12]
         now = utc_now()
+        source_label, text = scrub(source_label), scrub(text)
         content = f"Watch notice from {source_label}: {text}"
         event = {
             "method": "agent.message",
@@ -292,7 +313,7 @@ class ChatStore:
         """Store one event (and index its text for recall); returns its ``seq``."""
         payload = {
             "method": method,
-            "params": clip_strings(params),
+            "params": clip_strings(scrub_value(params)),  # masked before anything is cut
             "time": int(time.time() * 1000),
         }
         with self._tx():
@@ -446,7 +467,7 @@ class ChatStore:
         others (ADR-0027), ``private`` that it read the user's own data (ADR-0041) and
         ``read_text`` that it read a file (ADR-0057), so the policy keeps all three when the
         chat is reopened. A ``read_text`` of None stays unknown."""
-        payload = json.dumps([message_to_dict(m) for m in messages], ensure_ascii=False)
+        payload = json.dumps([_kept_message(m) for m in messages], ensure_ascii=False)
         marks = {"taint": tainted, "private": private, "read_text": read_text}
         with self._tx():
             self._db.execute(
@@ -467,6 +488,7 @@ class ChatStore:
 
     def append_history_note(self, chat_id: str, text: str) -> None:
         """Append an Undo note without changing the closed chat's trust flags."""
+        text = scrub(text)
         with self._tx():
             row = self._db.execute(
                 "SELECT seq, payload FROM items WHERE chat_id = ? AND kind = 'history'"

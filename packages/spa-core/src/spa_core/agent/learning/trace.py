@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from spa_core.agent.state import StepTrace, TaskRun
+from spa_core.storage.redact import scrub
 
 MAX_TRACE_CHARS = 2500
 
@@ -20,7 +21,7 @@ _SECRET_INLINE = re.compile(
 def scrub_secrets(text: str, mask_fn: Callable[[str], str] | None = None) -> str:
     """Mask both known ``SecretStore`` values and inline secret-like patterns."""
     cleaned = mask_fn(text) if mask_fn is not None else text
-    return _SECRET_INLINE.sub("[REDACTED]", cleaned)
+    return _SECRET_INLINE.sub("[REDACTED]", scrub(cleaned))
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ def build_trace(
 ) -> TaskTrace:
     """Build a sanitized ``TaskTrace`` from a completed ``TaskRun``."""
     instruction = scrub_secrets(str(run.info.get("instruction", "")), mask_fn)
-    answer = scrub_secrets(run.answer[:400], mask_fn)
+    answer = scrub_secrets(run.answer, mask_fn)[:400]
     clean_steps = tuple(
         StepTrace(
             tool=s.tool,

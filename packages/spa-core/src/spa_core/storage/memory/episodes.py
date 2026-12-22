@@ -20,6 +20,7 @@ from spa_core.storage.memory.schema import (
     meaningful_tokens,
 )
 from spa_core.storage.memory.undo import UndoStack
+from spa_core.storage.redact import scrub
 
 MAX_FAILED_APPLICATIONS = 2
 
@@ -45,6 +46,8 @@ class EpisodeStore:
         source: str = "learned",
     ) -> int:
         """Save or update an error fix for ``(tool, error_signature)`` with Undo support."""
+        error_signature, task_summary = scrub(error_signature), scrub(task_summary)
+        lesson = scrub(lesson)
         tool_clean = check_text(tool, 80)
         sig_clean = check_text(error_signature, 160)
         summary_clean = check_text(task_summary or sig_clean, 200)
@@ -184,6 +187,7 @@ class EpisodeStore:
     ) -> int:
         """Save a concise cross-chat workflow lesson (deduplicated against exact and near
         duplicates)."""
+        task_summary, lesson = scrub(task_summary), scrub(lesson)
         tool_clean = check_text(tool, 80) if tool else ""
         summary_clean = check_text(task_summary, 200)
         lesson_clean = check_episode_text(lesson, kind="lesson")
@@ -228,6 +232,7 @@ class EpisodeStore:
         self, tool: str, error_signature: str, error_text: str = ""
     ) -> dict[str, Any] | None:
         """Find the best active error fix: exact ``(tool, error_signature)`` first, then FTS5."""
+        error_signature = scrub(error_signature)  # as it was saved
         with self._lock:
             row = self._db.execute(
                 "SELECT id, kind, tool, error_signature, task_summary, lesson, outcome, source, "

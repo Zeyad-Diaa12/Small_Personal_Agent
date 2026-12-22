@@ -1326,7 +1326,7 @@ class Agent:
         self._audit.write(
             "approval",
             tool=tool.name,
-            arguments=args,
+            arguments=tool.shown_args(args),
             answer=pending.answer,
             scope=pending.scope,
             action_digest=digest,

@@ -1,36 +1,42 @@
-"""The audit log (ADR-0012 §5): every tool call, decision and result, as local JSON lines."""
+"""The audit log (ADR-0012 §5, ADR-0073): every tool call and decision as local JSON lines,
+without the text of files, pages or commands and without keys."""
 
 from __future__ import annotations
 
 import json
-import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from spa_core.shared.clock import utc_now
+from spa_core.storage.redact import first_line, scrub, scrub_value, short, short_arguments
 
 _MAX_FIELD = 4000
 _MAX_TAIL_BYTES = 4 * 1024**2
-_SECRET_FIELD = re.compile(
-    r"(?:password|authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|secret)", re.I
-)
 
 
-def _clip(value: Any, mask: Callable[[str], str]) -> Any:
-    if isinstance(value, str):
-        text = mask(value)
+def _kept(data: dict[str, Any], mask: Callable[[str], str]) -> dict[str, Any]:
+    """An entry's fields as the log keeps them (ADR-0073): every string scrubbed and clipped,
+    arguments and answers shortened, and of an error only its first line."""
+
+    def clean(text: str) -> str:
+        return scrub(mask(text))
+
+    def clip(text: str) -> str:
+        text = clean(text)
         return text if len(text) <= _MAX_FIELD else text[:_MAX_FIELD] + "…"
 
-    if isinstance(value, dict):
-        return {
-            k: "•••" if _SECRET_FIELD.fullmatch(str(k)) else _clip(v, mask)
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [_clip(v, mask) for v in value]
-    return value
+    data = dict(data)
+    if "arguments" in data:
+        tool = str(data.get("tool") or "")
+        data["arguments"] = short_arguments(tool, data["arguments"], clean)
+    for field in ("error", "why"):
+        if isinstance(data.get(field), str):
+            data[field] = first_line(data[field], clean)
+    if isinstance(data.get("answer"), str):
+        data["answer"] = short(data["answer"])
+    return scrub_value(data, clip)
 
 
 class AuditLog:
@@ -41,7 +47,7 @@ class AuditLog:
 
     def write(self, kind: str, **data: Any) -> dict[str, Any]:
         entry = {"time": utc_now(), "kind": kind}
-        entry.update(_clip(data, self.mask))
+        entry.update(_kept(data, self.mask))
         with self._lock, self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return entry

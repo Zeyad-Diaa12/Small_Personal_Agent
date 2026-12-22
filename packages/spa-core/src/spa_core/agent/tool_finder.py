@@ -213,4 +213,5 @@ def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16
         risk="read_only",
         run=run,
         companion_state="thinking",
+        repeats=True,
     )
