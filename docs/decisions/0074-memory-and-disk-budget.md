@@ -90,7 +90,9 @@ of 1,954. Gemma 4 E2B read the same tokens with 276 MB as with 8 GB in both chat
    so it never makes a model "too big".
 5. **An upgrade clears the program files of the version before it.** After the check that closes a
    running SPA and before the first file is copied, the setup removes the four folders under
-   `runtime` that only it writes. User data and downloaded models are in another folder
+   `runtime` that only it writes. It waits up to 20 seconds for SPA's core and the programs it started;
+   if one still runs, it clears nothing, because half an old version is worse than a leftover file.
+   User data and downloaded models are in another folder
    (`%LOCALAPPDATA%\SPA`) and are not touched. The smoke test plants old files and compares an
    upgrade with a clean install.
 6. **A version that changes a pinned download removes the one it replaces.** Downloaded llama.cpp

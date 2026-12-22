@@ -51,8 +51,9 @@ four minutes).
 - **Upgrades clear the version before.** After the check that closes a running SPA and before the
   first file is copied, the setup removes SPA's four program folders under `runtime`
   (`SPA_CLEAR_PREVIOUS_FILES` in `uninstaller.nsh`, put there by `build.ps1`). Without it, files
-  a new version no longer has stayed on the disk, and the uninstaller did not know them. The
-  user's data and downloaded models are in `%LOCALAPPDATA%\SPA` and are not touched.
+  a new version no longer has stayed on the disk, and the uninstaller did not know them. SPA's core
+  and the programs it started may need a moment to end, so the setup waits up to 20 seconds; if one
+  still runs, it clears nothing rather than half of it. The user's data and downloaded models are in `%LOCALAPPDATA%\SPA` and are not touched.
 - **Smoke test:** `smoke-test.ps1` checks the whole lifecycle on a clean machine or VM (it
   refuses to run where SPA Preview is installed):
   - it installs the setup silently, optionally as an upgrade over an earlier one (`-Previous`);

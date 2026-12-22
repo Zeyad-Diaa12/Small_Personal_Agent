@@ -147,12 +147,53 @@ UninstPage custom un.SpaDataPage un.SpaDataLeave
 ; only knows its own version's files, so a file a new version dropped would stay for good. Each
 ; folder below is written by this installer alone. The user's data is never here: it is in
 ; $LOCALAPPDATA\SPA (and an install into that folder has none of these names under runtime).
+;
+; SPA's window was just closed, but its core and the programs it started need a moment to end.
+; Wait up to 20 seconds for them. If one still runs, clear nothing: part of an old version is
+; worse than a leftover file.
+!macro SPA_WAIT_FOR Program
+  ${If} ${FileExists} "$INSTDIR\runtime\${Program}"
+    ClearErrors
+    FileOpen $R2 "$INSTDIR\runtime\${Program}" a ; fails while the program runs, changes nothing
+    ${If} ${Errors}
+      StrCpy $R1 "${Program}"
+    ${Else}
+      FileClose $R2
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro SPA_CLEAR_PREVIOUS_FILES
-  RMDir /r "$INSTDIR\runtime\spa-core"
-  RMDir /r "$INSTDIR\runtime\llama"
-  RMDir /r "$INSTDIR\runtime\llama-vulkan"
-  RMDir /r "$INSTDIR\runtime\cua-driver"
+  Push $R0
+  Push $R1
+  Push $R2
+  StrCpy $R0 0
+  ${Do}
+    StrCpy $R1 ""
+    !insertmacro SPA_WAIT_FOR "spa-core\spa-core.exe"
+    !insertmacro SPA_WAIT_FOR "spa-core\_internal\playwright\driver\node.exe"
+    !insertmacro SPA_WAIT_FOR "llama\llama-server.exe"
+    !insertmacro SPA_WAIT_FOR "llama-vulkan\llama-server.exe"
+    !insertmacro SPA_WAIT_FOR "cua-driver\cua-driver.exe"
+    ${If} $R1 == ""
+    ${OrIf} $R0 >= 40
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R0 $R0 + 1
+    Sleep 500
+  ${Loop}
+  ${If} $R1 == ""
+    RMDir /r "$INSTDIR\runtime\spa-core"
+    RMDir /r "$INSTDIR\runtime\llama"
+    RMDir /r "$INSTDIR\runtime\llama-vulkan"
+    RMDir /r "$INSTDIR\runtime\cua-driver"
+  ${Else}
+    DetailPrint "$R1 is still running, so files of the version before stay."
+  ${EndIf}
   ClearErrors
+  Pop $R2
+  Pop $R1
+  Pop $R0
 !macroend
 
 ; SPA's welcome and finish pages: what the setup installs, what happens next (ADR-0039 bundles
