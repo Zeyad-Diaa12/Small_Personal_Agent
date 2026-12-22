@@ -25,6 +25,8 @@ decision_image: ContextVar[Image | None] = ContextVar("decision_image")
 class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
 
+    sent = ""  # what a press sent from a page before the tool failed (``sent_by``)
+
 
 class EffectUnknown(ToolFailed):
     """The operation was dispatched, but the adapter lost confirmation."""
@@ -52,18 +54,21 @@ class NeedsUser(Exception):
 
 
 class ToolText(str):
-    """A tool result with optional images (ADR-0030) and adapter-verified commit confirmation
-    (ADR-0070). Everywhere else it is just its text, so logs and saved chats never see images."""
+    """A tool result with optional images (ADR-0030), adapter-verified commit confirmation and
+    what a press sent from a page (ADR-0070). Everywhere else it is just its text, so logs and
+    saved chats never see images."""
 
     images: tuple[Image, ...]
     confirmed: bool
+    sent: str
 
     def __new__(
-        cls, text: str, images: tuple[Image, ...] = (), *, confirmed: bool = False
+        cls, text: str, images: tuple[Image, ...] = (), *, confirmed: bool = False, sent: str = ""
     ) -> ToolText:
         obj = super().__new__(cls, text)
         obj.images = tuple(images)
         obj.confirmed = bool(confirmed)
+        obj.sent = sent
         return obj
 
 
@@ -74,6 +79,13 @@ def images_of(result: str) -> tuple[Image, ...]:
 def is_confirmed(result: str) -> bool:
     """Whether a trusted adapter structurally observed a commit action complete."""
     return bool(isinstance(result, ToolText) and result.confirmed)
+
+
+def sent_by(outcome: str | ToolFailed) -> str:
+    """What left a page when SPA pressed something on it, as far as the adapter saw:
+    "submitted" (a form not sent by GET), "requested" (a script's request other than GET, HEAD
+    or OPTIONS) or "". Only that word: no address, body or field value."""
+    return outcome.sent if isinstance(outcome, (ToolText, ToolFailed)) else ""
 
 
 @dataclass

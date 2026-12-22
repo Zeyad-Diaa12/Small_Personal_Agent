@@ -36,11 +36,7 @@
   function alreadyExplainsUnsure(text: string): boolean {
     const trimmed = text.trim();
     return (
-      trimmed.startsWith("SPA is not sure") ||
-      trimmed.startsWith("SPA did not send") ||
-      trimmed.startsWith("SPA found no evidence") ||
-      trimmed.startsWith("SPA غير متأكد") ||
-      trimmed.startsWith("لم يرسل SPA") ||
+      splitLeadingNotice(trimmed).notice !== null ||
       trimmed.includes("(SPA is not sure this is finished.") ||
       trimmed.includes("(SPA غير متأكد من أن المهمة اكتملت.")
     );

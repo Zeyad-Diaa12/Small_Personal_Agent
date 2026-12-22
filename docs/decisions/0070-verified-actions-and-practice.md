@@ -67,3 +67,26 @@ that briefly showed a disabled progress state still ended with stacked "not sure
   observation, the controller nudges the model once to read the window or page before answering.
 - The companion chat view avoids stacking a second fallback uncertainty banner when SPA's reply
   already carries an uncertainty or unbacked-claim notice.
+
+## Amendment (2026-12-22): "sent" and "not sent" come from what a press did
+
+SPA knew a browser press had committed only from the button's label, and a list of words can
+never be complete. After a form with any other label had been posted, SPA told the model that
+nothing was sent, and the model posted it again.
+
+- While SPA presses a control or Enter in its browser (a click, Enter, an option picked from a
+  list), it notes whether the page submitted a form by a method other than GET, in any frame or
+  into a new tab, or sent a script request (fetch or XHR) other than GET, HEAD or OPTIONS. Only
+  the word `submitted` or `requested` is kept: no address, body or field value. No waiting is
+  added to a press.
+- `submitted` makes the step a commit. `requested`, and `submitted` on a step that then failed,
+  mark it "may have sent". Approvals, confirmation and verification are unchanged.
+- The model is not sent back to check a claim when a step committed or may have sent, because
+  going on is what repeats the action.
+- SPA never says that nothing was sent. With no sign at all it says what it saw; with "may have
+  sent" it says it could not confirm that it was sent. This replaces the sentence described above.
+- Desktop apps give no such signal, so their commit rule is unchanged.
+
+Limits: a request sent after the page has settled is missed; a post the server refused still
+counts as submitted; a page that sends a background request during a press counts as "may have
+sent"; `browser_fill` and `browser_upload` are not watched.

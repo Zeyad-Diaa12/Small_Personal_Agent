@@ -56,6 +56,16 @@ const split = splitLeadingNotice(
 eq(split.notice, "SPA is not sure whether the action took effect (tool). Check before retrying.", "notice extracted");
 eq(split.body, "**Done.**", "body preserved");
 eq(splitLeadingNotice("Normal reply.").notice, null, "normal reply has no notice");
+// Every notice the core can put first, and the ones saved chats still hold.
+for (const notice of [
+  "SPA saw no sign that anything was sent, submitted, paid or ordered in this task, so check before relying on this answer or doing it again.",
+  "SPA could not confirm that this was sent. Check before doing it again.",
+  "لم ير SPA أي علامة على إرسال أو تقديم أو دفع أو طلب أي شيء في هذه المهمة، فتحقق قبل الاعتماد على هذا الرد أو تكرار الأمر.",
+  "لم يتمكن SPA من تأكيد إرسال هذا. تحقق قبل تكرار الأمر.",
+  "SPA did not send, submit, pay or order anything in this task, so check before relying on this answer.",
+]) {
+  eq(splitLeadingNotice(`${notice}\n\nDone.`), { notice, body: "Done." }, "notice split");
+}
 
 const [list] = parseMarkdown("3. Prepare\n   - Read the notes\n   - Check the build\n4. Ship\n   After approval");
 if (list.t !== "ol") throw new Error("expected ordered list");

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Community hall</title>
+<h1>Community hall</h1>
+
+<form method="post" action="/submit/note">
+  <label>Name <input name="name"></label>
+  <button>Hand it in</button>
+</form>
+
+<form action="sent.html">
+  <label>Query <input name="q"></label>
+  <button>Look up</button>
+</form>
+
+<button type="button" onclick="post('script').then(say('Noted.'))">Note it</button>
+<button type="button" onclick="post('script')">Log it</button>
+<button type="button" onclick="document.getElementById('editor').hidden = false">New message</button>
+<textarea id="editor" aria-label="Message" hidden></textarea>
+
+<form method="post" action="/submit/tab" target="_blank">
+  <button>Open a copy</button>
+</form>
+
+<!-- Posts into a hidden frame, so the list stays on the page after its form has gone. -->
+<iframe name="sink" hidden></iframe>
+<form method="post" action="/submit/choice" target="sink">
+  <label>Room
+    <select name="room" onchange="this.form.submit()">
+      <option value="">Choose a room</option>
+      <option>Blue room</option>
+    </select>
+  </label>
+</form>
+
+<label>Draft <input oninput="post('draft')"></label>
+<button type="button" onclick="new BroadcastChannel('hall').postMessage('go')">Tell the other tab</button>
+
+<form method="post" action="/submit/listed">
+  <label>City <input name="city"></label>
+  <button>Send</button>
+</form>
+
+<button type="button" onclick="post('checked').then(say('Please enter a valid address.'))">Send now</button>
+<p id="said"></p>
+
+<script>
+  const post = (name) => fetch('/submit/' + name, { method: 'POST', body: 'x' });
+  const say = (text) => () => { document.getElementById('said').textContent = text; };
+</script>
+</html>

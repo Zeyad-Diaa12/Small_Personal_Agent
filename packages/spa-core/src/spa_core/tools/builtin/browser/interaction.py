@@ -186,6 +186,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             args.update(_commit=kind, _site=b.site(args))
         return args
 
+    @b.telling_sent
     def click(a: dict[str, Any]) -> str:
         el = b.guard(a)
         before = b.current
@@ -198,6 +199,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                     "Error: it is disabled, so nothing was pressed. The page wants something else "
                     "first, such as a field that is still empty."
                 )
+            b.pressing(page)
             if not target.evaluate(IS_DOWNLOAD_LINK):
                 with covered(b, target):
                     target.click(timeout=ACT_TIMEOUT_MS)
@@ -211,6 +213,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             return _finish_browser_commit(out, before, b.current, el, str(commit))
         return out
 
+    @b.telling_sent
     def type_text(a: dict[str, Any]) -> str:
         el = b.guard(a)
         before = b.current
@@ -233,6 +236,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                 if a.get("_commit"):
                     raise ToolFailed(note)
                 return note
+            b.pressing(page)
             target.press("Enter")
             return None
 
@@ -247,6 +251,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             b.guard({"n": form.resolve(b, label).n})
         return b.run(lambda page: form.fill(b, page, texts))
 
+    @b.telling_sent
     def select(a: dict[str, Any]) -> str:
         b.guard(a)
         option = str(a.get("option", ""))
@@ -262,6 +267,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             if len(matches) != 1:
                 raise ToolFailed("Choose one unambiguous option from the current list.")
             expected = matches[0]
+            b.pressing(page)  # a list may post its form at once
             target.select_option(**expected, timeout=ACT_TIMEOUT_MS)
             if not target.evaluate(
                 """(e, wanted) => e.selectedOptions.length === 1 &&

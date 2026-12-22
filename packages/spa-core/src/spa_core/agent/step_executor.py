@@ -41,6 +41,7 @@ from spa_core.tools.base import (
     ToolText,
     images_of,
     is_confirmed,
+    sent_by,
 )
 from spa_core.tools.changes import recording
 
@@ -444,6 +445,7 @@ class StepExecutor:
         lookup = discovery(tool)
         external = requires_receipt(tool, args, decision.risk)
         verified = True
+        sent = ""  # what a press sent from a page, as far as the browser saw
         try:
             self._checkpoint()
             # Something the user's message did not ask for, with no card approved: the tool
@@ -472,6 +474,7 @@ class StepExecutor:
                     looked = tool.risk == decision.risk == "read_only"
                     if not looked and not tool.records_changes:
                         task.repeatable = False
+            sent = sent_by(result)  # read before the result can be replaced below
             if (external and not is_confirmed(result)) or unchanged_click(tool.name, str(result)):
                 verified = False
             if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
@@ -502,6 +505,7 @@ class StepExecutor:
         except ToolFailed as exc:
             if external and isinstance(exc, EffectUnknown):
                 verified = False
+            sent = sent_by(exc)
             result, ok = str(exc), False
         except Exception as exc:
             if external:
@@ -556,18 +560,23 @@ class StepExecutor:
                     error_preview=raw_error[:240],
                     verified=verified,
                     uncertain_effect=external and not verified,
-                    # A press in a window or page commits only when it is a finishing control;
-                    # any other tool that changes something may have sent it.
+                    # A press in a window or page commits only when it is a finishing control
+                    # or the page was seen to post a form; any other tool that changes
+                    # something may have sent it.
                     discovery=lookup,
-                    commit=not lookup
-                    and not tool.declared_read
-                    and (
-                        external
-                        or (
-                            not tool.name.startswith(("computer__", "browser_"))
-                            and decision.risk != "read_only"
+                    commit=sent == "submitted"
+                    or (
+                        not lookup
+                        and not tool.declared_read
+                        and (
+                            external
+                            or (
+                                not tool.name.startswith(("computer__", "browser_"))
+                                and decision.risk != "read_only"
+                            )
                         )
                     ),
+                    may_have_sent=sent == "requested" or (sent == "submitted" and not ok),
                     applied_fix_id=applied_fix_id,
                 )
             )
@@ -586,6 +595,7 @@ class StepExecutor:
             result=str(result),
             verified=verified and ok,
             images=len(images_of(result)),  # never the images themselves
+            **({"sent": sent} if sent else {}),  # the word alone: no address or value
         )
         self._emit_task(
             "tool.finished" if ok else "tool.failed",

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Other tab</title>
+<h1>Other tab</h1>
+<a href="sent.html">Hall</a>
+<script>
+  new BroadcastChannel('hall').onmessage = () => fetch('/submit/beat', { method: 'POST', body: 'x' });
+</script>
+</html>

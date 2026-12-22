@@ -962,7 +962,7 @@ def test_a_claim_that_nothing_backs_is_sent_back_once_then_flagged(harness, tmp_
     h.agent.submit("send the draft to the team")
     answer = h.wait_for("task.completed")["answer"]
     assert len(seen) == 3 and judge.CLAIM_NOTE in str(seen[2][-1].content)
-    assert answer.startswith("SPA did not send, submit, pay or order anything in this task")
+    assert answer.startswith("SPA saw no sign that anything was sent, submitted, paid or ordered")
     assert any(e["kind"] == "claim_unbacked" for e in h.audit.tail())
     saved = [str(m.content) for m in h.agent._session.history]
     assert not any(judge.CLAIM_NOTE in c for c in saved)

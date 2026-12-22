@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Framed hall</title>
+<h1>Framed hall</h1>
+<iframe title="Hall form" width="700" height="500"></iframe>
+<script>
+  // Another host name of the same local server: the frame runs as another site's would.
+  document.querySelector('iframe').src = 'http://localhost:' + location.port + '/sent.html';
+</script>
+</html>
