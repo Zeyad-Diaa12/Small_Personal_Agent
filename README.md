@@ -106,8 +106,10 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
   instructions.
 - **No telemetry.** SPA does not phone home. Secrets live in an encrypted store, never in settings
   files or logs.
-- **Activity log and a stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>
-  by default; customisable in Settings → Shortcuts, and can never be turned off).
+- **An activity log you can read and clear.** It keeps what SPA did and decided, not the text of
+  your files, pages or commands, for 30 days unless you choose otherwise.
+- **A stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> by default;
+  customisable in Settings → Shortcuts, and can never be turned off).
 
 ### What leaves your computer
 
