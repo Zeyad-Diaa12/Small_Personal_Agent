@@ -74,6 +74,11 @@ sent to a connected server.
 - Path rules run on what the model wrote before a tool opens anything, and again on every file the
   tool then finds.
 
+**SPA's own windows.** Computer use never reads or controls SPA's windows, so settings, approval
+cards and chats are only the user's to press. A window or app name that also fits one of them, or a
+private window (ADR-0017), is refused, and the model names the window by its number instead. SPA's
+character may be in a picture of the screen.
+
 **What SPA keeps.**
 - The log keeps what was decided, the size, status, failure kind and a short hash. It does not keep
   text returned by files, the clipboard, commands, pages or connected tools, nor long text sent as an

@@ -18,25 +18,46 @@ def not_answering(text: str, structured: dict[str, Any]) -> bool:
     return "did not answer" in text or (timed_out and not structured.get("element_count"))
 
 
+# Tools whose names only find or start an app: SPA leaves private windows out of what they return.
+_FINDERS = frozenset({"list_windows", "list_apps", "launch_app"})
+
+
 def private_target(remote: str, args: dict[str, Any]) -> str | None:
     """Return why a call would touch a private window or app, or ``None``."""
     if remote == "get_desktop_state":
         return private_windows.private_on_screen()
-    targets: list[dict[str, Any]] = [args]
-    for step in args.get("steps") or []:
-        if isinstance(step, dict):
-            targets.append(step)
-    targets += [t for _, t in step_actions(args)]
-    for t in targets:
+    for t, named in _targets(remote, args):
         reason = private_windows.private_reason(as_int(t.get("pid")), as_int(t.get("window_id")))
         if reason:
             return reason
-        named = remote != "launch_app" and "role" not in t
-        for key in ("app", "window", "name") if named else ("app", "window"):
+        for key in ("app", "window"):
             value = t.get(key)
-            if isinstance(value, str) and private_windows.is_private_target(value):
-                return f"'{value}' is a password manager, a sign-in prompt or a private window"
+            if isinstance(value, str):
+                reason = private_windows.private_named(value, acts=remote not in _FINDERS)
+                if reason:
+                    return reason
+        value = t.get("name")
+        if named and "role" not in t and isinstance(value, str):
+            reason = private_windows.private_name(value)
+            if reason:
+                return reason
     return None
+
+
+def _targets(remote: str, args: dict[str, Any]) -> list[tuple[dict[str, Any], bool]]:
+    """Everything in a call that can name a window, and whether its ``name`` may be an app's
+    rather than a control's. The checks of a step and the read after the last one name windows
+    too, and the driver tells what it found there."""
+    named = remote != "launch_app"
+    found = [(args, named)]
+    steps = [s for s in args.get("steps") or [] if isinstance(s, dict)]
+    found += [(s, named) for s in steps]
+    found += [(t, named) for _, t in step_actions(args)]
+    looks = [args.get("observe")]
+    for step in [*steps, *(t for _, t in step_actions(args))]:
+        for check in (step.get("wait_for"), step.get("expect")):
+            looks += check if isinstance(check, list) else [check]
+    return found + [(look, False) for look in looks if isinstance(look, dict)]
 
 
 def runs_code(tool: str, t: dict[str, Any], outer: dict[str, Any]) -> bool:
