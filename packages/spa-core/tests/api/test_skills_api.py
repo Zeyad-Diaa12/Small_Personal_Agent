@@ -210,13 +210,15 @@ def test_skills_left_out_of_the_list_say_why(app) -> None:
 def test_the_list_names_the_tools_spa_does_not_have(app) -> None:
     text = (
         "---\nname: notes\ndescription: Write notes.\n"
-        "allowed-tools: Read, Bash(git:*), read_file, ask_user, find_tools, Teleport, mcp__x__y\n"
+        "allowed-tools: Read, Bash(git:*), read_file, ask_user, find_tools, "
+        "browser_fill_profile, Teleport, mcp__x__y\n"
         "---\nbody\n"
     )
     app.skill_save(text, None)
     one = _listed(app)["notes"]
     assert one["allowed_tools"] == [
-        "Read", "Bash", "read_file", "ask_user", "find_tools", "Teleport", "mcp__x__y",
+        "Read", "Bash", "read_file", "ask_user", "find_tools", "browser_fill_profile",
+        "Teleport", "mcp__x__y",
     ]  # fmt: skip
     assert one["unknown_tools"] == ["Teleport", "mcp__x__y"]
     assert app.skill_get("notes")["unknown_tools"] == one["unknown_tools"]

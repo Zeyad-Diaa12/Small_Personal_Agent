@@ -10,8 +10,12 @@ from typing import Any
 
 import pytest
 from spa_core.agent.skills import SkillBook
+from spa_core.integrations.browser.reader import Element, PageView
 from spa_core.storage.skills import SkillStore, new_skill_text
-from spa_core.tools.base import Tool
+from spa_core.storage.web_profile import Cipher, WebProfileStore
+from spa_core.tools.base import Tool, ToolText, with_text
+from spa_core.tools.builtin.browser.profile import NAME as PROFILE
+from spa_core.tools.builtin.browser.profile import profile_tool
 from spa_core.tools.builtin.skills import skill_tools
 from spa_model import Message, ModelResponse, ToolCall, ToolSpec
 
@@ -406,3 +410,32 @@ def test_find_tools_finds_only_what_is_allowed(harness: Any, world: World) -> No
     assert "mail__read" in found and "mail__send" not in found
     assert "mail__send" not in loaded.split("\n")[0]
     assert "Nothing ran" in sent
+
+
+def test_a_tool_outside_the_list_is_refused_before_a_profile_card(
+    harness: Any, world: World, tmp_path: Path
+) -> None:
+    store = WebProfileStore(tmp_path / "web_profile.bin", Cipher(bytes, bytes))
+    store.save({"full_name": "Alex Doe"}, {})
+    filled: list[object] = []
+    box = Element(1, "textbox", "Name", "", "", "", token="e:1", input_type="text")  # noqa: S106
+    page = PageView("e", "https://example.org/join", "Join", [box], "")
+
+    def fill(plan: object) -> str:
+        filled.append(plan)
+        return "Filled."
+
+    (profile,) = profile_tool(store, lambda: page, fill, {"group": "browser"})
+    world.add("reader", _limited("reader", "Read"))
+    calls = [_call("use_skill", name="reader"), _call(PROFILE), _done()]
+    h = world.agent(harness, calls, tools=[*world.tools(), profile])
+    _run(h, "join the club")
+    assert "Nothing ran" in _results(h)[-1]
+    assert "approval.requested" not in h.methods() and not filled
+
+
+def test_a_result_that_is_reworded_keeps_its_mark_and_its_list() -> None:
+    first = ToolText("Steps.", outside=True, limit=frozenset({"read_file"}))
+    reworded = with_text(first, "Other words.")
+    assert isinstance(reworded, ToolText)
+    assert reworded.outside and reworded.limit == frozenset({"read_file"})

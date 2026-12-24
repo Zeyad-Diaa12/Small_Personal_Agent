@@ -148,6 +148,8 @@ def with_text(result: str, text: str) -> str:
         sent=result.sent,
         window=result.window,
         entered=result.entered,
+        outside=result.outside,
+        limit=result.limit,
     )
 
 

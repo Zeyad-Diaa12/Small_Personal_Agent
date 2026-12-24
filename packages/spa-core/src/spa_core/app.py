@@ -72,6 +72,7 @@ from spa_core.storage.web_profile import open_web_profile
 from spa_core.tools import builtin_tools
 from spa_core.tools.base import Tool, ToolFailed
 from spa_core.tools.builtin.browser import browser_tools_now
+from spa_core.tools.builtin.browser.profile import NAME as PROFILE_TOOL
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
@@ -636,8 +637,9 @@ class Application:
     def _tool_names(self) -> set[str]:
         """Every tool SPA has, also the ones turned off: what a skill's list is checked
         against."""
-        every = (*self.tools.all(), *self._browser_tools, *self._skill_tools)
-        return {t.name for t in every} | {RECALL_TOOL}
+        every = (*self.tools.all(), *self._browser_tools(), *self._skill_tools)
+        # The profile tool is offered only while details are saved, but SPA always has it.
+        return {t.name for t in every} | {RECALL_TOOL, PROFILE_TOOL}
 
     def _add_user_site(self, domain: str) -> None:
         self.browser_service.add_user_site(domain)
