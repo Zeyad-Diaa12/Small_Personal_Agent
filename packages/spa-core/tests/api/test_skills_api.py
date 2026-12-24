@@ -301,3 +301,16 @@ def test_a_reflex_saved_before_is_kept_when_spa_starts(app, tmp_path: Path) -> N
     again = Application(tmp_path)
     assert again.reflexes.list()[0]["digest"] == again.skill_get("lister")["digest"]
     assert again.reflexes.match(f"show what is in {tmp_path / 'ok'} now") is not None
+
+
+def test_the_history_of_every_skill_comes_in_one_call(app) -> None:
+    """The Skills page would otherwise ask once per skill and hit the request limit."""
+    rpc = Rpc(app)
+    app.skill_save(new_skill_text("untouched", "Never patched.", "x"), None)
+    assert rpc("learning.skill_history") == {"histories": {}}
+    for name, times in (("notes", 2), ("errands", 1)):
+        for n in range(times):
+            app.skill_drafts.snapshot(name, f"version {n}")
+    assert rpc("learning.skill_history") == {"histories": {"errands": 1, "notes": 2}}
+    assert len(rpc("learning.skill_history", name="notes")["history"]) == 2
+    assert rpc("learning.skill_history", name="untouched") == {"history": []}

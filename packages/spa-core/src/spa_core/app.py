@@ -709,7 +709,7 @@ class Application:
     def learning_dismiss_draft(self, draft_id: str) -> dict[str, Any]:
         return self.learning_service.dismiss_draft(draft_id)
 
-    def learning_skill_history(self, name: str) -> dict[str, Any]:
+    def learning_skill_history(self, name: str | None = None) -> dict[str, Any]:
         return self.learning_service.skill_history(name)
 
     def learning_revert_skill(self, name: str, version: str | None = None) -> dict[str, Any]:

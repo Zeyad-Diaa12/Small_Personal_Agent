@@ -159,6 +159,13 @@ class SkillDraftStore:
             for p in sorted(folder.glob("*.md"), reverse=True)
         ]
 
+    def history_counts(self) -> dict[str, int]:
+        """Kept versions per skill, so a page listing every skill asks only once."""
+        if not self._history.is_dir():
+            return {}
+        counts = {f.name: len(self.list_history(f.name)) for f in sorted(self._history.iterdir())}
+        return {name: count for name, count in counts.items() if count}
+
     def read_history(self, skill_name: str, version: str | None = None) -> tuple[str, str] | None:
         """Return ``(version, text)`` for the requested or newest snapshot of ``skill_name``."""
         if not NAME.fullmatch(skill_name or ""):

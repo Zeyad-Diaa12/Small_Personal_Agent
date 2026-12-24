@@ -160,7 +160,10 @@ class LearningService:
             self._emit("learning.changed", {})
         return {"dismissed": deleted}
 
-    def skill_history(self, name: str) -> dict[str, Any]:
+    def skill_history(self, name: str | None = None) -> dict[str, Any]:
+        """One skill's kept versions, or without a name how many each skill has."""
+        if name is None:
+            return {"histories": self._drafts.history_counts()}
         return {"history": self._drafts.list_history(name)}
 
     def revert_skill(self, name: str, version: str | None = None) -> dict[str, Any]:
