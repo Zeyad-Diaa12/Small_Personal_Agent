@@ -13,11 +13,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 from spa_core.agent import step_executor
+from spa_core.agent.bounded import BoundedBackend
+from spa_core.agent.state import OutOfTime, TaskRun
 from spa_core.config import McpServerSettings, ModelSettings
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.session import BrowserSession
@@ -427,6 +429,14 @@ def test_a_second_death_ends_the_task_and_keeps_its_work(
     assert p.h.agent._history[0].content == "check it"
 
 
+def test_a_second_death_later_in_the_task_ends_it_too(program: Callable[..., Program]) -> None:
+    look = made("look", lambda args: "The page says hello.")
+    p = program([{"do": "die"}, {"call": "look"}, {"do": "die"}, {"say": "Done."}], tools=[look])
+    (event, payload), _ = task(p.h)
+    assert event == "task.failed" and payload["end"]["kind"] == "model"
+    assert p.starts == 2 and len(rows(p.h, "repair")) == 1
+
+
 def test_a_model_woken_for_the_task_is_started_again(program: Callable[..., Program]) -> None:
     p = program([{"do": "die"}, {"say": "Done."}])
     p.server.unload("idle")
@@ -513,6 +523,24 @@ def test_the_time_limit_ends_the_wait(program: Callable[..., Program]) -> None:
     (event, payload), _ = task(p.h, {"agent.message": later(0.3, expire)})
     assert event == "task.completed" and payload["end"]["kind"] == "time"
     assert "Partly done." in payload["answer"] and len(p.chats) == 2  # the last answer
+
+
+def test_the_time_limit_ends_the_wait_itself() -> None:
+    """Also when the new server takes far longer than the task has left."""
+    release = threading.Event()
+
+    class Loading:
+        def wait_ready(self) -> bool:
+            return release.wait(20)
+
+    run = TaskRun("t", "check it", "k", deadline=time.monotonic(), record_change=lambda k, c: None)
+    going = threading.Event()
+    going.set()
+    began = time.monotonic()
+    with pytest.raises(OutOfTime):
+        BoundedBackend(cast(Any, Loading()), run, threading.Event(), going).wait_ready()
+    release.set()
+    assert time.monotonic() - began < 10
 
 
 def test_the_wait_for_the_new_server_gives_up(

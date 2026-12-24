@@ -716,6 +716,7 @@ class Application:
         return self._leased
 
     def _task_starting(self) -> None:
+        self._start_dead_model()
         self.learning.preempt()
         self.reflexes.task_starting()
         with self._hold_lock:
@@ -723,6 +724,14 @@ class Application:
                 hold = self.arbiter.hold()
                 hold.__enter__()
                 self._task_hold = hold
+
+    def _start_dead_model(self) -> None:
+        """SPA's model program may have died while no task ran, as after a graphics driver reset:
+        start it again for this task, which then waits for it as for a parked one (ADR-0075)."""
+        if self.settings.cloud.provider or self.model.status.get("state") != "error":
+            return
+        if self.model.restart_if_dead(self.model.generation):
+            self.audit.write("repair", repair="model_restart")
 
     def _task_finished(self, run: TaskRun) -> None:
         with self._hold_lock:

@@ -41,6 +41,9 @@ def test_every_log_file_goes_with_the_history(tmp_path: Path) -> None:
         "audit.3.jsonl",
         "audit.jsonl.tmp",
         "audit.1.jsonl.new",
+        "llama-server.log",
+        "llama-server-gpu.log",
+        "llama-server-crash.log",
     )
     logs = [_put(core / name) for name in names]
     remove_preview_data(local, roaming, {"history"})
