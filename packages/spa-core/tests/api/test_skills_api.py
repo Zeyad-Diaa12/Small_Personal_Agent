@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
+from spa_core.agent.state import TaskRun
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import RpcError
 from spa_core.storage.skills import SkillError, new_skill_text
@@ -249,3 +252,52 @@ def test_the_reflector_sees_no_description_of_an_unchecked_skill(app, tmp_path: 
         ("notes", "Write notes."),
         ("pdf", "(imported, not checked yet)"),
     ]
+
+
+def _teach(app: Any, tmp_path: Path) -> None:
+    """Three clean tasks in which the lister skill lists a folder, as the agent runs them."""
+    folder = tmp_path / "ok"
+    app.settings.allowed_folders = [str(folder)]
+    tools = {t.name: t for t in app.reflexes.recorder.wrap(app.tools.enabled())}
+    for i in range(3):
+        box = folder / f"box{i}"
+        box.mkdir(parents=True)
+        app.reflexes.task_starting()
+        tools["use_skill"].run({"name": "lister"})
+        tools["list_files"].run({"path": str(box)})
+        run = TaskRun(
+            f"t{i}", f"show what is in {box} now", f"k{i}",
+            deadline=time.monotonic() + 60, record_change=lambda k, c: None,
+        )  # fmt: skip
+        run.completed, run.skills_used = True, ["lister"]
+        app.reflexes.observe(run)
+    app.reflexes.set_enabled("lister", True)
+
+
+def _lister(body: str = "List the folder.", extra: str = "") -> str:
+    return f"---\nname: lister\ndescription: List a folder.\n{extra}---\n{body}\n"
+
+
+def test_an_edit_in_spa_sends_a_learned_reflex_back_to_the_model(app, tmp_path: Path) -> None:
+    app.skill_save(_lister(), None)
+    _teach(app, tmp_path)
+    asked = f"show what is in {tmp_path / 'ok'} now"
+    assert app.reflexes.match(asked) is not None
+    app.skill_save(_lister("List the folder, newest first."), "lister")
+    assert app.reflexes.match(asked) is None
+    assert app.reflexes.list()[0]["learning_again"]
+
+
+def test_a_reflex_saved_before_is_kept_when_spa_starts(app, tmp_path: Path) -> None:
+    app.skill_save(_lister(extra="allowed-tools: Glob\n"), None)
+    _teach(app, tmp_path)
+    path = tmp_path / "reflexes.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    for entry in (saved["reflexes"]["lister"], *saved["runs"]["lister"]):
+        entry.pop("digest")
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    from spa_core.app import Application
+
+    again = Application(tmp_path)
+    assert again.reflexes.list()[0]["digest"] == again.skill_get("lister")["digest"]
+    assert again.reflexes.match(f"show what is in {tmp_path / 'ok'} now") is not None

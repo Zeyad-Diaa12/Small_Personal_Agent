@@ -73,7 +73,7 @@ from spa_core.tools import builtin_tools
 from spa_core.tools.base import Tool, ToolFailed
 from spa_core.tools.builtin.browser import browser_tools_now
 from spa_core.tools.builtin.browser.profile import NAME as PROFILE_TOOL
-from spa_core.tools.builtin.skills import skill_tools
+from spa_core.tools.builtin.skills import HELPERS, skill_tools, translate_tools
 from spa_core.tools.registry import ToolRegistry
 
 LOG_TIDY_SECONDS = 24 * 3600.0  # how often old log entries are dropped while SPA runs
@@ -198,6 +198,7 @@ class Application:
             folder / "reflexes.json",
             enabled_skills=lambda: list(self.settings.enabled_skills),
             audit=self.audit,
+            skill_now=self._skill_now,
         )
         self.agent = Agent(
             settings=lambda: self.settings.for_agent(),
@@ -633,6 +634,16 @@ class Application:
 
     def skill_trust(self, name: str, digest: str, on: bool) -> dict[str, Any]:
         return self.skill_service.trust(name, digest, on)
+
+    def _skill_now(self, name: str) -> tuple[str, frozenset[str] | None] | None:
+        """A skill's files as they are and the tools its list leaves, for its reflex."""
+        skill = self.skills.get(name)
+        if skill is None:
+            return None
+        if not skill.allowed_tools:
+            return skill.digest, None
+        allowed, _ = translate_tools(skill.allowed_tools, self._tool_names())
+        return skill.digest, frozenset(allowed) | HELPERS
 
     def _tool_names(self) -> set[str]:
         """Every tool SPA has, also the ones turned off: what a skill's list is checked
