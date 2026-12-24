@@ -24,6 +24,40 @@ from spa_core.shared.urls import redact
 SCRIPT = (Path(__file__).with_name("reader.js")).read_text(encoding="utf-8")
 _PERSON_CAN_SEE_BODY = SCRIPT.split("// <personCanSee>", 1)[1].split("// </personCanSee>", 1)[0]
 PERSON_CAN_SEE = f"el => {{\n{_PERSON_CAN_SEE_BODY}\n  return personCanSee(el);\n}}"
+# True only when a checkbox/radio is hidden or clipped itself (or by an ancestor) while one of its
+# visible labels is uncovered and can be scrolled into view. Reuses reader.js visibility rules.
+CAN_CLICK_VIA_LABEL = (
+    f"el => {{\n{_PERSON_CAN_SEE_BODY}\n"
+    "  const isSeenNow = (node) => {\n"
+    "    if (!node || node.nodeType !== 1) return false;\n"
+    "    const pOf = (n) => n.parentElement || "
+    "(n.parentNode && n.parentNode.nodeType === 11 ? n.parentNode.host : null);\n"
+    "    const chain = [];\n"
+    "    for (let anc = pOf(node); anc; anc = pOf(anc)) chain.push(anc);\n"
+    "    let state = baseState();\n"
+    "    for (let i = chain.length - 1; i >= 0; i--) "
+    "state = step(state, chain[i], getComputedStyle(chain[i]));\n"
+    "    return seenAs(state, node, getComputedStyle(node), "
+    "node.getBoundingClientRect()) === 'seen';\n"
+    "  };\n"
+    "  if (isSeenNow(el)) return false;\n"
+    "  if (!isLabelDrawn(el) || !el.labels || !el.labels.length) return false;\n"
+    "  const root = el.getRootNode && el.getRootNode().elementFromPoint "
+    "? el.getRootNode() : document;\n"
+    "  return Array.from(el.labels).some(l => {\n"
+    "    if (!isSeenNow(l)) return false;\n"
+    "    let lr = l.getBoundingClientRect();\n"
+    "    if (lr.bottom <= 0 || lr.top >= innerHeight || lr.right <= 0 || lr.left >= innerWidth) {\n"
+    "      l.scrollIntoView({ block: 'nearest' });\n"
+    "      lr = l.getBoundingClientRect();\n"
+    "    }\n"
+    "    const x = Math.min(Math.max(lr.left + lr.width / 2, 0), innerWidth - 1);\n"
+    "    const y = Math.min(Math.max(lr.top + lr.height / 2, 0), innerHeight - 1);\n"
+    "    const top = root.elementFromPoint(x, y);\n"
+    "    return !!top && (top === l || l.contains(top) || top.contains(l));\n"
+    "  });\n"
+    "}"
+)
 MAX_SHOWN = 200
 MAX_SCANNED = 2000
 _SNAPSHOT_LINE = re.compile(r'^\s*- (\w+) "([^"]*)"')

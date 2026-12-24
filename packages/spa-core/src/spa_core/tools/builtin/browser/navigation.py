@@ -47,7 +47,7 @@ def navigation_tools(
                 b.session.select(page)
             page.goto(url, wait_until="domcontentloaded")
 
-        out = b.run(act, diff=False, retry_read_after_act=True)
+        out = b.run(act, diff=False, reread_after_act=True)
         name = b.session.name or "browser"
         return f"In SPA's own {name} window, not the user's everyday browser.\n{out}"
 

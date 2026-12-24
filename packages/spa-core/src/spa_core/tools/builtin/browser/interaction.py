@@ -12,6 +12,8 @@ from playwright.sync_api import TimeoutError as PageTimeout
 
 from spa_core.integrations.browser import reader
 from spa_core.shared import page_signals
+from spa_core.shared.text import shield
+from spa_core.shared.urls import redact
 from spa_core.tools.base import (
     EffectUnknown,
     Tool,
@@ -21,10 +23,11 @@ from spa_core.tools.base import (
     text_param,
     tool,
 )
-from spa_core.tools.builtin.browser import form
+from spa_core.tools.builtin.browser import form, form_lists, form_values
 from spa_core.tools.builtin.browser.runner import (
     DOWNLOAD_WAIT_MS,
     IS_DOWNLOAD_LINK,
+    NOT_INSTRUCTIONS,
     BrowserRunner,
     number_param,
 )
@@ -33,18 +36,23 @@ from spa_core.tools.builtin.browser.runner import (
 # 20-second wait per try was what a small model got before (v0.2.0 run, 2026-12-07).
 ACT_TIMEOUT_MS = 5_000
 # The other fields a person would fill in before sending this field's form; none for a search.
-OTHER_FIELDS = """(e, empty) => {
-  const form = e.form || e.closest("form");
-  if (!form || form.getAttribute("role") === "search") return [];
-  if (e.type === "search" || ["searchbox", "combobox"].includes(e.getAttribute("role"))) return [];
-  const full = (f) => (f.value ?? f.innerText ?? "").trim();
-  const skip = ["hidden", "submit", "button", "reset", "image", "checkbox", "radio", "file"];
-  return [...form.querySelectorAll("input, textarea, [contenteditable=true]")]
-    .filter((f) => f !== e && !skip.includes(f.type) && !f.disabled && f.offsetWidth > 0)
-    .filter((f) => !empty || !full(f))
-    .map((f) => ((f.labels && f.labels[0] && f.labels[0].innerText) || f.getAttribute("aria-label")
-      || f.placeholder || f.name || "a field without a name").trim().slice(0, 60));
-}"""
+OTHER_FIELDS = (
+    "(e, empty) => {\n"
+    f"{form_lists.IS_SEARCH_FIELD_JS}\n"
+    '  const form = e.form || e.closest("form");\n'
+    '  if (!form || form.getAttribute("role") === "search") return [];\n'
+    "  if (isSearchField(e)) return [];\n"
+    '  const full = (f) => (f.value ?? f.innerText ?? "").trim();\n'
+    '  const skip = ["hidden", "submit", "button", "reset", '
+    '"image", "checkbox", "radio", "file"];\n'
+    '  return [...form.querySelectorAll("input, textarea, [contenteditable=true]")]\n'
+    "    .filter((f) => f !== e && !skip.includes(f.type) && !f.disabled && f.offsetWidth > 0)\n"
+    "    .filter((f) => !empty || !full(f))\n"
+    "    .map((f) => ((f.labels && f.labels[0] && f.labels[0].innerText) "
+    '|| f.getAttribute("aria-label")\n'
+    '      || f.placeholder || f.name || "a field without a name").trim().slice(0, 60));\n'
+    "}"
+)
 # Said once a form is being filled in, not in the system prompt: only then is it of use (ADR-0069).
 MORE_FIELDS = "The form also has: {names}. Fill in all you have text for with one browser_fill."
 NOT_ENTERED = (
@@ -191,6 +199,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
     @b.telling_sent
     def click(a: dict[str, Any]) -> str:
         el = b.guard(a)
+        b.last_unconfirmed_list = None
         before = b.current
         b.accept_next_dialog = a.get("accept_dialog") is True
 
@@ -232,50 +241,85 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                 target.evaluate("e => e.tagName === 'INPUT' ? (e.type || '').toLowerCase() : ''")
                 or ""
             )
-            is_aria = bool(target.evaluate(form.IS_ARIA_COMBO))
+            ac = el.autocomplete.casefold()
+            is_phone = input_type == "tel" or "tel" in ac.split()
+            value, err = form_values.normalize_value(input_type, text, is_phone=is_phone)
+            if value is None:
+                raise ToolFailed(err, kind="INVALID_ARGS", target=el.name)
+            is_search = bool(target.evaluate(form_lists.IS_SEARCH_FIELD))
+            is_aria = bool(target.evaluate(form_lists.IS_ARIA_COMBO))
             check_lists = (
-                bool(text.strip())
+                bool(value.strip())
                 and el.role != "spinbutton"
-                and input_type not in form.NO_LIST_TYPES
+                and input_type not in form_lists.NO_LIST_TYPES
                 and target.evaluate("e => e.tagName !== 'TEXTAREA'")
             )
-            before_handle = form.snapshot_lists(target) if check_lists else None
+            before_handle = form_lists.snapshot_lists(target) if check_lists else None
             offer_handle = None
             items: list[dict[str, Any]] = []
             listed = ""
             try:
                 with covered(b, target, el.name):
-                    target.fill(text, timeout=ACT_TIMEOUT_MS)
-                if not form.values_match(input_type, str(target.evaluate(form.HELD) or ""), text):
+                    target.fill(value, timeout=ACT_TIMEOUT_MS)
+                held = str(target.evaluate(form.HELD) or "")
+                if not form_values.values_match(input_type, held, value, is_phone=is_phone):
                     raise ToolFailed(
                         "The field did not keep the requested text. Nothing submitted.",
                         kind="VERIFICATION_FAILED",
                         target=el.name,
                     )
                 if check_lists:
-                    items, offer_handle, _, _ = form.find_offers(
-                        b, page, target, before_handle, is_aria=is_aria, wait_for_plain=True
+                    items, offer_handle, _, _ = form_lists.find_offers(
+                        page, target, before_handle, is_aria=is_aria, wait_for_plain=True
                     )
-                    if items:
-                        listed = form.offer_choices(b, page, items, offer_handle)
+                    if items and not is_search:
+                        listed = form_lists.offer_choices(b, page, items, offer_handle, owner=el)
             finally:
                 if before_handle is not None:
                     before_handle.dispose()
                 if offer_handle is not None:
                     offer_handle.dispose()
 
-            if items:
-                tail = " Enter was not pressed." if a.get("submit") else ""
-                note = (
+            others = target.evaluate(OTHER_FIELDS, not a.get("submit"))
+            if items and not is_search:
+                key = (el.token, form_values.flat(value))
+                allow_repeat = bool(a.get("submit")) and not others and not a.get("_commit")
+                if allow_repeat and b.last_unconfirmed_list == key:
+                    b.last_unconfirmed_list = None
+                    b.unconfirmed_fields.discard(el.token)
+                    b.pressing(page)
+                    target.press("Enter")
+                    return None
+                b.unconfirmed_fields.add(el.token)
+                b.last_unconfirmed_list = key if allow_repeat else None
+                tail = ""
+                if a.get("submit"):
+                    tail = " Enter was not pressed."
+                    if allow_repeat:
+                        tail += (
+                            " If you want the typed text itself, call browser_type again "
+                            "with the same field, text and submit=true."
+                        )
+                if a.get("submit") and a.get("_commit"):
+                    url = redact(page.url)
+                    raise ToolFailed(
+                        "A suggestion list opened and nothing is chosen yet; this field does not "
+                        f'count until you click an option:\n<web_page url="{url}">\n'
+                        f"{NOT_INSTRUCTIONS}\n{shield(listed)}\n</web_page>{tail}",
+                        kind="NEEDS_SELECTION",
+                        target=el.name,
+                    )
+                return (
                     "A suggestion list opened and nothing is chosen yet; this field does not "
                     f"count until you click an option:\n{listed}{tail}"
                 )
-                if a.get("submit") and a.get("_commit"):
-                    raise ToolFailed(note, kind="NEEDS_SELECTION", target=el.name)
-                return note
 
-            others = target.evaluate(OTHER_FIELDS, not a.get("submit"))
+            b.last_unconfirmed_list = None
+            if not is_search:
+                b.unconfirmed_fields.discard(el.token)
             if not a.get("submit"):
+                if items and is_search:
+                    return "Suggestions are open."
                 return MORE_FIELDS.format(names=", ".join(others[:8])) if len(others) > 1 else None
             if others:  # a model sent a message with only its subject filled in (2026-12-12)
                 note = NOT_ENTERED.format(names=", ".join(others[:8]))
@@ -295,10 +339,10 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         texts = form.wanted(a)
         if b.current is None:
             raise ToolFailed("Error: read the page first (browser_read).", kind="STALE_STATE")
-        for label in texts:  # a password, card, sign-in or CAPTCHA: nothing at all is typed
-            el, _, _, _ = form._lookup(b.current, label)
-            if el is not None and el.kind in ("password", "card", "signin", "captcha"):
-                b.guard({"n": el.n})
+        for label in texts:  # if any matching field is private, nothing at all is typed
+            for el in form.matching_fields(b.current, label):
+                if el.kind in ("password", "card", "signin", "captcha"):
+                    b.guard({"n": el.n})
         return b.run(lambda page: form.fill(b, page, texts))
 
     @b.telling_sent

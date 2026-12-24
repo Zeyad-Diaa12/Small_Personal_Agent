@@ -9,11 +9,12 @@ from threading import Thread
 from typing import Any
 
 import pytest
+from playwright.sync_api import BrowserContext
 from playwright.sync_api import Error as PlaywrightError
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.session import BrowserSession
 from spa_core.tools.base import EffectUnknown, ToolFailed, images_of
-from spa_core.tools.builtin.browser import browser_tools
+from spa_core.tools.builtin.browser import browser_tools, form_values
 
 
 def _serve_pages(pages: dict[str, str]) -> Iterator[str]:
@@ -47,14 +48,36 @@ def _serve_pages(pages: dict[str, str]) -> Iterator[str]:
         thread.join(timeout=2)
 
 
-@pytest.fixture
-def kit(tmp_path: Path) -> Iterator[tuple[BrowserSession, dict[str, Any]]]:
-    s = BrowserSession(tmp_path / "profile", headless=True)
-    tools = {t.name: t for t in browser_tools(s, list, lambda: [str(tmp_path)])}
+@pytest.fixture(scope="module")
+def browser_session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[BrowserSession]:
+    s = BrowserSession(tmp_path_factory.mktemp("profile"), headless=True)
     try:
-        yield s, tools
+        yield s
     finally:
         s.close()
+
+
+@pytest.fixture
+def kit(
+    browser_session: BrowserSession, tmp_path: Path
+) -> Iterator[tuple[BrowserSession, dict[str, Any]]]:
+    def fresh(ctx: BrowserContext) -> None:
+        page = ctx.new_page()
+        browser_session.select(page)
+
+    browser_session.call(fresh)
+    tools = {t.name: t for t in browser_tools(browser_session, list, lambda: [str(tmp_path)])}
+    try:
+        yield browser_session, tools
+    finally:
+
+        def close_page(ctx: BrowserContext) -> None:
+            if len(ctx.pages) > 1:
+                p = browser_session.page()
+                p.close()
+                browser_session.select(ctx.pages[-1])
+
+        browser_session.call(close_page)
 
 
 def _n(result: str, name: str) -> int:
@@ -558,8 +581,41 @@ def test_browser_open_retries_only_when_its_own_reading_fails(
         monkeypatch.setattr(reader, "read", broken_read)
         with pytest.raises(ToolFailed) as failed:
             tools["browser_open"].run({"url": f"{url}/hi.html"})
-        assert failed.value.retry == "read"
+        assert failed.value.retry == "no"
         assert failed.value.kind == "STALE_STATE"
+
+
+def test_value_parsers_unit_no_browser() -> None:
+    # Dates (unambiguous vs ambiguous, plus Arabic-Indic digits)
+    assert form_values.parse_date("2026-05-14") == ("2026-05-14", "")
+    assert form_values.parse_date("14/05/2026") == ("2026-05-14", "")
+    assert form_values.parse_date("May 14, 2026") == ("2026-05-14", "")
+    assert form_values.parse_date("\u0662\u0660\u0662\u0666-\u0660\u0665-\u0661\u0664") == (
+        "2026-05-14",
+        "",
+    )
+    assert form_values.parse_date("03/04/2026")[0] is None
+    assert form_values.parse_date("03/04")[0] is None
+    # Times and datetimes
+    assert form_values.parse_time("2:30 pm") == ("14:30", "")
+    assert form_values.parse_time("9:05") == ("09:05", "")
+    assert form_values.parse_time("\u0662:\u0663\u0660 pm") == ("14:30", "")
+    assert form_values.parse_time("25:00")[0] is None
+    assert form_values.parse_datetime("14 May 2026 2:30 pm") == ("2026-05-14T14:30", "")
+    # Numbers (thousands commas, Arabic-Indic signs, ambiguous decimal comma)
+    assert form_values.parse_number("1,234.50") == ("1234.50", "")
+    assert form_values.parse_number("\u0661\u066c\u0662\u0663\u0664\u066b\u0665\u0660") == (
+        "1234.50",
+        "",
+    )
+    assert form_values.parse_number("12,50")[0] is None
+    assert form_values.parse_number("abc")[0] is None
+    # Comparisons: digit-only only for phones; decimal point cannot disappear on text fields
+    assert form_values.values_match("tel", "(555) 123-4567", "5551234567", is_phone=True)
+    assert form_values.values_match("", "(555) 123-4567", "5551234567", is_phone=False)
+    assert not form_values.values_match("", "1234567", "12345.67", is_phone=False)
+    assert form_values.values_match("", "1234.50", "1,234.5", is_phone=False)
+    assert form_values.normalize_value("", "١٢٣") == ("١٢٣", "")
 
 
 @pytest.mark.browser

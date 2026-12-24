@@ -194,6 +194,8 @@ class BrowserRunner:
         self.notes: list[str] = []
         self.accept_next_dialog = False
         self.last_dismissed = ""
+        self.unconfirmed_fields: set[str] = set()
+        self.last_unconfirmed_list: tuple[str, str] | None = None
         self._hooked: set[int] = set()
         self._watch = PressWatch()
         session.on_page(self._hook)
@@ -400,14 +402,14 @@ class BrowserRunner:
         diff: bool = True,
         query: str | None = None,
         retry_read: bool = False,
-        retry_read_after_act: bool = False,
+        reread_after_act: bool = False,
     ) -> str:
         if not self.session.task_running:
             self.notes, self.last_dismissed = [], ""
         self.session.task_running = True
         try:
             return self.session.call(
-                lambda ctx: self._watched(ctx, act, diff, query, retry_read, retry_read_after_act)
+                lambda ctx: self._watched(ctx, act, diff, query, retry_read, reread_after_act)
             )
         except _ReadTransient as exc:
             raise ToolFailed(str(exc), kind=exc.kind, retry="read") from exc
@@ -445,11 +447,11 @@ class BrowserRunner:
         diff: bool,
         query: str | None = None,
         retry_read: bool = False,
-        retry_read_after_act: bool = False,
+        reread_after_act: bool = False,
     ) -> str:
         watch = self._watch
         try:
-            return self._act(ctx, act, diff, query, retry_read, retry_read_after_act)
+            return self._act(ctx, act, diff, query, retry_read, reread_after_act)
         finally:
             watch.stop()  # after the page settled: a press that sends nothing waits no longer
 
@@ -460,7 +462,7 @@ class BrowserRunner:
         diff: bool,
         query: str | None = None,
         retry_read: bool = False,
-        retry_read_after_act: bool = False,
+        reread_after_act: bool = False,
     ) -> str:
         page = self.session.page()
         self._hook(page)
@@ -485,20 +487,45 @@ class BrowserRunner:
             ) from exc
         page = self.session.page()
         self._hook(page)
-        try:
+        since = self.views.get(id(page)) or before
+
+        def read_once() -> PageView:
             self._settle(page, new_page=not diff or page.url != address)
-            since = self.views.get(id(page)) or before
-            view = (
+            return (
                 reader.read_page(page, query=query, since=since)
                 if query
                 else reader.read(page, since=since)
             )
+
+        try:
+            view = read_once()
         except Error as exc:
             first = str(exc).strip().splitlines()[0] if str(exc).strip() else "browser error"
-            if (retry_read or retry_read_after_act) and _is_timeout_or_loading(first):
+            if retry_read and _is_timeout_or_loading(first):
                 kind = "STALE_STATE" if _is_loading(first) else "EXTERNAL_RATE_OR_BLOCK"
                 raise _ReadTransient(f"Error: {first}", kind) from exc
-            raise
+            if reread_after_act and _is_timeout_or_loading(first):
+                with contextlib.suppress(Error):
+                    page.wait_for_timeout(1_000)
+                try:
+                    view = read_once()
+                except Error as exc2:
+                    second = (
+                        str(exc2).strip().splitlines()[0] if str(exc2).strip() else "browser error"
+                    )
+                    kind2: ErrorKind = (
+                        "STALE_STATE"
+                        if _is_loading(second)
+                        else "EXTERNAL_RATE_OR_BLOCK"
+                        if _is_timeout_or_loading(second)
+                        else "UNKNOWN"
+                    )
+                    raise ToolFailed(f"Error: {second}", kind=kind2) from exc2
+            else:
+                raise
+        if before is not None and view.epoch != before.epoch:
+            self.unconfirmed_fields.clear()
+            self.last_unconfirmed_list = None
         self.views[id(page)] = self.current = view
         shown = reader.format_view(view, since=since if diff else None)
         notes, self.notes = self.notes, []
