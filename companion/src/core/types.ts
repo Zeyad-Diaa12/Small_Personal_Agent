@@ -20,6 +20,32 @@ export interface ApprovalPreviewDiff {
   lines?: string[];
 }
 
+/** One field planned for `browser_fill_profile` (ADR-0077). */
+export interface ProfileApprovalField {
+  n: number;
+  field: string;
+  detail: string;
+  replaces?: boolean;
+}
+
+/** One newly asked detail value shown ONLY on an open approval card (ADR-0077). */
+export interface ProfileApprovalValue {
+  n: number;
+  field: string;
+  detail: string;
+  value: string;
+}
+
+/** Snapshot returned by `web_profile.get`, `web_profile.save`, and `web_profile.clear` (ADR-0077). */
+export interface WebProfileSnapshot {
+  available: boolean;
+  reason: string;
+  unreadable: boolean;
+  details: Record<string, string>;
+  answers: Record<string, string>;
+  revision: string;
+}
+
 export interface Approval {
   approval_id: string;
   tool: string;
@@ -34,6 +60,8 @@ export interface Approval {
   for_folder?: string;
   /** The "task" answer covers working in ``for_app`` with every computer-use tool (ADR-0066). */
   app_session?: boolean;
+  /** Saved profile values shown only while the approval card is open (ADR-0077). */
+  values?: ProfileApprovalValue[];
   data_egress?: string | null;
   description?: string;
   model_label?: string | null;

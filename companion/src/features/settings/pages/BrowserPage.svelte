@@ -7,6 +7,7 @@
   import Icon from "../../../ui/Icon.svelte";
   import Switch from "../controls/Switch.svelte";
   import type { SettingsStore } from "../store.svelte";
+  import AgentProfilePanel from "./AgentProfilePanel.svelte";
 
   let { store }: { store: SettingsStore } = $props();
   const s = $derived(store.s);
@@ -203,6 +204,8 @@
   </ul>
   {#if sitesError}<p class="note err">{sitesError}</p>{/if}
 </section>
+
+<AgentProfilePanel />
 
 <section class="panel">
   <h2><Icon name="person" size={14} /> Your sites</h2>
