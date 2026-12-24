@@ -349,12 +349,18 @@ class BrowserRunner:
         return run
 
     # ---- on the browser's thread ------------------------------------------------------------
-    def run(self, act: Callable[[Page], str | None], *, diff: bool = True) -> str:
+    def run(
+        self,
+        act: Callable[[Page], str | None],
+        *,
+        diff: bool = True,
+        query: str | None = None,
+    ) -> str:
         if not self.session.task_running:
             self.notes, self.last_dismissed = [], ""
         self.session.task_running = True
         try:
-            return self.session.call(lambda ctx: self._watched(ctx, act, diff))
+            return self.session.call(lambda ctx: self._watched(ctx, act, diff, query))
         except StaleRead as exc:
             raise self.stale(exc.n, exc.why) from exc
         except BrowserUnavailable as exc:
@@ -372,14 +378,26 @@ class BrowserRunner:
         finally:
             self.accept_next_dialog = False
 
-    def _watched(self, ctx: BrowserContext, act: Callable[[Page], str | None], diff: bool) -> str:
+    def _watched(
+        self,
+        ctx: BrowserContext,
+        act: Callable[[Page], str | None],
+        diff: bool,
+        query: str | None = None,
+    ) -> str:
         watch = self._watch
         try:
-            return self._act(ctx, act, diff)
+            return self._act(ctx, act, diff, query)
         finally:
             watch.stop()  # after the page settled: a press that sends nothing waits no longer
 
-    def _act(self, ctx: BrowserContext, act: Callable[[Page], str | None], diff: bool) -> str:
+    def _act(
+        self,
+        ctx: BrowserContext,
+        act: Callable[[Page], str | None],
+        diff: bool,
+        query: str | None = None,
+    ) -> str:
         page = self.session.page()
         self._hook(page)
         before = self.views.get(id(page))
@@ -395,7 +413,11 @@ class BrowserRunner:
         self._hook(page)
         self._settle(page, new_page=not diff or page.url != address)
         since = self.views.get(id(page)) or before
-        view = reader.read(page, since=since)
+        view = (
+            reader._read_page(page, query=query, since=since)
+            if query
+            else reader.read(page, since=since)
+        )
         self.views[id(page)] = self.current = view
         shown = reader.format_view(view, since=since if diff else None)
         notes, self.notes = self.notes, []

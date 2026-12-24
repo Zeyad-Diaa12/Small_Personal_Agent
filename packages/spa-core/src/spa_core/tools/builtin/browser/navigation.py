@@ -73,7 +73,7 @@ def navigation_tools(
 
     def read(a: dict[str, Any]) -> str:
         query = a.get("query") or None
-        out = b.run(lambda page: None, diff=False)
+        out = b.run(lambda page: None, diff=False, query=str(query) if query else None)
         explicit = a.get("include_screenshot") is True
         if query and b.current:
             found = reader.only(b.current, str(query))
