@@ -47,7 +47,7 @@ for (const name of ["", "My notes", "笔记", "a", "constructor", "Server 12"]) 
 // A server can't take over a service's icon by using its name; only the exact address counts.
 check(serverLook("Gmail", null).icon === null, "a name alone must not give a service icon");
 check(serverLook("x", "constructor").icon === null, "an inherited key must not count as an icon");
-check(catalogIdFor("https://gmailmcp.googleapis.com/mcp/v1/", servers) === "gmail", "same address, trailing slash");
+check(catalogIdFor("https://gmailmcp.googleapis.com/mcp/v1self/", servers) === "gmail", "same address, trailing slash");
 check(catalogIdFor("https://gmailmcp.example.com/mcp/v1", servers) === null, "another host");
 check(catalogIdFor("", servers) === null && catalogIdFor(undefined, servers) === null, "no address");
 
