@@ -207,7 +207,10 @@ class McpManager:
             if cursor in seen:
                 break
             seen.add(cursor)
-        raise ToolFailed("The MCP tool catalog did not finish within the discovery limit.")
+        raise ToolFailed(
+            "The MCP tool catalog did not finish within the discovery limit.",
+            kind="PERMISSION_OR_LOCKED",
+        )
 
     def start(
         self,
@@ -656,7 +659,9 @@ class McpManager:
                     catalog = await self._catalog(client, refresh=True)
                     schemas = [t.input_schema for t in catalog if t.name == contract.operation]
                     if len(schemas) != 1 or canonical_hash(schemas[0]) != contract.schema_hash:
-                        raise PollingContractChanged("The reviewed MCP tool schema changed.")
+                        raise PollingContractChanged(
+                            "The reviewed MCP tool schema changed.", kind="VERIFICATION_FAILED"
+                        )
                     return await self._poll_pages(
                         client,
                         args,
@@ -688,7 +693,9 @@ class McpManager:
         total_bytes = 0
         for _ in range(MAX_WATCH_PAGES):
             if not authorized():
-                raise ToolFailed("MCP watch permission changed before its read.")
+                raise ToolFailed(
+                    "MCP watch permission changed before its read.", kind="PERMISSION_OR_LOCKED"
+                )
             # No SDK replays under a changed schema, additional input rounds, or extension calls.
             try:
                 result = await client.session.call_tool(
@@ -698,7 +705,9 @@ class McpManager:
                 )
             except MCPError as exc:
                 if exc.code == types.HEADER_MISMATCH:
-                    raise PollingContractChanged("The reviewed MCP tool schema changed.") from exc
+                    raise PollingContractChanged(
+                        "The reviewed MCP tool schema changed.", kind="VERIFICATION_FAILED"
+                    ) from exc
                 raise
             if result.is_error:
                 raise ToolFailed("The MCP connector could not complete the approved read.")
@@ -707,15 +716,22 @@ class McpManager:
             payload = json.dumps({"text": text, "structured": data})
             total_bytes += len(payload.encode("utf-8"))
             if total_bytes > MAX_WATCH_RESULT_BYTES:
-                raise ToolFailed("The MCP read exceeded its result limit.")
+                raise ToolFailed(
+                    "The MCP read exceeded its result limit.", kind="PERMISSION_OR_LOCKED"
+                )
             if feed is None:
                 return self.secrets.mask(payload)
             page = feed_value(data, feed.items)
             if not isinstance(page, list) or any(not isinstance(item, dict) for item in page):
-                raise ToolFailed("The MCP read did not return its reviewed result shape.")
+                raise ToolFailed(
+                    "The MCP read did not return its reviewed result shape.",
+                    kind="VERIFICATION_FAILED",
+                )
             entries.extend(page)
             if len(entries) > MAX_WATCH_ITEMS:
-                raise ToolFailed("The MCP read exceeded its item limit.")
+                raise ToolFailed(
+                    "The MCP read exceeded its item limit.", kind="PERMISSION_OR_LOCKED"
+                )
             cursor = feed_value(data, feed.cursor_field)
             if cursor is None or cursor == "":
                 return self.secrets.mask(
@@ -731,7 +747,10 @@ class McpManager:
                 break
             cursors.add(cursor)
             args = {**fixed_args, feed.cursor_argument: cursor}
-        raise ToolFailed("The MCP read could not cover every page within its reviewed limits.")
+        raise ToolFailed(
+            "The MCP read could not cover every page within its reviewed limits.",
+            kind="PERMISSION_OR_LOCKED",
+        )
 
     def _wrap(
         self,

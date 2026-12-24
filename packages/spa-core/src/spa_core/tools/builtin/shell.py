@@ -59,16 +59,21 @@ def _run_command(allowed: Callable[[], list[str]]) -> Callable[[dict[str, Any]],
     def run(a: dict[str, Any]) -> str:
         command = str(a["command"]).strip()
         if not command:
-            raise ToolFailed("Error: the command is empty.")
+            raise ToolFailed("Error: the command is empty.", kind="INVALID_ARGS")
         if _ELEVATE.search(command):
-            raise ToolFailed("Error: SPA never runs commands as administrator.")
+            raise ToolFailed(
+                "Error: SPA never runs commands as administrator.", kind="PERMISSION_OR_LOCKED"
+            )
         folder = absolute_path(str(a["folder"]))
         if not folder.is_dir():
-            raise ToolFailed(f"Error: the folder {folder} does not exist.")
+            raise ToolFailed(
+                f"Error: the folder {folder} does not exist.", kind="NOT_FOUND", target=folder.name
+            )
         if not _inside(folder, allowed()):
             raise ToolFailed(
                 f"Error: commands only run inside your allowed folders; {folder} is not one. "
-                "Add it in Settings > Allowed folders."
+                "Add it in Settings > Allowed folders.",
+                kind="PERMISSION_OR_LOCKED",
             )
         if sys.platform == "win32":
             args = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -86,7 +91,10 @@ def _run_command(allowed: Callable[[], list[str]]) -> Callable[[dict[str, Any]],
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
             out, _ = proc.communicate()
-            raise ToolFailed(_clip(out or "") + f"\n[stopped after {TIMEOUT_S} seconds]") from None
+            raise ToolFailed(
+                _clip(out or "") + f"\n[stopped after {TIMEOUT_S} seconds]",
+                kind="EXTERNAL_RATE_OR_BLOCK",
+            ) from None
         output = _clip(out.strip()) or "(no output)"
         if proc.returncode != 0:
             raise ToolFailed(f"The command failed with exit code {proc.returncode}.\n{output}")

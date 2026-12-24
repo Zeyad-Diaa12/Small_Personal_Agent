@@ -31,7 +31,9 @@ def skill_block(name: str, body: str) -> str:
 def _enabled(store: SkillStore, enabled: Callable[[], list[str]], name: str) -> None:
     if name not in enabled() or store.get(name) is None:
         on = ", ".join(enabled()) or "none"
-        raise ToolFailed(f"Error: no skill named '{name[:70]}' is turned on. Turned on: {on}.")
+        raise ToolFailed(
+            f"Error: no skill named '{name[:70]}' is turned on. Turned on: {on}.", kind="NOT_FOUND"
+        )
 
 
 def _use(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict[str, Any]], str]:
@@ -40,7 +42,7 @@ def _use(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict[
         _enabled(store, enabled, name)
         skill = store.get(name)
         if skill is None:
-            raise ToolFailed(f"Error: no skill named '{name[:70]}'.")
+            raise ToolFailed(f"Error: no skill named '{name[:70]}'.", kind="NOT_FOUND")
         body = skill.body[:BODY_CAP]
         out = [skill_block(name, body)]
         if len(skill.body) > BODY_CAP:
@@ -77,16 +79,22 @@ def _program(ext: str) -> list[str]:
     if ext == ".py":
         exe = shutil.which("python") or shutil.which("py")
         if exe is None and getattr(sys, "frozen", False):
-            raise ToolFailed("Error: install Python to run a Python skill script.")
+            raise ToolFailed(
+                "Error: install Python to run a Python skill script.", kind="ENVIRONMENT_MISSING"
+            )
         return [exe or sys.executable]
     if ext == ".ps1":
         exe = shutil.which("powershell") or shutil.which("pwsh")
         if exe is None:
-            raise ToolFailed("Error: PowerShell is not available on this computer.")
+            raise ToolFailed(
+                "Error: PowerShell is not available on this computer.", kind="ENVIRONMENT_MISSING"
+            )
         return [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
     exe = shutil.which("node")
     if exe is None:
-        raise ToolFailed("Error: Node.js (node) is not installed or not on PATH.")
+        raise ToolFailed(
+            "Error: Node.js (node) is not installed or not on PATH.", kind="ENVIRONMENT_MISSING"
+        )
     return [exe]
 
 
@@ -100,7 +108,9 @@ def _script(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[di
             raise ToolFailed(f"Error: {exc}.") from exc
         ext = path.suffix.lower()
         if ext not in SCRIPT_TYPES:
-            raise ToolFailed("Error: skills may run .py, .ps1 and .js scripts only.")
+            raise ToolFailed(
+                "Error: skills may run .py, .ps1 and .js scripts only.", kind="INVALID_ARGS"
+            )
         args = [str(x)[:1000] for x in (a.get("args") or [])][:MAX_ARGS]
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         try:
@@ -110,9 +120,17 @@ def _script(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[di
                 stdin=subprocess.DEVNULL, timeout=SCRIPT_TIMEOUT_S, creationflags=flags,
             )  # fmt: skip
         except subprocess.TimeoutExpired:
-            raise ToolFailed(f"The script was stopped after {SCRIPT_TIMEOUT_S} seconds.") from None
+            raise ToolFailed(
+                f"The script was stopped after {SCRIPT_TIMEOUT_S} seconds.",
+                kind="EXTERNAL_RATE_OR_BLOCK",
+            ) from None
         except OSError as exc:
-            raise ToolFailed(f"Error: could not start the script: {exc}") from exc
+            raise ToolFailed(
+                f"Error: could not start the script: {exc}",
+                kind="PERMISSION_OR_LOCKED"
+                if isinstance(exc, PermissionError)
+                else "ENVIRONMENT_MISSING",
+            ) from exc
         out = (proc.stdout + ("\n" + proc.stderr if proc.stderr.strip() else "")).strip()
         if len(out) > SCRIPT_OUTPUT:
             out = out[:SCRIPT_OUTPUT] + f"\n[… {len(out) - SCRIPT_OUTPUT} more characters]"

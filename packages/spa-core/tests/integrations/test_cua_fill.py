@@ -362,6 +362,22 @@ def test_what_was_done_before_a_stop_is_said_so_it_is_not_done_twice(monkeypatch
     assert not desk.people
 
 
+def test_a_fill_that_stops_says_what_kind_and_which_field(monkeypatch) -> None:
+    desk = Desk(details="Best,\nAlex")
+    d, tool = opened(desk, monkeypatch)
+    with pytest.raises(ToolFailed) as kept:
+        fill(tool, {"Details": "Hello"})
+    assert (kept.value.kind, kept.value.target) == ("VERIFICATION_FAILED", "Details")
+    with pytest.raises(ToolFailed) as absent:
+        fill(tool, {"Nickname": "Alex"})
+    assert (absent.value.kind, absent.value.retry) == ("FORM_SCOPE", "no")
+    click = d.adapt(desk.tool("click"))
+    assert click is not None
+    with pytest.raises(ToolFailed) as missing:
+        click.run({"pid": 1, "window_id": 2, "label": "Publish"})
+    assert (missing.value.kind, missing.value.target) == ("NOT_FOUND", "Publish")
+
+
 def test_a_name_the_app_has_not_taken_counts_as_empty_before_sending(monkeypatch) -> None:
     desk = Desk()
     d, tool = opened(desk, monkeypatch)

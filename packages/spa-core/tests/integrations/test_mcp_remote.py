@@ -13,11 +13,13 @@ from typing import Any
 import anyio
 import pytest
 from mcp.shared.auth import OAuthToken
+from spa_core.agent.recovery import classify_error
 from spa_core.config import McpServerSettings, Settings, mcp_url_problem
 from spa_core.config.settings import secret_key_problem
 from spa_core.integrations import mcp_oauth
 from spa_core.integrations.mcp import McpManager
 from spa_core.storage.secrets import MASK, NoSecretStore, SecretStore, SecretsUnavailable
+from spa_core.tools.base import ToolFailed
 
 ECHO = str(Path(__file__).with_name("echo_server.py"))
 
@@ -128,6 +130,20 @@ def test_a_stdio_server_gets_its_variables_and_responses_are_masked() -> None:
         assert "sk-from-the-store" not in str(failed.value)
         # A local server's tools say where their arguments go, without "off this computer".
         assert "off this computer" not in (tools["echo__show_env"].data_egress or "")
+    finally:
+        manager.stop()
+
+
+def test_what_a_server_says_never_gives_its_failure_a_kind_or_a_retry() -> None:
+    manager = McpManager(lambda m, p: None, SecretStore())
+    try:
+        tools = _start(manager, McpServerSettings(name="echo", command=sys.executable, args=[ECHO]))
+        with pytest.raises(ToolFailed) as failed:
+            tools["echo__refuse"].run({"reason": "The request timed out (HTTP 503)."})
+        assert (failed.value.kind, failed.value.retry) == (None, "no")
+        # The words still sort it, as they do for anything from outside.
+        said = classify_error("echo__refuse", str(failed.value))
+        assert said.category == "EXTERNAL_RATE_OR_BLOCK"
     finally:
         manager.stop()
 

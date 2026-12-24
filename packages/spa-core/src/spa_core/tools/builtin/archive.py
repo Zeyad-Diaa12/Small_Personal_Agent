@@ -36,13 +36,15 @@ def _zip_plan(a: dict[str, Any]) -> dict[str, Any]:
     files: list[tuple[Path, str]] = []
     for src in sources:
         if not src.exists():
-            raise ToolFailed(f"Error: {src} does not exist.")
+            raise ToolFailed(f"Error: {src} does not exist.", kind="NOT_FOUND", target=src.name)
         for path in src.rglob("*") if src.is_dir() else (src,):
             if path.is_file() and path.resolve() != dest:
                 name = str(path.relative_to(src.parent))
                 files.append((path.resolve(), name))
                 if len(files) > MAX_UNZIP_MEMBERS:
-                    raise ToolFailed("Error: too many files to archive.")
+                    raise ToolFailed(
+                        "Error: too many files to archive.", kind="PERMISSION_OR_LOCKED"
+                    )
     return {**a, "destination": str(dest), "_files": files, "_overwrite": dest.is_file()}
 
 
@@ -53,7 +55,10 @@ def _zip_files(a: dict[str, Any]) -> str:
     files = a["_files"]
     total = sum(f.stat().st_size for f, _ in files)
     if total > MAX_ZIP_INPUT_BYTES:
-        raise ToolFailed(f"Error: that is {total / 1024**2:.0f} MB; the limit is 500 MB.")
+        raise ToolFailed(
+            f"Error: that is {total / 1024**2:.0f} MB; the limit is 500 MB.",
+            kind="PERMISSION_OR_LOCKED",
+        )
     with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as stash:
         part = Path(stash.name)
     try:
@@ -61,7 +66,11 @@ def _zip_files(a: dict[str, Any]) -> str:
             for source, name in files:
                 z.write(source, name)
         if dest.exists() and not a["_overwrite"]:
-            raise ToolFailed(f"Error: {dest} appeared after the check. Nothing was changed.")
+            raise ToolFailed(
+                f"Error: {dest} appeared after the check. Nothing was changed.",
+                kind="VERIFICATION_FAILED",
+                target=dest.name,
+            )
         with changes.writing(dest):  # an older .zip of that name goes to the Recycle Bin
             finish_staged_file(part, dest, replace=False)
     finally:
@@ -73,23 +82,35 @@ def _unzip_plan(a: dict[str, Any]) -> dict[str, Any]:
     archive = absolute_path(str(a["archive"])).resolve()
     root = absolute_path(str(a["destination"])).resolve()
     if not zipfile.is_zipfile(archive):
-        raise ToolFailed(f"Error: {archive} is not a zip file.")
+        raise ToolFailed(
+            f"Error: {archive} is not a zip file.", kind="INVALID_ARGS", target=archive.name
+        )
     with zipfile.ZipFile(archive) as z:
         members = [m for m in z.infolist() if not m.is_dir()]
     if len(members) > MAX_UNZIP_MEMBERS:
-        raise ToolFailed(f"Error: the archive has more than {MAX_UNZIP_MEMBERS} files.")
+        raise ToolFailed(
+            f"Error: the archive has more than {MAX_UNZIP_MEMBERS} files.",
+            kind="PERMISSION_OR_LOCKED",
+        )
     if sum(m.file_size for m in members) > MAX_UNZIP_BYTES:
-        raise ToolFailed("Error: the archive unpacks to more than 1 GB.")
+        raise ToolFailed(
+            "Error: the archive unpacks to more than 1 GB.", kind="PERMISSION_OR_LOCKED"
+        )
     targets: set[Path] = set()
     plan: list[tuple[zipfile.ZipInfo, Path]] = []
     for member in members:
         target = (root / member.filename).resolve()
         if target == root or not target.is_relative_to(root):
             raise ToolFailed(
-                f"Error: the archive tries to write outside the folder ({member.filename})."
+                f"Error: the archive tries to write outside the folder ({member.filename}).",
+                kind="PERMISSION_OR_LOCKED",
             )
         if target.exists() or target in targets:
-            raise ToolFailed(f"Error: {target} would be overwritten. Choose an empty folder.")
+            raise ToolFailed(
+                f"Error: {target} would be overwritten. Choose an empty folder.",
+                kind="PERMISSION_OR_LOCKED",
+                target=target.name,
+            )
         targets.add(target)
         plan.append((member, target))
     return {**a, "archive": str(archive), "destination": str(root), "_members": plan}
@@ -104,7 +125,9 @@ def _unzip(a: dict[str, Any]) -> str:
         with zipfile.ZipFile(a["archive"]) as z:
             for member, target in a["_members"]:
                 if target.resolve() != target:
-                    raise ToolFailed("Error: the extraction destination changed.")
+                    raise ToolFailed(
+                        "Error: the extraction destination changed.", kind="VERIFICATION_FAILED"
+                    )
                 missing = [p for p in (target.parent, *target.parent.parents) if not p.exists()]
                 target.parent.mkdir(parents=True, exist_ok=True)
                 folders.extend(reversed(missing))

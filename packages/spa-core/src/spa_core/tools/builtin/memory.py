@@ -26,7 +26,7 @@ def _remember(memory: Memory) -> Callable[[dict[str, Any]], str]:
         try:
             note_id = memory.remember(a["text"])
         except MemoryRefused as exc:
-            raise ToolFailed(f"Error: {exc}") from exc
+            raise ToolFailed(f"Error: {exc}", kind="INVALID_ARGS") from exc
         return f"Saved to memory as fact {note_id}. The user can undo it."
 
     return run
@@ -48,7 +48,7 @@ def _unasked_remember(
                 payload={"op": "add", "text": text, "category": "fact"}, tainted=False,
             )  # fmt: skip
         except MemoryRefused as exc:
-            raise ToolFailed(f"Error: {exc}") from exc
+            raise ToolFailed(f"Error: {exc}", kind="INVALID_ARGS") from exc
         announce("learning.suggestion", staged)  # Keep / Discard in the chat (ADR-0047)
         return (
             "Not saved: the user did not ask to keep this. It waits as a suggestion they can "
@@ -73,7 +73,9 @@ def _forget(memory: Memory) -> Callable[[dict[str, Any]], str]:
     def run(a: dict[str, Any]) -> str:
         old = memory.forget(int(a["id"]))
         if old is None:
-            raise ToolFailed(f"Error: there is no fact {a['id']}; use recall to find its id.")
+            raise ToolFailed(
+                f"Error: there is no fact {a['id']}; use recall to find its id.", kind="NOT_FOUND"
+            )
         return f"Forgot fact {old['id']}: {old['text']}. The user can undo it."
 
     return run
@@ -84,7 +86,7 @@ def _set_profile(memory: Memory) -> Callable[[dict[str, Any]], str]:
         try:
             value = memory.set_profile(a["field"], a.get("value", ""), by_agent=True)
         except MemoryRefused as exc:
-            raise ToolFailed(f"Error: {exc}") from exc
+            raise ToolFailed(f"Error: {exc}", kind="INVALID_ARGS") from exc
         label = FIELDS[a["field"]].label
         return f"{label} is now {value!r}." if value else f"{label} is now empty."
 
@@ -99,7 +101,7 @@ def _set_default_app(memory: Memory) -> Callable[[dict[str, Any]], str]:
                 browser=str(a.get("browser") or ""), by_agent=True,
             )  # fmt: skip
         except MemoryRefused as exc:
-            raise ToolFailed(f"Error: {exc}") from exc
+            raise ToolFailed(f"Error: {exc}", kind="INVALID_ARGS") from exc
         return f"Saved default: {describe_default(entry)}. The user can undo it."
 
     return run

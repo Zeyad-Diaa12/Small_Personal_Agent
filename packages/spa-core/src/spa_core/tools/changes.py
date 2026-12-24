@@ -126,7 +126,9 @@ def no_overwrite() -> bool:
 
 def verify_source(source: Path, expected: str | None) -> None:
     if expected and file_version(source.stat(follow_symlinks=False)) != expected:
-        raise ToolFailed("The file changed after the automation observed it.")
+        raise ToolFailed(
+            "The file changed after the automation observed it.", kind="VERIFICATION_FAILED"
+        )
 
 
 def _rename_observed(source: Path, destination: Path, expected: str) -> None:
@@ -172,7 +174,7 @@ def _rename_observed(source: Path, destination: Path, expected: str) -> None:
     try:
         verify_source(source, expected)
         if not plain_local_path(destination) or not plain_local_path(source):
-            raise ToolFailed("The automation paths changed.")
+            raise ToolFailed("The automation paths changed.", kind="VERIFICATION_FAILED")
         if not rename(handle, 3, ct.byref(info), ct.sizeof(info)):  # FileRenameInfo
             raise ct.WinError(ct.get_last_error())
     finally:
@@ -182,11 +184,16 @@ def _rename_observed(source: Path, destination: Path, expected: str) -> None:
 def move_new_file(source: Path, destination: Path, expected: str | None = None) -> None:
     """Move a single file without replacing a destination or falling back to a copy."""
     if not plain_local_path(source) or not plain_local_path(destination) or not source.is_file():
-        raise ToolFailed("Error: the move paths changed or the source is no longer a file.")
+        raise ToolFailed(
+            "Error: the move paths changed or the source is no longer a file.",
+            kind="VERIFICATION_FAILED",
+        )
     if source.drive.casefold() != destination.drive.casefold() or (
         source.stat().st_dev != destination.parent.stat().st_dev
     ):
-        raise ToolFailed("Error: the move must stay on the same filesystem volume.")
+        raise ToolFailed(
+            "Error: the move must stay on the same filesystem volume.", kind="PERMISSION_OR_LOCKED"
+        )
     size, mtime = fingerprint(source)
     intent = Change(
         "moved", str(source), to=str(destination), size=size, mtime_ns=mtime,
@@ -262,7 +269,9 @@ def _set_aside(path: Path) -> str | None:
     try:
         return rb.recycle(path) or None
     except RecycleFailed as exc:
-        raise ToolFailed(f"Error: {exc} Nothing was changed.") from exc
+        raise ToolFailed(
+            f"Error: {exc} Nothing was changed.", kind="PERMISSION_OR_LOCKED", target=path.name
+        ) from exc
 
 
 def remove(path: Path) -> bool:
@@ -297,7 +306,11 @@ def writing(path: Path, *, moved_from: Path | None = None) -> Iterator[None]:
     already there goes to the Recycle Bin first; if the call then fails, it is put back."""
     intent = move = None
     if no_overwrite() and (not plain_local_path(path) or path.exists()):
-        raise ToolFailed(f"Error: {path} already exists or has been redirected.")
+        raise ToolFailed(
+            f"Error: {path} already exists or has been redirected.",
+            kind="VERIFICATION_FAILED",
+            target=path.name,
+        )
     if path.is_file():
         prior_size, prior_mtime = fingerprint(path)
         record = _set_aside(path)

@@ -308,6 +308,14 @@ def test_actions_use_the_latest_snapshot_of_their_window(driver: cua.CuaDriver) 
         click.run({"pid": 1, "window_id": 3, "element_index": 5})
 
 
+def test_the_drivers_own_refusals_keep_their_kind(driver: cua.CuaDriver) -> None:
+    click = driver.adapt(remote("click"))
+    assert click is not None
+    with pytest.raises(ToolFailed) as unread:
+        click.run({"pid": 1, "window_id": 2, "element_index": 5})
+    assert (unread.value.kind, unread.value.retry) == ("STALE_STATE", "no")
+
+
 def test_actions_send_an_element_token_to_newer_drivers(driver: cua.CuaDriver) -> None:
     click = driver.adapt(remote("click", TOKEN_SCHEMA))
     state = driver.adapt(remote("get_window_state", TOKEN_SCHEMA))

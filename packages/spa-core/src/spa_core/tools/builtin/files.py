@@ -62,7 +62,7 @@ def _walk(base: Path) -> Iterator[tuple[Path, bool]]:
 def _list_files(a: dict[str, Any]) -> str:
     folder = absolute_path(a["path"])
     if not folder.is_dir():
-        raise ToolFailed(f"Error: folder not found: {folder}")
+        raise ToolFailed(f"Error: folder not found: {folder}", kind="NOT_FOUND", target=folder.name)
     real = folder.resolve()
     found = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
     entries = [
@@ -78,13 +78,17 @@ def _list_files(a: dict[str, Any]) -> str:
 def _read_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if not path.is_file():
-        raise ToolFailed(f"Error: file not found: {path}")
+        raise ToolFailed(f"Error: file not found: {path}", kind="NOT_FOUND", target=path.name)
     try:
         text = read_text(path)
     except NotText as exc:
-        raise ToolFailed(f"Error: {exc}") from exc
+        raise ToolFailed(f"Error: {exc}", kind="ENVIRONMENT_MISSING", target=path.name) from exc
     except OSError as exc:
-        raise ToolFailed(f"Error: cannot read {path}: {exc.strerror}") from exc
+        raise ToolFailed(
+            f"Error: cannot read {path}: {exc.strerror}",
+            kind="PERMISSION_OR_LOCKED" if isinstance(exc, PermissionError) else None,
+            target=path.name,
+        ) from exc
     if not text.strip():
         return "(the file has no text)"
     start = max(0, int(a.get("start") or 0))
@@ -136,10 +140,14 @@ def _search_files(roots: Callable[[], list[str]]) -> Callable[[dict[str, Any]], 
 def _write_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if not path.parent.is_dir():
-        raise ToolFailed(f"Error: folder not found: {path.parent}. Create it first.")
+        raise ToolFailed(
+            f"Error: folder not found: {path.parent}. Create it first.",
+            kind="NOT_FOUND",
+            target=path.parent.name,
+        )
     if changes.no_overwrite():
         if not plain_local_path(path):
-            raise ToolFailed("Error: the write path changed.")
+            raise ToolFailed("Error: the write path changed.", kind="VERIFICATION_FAILED")
         file = path.open("x", encoding="utf-8")
         try:
             with file:
@@ -155,7 +163,7 @@ def _write_file(a: dict[str, Any]) -> str:
 def _append_to_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if not path.is_file():
-        raise ToolFailed(f"Error: file not found: {path}")
+        raise ToolFailed(f"Error: file not found: {path}", kind="NOT_FOUND", target=path.name)
     old = path.read_bytes()
     # The line endings of this system, as appending in text mode wrote them.
     text = a["text"].replace("\r\n", "\n").replace("\n", os.linesep)
@@ -173,11 +181,13 @@ def _create_folder(a: dict[str, Any]) -> str:
 def _target(a: dict[str, Any]) -> tuple[Path, Path]:
     source, dest = absolute_path(a["source"]), absolute_path(a["destination"])
     if not source.exists():
-        raise ToolFailed(f"Error: not found: {source}")
+        raise ToolFailed(f"Error: not found: {source}", kind="NOT_FOUND", target=source.name)
     if dest.is_dir():
         dest = dest / source.name
     if not dest.parent.is_dir():
-        raise ToolFailed(f"Error: folder not found: {dest.parent}")
+        raise ToolFailed(
+            f"Error: folder not found: {dest.parent}", kind="NOT_FOUND", target=dest.parent.name
+        )
     return source, dest
 
 
@@ -185,7 +195,10 @@ def _file_transfer(a: dict[str, Any]) -> dict[str, Any]:
     source, dest = _target(a)
     # A credential file may be known by the folders above it, which a move would change.
     if source.is_dir() and any(refused for _, refused in _walk(source.resolve())):
-        raise ToolFailed("Error: that folder holds keys or credentials, so it stays where it is.")
+        raise ToolFailed(
+            "Error: that folder holds keys or credentials, so it stays where it is.",
+            kind="PERMISSION_OR_LOCKED",
+        )
     return {
         **a,
         "source": str(source.resolve()),
@@ -199,21 +212,26 @@ def _transfer_paths(a: dict[str, Any]) -> tuple[Path, Path]:
         a = _file_transfer(a)
     source, dest = Path(a["source"]), Path(a["destination"])
     if source.resolve() != source or dest.resolve() != dest or dest.is_dir():
-        raise ToolFailed("Error: the file transfer destination changed or is already a folder.")
+        raise ToolFailed(
+            "Error: the file transfer destination changed or is already a folder.",
+            kind="VERIFICATION_FAILED",
+        )
     return source, dest
 
 
 def _copy_file(a: dict[str, Any]) -> str:
     source, dest = _transfer_paths(a)
     if source.is_dir():
-        raise ToolFailed("Error: copy_file copies files, not folders.")
+        raise ToolFailed("Error: copy_file copies files, not folders.", kind="INVALID_ARGS")
     if changes.no_overwrite():
         if not plain_local_path(source) or not plain_local_path(dest):
-            raise ToolFailed("Error: the copy paths changed.")
+            raise ToolFailed("Error: the copy paths changed.", kind="VERIFICATION_FAILED")
         with source.open("rb") as input_file:
             changes.verify_source(source, a.get("_source_version"))
             if not os.path.samestat(source.stat(), os.fstat(input_file.fileno())):
-                raise ToolFailed("The source was replaced while opening it.")
+                raise ToolFailed(
+                    "The source was replaced while opening it.", kind="VERIFICATION_FAILED"
+                )
             output_file = dest.open("xb")
             try:
                 with output_file:
@@ -240,9 +258,11 @@ def _move_file(a: dict[str, Any]) -> str:
 def _delete_file(a: dict[str, Any]) -> str:
     path = absolute_path(a["path"])
     if path.is_dir():
-        raise ToolFailed("Error: delete_file deletes single files only, not folders.")
+        raise ToolFailed(
+            "Error: delete_file deletes single files only, not folders.", kind="INVALID_ARGS"
+        )
     if not path.is_file():
-        raise ToolFailed(f"Error: file not found: {path}")
+        raise ToolFailed(f"Error: file not found: {path}", kind="NOT_FOUND", target=path.name)
     if changes.remove(path):
         return f"Moved {path} to the Recycle Bin."
     return f"Deleted {path} for good: its drive has no Recycle Bin."
@@ -251,7 +271,7 @@ def _delete_file(a: dict[str, Any]) -> str:
 def _file_info(a: dict[str, Any]) -> str:
     path = absolute_path(str(a["path"]))
     if not path.exists():
-        raise ToolFailed(f"Error: {path} does not exist.")
+        raise ToolFailed(f"Error: {path} does not exist.", kind="NOT_FOUND", target=path.name)
     st = path.stat()
 
     def when(t: float) -> str:
