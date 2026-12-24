@@ -29,6 +29,12 @@
     type SignInState,
   } from "../mcp/mcpLogic";
   import ServerList from "../mcp/ServerList.svelte";
+  import {
+    buildConnectParams,
+    preserveServerFields,
+    type AuthServerInfo,
+    type ConnectFormInput,
+  } from "../mcp/ownApp";
   import type { SettingsStore } from "../store.svelte";
 
   let { store }: { store: SettingsStore } = $props();
@@ -133,26 +139,20 @@
     await loadCatalog();
   }
 
-  async function connectEntry(entry: MarketplaceEntry, secretValue = ""): Promise<void> {
+  async function lookUpAuthServer(url: string): Promise<AuthServerInfo> {
+    return await core.request<AuthServerInfo>("mcp.auth_server", { url });
+  }
+
+  async function connectEntry(entry: MarketplaceEntry, input: ConnectFormInput = {}): Promise<void> {
     if (entry.auth_mode === "unsupported") return;
-    if (entry.auth_mode === "api_key" && openKeyCard !== credentialTarget(entry)) return;
+    if ((entry.auth_mode === "api_key" || entry.auth_mode === "own_app") && openKeyCard !== credentialTarget(entry)) return;
     const norm = normalizeUrl(entry.url);
-    const initialState = entry.auth_mode === "oauth" ? "waiting" : "connecting";
+    const initialState = entry.auth_mode === "oauth" || entry.auth_mode === "own_app" ? "waiting" : "connecting";
     liveConnect[norm] = { state: initialState };
 
-    const params: Record<string, unknown> =
-      entry.source === "bundled"
-        ? { catalog_id: entry.id }
-        : {
-            url: entry.url,
-            name: entry.name,
-            auth_mode: entry.auth_mode,
-            ...(entry.key_header ? { key_header: entry.key_header } : {}),
-            ...(entry.key_prefix ? { key_prefix: entry.key_prefix } : {}),
-          };
+    const params = buildConnectParams(entry, input);
 
-    if (entry.auth_mode === "api_key") {
-      params.secret = secretValue;
+    if (entry.auth_mode === "api_key" || entry.auth_mode === "own_app") {
       showKeyCard();
     }
 
@@ -164,6 +164,28 @@
       // A fast connection can finish and publish its event before the RPC reply.
       if (liveConnect[norm]?.state === initialState && !liveConnect[norm]?.connect_id) {
         liveConnect[norm] = { state: res.state ?? initialState, connect_id: res.connect_id };
+      }
+    } catch (e) {
+      liveConnect[norm] = { state: "failed", detail: String((e as Error).message ?? e) };
+    }
+  }
+
+  async function signInAgainEntry(entry: MarketplaceEntry): Promise<void> {
+    if (!entry.server_id) {
+      if (entry.auth_mode === "own_app") {
+        showKeyCard(entry);
+      } else {
+        await connectEntry(entry);
+      }
+      return;
+    }
+    const norm = normalizeUrl(entry.url);
+    const initialState = entry.auth_mode === "own_app" || entry.auth_mode === "oauth" ? "waiting" : "connecting";
+    liveConnect[norm] = { state: initialState };
+    try {
+      const res = await core.request<{ connect_id?: string }>("mcp.sign_in", { server: entry.server_id });
+      if (liveConnect[norm]?.state === initialState && !liveConnect[norm]?.connect_id) {
+        liveConnect[norm] = { state: initialState, connect_id: res?.connect_id };
       }
     } catch (e) {
       liveConnect[norm] = { state: "failed", detail: String((e as Error).message ?? e) };
@@ -235,8 +257,72 @@
   }
 
   function editServer(m: any, patch: ServerPatch): void {
-    const target = s.mcp_servers.find((row: any) => row.id === m.id);
-    if (target) Object.assign(target, patch);
+    const idx = s.mcp_servers.findIndex((row: any) => row.id === m.id);
+    if (idx >= 0) {
+      s.mcp_servers[idx] = preserveServerFields({ ...s.mcp_servers[idx], ...patch });
+    }
+  }
+
+  async function confirmOwnApp(m: any, input: ConnectFormInput): Promise<void> {
+    signIn[m.name] = { state: "waiting" };
+    const params: Record<string, unknown> = {
+      url: m.url,
+      name: m.name,
+      auth_mode: m.auth === "service" ? "service" : "own_app",
+      client_id: input.client_id ?? "",
+      issuer: input.issuer ?? "",
+      scopes: input.scopes ?? [],
+      redirect_host: input.redirect_host ?? "127.0.0.1",
+    };
+    if (input.secret && input.secret.trim()) {
+      params.secret = input.secret.trim();
+    }
+    try {
+      const res = await core.request<{ connect_id?: string }>("mcp.connect", params);
+      if (signIn[m.name]?.state === "waiting" && !signIn[m.name]?.connect_id) {
+        signIn[m.name] = { state: "waiting", connect_id: res?.connect_id };
+      }
+    } catch (e) {
+      signIn[m.name] = { state: "failed", detail: String((e as Error).message ?? e) };
+    }
+  }
+
+  async function saveAppChanges(m: any): Promise<void> {
+    const servers = s.mcp_servers.map(preserveServerFields);
+    const ok = await store.patch({ mcp_servers: servers }, "Server saved");
+    if (ok) {
+      await loadSecrets();
+      await loadCatalog();
+    }
+  }
+
+  function revertAppChanges(m: any): void {
+    const orig = saved.get(m.id);
+    if (!orig) return;
+    const idx = s.mcp_servers.findIndex((row: any) => row.id === m.id);
+    if (idx >= 0) {
+      s.mcp_servers[idx] = preserveServerFields(structuredClone(orig));
+    }
+  }
+
+  async function setAppSecret(serverId: string, secret: string): Promise<boolean> {
+    try {
+      await core.request("mcp.set_app_secret", { server_id: serverId, secret });
+      await loadSecrets();
+      await loadCatalog();
+      store.flash("Client secret saved");
+      return true;
+    } catch (e) {
+      message[serverId] = String((e as Error).message ?? e);
+      return false;
+    }
+  }
+
+  async function deleteAppSecret(serverId: string): Promise<void> {
+    await core.request("mcp.delete_app_secret", { server_id: serverId });
+    await loadSecrets();
+    await loadCatalog();
+    store.flash("Client secret removed");
   }
 
   function setEnabled(m: any, on: boolean): void {
@@ -341,6 +427,10 @@
       env_keys: [],
       header_keys: [],
       auth: "none",
+      client_id: "",
+      scopes: [],
+      issuer: "",
+      redirect_host: "127.0.0.1",
     });
     await tick();
     const name = document.getElementById(`mcp-name-${id}`) as HTMLInputElement | null;
@@ -368,20 +458,44 @@
         const norm = normalizeUrl(String(p.url));
         if (p.state === "done") {
           delete liveConnect[norm];
+          if (p.name && signIn[p.name]) delete signIn[p.name];
+          // Remove an unsaved placeholder row with the same URL so the saved server doesn't duplicate.
+          if (p.server_id) {
+            const dupIdx = s.mcp_servers.findIndex(
+              (row: any) => row.id !== p.server_id && !saved.has(row.id) && row.url && normalizeUrl(row.url) === norm,
+            );
+            if (dupIdx >= 0) {
+              const dupId = s.mcp_servers[dupIdx].id;
+              s.mcp_servers.splice(dupIdx, 1);
+              delete expanded[dupId];
+              expanded[p.server_id] = true;
+            }
+          }
           void refreshConnections();
           store.flash(`Connected ${p.name || p.host || "server"}`);
         } else if (p.state === "cancelled") {
           delete liveConnect[norm];
+          if (p.name && signIn[p.name]) delete signIn[p.name];
           void loadCatalog();
         } else {
           liveConnect[norm] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
+          if (p.name && signIn[p.name]) {
+            signIn[p.name] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
+          }
         }
       }
       if (method === "mcp.sign_in") {
         if (p.state === "cancelled") {
           delete signIn[p.server];
+          const srv = s.mcp_servers.find((r: any) => r.id === p.server_id || r.name === p.server);
+          if (srv?.url) delete liveConnect[normalizeUrl(srv.url)];
         } else {
           signIn[p.server] = { state: p.state, detail: p.detail, connect_id: p.connect_id };
+          const srv = s.mcp_servers.find((r: any) => r.id === p.server_id || r.name === p.server);
+          if (srv?.url) {
+            if (p.state === "done") delete liveConnect[normalizeUrl(srv.url)];
+            else liveConnect[normalizeUrl(srv.url)] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
+          }
         }
         if (p.state === "done") {
           void loadSecrets();
@@ -434,6 +548,12 @@
   onAcceptConfirm={acceptConfirm}
   onCancelConfirm={(serverId) => delete confirming[serverId]}
   onSetAuth={(m, mode: ManualAuthMode) => (m.auth = mode)}
+  onLookUpAuthServer={lookUpAuthServer}
+  onConfirmOwnApp={confirmOwnApp}
+  onSaveAppChanges={saveAppChanges}
+  onRevertAppChanges={revertAppChanges}
+  onSetAppSecret={setAppSecret}
+  onDeleteAppSecret={deleteAppSecret}
   onStartSignIn={startSignIn}
   onCancelSignIn={cancelManualSignIn}
   onSignOut={signOut}
@@ -473,9 +593,12 @@
   onShowKeyCard={showKeyCard}
   onKeyValueChange={(v) => (keyValue = v)}
   onClearLiveError={(entry) => delete liveConnect[normalizeUrl(entry.url)]}
+  onLookUpAuthServer={lookUpAuthServer}
   onConnect={connectEntry}
+  onSignInAgain={signInAgainEntry}
   onCancel={cancelEntry}
   onDisconnect={disconnectEntry}
+  onDeleteAppSecret={deleteAppSecret}
   onInspectTools={inspectEntryTools}
   onOpenLink={openLink}
 />

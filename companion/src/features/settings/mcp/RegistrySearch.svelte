@@ -3,6 +3,7 @@
   import type { MarketplaceEntry } from "../mcpMarketplace";
   import MarketplaceCard from "./MarketplaceCard.svelte";
   import type { LiveConnect } from "./mcpLogic";
+  import type { AuthServerInfo, ConnectFormInput } from "./ownApp";
 
   let {
     registryError,
@@ -20,9 +21,12 @@
     onShowKeyCard,
     onKeyValueChange,
     onClearLiveError,
+    onLookUpAuthServer,
     onConnect,
+    onSignInAgain,
     onCancel,
     onDisconnect,
+    onDeleteAppSecret,
     onInspectTools,
     onOpenLink,
   }: {
@@ -41,9 +45,12 @@
     onShowKeyCard: (entry?: MarketplaceEntry) => void;
     onKeyValueChange: (value: string) => void;
     onClearLiveError: (entry: MarketplaceEntry) => void;
-    onConnect: (entry: MarketplaceEntry, secretValue?: string) => Promise<void>;
+    onLookUpAuthServer: (url: string) => Promise<AuthServerInfo>;
+    onConnect: (entry: MarketplaceEntry, input?: ConnectFormInput) => Promise<void>;
+    onSignInAgain: (entry: MarketplaceEntry) => Promise<void>;
     onCancel: (entry: MarketplaceEntry) => Promise<void>;
     onDisconnect: (entry: MarketplaceEntry) => Promise<void>;
+    onDeleteAppSecret: (serverId: string) => Promise<void>;
     onInspectTools: (entry: MarketplaceEntry) => Promise<void>;
     onOpenLink: (e: MouseEvent) => Promise<void>;
   } = $props();
@@ -78,9 +85,12 @@
             {onShowKeyCard}
             {onKeyValueChange}
             {onClearLiveError}
+            {onLookUpAuthServer}
             {onConnect}
+            {onSignInAgain}
             {onCancel}
             {onDisconnect}
+            {onDeleteAppSecret}
             {onInspectTools}
             {onOpenLink}
           />

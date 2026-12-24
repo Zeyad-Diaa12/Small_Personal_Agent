@@ -16,6 +16,7 @@
     type ServerPatch,
     type SignInState,
   } from "./mcpLogic";
+  import type { AuthServerInfo, ConnectFormInput } from "./ownApp";
   import ServerKeys from "./ServerKeys.svelte";
   import ServerSignIn from "./ServerSignIn.svelte";
   import ServerToolsDrawer from "./ServerToolsDrawer.svelte";
@@ -50,6 +51,12 @@
     onAcceptConfirm,
     onCancelConfirm,
     onSetAuth,
+    onLookUpAuthServer,
+    onConfirmOwnApp,
+    onSaveAppChanges,
+    onRevertAppChanges,
+    onSetAppSecret,
+    onDeleteAppSecret,
     onStartSignIn,
     onCancelSignIn,
     onSignOut,
@@ -90,6 +97,12 @@
     onAcceptConfirm: (server: any) => void;
     onCancelConfirm: (serverId: string) => void;
     onSetAuth: (server: any, mode: ManualAuthMode) => void;
+    onLookUpAuthServer: (url: string) => Promise<AuthServerInfo>;
+    onConfirmOwnApp: (server: any, input: ConnectFormInput) => Promise<void>;
+    onSaveAppChanges: (server: any) => Promise<void>;
+    onRevertAppChanges: (server: any) => void;
+    onSetAppSecret: (serverId: string, secret: string) => Promise<boolean>;
+    onDeleteAppSecret: (serverId: string) => Promise<void>;
     onStartSignIn: (server: any) => Promise<void>;
     onCancelSignIn: (server: any) => Promise<void>;
     onSignOut: (server: any) => Promise<void>;
@@ -139,7 +152,7 @@
     {:else}
       <span class="chip {status.tone}">{status.label}</span>
     {/if}
-    {#if server.enabled && mcpState?.state === "sign_in" && savedServer?.auth === "oauth" && signInState?.state !== "waiting"}
+    {#if server.enabled && mcpState?.state === "sign_in" && (savedServer?.auth === "oauth" || savedServer?.auth === "own_app" || savedServer?.auth === "service") && signInState?.state !== "waiting"}
       <button type="button" class="primary" onclick={() => onStartSignIn(server)}>Sign in</button>
     {/if}
     <Switch on={server.enabled} set={(v) => onSetEnabled(server, v)} label={`Use ${server.name}`} />
@@ -234,8 +247,16 @@
             {server}
             {savedServer}
             signedIn={Boolean(serverSecrets?.signed_in)}
+            hasAppSecret={Boolean(serverSecrets?.has_app_secret)}
             {signInState}
             {onSetAuth}
+            {onEdit}
+            {onLookUpAuthServer}
+            {onConfirmOwnApp}
+            {onSaveAppChanges}
+            {onRevertAppChanges}
+            {onSetAppSecret}
+            {onDeleteAppSecret}
             {onStartSignIn}
             {onCancelSignIn}
             {onSignOut}

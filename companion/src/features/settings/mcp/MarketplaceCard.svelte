@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One card from the offline curated marketplace or the official MCP Registry (ADR-0068).
+  // One card from the offline curated marketplace or the official MCP Registry (ADR-0068, ADR-0078).
   import McpServerIcon from "../McpServerIcon.svelte";
   import {
     authModeLabel,
@@ -11,6 +11,8 @@
     type MarketplaceEntry,
   } from "../mcpMarketplace";
   import { entryDetail, entryState, entryToolCount, type LiveConnect } from "./mcpLogic";
+  import { friendlyAuthError, type AuthServerInfo, type ConnectFormInput } from "./ownApp";
+  import OwnAppSetupForm from "./OwnAppSetupForm.svelte";
 
   let {
     entry,
@@ -23,9 +25,12 @@
     onShowKeyCard,
     onKeyValueChange,
     onClearLiveError,
+    onLookUpAuthServer,
     onConnect,
+    onSignInAgain,
     onCancel,
     onDisconnect,
+    onDeleteAppSecret,
     onInspectTools,
     onOpenLink,
   }: {
@@ -39,19 +44,48 @@
     onShowKeyCard: (entry?: MarketplaceEntry) => void;
     onKeyValueChange: (value: string) => void;
     onClearLiveError: (entry: MarketplaceEntry) => void;
-    onConnect: (entry: MarketplaceEntry, secretValue?: string) => Promise<void>;
+    onLookUpAuthServer: (url: string) => Promise<AuthServerInfo>;
+    onConnect: (entry: MarketplaceEntry, input?: ConnectFormInput) => Promise<void>;
+    onSignInAgain: (entry: MarketplaceEntry) => Promise<void>;
     onCancel: (entry: MarketplaceEntry) => Promise<void>;
     onDisconnect: (entry: MarketplaceEntry) => Promise<void>;
+    onDeleteAppSecret: (serverId: string) => Promise<void>;
     onInspectTools: (entry: MarketplaceEntry) => Promise<void>;
     onOpenLink: (e: MouseEvent) => Promise<void>;
   } = $props();
 
+  let secondKeyValue = $state(""); // kept only in this open card; cleared on send/cancel/error
+
   const st = $derived(entryState(entry, liveConnect, mcpStateMap, normalizeUrl));
   const tools = $derived(entryToolCount(entry, mcpStateMap));
   const detail = $derived(entryDetail(entry, liveConnect, mcpStateMap, normalizeUrl));
-  const keyOpen = $derived(openKeyCard === credentialTarget(entry));
+  const formOpen = $derived(openKeyCard === credentialTarget(entry));
+  const hasSecondKey = $derived(entry.auth_mode === "api_key" && Boolean(entry.second_key_header));
   const safeKeyUrl = $derived(safeHttpsUrl(entry.key_url));
   const safeDocsUrl = $derived(safeHttpsUrl(entry.source_url));
+  const canSubmitKey = $derived(Boolean(keyValue.trim() && (!hasSecondKey || secondKeyValue.trim())));
+
+  // Clear the second key whenever this card's form closes.
+  $effect(() => {
+    if (!formOpen) secondKeyValue = "";
+  });
+
+  async function submitKeys(e: SubmitEvent): Promise<void> {
+    e.preventDefault();
+    if (!canSubmitKey) return;
+    const first = keyValue;
+    const second = secondKeyValue;
+    secondKeyValue = "";
+    await onConnect(entry, {
+      secret: first,
+      ...(hasSecondKey ? { second_secret: second } : {}),
+    });
+  }
+
+  function closeForm(): void {
+    secondKeyValue = "";
+    onShowKeyCard();
+  }
 </script>
 
 {#snippet docsLink()}
@@ -62,7 +96,49 @@
   {/if}
 {/snippet}
 
-<article class="mkt-card" class:connected={st === "connected"} class:waiting={st === "waiting" || st === "connecting"} class:errored={st === "error"}>
+{#snippet keyForm(cancelClearsError: boolean)}
+  <form class="key-connect" onsubmit={submitKeys}>
+    <div class="key-connect-head">
+      <label for={`key-${entry.id}`}>{entry.key_label || "API key"}</label>
+      {#if safeKeyUrl}
+        <a class="doc-link" href={safeKeyUrl} onclick={onOpenLink}>Create key ↗</a>
+      {/if}
+    </div>
+    <input
+      id={`key-${entry.id}`}
+      type="password"
+      autocomplete="off"
+      placeholder={`Paste ${entry.key_label || "API key"}`}
+      value={keyValue}
+      oninput={(e) => onKeyValueChange(e.currentTarget.value)}
+    />
+    {#if hasSecondKey}
+      <div class="key-connect-head second-key-head">
+        <label for={`key2-${entry.id}`}>{entry.second_key_label || entry.second_key_header}</label>
+      </div>
+      <input
+        id={`key2-${entry.id}`}
+        type="password"
+        autocomplete="off"
+        placeholder={`Paste ${entry.second_key_label || entry.second_key_header}`}
+        bind:value={secondKeyValue}
+      />
+    {/if}
+    <small class="muted">Stored encrypted for your Windows account and sent only to {entry.host}.</small>
+    <div class="key-connect-actions">
+      <button type="button" class="ghost" onclick={() => { closeForm(); if (cancelClearsError) onClearLiveError(entry); }}>Cancel</button>
+      <button type="submit" class="primary" disabled={!canSubmitKey}>Connect</button>
+    </div>
+  </form>
+{/snippet}
+
+<article
+  class="mkt-card"
+  class:wide={formOpen && entry.auth_mode === "own_app"}
+  class:connected={st === "connected"}
+  class:waiting={st === "waiting" || st === "connecting"}
+  class:errored={st === "error"}
+>
   <div class="mkt-head">
     <McpServerIcon
       name={entry.name}
@@ -131,48 +207,35 @@
       >{entry.server_id && disconnecting[entry.server_id] ? "Disconnecting…" : "Disconnect"}</button>
     </div>
   {:else if st === "sign_in"}
-    <p class="mkt-note warn">Sign in again to keep using {entry.name}.</p>
+    <p class="mkt-note warn">Sign in again to keep using {entry.name}. Signing in again ends trusted for Auto, Never ask and always allow for this server.</p>
     <div class="mkt-actions">
       {@render docsLink()}
-      <button type="button" class="primary" onclick={() => onConnect(entry)}>Sign in again</button>
+      <button type="button" class="primary" onclick={() => onSignInAgain(entry)}>Sign in again</button>
       {#if entry.server_id}
         <button type="button" class="ghost" onclick={() => onDisconnect(entry)}>Disconnect</button>
       {/if}
     </div>
   {:else if st === "error"}
-    <p class="mkt-note err" role="alert">{detail || `Could not connect to ${entry.host}.`}</p>
-    {#if entry.auth_mode === "api_key" && keyOpen}
-      <form
-        class="key-connect"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void onConnect(entry, keyValue);
-        }}
-      >
-        <div class="key-connect-head">
-          <label for={`key-${entry.id}`}>{entry.key_label || "API key"}</label>
-          {#if safeKeyUrl}
-            <a class="doc-link" href={safeKeyUrl} onclick={onOpenLink}>Create key ↗</a>
-          {/if}
-        </div>
-        <input
-          id={`key-${entry.id}`}
-          type="password"
-          autocomplete="off"
-          placeholder={`Paste ${entry.key_label || "API key"}`}
-          value={keyValue}
-          oninput={(e) => onKeyValueChange(e.currentTarget.value)}
-        />
-        <div class="key-connect-actions">
-          <button type="button" class="ghost" onclick={() => { onShowKeyCard(); onClearLiveError(entry); }}>Cancel</button>
-          <button type="submit" class="primary" disabled={!keyValue.trim()}>Connect</button>
-        </div>
-      </form>
+    <p class="mkt-note err" role="alert">{friendlyAuthError(detail || `Could not connect to ${entry.host}.`)}</p>
+    {#if entry.auth_mode === "api_key" && formOpen}
+      {@render keyForm(true)}
+    {:else if entry.auth_mode === "own_app" && formOpen}
+      <OwnAppSetupForm
+        {entry}
+        hasAppSecret={Boolean(entry.has_app_secret)}
+        {onLookUpAuthServer}
+        onConnect={(target, input) => onConnect(target, input)}
+        onCancel={() => { closeForm(); onClearLiveError(entry); }}
+        {onOpenLink}
+        onDeleteSecret={onDeleteAppSecret}
+      />
     {:else}
       <div class="mkt-actions">
         {@render docsLink()}
         {#if entry.auth_mode === "api_key"}
           <button type="button" class="primary" onclick={() => onShowKeyCard(entry)}>Retry with key</button>
+        {:else if entry.auth_mode === "own_app"}
+          <button type="button" class="primary" onclick={() => onShowKeyCard(entry)}>Set up again</button>
         {:else if entry.auth_mode !== "unsupported"}
           <button type="button" class="primary" onclick={() => onConnect(entry)}>Retry</button>
         {/if}
@@ -184,35 +247,31 @@
   {:else if entry.auth_mode === "unsupported"}
     <p class="mkt-note muted">{entry.unsupported_reason || "Not supported for one-click Connect yet."}</p>
     <div class="mkt-actions">{@render docsLink()}</div>
+  {:else if entry.auth_mode === "own_app"}
+    {#if formOpen}
+      <OwnAppSetupForm
+        {entry}
+        hasAppSecret={Boolean(entry.has_app_secret)}
+        {onLookUpAuthServer}
+        onConnect={(target, input) => onConnect(target, input)}
+        onCancel={closeForm}
+        {onOpenLink}
+        onDeleteSecret={onDeleteAppSecret}
+      />
+    {:else}
+      <div class="mkt-actions">
+        {@render docsLink()}
+        <button
+          type="button"
+          class="primary"
+          aria-label={`Set up ${entry.name} with your own app`}
+          onclick={() => onShowKeyCard(entry)}
+        >Set up</button>
+      </div>
+    {/if}
   {:else if entry.auth_mode === "api_key"}
-    {#if keyOpen}
-      <form
-        class="key-connect"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void onConnect(entry, keyValue);
-        }}
-      >
-        <div class="key-connect-head">
-          <label for={`key-${entry.id}`}>{entry.key_label || "API key"}</label>
-          {#if safeKeyUrl}
-            <a class="doc-link" href={safeKeyUrl} onclick={onOpenLink}>Create key ↗</a>
-          {/if}
-        </div>
-        <input
-          id={`key-${entry.id}`}
-          type="password"
-          autocomplete="off"
-          placeholder={`Paste ${entry.key_label || "API key"}`}
-          value={keyValue}
-          oninput={(e) => onKeyValueChange(e.currentTarget.value)}
-        />
-        <small class="muted">Stored encrypted for your Windows account and sent only to {entry.host}.</small>
-        <div class="key-connect-actions">
-          <button type="button" class="ghost" onclick={() => { onShowKeyCard(); }}>Cancel</button>
-          <button type="submit" class="primary" disabled={!keyValue.trim()}>Connect</button>
-        </div>
-      </form>
+    {#if formOpen}
+      {@render keyForm(false)}
     {:else}
       <div class="mkt-actions">
         {@render docsLink()}
@@ -245,12 +304,13 @@
     padding: 12px 14px; background: var(--surface-raised);
     border: 2px solid var(--line); box-shadow: var(--shadow-sm);
   }
+  .mkt-card.wide { grid-column: 1 / -1; }
   .mkt-card.connected { border-color: var(--ok); }
   .mkt-card.waiting { border-color: var(--gold); background: var(--surface); }
   .mkt-card.errored { border-color: var(--dest); }
 
-  .mkt-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-  .mkt-title { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+  .mkt-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex-wrap: wrap; }
+  .mkt-title { display: flex; flex-direction: column; gap: 1px; flex: 1 1 120px; min-width: 0; }
   .mkt-title b { font-size: 13.5px; color: var(--navy); line-height: 1.25; }
   .mkt-title .host { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
   .chip.mode { text-transform: none; letter-spacing: 0; font-weight: 650; }
@@ -286,6 +346,7 @@
   }
   .key-connect input { width: 100%; }
   .key-connect-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .second-key-head { margin-top: 2px; }
   .key-connect-head label { font-size: 12px; font-weight: 700; color: var(--navy); }
   .key-connect-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 </style>

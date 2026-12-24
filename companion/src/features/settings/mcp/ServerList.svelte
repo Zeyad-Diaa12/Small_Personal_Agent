@@ -12,6 +12,7 @@
     type ServerPatch,
     type SignInState,
   } from "./mcpLogic";
+  import type { AuthServerInfo, ConnectFormInput } from "./ownApp";
   import ServerCard from "./ServerCard.svelte";
 
   let {
@@ -46,6 +47,12 @@
     onAcceptConfirm,
     onCancelConfirm,
     onSetAuth,
+    onLookUpAuthServer,
+    onConfirmOwnApp,
+    onSaveAppChanges,
+    onRevertAppChanges,
+    onSetAppSecret,
+    onDeleteAppSecret,
     onStartSignIn,
     onCancelSignIn,
     onSignOut,
@@ -88,6 +95,12 @@
     onAcceptConfirm: (server: any) => void;
     onCancelConfirm: (serverId: string) => void;
     onSetAuth: (server: any, mode: ManualAuthMode) => void;
+    onLookUpAuthServer: (url: string) => Promise<AuthServerInfo>;
+    onConfirmOwnApp: (server: any, input: ConnectFormInput) => Promise<void>;
+    onSaveAppChanges: (server: any) => Promise<void>;
+    onRevertAppChanges: (server: any) => void;
+    onSetAppSecret: (serverId: string, secret: string) => Promise<boolean>;
+    onDeleteAppSecret: (serverId: string) => Promise<void>;
     onStartSignIn: (server: any) => Promise<void>;
     onCancelSignIn: (server: any) => Promise<void>;
     onSignOut: (server: any) => Promise<void>;
@@ -151,6 +164,12 @@
           {onAcceptConfirm}
           {onCancelConfirm}
           {onSetAuth}
+          {onLookUpAuthServer}
+          {onConfirmOwnApp}
+          {onSaveAppChanges}
+          {onRevertAppChanges}
+          {onSetAppSecret}
+          {onDeleteAppSecret}
           {onStartSignIn}
           {onCancelSignIn}
           {onSignOut}

@@ -227,7 +227,15 @@ export function createLookupTracker(): {
 export function buildConnectParams(
   entry: Pick<
     MarketplaceEntry,
-    "source" | "id" | "url" | "name" | "auth_mode" | "key_header" | "key_prefix" | "second_key_header"
+    | "source"
+    | "id"
+    | "url"
+    | "name"
+    | "auth_mode"
+    | "key_header"
+    | "key_prefix"
+    | "second_key_header"
+    | "second_key_prefix"
   >,
   input: ConnectFormInput = {},
 ): Record<string, unknown> {
