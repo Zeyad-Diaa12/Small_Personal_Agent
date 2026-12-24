@@ -81,3 +81,13 @@ What the recorded runs of 0.4.0 showed when the two desktop failures were fixed:
   waits, so the model went back and forth. A window that takes no input no longer counts as waiting.
 - **A switch pressed again and again.** Part of a switch's name was enough to press it, and each press took back the one
   before. SPA now says so.
+
+Added 2026-12-25, from a run with the real model that saved a file under a doubled name:
+
+- **Typing over selected text.** When the selected text and the new text end the same way, cua-driver 0.71.1 types that end
+  twice: `report.txt` over a selected `Untitled.txt` became `report.txt.txt`, every time, also in the Save As window of
+  Windows. SPA now deletes the selected text itself right before the driver types. It does this only in a classic text field
+  that has the keyboard, and never in a password or read-only field. **Revisit when** cua-driver is updated.
+- **A field is shown with what it holds now.** For classic fields SPA showed the text the field was created with, so the model
+  could not see the doubled name. SPA now asks the field. If the program does not answer within 0.2 seconds, SPA shows the old
+  text and asks no further fields of that window. A password field still never shows its text.

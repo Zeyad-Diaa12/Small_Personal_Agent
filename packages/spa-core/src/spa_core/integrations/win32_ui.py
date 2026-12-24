@@ -3,14 +3,16 @@
 UI Automation can stop answering for an app: a dialog opened by an accessibility Invoke keeps
 that Invoke waiting until the dialog closes, and the app's tree does not answer meanwhile. The
 window manager still knows each classic control's class, text, style and focus, and reads them
-without the app's help. SPA uses this only to describe a window the task is already working in,
+without the app's help. Only what a field holds now has to be asked of the app, which gets a
+moment to answer. SPA uses this only to describe a window the task is already working in,
 so the model can answer the dialog with keys, and to recognise classic tab controls and list
 boxes, whose tabs and items an accessibility Select or Invoke does not choose (WinForms, Win32).
 
 It also tells which window is open over another one, which one is in front and what has the
 keyboard, before SPA sends keys to a window itself (ADR-0076).
 
-Only reads, never input; password fields never show their text. Off Windows it finds nothing.
+Only reads, apart from ``drop_selected``, which clears the way for text SPA is about to type.
+Password fields never show their text. Off Windows it finds nothing.
 """
 
 from __future__ import annotations
@@ -129,8 +131,16 @@ if sys.platform == "win32":
         ]  # fmt: skip
 
     _user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GuiThreadInfo)]
+    _user32.SendMessageTimeoutW.argtypes = [
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT,
+        wintypes.UINT, ctypes.POINTER(ctypes.c_size_t),
+    ]  # fmt: skip
+    _WM_GETTEXT, _WM_CLEAR, _EM_GETSEL = 0xD, 0x303, 0xB0
+    _ABORT_IF_HUNG = 2
+    _ANSWER_MS = 200
     _GWL_STYLE = -16
     _ES_PASSWORD = 0x20
+    _ES_READONLY = 0x800
     _BS_DEFPUSHBUTTON = 1
     _MENU_MODES = 0x4 | 0x8 | 0x10  # a menu, the system menu, a pop-up menu
     _user32.GetForegroundWindow.restype = wintypes.HWND
@@ -144,6 +154,21 @@ if sys.platform == "win32":
         buf = ctypes.create_unicode_buffer(512)
         _user32.InternalGetWindowText(hwnd, buf, 512)  # never waits for the app
         return " ".join(buf.value.replace("&", "").split())[:MAX_TEXT]
+
+    def _ask(hwnd: int, message: int, first: int = 0, second: int = 0) -> int | None:
+        """A control's own answer. None when its app does not give one in time."""
+        answer = ctypes.c_size_t()
+        done = _user32.SendMessageTimeoutW(
+            hwnd, message, first, second, _ABORT_IF_HUNG, _ANSWER_MS, ctypes.byref(answer)
+        )
+        return answer.value if done else None
+
+    def _held(hwnd: int) -> str | None:
+        """What a field holds now: the window manager keeps only the text it was made with."""
+        buf = ctypes.create_unicode_buffer(512)
+        if _ask(hwnd, _WM_GETTEXT, 512, ctypes.addressof(buf)) is None:
+            return None
+        return " ".join(buf.value.split())[:MAX_TEXT]
 
     def _children(hwnd: int) -> list[int]:
         found: list[int] = []
@@ -173,6 +198,7 @@ if sys.platform == "win32":
         if not _user32.IsWindow(hwnd):
             return []
         focus = _focus(hwnd)
+        answers = True
         out: list[Control] = []
         for child in _children(hwnd):
             if not _user32.IsWindowVisible(child):
@@ -183,6 +209,10 @@ if sys.platform == "win32":
                 continue
             password = kind == "Field" and bool(style & _ES_PASSWORD)
             text = "" if password else _text(child)
+            if answers and not password and kind in ("Field", "Drop-down"):
+                held = _held(child)
+                answers = held is not None
+                text = text if held is None else held
             if kind == "Text" and not text:
                 continue
             default = kind == "Button" and (style & 0xF) == _BS_DEFPUSHBUTTON
@@ -190,6 +220,28 @@ if sys.platform == "win32":
             if len(out) >= MAX_CONTROLS:
                 break
         return out
+
+    def drop_selected(hwnd: int) -> bool:
+        """Delete the text that typing into the window would replace: what is selected in the
+        field that has the focus, or in its only one. True when there was some."""
+        if not _user32.IsWindow(hwnd):  # 0 would mean every window there is
+            return False
+        fields = [
+            c
+            for c in _children(hwnd)
+            if _user32.IsWindowVisible(c) and _kind(_class(c), 0) == "Field"
+        ]
+        focus = _focus(hwnd)
+        if focus is None and len(fields) == 1:
+            focus = fields[0]
+        if focus not in fields:
+            return False
+        if _user32.GetWindowLongW(focus, _GWL_STYLE) & (_ES_PASSWORD | _ES_READONLY):
+            return False
+        span = _ask(focus, _EM_GETSEL)
+        if span is None or span & 0xFFFF == span >> 16 & 0xFFFF:
+            return False
+        return _ask(focus, _WM_CLEAR) is not None
 
     def windows_of(pid: int) -> list[tuple[int, str]]:
         """(handle, title) of a process's visible top-level windows, front first."""
@@ -392,6 +444,9 @@ else:
 
     def controls(hwnd: int) -> list[Control]:
         return []
+
+    def drop_selected(hwnd: int) -> bool:
+        return False
 
     def windows_of(pid: int) -> list[tuple[int, str]]:
         return []

@@ -309,6 +309,29 @@ def test_text_goes_into_the_field_of_a_dialog_only_windows_can_describe(desktop:
         t["type_text"].run({"pid": 1, "window_id": DIALOG, "text": "plan.txt"})
 
 
+def test_text_typed_over_a_selection_goes_in_once(desktop: Desktop) -> None:
+    """The driver types the end of the text twice when the selected text ended the same way."""
+    save_as(desktop)
+    fake = Trees({MAIN: FORM})
+    order: list[str] = []
+
+    def types(args: dict) -> str:
+        order.append(f"typed after {desktop.dropped}")
+        return json.dumps({"text": "Sent 8 char(s)"})
+
+    d, t = ready(fake)
+    t["type_text"] = offered(d, replace(fake.tool("type_text"), run=types))
+    read(t, DIALOG)
+    t["type_text"].run({"pid": 1, "window_id": DIALOG, "text": "plan.txt"})
+    assert order == [f"typed after {[DIALOG]}"]
+
+    del desktop.windows[DIALOG]
+    desktop.windows[MAIN].enabled = True
+    read(t)  # a field SPA can name is written and checked by the driver itself
+    t["type_text"].run({"pid": 1, "window_id": MAIN, "label": "Note", "text": "plan.txt"})
+    assert len(order) == 2 and desktop.dropped == [DIALOG]
+
+
 def test_keys_that_close_a_dialog_say_so(desktop: Desktop) -> None:
     save_as(desktop)
     fake = Trees({})

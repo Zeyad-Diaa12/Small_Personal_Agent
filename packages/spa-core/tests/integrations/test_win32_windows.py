@@ -28,6 +28,9 @@ user32.CreateWindowExW.argtypes = [
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.EnableWindow.argtypes = [wintypes.HWND, wintypes.BOOL]
 user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+CHILD, VISIBLE, PASSWORD, READ_ONLY = 0x4000_0000, 0x1000_0000, 0x20, 0x800
+SELECT, CHARACTER = 0xB1, 0x102
 
 
 class Windows:
@@ -43,6 +46,18 @@ class Windows:
         user32.ShowWindow(hwnd, SHOW_WITHOUT_FOCUS)
         self.made.append(int(hwnd))
         return int(hwnd)
+
+    def field(self, window: int, text: str, style: int = 0, selected: tuple[int, int] = (0, 0)):
+        hwnd = user32.CreateWindowExW(
+            0, "EDIT", text, CHILD | VISIBLE | style, 0, 0, 80, 20, window, None, None, None
+        )
+        assert hwnd
+        user32.SendMessageW(hwnd, SELECT, *selected)
+        return int(hwnd)
+
+
+def shown(window: int) -> list[str]:
+    return [c.describe() for c in win32_ui.controls(window)]
 
 
 @pytest.fixture
@@ -96,6 +111,63 @@ def test_what_a_window_says_about_itself(windows: Windows) -> None:
     assert win32_ui.in_front() != main and not win32_ui.in_menu(main)
     user32.DestroyWindow(windows.made.pop())
     assert not win32_ui.exists(main) and win32_ui.opened_over(main) == []
+
+
+def test_a_field_is_shown_with_what_it_holds_now(windows: Windows) -> None:
+    """Windows itself keeps the text a field was made with, so SPA told the model the old one
+    after typing (2026-12-25)."""
+    main = windows.open("Save As")
+    name = windows.field(main, "Untitled.txt", selected=(0, 8))
+    windows.field(main, "a secret", PASSWORD)
+    for letter in "R&D":
+        user32.SendMessageW(name, CHARACTER, ord(letter), 0)
+    assert shown(main) == ['Field "R&D.txt"', "Field (password, not shown)"]
+
+
+def test_an_app_that_does_not_answer_is_asked_only_once(
+    windows: Windows, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = windows.open("Save As")
+    for text in ("One", "Two", "Three"):
+        windows.field(main, text)
+    asked: list[int] = []
+    monkeypatch.setattr(win32_ui, "_ask", lambda hwnd, *_: asked.append(hwnd))
+    assert shown(main) == ['Field "One"', 'Field "Two"', 'Field "Three"']
+    assert len(asked) == 1
+
+
+def test_only_selected_text_that_typing_would_replace_is_dropped(
+    windows: Windows, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = windows.open("Save As")
+    windows.field(main, "Untitled.txt", selected=(0, 8))
+    assert win32_ui.drop_selected(main) and shown(main) == ['Field ".txt"']
+    assert not win32_ui.drop_selected(main) and shown(main) == ['Field ".txt"']
+
+    monkeypatch.setattr(win32_ui, "_children", lambda hwnd: pytest.fail("it looked"))
+    assert not win32_ui.drop_selected(0)  # no window, not every window
+    monkeypatch.undo()
+
+    for style in (READ_ONLY, PASSWORD):
+        fixed = windows.open("Fixed")
+        held = windows.field(fixed, "Untitled.txt", style, selected=(0, -1))
+        assert not win32_ui.drop_selected(fixed)
+        assert user32.SendMessageW(held, 0xE, 0, 0) == len("Untitled.txt")
+
+
+def test_with_several_fields_only_the_one_with_the_focus_counts(
+    windows: Windows, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = windows.open("Details")
+    windows.field(main, "One", selected=(0, -1))
+    second = windows.field(main, "Two", selected=(0, -1))
+    monkeypatch.setattr(win32_ui, "_focus", lambda hwnd: None)
+    assert not win32_ui.drop_selected(main)
+    monkeypatch.setattr(win32_ui, "_focus", lambda hwnd: main)  # something else has it
+    assert not win32_ui.drop_selected(main)
+    monkeypatch.setattr(win32_ui, "_focus", lambda hwnd: second)
+    assert win32_ui.drop_selected(main)
+    assert shown(main) == ['Field "One"', "Field (has the focus)"]
 
 
 def test_asking_who_has_the_keyboard_gives_an_answer_or_none() -> None:

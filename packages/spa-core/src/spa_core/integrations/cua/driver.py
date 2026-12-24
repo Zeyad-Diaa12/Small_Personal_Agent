@@ -485,6 +485,11 @@ class CuaDriver:
             )
 
         there = remote in KEYS and win32_ui.exists(window)
+        if remote == "type_text" and not any(k in args for k in ("element_token", *COORDS)):
+            # cua-driver 0.71.1 takes the end of the text for what was there before when the
+            # selected text it types over ended the same way, and types that end once more: a name
+            # over a selected "Untitled.txt" became "plan.txt.txt" (2026-12-25).
+            win32_ui.drop_selected(window)
         try:
             pressed = self._space(args, hit[0]) if remote == "click" and not how else None
             raw = pressed or json.loads(

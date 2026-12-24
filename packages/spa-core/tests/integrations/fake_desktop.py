@@ -33,6 +33,7 @@ class Desktop:
         self.keyboard: tuple[int, int] | None = None
         self.holder: win32_uia.Holder | None = win32_uia.Holder(1, "Window", "Sums")
         self.menu = False
+        self.dropped: list[int] = []  # windows whose selected text was deleted before typing
         patches = {
             "opened_over": self.opened_over,
             "waiting_over": self.waiting_over,
@@ -49,6 +50,7 @@ class Desktop:
             "in_menu": lambda h: self.menu,
             "store_content": lambda h: self.windows[h].content if h in self.windows else set(),
             "controls": lambda h: self.windows[h].controls if h in self.windows else [],
+            "drop_selected": lambda h: self.dropped.append(h) is None,
             "web_frame": lambda h: self._class(h).startswith("CHROME_WIDGETWIN"),
             "has_class": lambda h, *names: False,
         }
