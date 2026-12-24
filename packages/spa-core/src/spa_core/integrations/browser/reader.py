@@ -420,6 +420,49 @@ ON_TOP = """el => {
       .map(n => n.getAttribute(ATTR)) : [],
   };
 }"""
+# Whether a person can use an element at its middle, once it is in view: "" when so, else "hidden"
+# or "covered". Stricter than ``ON_TOP``: a parent that is on top draws something over it.
+IN_REACH = """(el, least) => {
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const r = el.getBoundingClientRect();
+  let x = r.left + r.width / 2, y = r.top + r.height / 2, w = r.width, h = r.height;
+  const inside = (box, part) => {
+    for (let n = part; n; n = n.parentNode || n.host) if (n === box) return true;
+    return false;
+  };
+  const clearLabel = (top) => {  // a click on its label goes to the field
+    const label = top.closest("label");
+    if (!label || label.control !== el) return false;
+    for (let n = top; ; n = n.parentElement) {
+      const st = getComputedStyle(n);
+      const clear = /^(transparent|rgba\\(.*[,/] *0\\))$/.test(st.backgroundColor);
+      if (!clear || st.backgroundImage !== "none") return false;
+      if (n === label) return true;
+    }
+  };
+  for (let at = el; ; ) {
+    const doc = at.ownerDocument;
+    let top = doc.elementFromPoint(x, y);
+    while (top && top.shadowRoot) {
+      const within = top.shadowRoot.elementFromPoint(x, y);
+      if (!within || within === top) break;
+      top = within;
+    }
+    if (!top) return "hidden";
+    if (!inside(at, top) && !(at === el && clearLabel(top))) return "covered";
+    const win = doc.defaultView;
+    if (win === win.parent) break;
+    let frame = null;
+    try { frame = win.frameElement; } catch (e) { /* a page that may not be asked */ }
+    if (!frame) return "hidden";  // what lies over the frame can't be seen from here
+    const f = frame.getBoundingClientRect();
+    const sx = f.width / (frame.offsetWidth || 1), sy = f.height / (frame.offsetHeight || 1);
+    x = f.left + (frame.clientLeft + x) * sx; y = f.top + (frame.clientTop + y) * sy;
+    w *= sx; h *= sy; at = frame;
+  }
+  return w < least || h < least ? "hidden" : "";
+}"""
+LEAST_PX = 8  # a field smaller than this on the screen is one nobody can see
 BOXES = {"listbox": "a pop-up list", "menu": "a menu", "tree": "a list", "grid": "a table",
          "alertdialog": "a dialog", "dialog": "a dialog"}  # fmt: skip
 

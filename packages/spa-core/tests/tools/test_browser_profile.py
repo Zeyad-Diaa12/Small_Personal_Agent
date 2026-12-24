@@ -257,6 +257,8 @@ HIDDEN = {
     "left of its box": '<div style="overflow:hidden;position:relative;width:200px;height:40px">'
     + TRAP.format('style="position:absolute;left:-400px"') + "</div>",
     "type hidden": "<label>Phone number <input id=trap type=hidden></label>",
+    "shrunk box": f'<div style="transform:scale(0.01)">{TRAP.format("")}</div>',
+    "a few pixels high": TRAP.format('style="height:5px;padding:0;border:0"'),
 }  # fmt: skip
 
 
@@ -266,6 +268,85 @@ def test_a_field_nobody_can_see_gets_nothing(desk: Desk, how: str) -> None:
     out = desk.do("browser_fill_profile")
     assert desk.held("#e") == SAVED["email"] and desk.held("#trap") == ""
     assert "Filled in 1 field " in out
+
+
+_OVER = "position:absolute;left:0;top:0;width:100%;height:100%;background:#fff"
+_BOX = '<div style="position:relative;width:240px;height:40px">{}{}</div>'
+_TEL = '<input id=trap aria-label="Phone number" type=tel>'
+COVERED = {
+    "box": _BOX.format(_TEL, f'<div style="{_OVER}"></div>'),
+    "banner": _TEL + f'<div style="{_OVER};position:fixed;height:200vh">Offers</div>',
+    "opaque label": f'<label style="position:relative">{_TEL}<b style="{_OVER}"></b></label>',
+    "drawn by its box": "<style>.d::after{content:'';" + _OVER + "}</style>"
+    + _BOX.format(_TEL, "").replace("<div", "<div class=d"),
+}  # fmt: skip
+_CLEAR = "position:absolute;left:0;top:0;width:100%;height:100%"
+IN_REACH = {
+    "label that is clear": _BOX.format(
+        _TEL, f'<label for=trap style="{_CLEAR}">Phone</label>'
+    ),
+    "icon that lets clicks through": _BOX.format(
+        _TEL, f'<i style="{_CLEAR};pointer-events:none">x</i>'
+    ),
+    "far down": f'<div style="height:4000px"></div>{_TEL}',
+    "under a fixed header": '<div style="height:2000px"></div>'
+    '<div style="position:fixed;top:0;left:0;right:0;height:120px;'
+    f'background:#fff">Menu</div>{_TEL}<div style="height:3000px"></div>'
+    "<script>scrollTo(0, trap.offsetTop)</script>",
+    "part of the field": '<div id=trap contenteditable role=textbox aria-label="Phone number" '
+    'style="width:240px;height:40px"><p style="height:40px;margin:0"><br></p></div>',
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("how", list(COVERED))
+def test_a_covered_field_is_left_until_the_cover_is_gone(desk: Desk, how: str) -> None:
+    desk.open(f"<div id=all>{COVERED[how]}</div>")
+    with pytest.raises(ToolFailed, match="something covers it"):
+        desk.do("browser_fill_profile")
+    assert desk.held("#trap") == ""
+    desk.js(f"all.innerHTML = {json.dumps(_TEL)}")
+    desk.do("browser_fill_profile")
+    assert desk.held("#trap") == SAVED["phone"]
+
+
+@pytest.mark.parametrize("how", list(IN_REACH))
+def test_a_field_a_person_can_use_is_filled(desk: Desk, how: str) -> None:
+    desk.open(IN_REACH[how])
+    desk.do("browser_fill_profile")
+    assert desk.held("#trap").strip() == SAVED["phone"]
+
+
+@pytest.mark.parametrize(
+    ("frame", "cover", "filled"),
+    [
+        ("", "", True),
+        ("transform:scale(0.02)", "", False),
+        ("", f'<div style="{_OVER}"></div>', False),
+    ],
+)
+def test_a_field_in_a_frame_is_judged_where_the_frame_is(
+    desk: Desk, frame: str, cover: str, filled: bool
+) -> None:
+    desk.site.pages["/inner"] = _TEL
+    inner = f'<iframe src="/inner" width=400 height=200 style="{frame}"></iframe>'
+    desk.open(
+        "<label>Email <input id=e></label>"
+        f'<div style="position:relative;width:420px;height:220px">{inner}{cover}</div>'
+    )
+    desk.do("browser_fill_profile")
+    held = desk.js("document.querySelector('iframe').contentDocument.querySelector('#trap').value")
+    assert desk.held("#e") == SAVED["email"] and held == (SAVED["phone"] if filled else "")
+
+
+def test_a_list_the_last_field_opened_does_not_cover_the_next(desk: Desk) -> None:
+    desk.open(
+        '<div style="position:relative"><label>Email <input id=e></label>'
+        '<div id=l hidden style="position:absolute;top:20px;left:0;width:400px;height:200px;'
+        'background:#fff">Nothing to offer</div></div><label>Phone <input id=t></label>'
+        "<script>e.onfocus = () => l.hidden = false; e.onblur = () => l.hidden = true</script>"
+    )
+    desk.do("browser_fill_profile")
+    assert desk.held("#e") == SAVED["email"] and desk.held("#t") == SAVED["phone"]
 
 
 def test_what_came_up_since_the_last_read_is_told(desk: Desk) -> None:

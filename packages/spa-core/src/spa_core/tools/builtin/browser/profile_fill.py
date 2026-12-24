@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from playwright.sync_api import Error, Page
+from playwright.sync_api import Error, Locator, Page
 from playwright.sync_api import TimeoutError as PageTimeout
 
 from spa_core.integrations.browser import reader
@@ -37,6 +37,7 @@ from spa_core.tools.builtin.browser.profile import (
 from spa_core.tools.builtin.browser.runner import NOT_INSTRUCTIONS, BrowserRunner
 
 SECONDS = 60  # for all fields together: well under what a browser call may take
+_CLOSES_MS = 200  # a list closes when its field is left
 LISTED = 20  # fields named under one heading
 OPTIONS = "e => e.tagName === 'SELECT' ? [...e.options].map(o => [o.text, o.value]) : null"
 
@@ -64,6 +65,10 @@ class _Halt(Exception):
 
 class _LeaveOut(Exception):
     """This field gets nothing, and why."""
+
+
+class _Covered(_LeaveOut):
+    """Something lies over it now."""
 
 
 def fill_plan(
@@ -152,26 +157,15 @@ class _Work:
     def one(self, slot: Slot) -> tuple[str, str, form.CheckRecord | None]:
         b, page = self.b, self.page
         try:
-            view = form_lists.read_view(b, page)
-            el = next((e for e in view.all_elements if e.token == slot.token), None)
-            if el is None:
-                raise _LeaveOut("it is not on the page now, or nobody can see it")
-            self.same_field(slot, el, [as_read(e) for e in view.all_elements])
-            target = b.locate_target(page, {"n": el.n})
-            if not target.evaluate(reader.PERSON_CAN_SEE, timeout=form.CHECK_MS):
-                raise _LeaveOut("nobody can see it")
-            if not target.is_editable(timeout=form.CHECK_MS):
-                raise _LeaveOut("it can't be changed now")
-            if target.evaluate(reader.FIELD_KIND, timeout=form.CHECK_MS):
-                raise _LeaveOut("only the user fills in this kind of field")
-            options = target.evaluate(OPTIONS, timeout=form.CHECK_MS)
-            profile = self.still_agreed()  # the last look before the detail leaves SPA
-            value = (profile.answers if slot.own else values_of(profile))[slot.detail]
-            if options is not None:
-                chosen = option_for(slot.detail, value, [(o[0], o[1]) for o in options])
-                if chosen is None:
-                    raise _LeaveOut("its list does not offer it")
-                value = options[chosen][0]
+            try:
+                el, target, value = self.ready(slot)
+            except _Covered:
+                if not self.results:
+                    raise
+                # Perhaps by a list the last field opened, which closes when that field is left.
+                page.evaluate("() => document.activeElement?.blur()")
+                page.wait_for_timeout(_CLOSES_MS)
+                el, target, value = self.ready(slot)
         except _LeaveOut as exc:
             return _LEFT, str(exc), None
         except StaleRead:
@@ -192,6 +186,36 @@ class _Work:
         if record and record.kind == "choice" and not same(slot.detail, record.expected, value):
             return _CHECK, "SPA chose the nearest entry of its list", record
         return _FILLED, "", record
+
+    def ready(self, slot: Slot) -> tuple[Element, Locator, str]:
+        """The field as it is now and what goes into it, after every check."""
+        b, page = self.b, self.page
+        view = form_lists.read_view(b, page)
+        el = next((e for e in view.all_elements if e.token == slot.token), None)
+        if el is None:
+            raise _LeaveOut("it is not on the page now, or nobody can see it")
+        self.same_field(slot, el, [as_read(e) for e in view.all_elements])
+        target = b.locate_target(page, {"n": el.n})
+        if not target.evaluate(reader.PERSON_CAN_SEE, timeout=form.CHECK_MS):
+            raise _LeaveOut("nobody can see it")
+        if not target.is_editable(timeout=form.CHECK_MS):
+            raise _LeaveOut("it can't be changed now")
+        if target.evaluate(reader.FIELD_KIND, timeout=form.CHECK_MS):
+            raise _LeaveOut("only the user fills in this kind of field")
+        reach = target.evaluate(reader.IN_REACH, reader.LEAST_PX, timeout=form.CHECK_MS)
+        if reach == "covered":
+            raise _Covered("something covers it")
+        if reach:
+            raise _LeaveOut("nobody can see it")
+        options = target.evaluate(OPTIONS, timeout=form.CHECK_MS)
+        profile = self.still_agreed()  # the last look before the detail leaves SPA
+        value = (profile.answers if slot.own else values_of(profile))[slot.detail]
+        if options is not None:
+            chosen = option_for(slot.detail, value, [(o[0], o[1]) for o in options])
+            if chosen is None:
+                raise _LeaveOut("its list does not offer it")
+            value = options[chosen][0]
+        return el, target, value
 
     def same_field(self, slot: Slot, el: Element, all_now: list[Element]) -> None:
         """The field is still what the card said, judged from the page as it is now."""
