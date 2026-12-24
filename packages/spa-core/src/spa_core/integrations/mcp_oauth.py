@@ -243,6 +243,14 @@ def _origin(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def _same_site(url: httpx2.URL, other: httpx2.URL) -> bool:
+    """The same origin, or its https form on the usual ports: where a redirect may lead."""
+    if (url.scheme, url.host, url.port) == (other.scheme, other.host, other.port):
+        return True
+    upgraded = (url.scheme, other.scheme) == ("http", "https")
+    return upgraded and url.host == other.host and url.port is None and other.port is None
+
+
 def _secure(address: str, url: str) -> bool:
     """https, or plain http between programs on this computer."""
     scheme = urlsplit(address).scheme
@@ -308,11 +316,19 @@ async def _metadata_address(client: httpx2.AsyncClient, url: str) -> str | None:
         },
     }
     accept = {"Accept": "application/json, text/event-stream"}
+    asked = httpx2.URL(url)
     try:
-        async with client.stream("POST", url, json=hello, headers=accept) as response:
-            return extract_resource_metadata_from_www_auth(response)
+        for _ in range(3):  # a server may answer at another address of its own
+            async with client.stream("POST", asked, json=hello, headers=accept) as response:
+                moved = response.next_request
+                if response.status_code not in (307, 308) or moved is None:
+                    return extract_resource_metadata_from_www_auth(response)
+                if not _same_site(httpx2.URL(url), moved.url):
+                    return None
+                asked = moved.url
     except httpx2.HTTPError:
-        return None  # reading the information itself says what is wrong
+        pass  # reading the information itself says what is wrong
+    return None
 
 
 async def _published_resource(
@@ -503,6 +519,10 @@ class Refusal:
     token: str = ""  # the token the call was sent with
     scopes: str = ""
 
+    @property
+    def redirected(self) -> bool:
+        return 300 <= self.status < 400
+
 
 def _is_tool_call(request: httpx2.Request) -> bool:
     if request.method != "POST":
@@ -529,9 +549,8 @@ class ConnectionAuth(httpx2.Auth):
 
     ``storage`` is None for a server without a sign-in; ``server`` names the user's own app.
     A tool call goes out once whatever comes back: it is never renewed for, sent again or
-    redirected here, and ``refused`` says what the server answered."""
-
-    requires_request_body = True
+    redirected here, and ``refused`` says what the server answered. It goes straight to the
+    address that last answered this connection, which a redirect may have moved."""
 
     def __init__(
         self,
@@ -549,6 +568,7 @@ class ConnectionAuth(httpx2.Auth):
         self._transport = transport
         self.refused: Refusal | None = None
         self.problem: Exception | None = None  # why another request could not be sent
+        self._address: httpx2.URL | None = None  # where the server last answered
 
     def _tokens(self) -> OAuthToken | None:
         raw = self._storage.saved() if self._storage is not None else None
@@ -656,21 +676,34 @@ class ConnectionAuth(httpx2.Auth):
             info.token_endpoint_auth_method or "none",
         )
 
+    def _answered(self, request: httpx2.Request, response: httpx2.Response) -> None:
+        """Keeps where a message other than a tool call was answered, after any redirect."""
+        answered = request.method == "POST" and response.is_success
+        if answered and _same_site(httpx2.URL(self._url), request.url):
+            self._address = request.url
+
     async def async_auth_flow(
         self, request: httpx2.Request
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        # A request the client builds to follow a redirect has not read its body yet.
+        await request.aread()
         if _is_tool_call(request):
+            if self._address is not None:
+                request.url = self._address
             token = self._authorize(request)
             response = yield request
             response.next_request = None  # not followed: the call goes out once
-            if self._storage is not None:
+            if response.has_redirect_location:
+                self.refused = Refusal(response.status_code)
+            elif self._storage is not None:
                 if response.status_code == 401:
                     self.refused = Refusal(401, token=token)
                 elif (asked := _asked_scopes(response)) is not None:
                     self.refused = Refusal(403, token=token, scopes=asked)
             return
         if self._storage is None:
-            yield request
+            response = yield request
+            self._answered(request, response)
             return
         try:
             await self.ensure_fresh()
@@ -687,6 +720,7 @@ class ConnectionAuth(httpx2.Auth):
                     raise SignInNeeded(_SIGN_IN)
             if (asked := _asked_scopes(response)) is not None:
                 raise MoreScopesNeeded(more_scopes_message(asked))
+            self._answered(request, response)
         except (SignInNeeded, SignInFailed) as exc:
             self.problem = exc
             raise

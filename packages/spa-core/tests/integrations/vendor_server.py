@@ -36,6 +36,31 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+async def _message(receive: Any) -> tuple[dict[str, Any], Callable[[], Any]]:
+    """The message a request carries, and a ``receive`` that hands the request on."""
+    chunks: list[bytes] = []
+    more = True
+    while more:
+        message = await receive()
+        chunks.append(message.get("body", b""))
+        more = message.get("more_body", False)
+    body = b"".join(chunks)
+    replayed = False
+
+    async def replay() -> dict[str, Any]:
+        nonlocal replayed
+        if replayed:
+            return await receive()
+        replayed = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    try:
+        sent = json.loads(body or b"{}")
+    except ValueError:
+        sent = {}
+    return (sent if isinstance(sent, dict) else {}), replay
+
+
 class Vendor:
     def __init__(self) -> None:
         self.port = free_port()
@@ -65,6 +90,11 @@ class Vendor:
         self.own_path = False  # resource metadata only where the 401 says
         self.resource_status = 200
         self.metadata_status = 200  # the sign-in server's own published information
+        self.registers = False
+        self.slash = False  # /mcp answers with a redirect to /mcp/, before anything else
+        self.redirect_status = 307  # for ``on_call == "redirect"``
+        self.moved_to = ""  # /mcp answers with a redirect to this address
+        self.call_paths: list[str] = []  # where each tools/call request arrived
         self.resource_delay = 0.0
         self.app_keys: list[str] = []  # the X-App-Key header of each request that had one
         self.tokens: set[str] = set()
@@ -161,9 +191,12 @@ class Vendor:
                 return JSONResponse({"error": "invalid_client"}, status_code=401)
             return self._issue(form)
 
-        async def register(_request: Request) -> Response:
+        async def register(request: Request) -> Response:
             self.registrations += 1
-            return JSONResponse({"error": "not_supported"}, status_code=404)
+            if not self.registers:
+                return JSONResponse({"error": "not_supported"}, status_code=404)
+            asked = await request.json()
+            return JSONResponse(asked | {"client_id": "registered-client"}, status_code=201)
 
         @asynccontextmanager
         async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -196,32 +229,18 @@ class Vendor:
                 await app(scope, receive, send_)
                 return
 
-            chunks: list[bytes] = []
-            more = True
-            while more:
-                message = await receive()
-                chunks.append(message.get("body", b""))
-                more = message.get("more_body", False)
-            body = b"".join(chunks)
-            replayed = False
-
-            async def replay() -> dict[str, Any]:
-                nonlocal replayed
-                if replayed:
-                    return await receive()
-                replayed = True
-                return {"type": "http.request", "body": body, "more_body": False}
+            sent, replay = await _message(receive)
 
             async def answer(response: Response) -> None:
                 await response(scope, replay, send_)
 
-            try:
-                sent = json.loads(body or b"{}")
-            except ValueError:
-                sent = {}
             method, request_id = sent.get("method"), sent.get("id")
             if method == "tools/call":
                 self.calls += 1
+                self.call_paths.append(path)
+            if (self.slash or self.moved_to) and path == "/mcp":
+                await answer(RedirectResponse(self.moved_to or "/mcp/", status_code=307))
+                return
             if auth.removeprefix("Bearer ") not in self.tokens:
                 prm = f"{self.base}/.well-known/oauth-protected-resource/mcp"
                 if self.own_path:
@@ -267,7 +286,7 @@ class Vendor:
                 await answer(JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result}))
                 return
             if method == "tools/call" and self.on_call == "redirect" and path != "/moved":
-                await answer(RedirectResponse("/moved", status_code=307))
+                await answer(RedirectResponse("/moved", status_code=self.redirect_status))
                 return
             await mcp_app({**scope, "path": "/", "raw_path": b"/"}, replay, send_)
 
@@ -292,6 +311,30 @@ class Vendor:
             self._server.should_exit = True
         if self._thread is not None:
             self._thread.join(timeout=5)
+
+
+class SlashServer(Vendor):
+    """The SDK's own server, without any sign-in, at ``/mcp/``: ``/mcp`` redirects there."""
+
+    def _app(self) -> Any:
+        tools = MCPServer("plain")
+
+        @tools.tool()
+        def send(text: str = "hello") -> str:
+            """Send a message."""
+            self.done += 1
+            return f"sent:{text}"
+
+        app = tools.streamable_http_app(streamable_http_path="/mcp/", stateless_http=True)
+
+        async def counted(scope: dict[str, Any], receive: Any, send_: Any) -> None:
+            if scope["type"] == "http" and scope["method"] == "POST":
+                sent, receive = await _message(receive)
+                if sent.get("method") == "tools/call":
+                    self.call_paths.append(scope["path"])
+            await app(scope, receive, send_)
+
+        return counted
 
 
 def browse(address: str) -> None:

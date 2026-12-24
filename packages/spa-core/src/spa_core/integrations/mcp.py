@@ -38,7 +38,7 @@ from spa_core.integrations import mcp_icon, mcp_oauth
 from spa_core.shared.text import shield
 from spa_core.storage.secrets import SecretStore, SecretsUnavailable
 from spa_core.storage.watches import canonical_hash
-from spa_core.tools.base import Tool, ToolFailed, ToolText
+from spa_core.tools.base import EffectUnknown, Tool, ToolFailed, ToolText
 
 CALL_TIMEOUT = 60.0  # seconds, per MCP request
 WATCH_TIMEOUT = 15.0
@@ -801,6 +801,16 @@ class McpManager:
                 refused = auth.refused if auth is not None else None
                 if auth is None or refused is None:
                     raise
+                if refused.status in (307, 308):
+                    raise ToolFailed(
+                        "The server now answers at another address, so it did not run the call. "
+                        "It may be made again."
+                    ) from None
+                if refused.redirected:
+                    raise EffectUnknown(
+                        "The server answered the call with a redirect, which SPA does not "
+                        "follow. Check whether it worked before trying again."
+                    ) from None
                 if refused.status == 403:
                     raise ToolFailed(
                         mcp_oauth.more_scopes_message(refused.scopes), kind="PERMISSION_OR_LOCKED"
@@ -841,6 +851,9 @@ class McpManager:
                 async with session_lock or contextlib.nullcontext():
                     return await self._send_once(client, auth, remote, args)
             except Exception as exc:
+                refused = auth.refused if auth is not None else None
+                if refused is not None and refused.redirected and on_stale is not None:
+                    on_stale()  # listing again finds where the server answers now
                 stale = isinstance(exc, MCPError) and exc.code == types.HEADER_MISMATCH
                 if stale and on_stale is not None:
                     on_stale()

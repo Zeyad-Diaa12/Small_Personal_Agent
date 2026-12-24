@@ -11,15 +11,16 @@ from collections.abc import Iterator
 from typing import Any
 
 import anyio
+import httpx2
 import pytest
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from spa_core.config import McpServerSettings
 from spa_core.integrations import mcp_oauth
 from spa_core.integrations.mcp import McpManager
 from spa_core.storage.secrets import SecretStore
-from spa_core.tools.base import Tool, ToolFailed
+from spa_core.tools.base import EffectUnknown, Tool, ToolFailed
 
-from .vendor_server import CLIENT_ID, CLIENT_SECRET, Vendor, browse
+from .vendor_server import CLIENT_ID, CLIENT_SECRET, SlashServer, Vendor, browse
 
 SERVER_ID = "s-vendor"
 
@@ -342,16 +343,27 @@ def test_one_click_sign_ins_never_ask_for_more_by_themselves(vendor: Vendor) -> 
 
 @pytest.mark.parametrize(
     ("answer", "said"),
-    [("mismatch", "description"), ("input", "more input"), ("redirect", None)],
+    [("mismatch", "description"), ("input", "more input"), ("redirect", "did not run")],
 )
 def test_whatever_comes_back_the_call_is_not_sent_again(
-    vendor: Vendor, signed_in: Connected, answer: str, said: str | None
+    vendor: Vendor, signed_in: Connected, answer: str, said: str
 ) -> None:
     tool = signed_in.start()
     vendor.on_call = answer
     with pytest.raises(Exception, match=said):
         tool.run({})
     assert vendor.calls == 1 and vendor.done == 0
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_another_kind_of_redirect_leaves_the_outcome_unknown(
+    vendor: Vendor, signed_in: Connected, status: int
+) -> None:
+    tool = signed_in.start()
+    vendor.on_call, vendor.redirect_status = "redirect", status
+    with pytest.raises(EffectUnknown, match="Check"):
+        tool.run({})
+    assert vendor.calls == 1
 
 
 def test_an_older_server_gets_each_call_once_too(vendor: Vendor, signed_in: Connected) -> None:
@@ -472,6 +484,91 @@ def test_a_server_error_is_not_read_as_nothing_published(
         assert len(vendor.token_requests) == before and vendor.calls == 0
     finally:
         made.manager.stop()
+
+
+# ---- a server that answers at another address of its own --------------------------------
+
+
+def test_a_server_that_redirects_is_used_without_a_sign_in() -> None:
+    server = SlashServer()
+    server.start()
+    made = Connected(server, "none", client_id="", scopes=[], issuer="")
+    try:
+        assert made.start().run({"text": "hi"}) == "sent:hi"
+        assert server.call_paths == ["/mcp/"]  # one request, sent where the server answers
+    finally:
+        made.manager.stop()
+        server.stop()
+
+
+@pytest.mark.parametrize("auth", ["oauth", "own_app", "service"])
+def test_a_server_that_redirects_signs_in_and_gets_each_call_once(
+    vendor: Vendor, auth: str
+) -> None:
+    vendor.slash = vendor.registers = True
+    fields = {"client_id": "", "scopes": [], "issuer": ""} if auth == "oauth" else {}
+    made = Connected(vendor, auth, **fields)
+    made.sign_in()
+    try:
+        assert made.start().run({"text": "hi"}) == "sent:hi"
+        assert vendor.call_paths == ["/mcp/"] and vendor.done == 1
+    finally:
+        made.manager.stop()
+
+
+@pytest.mark.parametrize("auth", ["own_app", "service"])
+def test_a_redirecting_server_still_says_where_its_sign_in_information_is(
+    vendor: Vendor, auth: str
+) -> None:
+    vendor.slash = vendor.own_path = True
+    made = Connected(vendor, auth)
+    made.sign_in()
+    # Read from the named address: what it publishes says which server a token is for.
+    assert vendor.token_requests[-1]["resource"] == vendor.url
+
+
+def test_a_server_that_starts_redirecting_gets_the_call_once(
+    vendor: Vendor, signed_in: Connected
+) -> None:
+    tool = signed_in.start()
+    vendor.slash = True
+    with pytest.raises(ToolFailed, match="did not run"):
+        tool.run({})
+    assert vendor.call_paths == ["/mcp"] and vendor.done == 0
+    # Listing again finds the new address.
+    deadline = time.monotonic() + 5
+    while not any(path == "/mcp/" for path, _ in vendor.seen) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.3)
+    assert tool.run({"text": "hi"}) == "sent:hi"
+    assert vendor.call_paths == ["/mcp", "/mcp/"]
+
+
+def test_a_redirect_to_another_site_is_not_followed(vendor: Vendor) -> None:
+    other = Vendor()
+    other.start()
+    vendor.moved_to = other.url
+    try:
+        with pytest.raises(Exception, match="not followed"):
+            Connected(vendor).sign_in()
+        assert other.seen == []
+    finally:
+        other.stop()
+
+
+@pytest.mark.parametrize(
+    ("there", "allowed"),
+    [
+        ("http://example.org/mcp/", True),
+        ("https://example.org/mcp", True),
+        ("https://example.org:8443/mcp", False),
+        ("http://example.org:8080/mcp", False),
+        ("http://files.example.org/mcp", False),
+    ],
+)
+def test_a_redirect_may_only_stay_on_the_same_site(there: str, allowed: bool) -> None:
+    here = httpx2.URL("http://example.org/mcp")
+    assert mcp_oauth._same_site(here, httpx2.URL(there)) is allowed
 
 
 def test_an_unreachable_sign_in_server_leaves_the_connection_up(vendor: Vendor) -> None:
