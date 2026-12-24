@@ -141,7 +141,7 @@
           {catalog}
           savedServer={saved.get(m.id)}
           serverSecrets={secrets[m.id]}
-          signInState={signIn[m.name]}
+          signInState={signIn[m.id]}
           confirmHost={confirming[m.id]}
           message={message[m.id]}
           modeOverride={modes[m.id]}

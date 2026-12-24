@@ -283,3 +283,60 @@ export function toolParams(tool: any): ToolParam[] {
     };
   });
 }
+
+/** Match an `mcp.connect` or `mcp.sign_in` event to a configured/draft row id, never by name. */
+export function findServerRowForEvent(
+  servers: readonly { id: string; url?: string; command?: string; [key: string]: unknown }[],
+  signInMap: Record<string, SignInState>,
+  event: { connect_id?: string; server_id?: string; url?: string; [key: string]: unknown },
+  normUrl: (url: string) => string,
+): string | null {
+  if (event.connect_id) {
+    const byConnect = Object.entries(signInMap).find(([, st]) => st.connect_id === event.connect_id);
+    if (byConnect) return byConnect[0];
+  }
+  if (event.server_id) {
+    const byId = servers.find((s) => s.id === event.server_id);
+    if (byId) return byId.id;
+  }
+  if (event.url) {
+    const wanted = normUrl(event.url);
+    const byUrl = servers.find((s) => !s.command && s.url && normUrl(s.url) === wanted);
+    if (byUrl) return byUrl.id;
+  }
+  return null;
+}
+
+/** Apply an incoming `mcp.connect` or `mcp.sign_in` event to the row-id keyed state map. */
+export function applySignInEvent(
+  signInMap: Record<string, SignInState>,
+  rowId: string,
+  event: { state: string; detail?: string; connect_id?: string },
+): Record<string, SignInState> {
+  const next = { ...signInMap };
+  if (event.state === "done" || event.state === "cancelled") {
+    delete next[rowId];
+  } else {
+    next[rowId] = {
+      state: event.state,
+      ...(event.detail ? { detail: event.detail } : {}),
+      ...(event.connect_id ? { connect_id: event.connect_id } : {}),
+    };
+  }
+  return next;
+}
+
+/** Merge the RPC reply of `mcp.connect` / `mcp.sign_in` without overwriting a faster event. */
+export function applyConnectReply(
+  signInMap: Record<string, SignInState>,
+  rowId: string,
+  initialState: string,
+  connectId: string | undefined,
+): Record<string, SignInState> {
+  const cur = signInMap[rowId];
+  if (cur?.state !== initialState || cur?.connect_id) return signInMap;
+  return {
+    ...signInMap,
+    [rowId]: { state: initialState, ...(connectId ? { connect_id: connectId } : {}) },
+  };
+}

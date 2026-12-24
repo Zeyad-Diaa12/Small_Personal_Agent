@@ -60,6 +60,7 @@
   const isSaved = $derived(savedServer !== undefined);
   const redirectHost = $derived<RedirectHost>(server.redirect_host === "localhost" ? "localhost" : "127.0.0.1");
   const isOwnClient = $derived(activeAuth === "own_app" || activeAuth === "service");
+  const isWaiting = $derived(signInState?.state === "waiting" || signInState?.state === "connecting");
 
   let secret = $state(""); // kept only in this open form; cleared on send, lookup error, or close
   let scopesText = $state("");
@@ -194,7 +195,7 @@
 
   <div class="seg small" role="group" aria-label="Sign-in method">
     {#each MANUAL_AUTH_OPTIONS as opt (opt.id)}
-      <button type="button" class:on={activeAuth === opt.id} onclick={() => switchAuth(opt.id)}>{opt.label}</button>
+      <button type="button" disabled={isWaiting} class:on={activeAuth === opt.id} onclick={() => switchAuth(opt.id)}>{opt.label}</button>
     {/each}
   </div>
 
@@ -218,6 +219,7 @@
     {/if}
   {:else if isOwnClient}
     <div class="own-app-panel">
+      <fieldset class="lockable" disabled={isWaiting}>
       {#if activeAuth === "own_app"}
         <section class="own-section" aria-label="Make an app with the service">
           <b class="sub-head">Make an app with the service</b>
@@ -284,8 +286,17 @@
           </div>
         </div>
       {/if}
+      </fieldset>
 
-      {#if readyToSignIn}
+      {#if isWaiting}
+        <div class="saved-signin" role="status" aria-live="polite">
+          <div class="signin">
+            <span class="led wait" aria-hidden="true"></span>
+            <span class="chip warn">{activeAuth === "service" ? "signing in…" : "finish in your browser…"}</span>
+            <button type="button" class="ghost" onclick={() => onCancelSignIn(server)}>Cancel</button>
+          </div>
+        </div>
+      {:else if readyToSignIn}
         <div class="saved-signin">
           <div class="signin">
             <span class="issuer-saved">Sign-in server: <code class="mono">{server.issuer}</code></span>
@@ -293,9 +304,6 @@
               <span class="chip ok">signed in</span>
               <button type="button" class="primary" onclick={() => onStartSignIn(server)}>Sign in again</button>
               <button type="button" class="ghost" onclick={() => onSignOut(server)}>Sign out</button>
-            {:else if signInState?.state === "waiting"}
-              <span class="chip warn">{activeAuth === "service" ? "signing in…" : "finish in your browser…"}</span>
-              <button type="button" class="ghost" onclick={() => onCancelSignIn(server)}>Cancel</button>
             {:else}
               <button type="button" class="primary" onclick={() => onStartSignIn(server)}>Sign in</button>
             {/if}
@@ -309,7 +317,7 @@
         </div>
       {/if}
 
-      {#if !readyToSignIn || lookingUp || lookupInfo || lookupError}
+      {#if !isWaiting && (!readyToSignIn || lookingUp || lookupInfo || lookupError)}
         <SignInServerBox
           serverUrl={server.url ?? ""}
           {lookingUp}
@@ -338,6 +346,7 @@
   .seg { align-self: flex-start; }
   .signin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .own-app-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .lockable { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
   .own-section { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 2px dashed var(--cream); min-width: 0; }
   .sub-head { font-size: 12.5px; color: var(--navy); }
   .cred-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }

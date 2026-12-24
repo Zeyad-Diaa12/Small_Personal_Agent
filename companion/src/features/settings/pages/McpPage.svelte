@@ -16,7 +16,10 @@
   import type { ManualAuthMode } from "../mcp/authModes";
   import MarketplaceSection from "../mcp/MarketplaceSection.svelte";
   import {
+    applyConnectReply,
+    applySignInEvent,
     entryConnectId,
+    findServerRowForEvent,
     needsRemoteConfirm,
     remoteHostOf,
     SERVERS_SHOWN,
@@ -31,6 +34,7 @@
   import ServerList from "../mcp/ServerList.svelte";
   import {
     buildConnectParams,
+    patchOneServer,
     preserveServerFields,
     type AuthServerInfo,
     type ConnectFormInput,
@@ -264,7 +268,8 @@
   }
 
   async function confirmOwnApp(m: any, input: ConnectFormInput): Promise<void> {
-    signIn[m.name] = { state: "waiting" };
+    const initialState = m.auth === "service" ? "connecting" : "waiting";
+    signIn = { ...signIn, [m.id]: { state: initialState } };
     const params: Record<string, unknown> = {
       url: m.url,
       name: m.name,
@@ -279,17 +284,16 @@
     }
     try {
       const res = await core.request<{ connect_id?: string }>("mcp.connect", params);
-      if (signIn[m.name]?.state === "waiting" && !signIn[m.name]?.connect_id) {
-        signIn[m.name] = { state: "waiting", connect_id: res?.connect_id };
-      }
+      signIn = applyConnectReply(signIn, m.id, initialState, res?.connect_id);
     } catch (e) {
-      signIn[m.name] = { state: "failed", detail: String((e as Error).message ?? e) };
+      signIn = { ...signIn, [m.id]: { state: "failed", detail: String((e as Error).message ?? e) } };
     }
   }
 
   async function saveAppChanges(m: any): Promise<void> {
-    const servers = s.mcp_servers.map(preserveServerFields);
-    const ok = await store.patch({ mcp_servers: servers }, "Server saved");
+    const savedList: any[] = JSON.parse(store.original).mcp_servers ?? [];
+    const { toSend } = patchOneServer(savedList, s.mcp_servers, m.id);
+    const ok = await store.saveOneMcpServer(m.id, toSend, "Server saved");
     if (ok) {
       await loadSecrets();
       await loadCatalog();
@@ -389,26 +393,33 @@
   }
 
   async function startSignIn(m: any): Promise<void> {
-    signIn[m.name] = { state: "waiting" };
+    signIn = { ...signIn, [m.id]: { state: "waiting" } };
     try {
       const res = await core.request<{ connect_id?: string }>("mcp.sign_in", { server: m.id });
-      if (signIn[m.name]?.state === "waiting" && !signIn[m.name]?.connect_id) {
-        signIn[m.name] = { state: "waiting", connect_id: res?.connect_id };
-      }
+      signIn = applyConnectReply(signIn, m.id, "waiting", res?.connect_id);
     } catch (e) {
-      signIn[m.name] = { state: "failed", detail: String((e as Error).message) };
+      signIn = { ...signIn, [m.id]: { state: "failed", detail: String((e as Error).message) } };
     }
   }
 
   async function cancelManualSignIn(m: any): Promise<void> {
-    const attempt = signIn[m.name];
-    await core.request("mcp.cancel_connect", { server: m.id, connect_id: attempt?.connect_id }).catch(() => {});
-    if (signIn[m.name] === attempt) delete signIn[m.name];
+    const attempt = signIn[m.id];
+    const params: Record<string, unknown> = attempt?.connect_id
+      ? { connect_id: attempt.connect_id }
+      : { ...(saved.has(m.id) ? { server: m.id } : {}), ...(m.url ? { url: m.url } : {}) };
+    await core.request("mcp.cancel_connect", params).catch(() => {});
+    if (signIn[m.id] === attempt) {
+      const next = { ...signIn };
+      delete next[m.id];
+      signIn = next;
+    }
   }
 
   async function signOut(m: any): Promise<void> {
     await core.request("mcp.sign_out", { server: m.id }).catch(() => {});
-    delete signIn[m.name];
+    const next = { ...signIn };
+    delete next[m.id];
+    signIn = next;
     await loadSecrets();
   }
 
@@ -456,46 +467,49 @@
     return core.onEvent((method, p: any) => {
       if (method === "mcp.connect" && p?.url) {
         const norm = normalizeUrl(String(p.url));
+        const rowId = findServerRowForEvent(s.mcp_servers, signIn, p, normalizeUrl);
+        if (rowId) {
+          signIn = applySignInEvent(signIn, rowId, {
+            state: String(p.state),
+            detail: p.detail,
+            connect_id: p.connect_id,
+          });
+        }
         if (p.state === "done") {
           delete liveConnect[norm];
-          if (p.name && signIn[p.name]) delete signIn[p.name];
-          // Remove an unsaved placeholder row with the same URL so the saved server doesn't duplicate.
           if (p.server_id) {
-            const dupIdx = s.mcp_servers.findIndex(
-              (row: any) => row.id !== p.server_id && !saved.has(row.id) && row.url && normalizeUrl(row.url) === norm,
-            );
-            if (dupIdx >= 0) {
-              const dupId = s.mcp_servers[dupIdx].id;
-              s.mcp_servers.splice(dupIdx, 1);
-              delete expanded[dupId];
+            if (rowId && rowId !== p.server_id) {
+              delete expanded[rowId];
               expanded[p.server_id] = true;
             }
+            void store
+              .syncSavedServer(String(p.server_id), normalizeUrl)
+              .then(() => Promise.all([refreshState(), loadSecrets(), store.loadTools().catch(() => {})]))
+              .then(() => loadCatalog());
+          } else {
+            void refreshConnections();
           }
-          void refreshConnections();
           store.flash(`Connected ${p.name || p.host || "server"}`);
         } else if (p.state === "cancelled") {
           delete liveConnect[norm];
-          if (p.name && signIn[p.name]) delete signIn[p.name];
           void loadCatalog();
         } else {
           liveConnect[norm] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
-          if (p.name && signIn[p.name]) {
-            signIn[p.name] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
-          }
         }
       }
       if (method === "mcp.sign_in") {
-        if (p.state === "cancelled") {
-          delete signIn[p.server];
-          const srv = s.mcp_servers.find((r: any) => r.id === p.server_id || r.name === p.server);
-          if (srv?.url) delete liveConnect[normalizeUrl(srv.url)];
-        } else {
-          signIn[p.server] = { state: p.state, detail: p.detail, connect_id: p.connect_id };
-          const srv = s.mcp_servers.find((r: any) => r.id === p.server_id || r.name === p.server);
-          if (srv?.url) {
-            if (p.state === "done") delete liveConnect[normalizeUrl(srv.url)];
-            else liveConnect[normalizeUrl(srv.url)] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
-          }
+        const rowId = findServerRowForEvent(s.mcp_servers, signIn, p, normalizeUrl);
+        if (rowId) {
+          signIn = applySignInEvent(signIn, rowId, {
+            state: String(p.state),
+            detail: p.detail,
+            connect_id: p.connect_id,
+          });
+        }
+        const srv = rowId ? s.mcp_servers.find((r: any) => r.id === rowId) : undefined;
+        if (srv?.url) {
+          if (p.state === "cancelled" || p.state === "done") delete liveConnect[normalizeUrl(srv.url)];
+          else liveConnect[normalizeUrl(srv.url)] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
         }
         if (p.state === "done") {
           void loadSecrets();

@@ -9,9 +9,12 @@ const {
   entryToolCount,
   filterCatalog,
   filterTools,
+  findServerRowForEvent,
   hostOf,
   isLoopbackHost,
   needsRemoteConfirm,
+  applyConnectReply,
+  applySignInEvent,
   remoteHostOf,
   serverMode,
   serverStatus,
@@ -246,5 +249,57 @@ eq(canStartSignIn({ ...ownSaved, client_id: "cid-2" }, ownSaved), false, "change
 eq(canStartSignIn({ ...ownSaved, scopes: ["read:a", "write:a"] }, ownSaved), false, "changed scopes must save first");
 eq(canStartSignIn({ ...ownSaved, issuer: "https://other.example.org" }, ownSaved), false, "changed issuer must save first");
 eq(canStartSignIn({ ...ownSaved, client_id: "" }, { ...ownSaved, client_id: "" }), false, "empty client_id cannot sign in");
+
+// Row-id keyed sign-in tracking when core renames server ("Docs" -> "Docs 2") or event beats RPC reply
+const draftRows = [
+  { id: "row-draft-1", name: "Docs", url: "https://docs.example.org/mcp", command: "" },
+  { id: "row-other", name: "Other", url: "https://other.example.org/mcp", command: "" },
+];
+let states: Record<string, { state: string; detail?: string; connect_id?: string }> = {};
+states = applySignInEvent(states, "row-draft-1", { state: "waiting", connect_id: "cid-42" });
+eq(
+  findServerRowForEvent(
+    draftRows,
+    states,
+    { connect_id: "cid-42", name: "Docs 2", url: "https://docs.example.org/mcp" },
+    normalizeUrl,
+  ),
+  "row-draft-1",
+  "finds row by connect_id even when core renamed Docs -> Docs 2",
+);
+eq(
+  findServerRowForEvent(
+    draftRows,
+    {},
+    { name: "Docs 2", url: "https://docs.example.org/mcp/" },
+    normalizeUrl,
+  ),
+  "row-draft-1",
+  "finds row by normalized url when event beats RPC reply",
+);
+eq(
+  findServerRowForEvent(
+    [{ id: "s-real", name: "Docs 2", url: "https://docs.example.org/mcp", command: "" }],
+    {},
+    { server_id: "s-real", name: "Docs 2" },
+    normalizeUrl,
+  ),
+  "s-real",
+  "finds mcp.sign_in row by server_id",
+);
+states = applySignInEvent(states, "row-draft-1", { state: "failed", detail: "bad secret", connect_id: "cid-42" });
+eq(states["row-draft-1"], { state: "failed", detail: "bad secret", connect_id: "cid-42" }, "failed lands on row id");
+states = applySignInEvent(states, "row-draft-1", { state: "cancelled", connect_id: "cid-42" });
+eq("row-draft-1" in states, false, "cancelled clears row id");
+states = applySignInEvent(states, "row-draft-1", { state: "done", connect_id: "cid-42" });
+eq("row-draft-1" in states, false, "done clears row id");
+
+// Event arriving before RPC reply must NOT be overwritten back to waiting
+let raceStates: Record<string, { state: string; detail?: string; connect_id?: string }> = {
+  "row-draft-1": { state: "waiting" },
+};
+raceStates = applySignInEvent(raceStates, "row-draft-1", { state: "failed", detail: "port busy", connect_id: "cid-99" });
+raceStates = applyConnectReply(raceStates, "row-draft-1", "waiting", "cid-99");
+eq(raceStates["row-draft-1"], { state: "failed", detail: "port busy", connect_id: "cid-99" }, "late RPC reply does not overwrite failed");
 
 console.log("mcpLogic: all tests passed");

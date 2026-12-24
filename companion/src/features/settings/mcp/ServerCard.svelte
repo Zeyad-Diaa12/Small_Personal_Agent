@@ -119,6 +119,7 @@
   const problem = $derived(urlProblem(server));
   const currentMode = $derived(serverMode(server, modeOverride));
   const isSaved = $derived(savedServer !== undefined);
+  const isWaiting = $derived(signInState?.state === "waiting" || signInState?.state === "connecting");
   const status = $derived(serverStatus(server, mcpState, isSaved, toolCountLabel));
   const canInspectTools = $derived(
     isSaved && server.enabled && mcpState?.state === "connected" && mcpState.tools > 0,
@@ -195,12 +196,12 @@
   {#if open}
     <div class="server-settings" id={`mcp-settings-${server.id}`}>
       <div class="grid">
-        <label>Name<input id={`mcp-name-${server.id}`} value={server.name} oninput={(e) => onEdit(server, { name: e.currentTarget.value })} /></label>
+        <label>Name<input id={`mcp-name-${server.id}`} disabled={isWaiting} value={server.name} oninput={(e) => onEdit(server, { name: e.currentTarget.value })} /></label>
         <div class="howto">
           <span class="lbl-sm">Runs as</span>
           <div class="seg small" role="group" aria-label="How the server runs">
-            <button class:on={currentMode === "program"} onclick={() => onSetMode(server, "program")}>Program</button>
-            <button class:on={currentMode === "url"} onclick={() => onSetMode(server, "url")}>URL</button>
+            <button disabled={isWaiting} class:on={currentMode === "program"} onclick={() => onSetMode(server, "program")}>Program</button>
+            <button disabled={isWaiting} class:on={currentMode === "url"} onclick={() => onSetMode(server, "url")}>URL</button>
           </div>
         </div>
 
@@ -224,7 +225,7 @@
           />
         {:else}
           <label class="span2">URL <small>https:// for remote services; http:// only on this computer</small>
-            <input value={server.url} oninput={(e) => onEdit(server, { url: e.currentTarget.value })} onchange={() => onUrlChanged(server)} placeholder="https://mcp.example.com/mcp" class:bad={!!problem} /></label>
+            <input disabled={isWaiting} value={server.url} oninput={(e) => onEdit(server, { url: e.currentTarget.value })} onchange={() => onUrlChanged(server)} placeholder="https://mcp.example.com/mcp" class:bad={!!problem} /></label>
           {#if problem}<p class="note err span2">{problem}</p>{/if}
           {#if rh && !problem}
             <p class="note remote-note span2"><Icon name="info" size={12} /> Remote: what SPA sends to this server's tools leaves this computer and goes to <b>{rh}</b>.</p>
@@ -264,11 +265,11 @@
         {/if}
 
         <div class="inline span2">
-          <Switch on={server.trusted_for_auto} set={(v) => onSetTrusted(server, v)} label="Trusted in Auto mode" />
+          <Switch on={server.trusted_for_auto} set={(v) => { if (!isWaiting) onSetTrusted(server, v); }} label="Trusted in Auto mode" />
           <span>Trusted in Auto mode <small>its tools have no risk level, so Auto mode asks before them unless you trust this server</small></span>
         </div>
       </div>
-      <div class="row-end"><button type="button" class="ghost" onclick={() => onRemoveServer(server, index)}><Icon name="trash" size={12} /> Remove server</button></div>
+      <div class="row-end"><button type="button" class="ghost" disabled={isWaiting} onclick={() => onRemoveServer(server, index)}><Icon name="trash" size={12} /> Remove server</button></div>
     </div>
   {/if}
 </li>

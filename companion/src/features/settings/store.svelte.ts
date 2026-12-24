@@ -3,6 +3,7 @@
 
 import { core } from "../../core/client.svelte";
 import { look } from "../character/look.svelte";
+import { reconcileConnectedServer } from "./mcp/ownApp";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -119,6 +120,64 @@ export class SettingsStore {
       return false;
     } finally {
       this.saving = false;
+    }
+  }
+
+  /** Save one updated server row in `mcp_servers` without sending or wiping other rows' edits. */
+  async saveOneMcpServer(serverId: string, toSend: any[], message = "Saved"): Promise<boolean> {
+    if (!core.connected || !this.s) {
+      this.error = "Core is disconnected.";
+      return false;
+    }
+    this.saving = true;
+    this.error = "";
+    try {
+      const snap = await core.patchSettings({ mcp_servers: toSend });
+      const saved = (snap.settings?.mcp_servers ?? []).find((r: any) => r.id === serverId);
+      if (saved) {
+        const base = JSON.parse(this.original);
+        const rec = reconcileConnectedServer(this.s, base, serverId, saved, (u) => u.trim());
+        this.s = rec.nextDraft;
+        this.original = JSON.stringify(rec.nextOriginal);
+        if (snap.previous_revision === this.#revision) {
+          this.#revision = snap.revision;
+          this.conflict = false;
+        } else {
+          this.conflict = true;
+        }
+      }
+      this.flash(message);
+      return true;
+    } catch (e) {
+      this.error = String((e as Error).message ?? e);
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** Reconcile a server saved by `mcp.connect` without triggering a false conflict banner. */
+  async syncSavedServer(serverId: string, normUrl: (url: string) => string): Promise<void> {
+    try {
+      const snap = await core.request("settings.snapshot");
+      if (this.saving || !this.s) return;
+      const saved = (snap.settings?.mcp_servers ?? []).find((r: any) => r.id === serverId);
+      if (!saved) {
+        await this.refresh();
+        return;
+      }
+      const base = JSON.parse(this.original);
+      const rec = reconcileConnectedServer(this.s, base, serverId, saved, normUrl);
+      this.s = rec.nextDraft;
+      this.original = JSON.stringify(rec.nextOriginal);
+      if (!rec.otherDirty) {
+        this.#revision = snap.revision;
+        this.conflict = false;
+      } else {
+        this.conflict = snap.revision !== this.#revision;
+      }
+    } catch (e) {
+      this.loadError = String((e as Error).message);
     }
   }
 

@@ -13,7 +13,9 @@ const {
   friendlyAuthError,
   isCrossSite,
   parseScopes,
+  patchOneServer,
   preserveServerFields,
+  reconcileConnectedServer,
   redirectUriFor,
   siteOf,
 } = (await load("./ownApp.ts")) as typeof import("./ownApp");
@@ -120,6 +122,93 @@ for (const change of [
 const redirectOnly = appSettingsChange(saved, { ...saved, redirect_host: "localhost" as const });
 eq(redirectOnly.needsWarning, true, "changing redirect_host warns");
 eq(redirectOnly.keepsSecret, true, "changing only redirect_host keeps secret");
+
+// Exact trimmed URL comparison matches core identity() and keeps_app_secret()
+const slashRemoved = appSettingsChange(
+  { ...saved, url: "https://mcp.example.org/mcp/" },
+  { ...saved, url: "https://mcp.example.org/mcp" },
+);
+eq(slashRemoved.needsWarning, true, "removing trailing slash warns like core");
+eq(slashRemoved.keepsSecret, false, "removing trailing slash drops secret like core");
+
+// Changing only auth warns (identity includes auth) but keeps secret (keeps_app_secret ignores auth)
+const authOnly = appSettingsChange(saved, { ...saved, auth: "service" });
+eq(authOnly.needsWarning, true, "changing auth warns");
+eq(authOnly.keepsSecret, true, "changing only auth keeps secret like core");
+eq(authOnly.secretNote, "Your saved client secret stays.", "tells user secret stays when only auth changes");
+
+// Setting issuer when saved issuer was empty keeps secret (before.issuer in ("", after.issuer))
+const issuerAdded = appSettingsChange(
+  { ...saved, issuer: "" },
+  { ...saved, issuer: "https://login.example.net" },
+);
+eq(issuerAdded.needsWarning, true, "setting issuer warns");
+eq(issuerAdded.keepsSecret, true, "setting issuer from empty keeps secret like core");
+
+// patchOneServer: sends ONLY the one server replaced in saved list; keeps other draft/new rows untouched
+const savedList: any[] = [
+  { id: "s1", name: "Docs", url: "https://docs.example.org/mcp", auth: "own_app", client_id: "c1", issuer: "https://auth.example.org", scopes: ["read"], redirect_host: "127.0.0.1", future_flag: "keep" },
+  { id: "s2", name: "Notes", url: "https://notes.example.org/mcp", auth: "oauth" },
+];
+const draftList: any[] = [
+  { ...savedList[0], scopes: ["read", "write"] },
+  { ...savedList[1], name: "Notes (half edited)", url: "not-finished" },
+  { id: "tmp-new", name: "Empty New", url: "" },
+];
+const patched = patchOneServer(savedList, draftList, "s1");
+eq(patched.toSend.length, 2, "toSend omits unsaved new row");
+eq(patched.toSend[0].scopes, ["read", "write"], "toSend updates target server");
+eq(patched.toSend[0].future_flag, "keep", "toSend keeps unknown fields");
+eq(patched.toSend[1], savedList[1], "toSend leaves other saved servers untouched");
+eq(patched.nextDraft.length, 3, "nextDraft keeps new row");
+eq(patched.nextDraft[1], draftList[1], "nextDraft keeps half-finished edits on other rows");
+eq(patched.nextDraft[2], draftList[2], "nextDraft keeps empty new row");
+
+// reconcileConnectedServer: syncs saved server without bogus conflict, keeps conflict if other edits exist
+const origSettings = {
+  approval_mode: "manual",
+  mcp_servers: [
+    { id: "s1", name: "Docs", url: "https://docs.example.org/mcp", auth: "own_app", client_id: "c1", issuer: "https://auth.example.org", scopes: ["read"] },
+    { id: "s2", name: "Notes", url: "https://notes.example.org/mcp", auth: "oauth" },
+  ],
+};
+const draftOnlyThis = {
+  approval_mode: "manual",
+  mcp_servers: [
+    { ...origSettings.mcp_servers[0], scopes: ["read", "write"] },
+    { ...origSettings.mcp_servers[1] },
+  ],
+};
+const newlySavedS1 = { ...origSettings.mcp_servers[0], scopes: ["read", "write"], redirect_host: "127.0.0.1" };
+const recClean = reconcileConnectedServer(
+  draftOnlyThis,
+  origSettings,
+  "s1",
+  newlySavedS1,
+  (u) => u.replace(/\/+$/, ""),
+);
+eq(recClean.otherDirty, false, "only connected server was edited so no bogus conflict");
+eq(recClean.nextDraft.mcp_servers[0], newlySavedS1, "draft synced to saved server");
+eq(recClean.nextOriginal.mcp_servers[0], newlySavedS1, "original synced to saved server");
+
+const draftWithOtherEdit = {
+  approval_mode: "auto",
+  mcp_servers: [
+    { id: "tmp-1", name: "Docs", url: "https://docs.example.org/mcp/", auth: "own_app" },
+    { ...origSettings.mcp_servers[1], name: "Notes Edited" },
+  ],
+};
+const recOther = reconcileConnectedServer(
+  draftWithOtherEdit,
+  origSettings,
+  "s1",
+  newlySavedS1,
+  (u) => u.replace(/\/+$/, ""),
+);
+eq(recOther.otherDirty, true, "other edits keep conflict flag active");
+eq(recOther.nextDraft.mcp_servers.some((r: any) => r.id === "tmp-1"), false, "unsaved placeholder removed");
+eq(recOther.nextDraft.mcp_servers.some((r: any) => r.id === "s1"), true, "saved server present");
+eq(recOther.nextDraft.mcp_servers.find((r: any) => r.id === "s2")?.name, "Notes Edited", "other server edit kept");
 
 // Non-own-app server needs no own-app warning
 eq(appSettingsChange({ ...saved, auth: "oauth" }, { ...saved, auth: "oauth", url: "https://x.example.org" }).needsWarning, false, "oauth uses normal flow");

@@ -143,21 +143,8 @@ function sameScopeList(a: readonly string[] | undefined, b: readonly string[] | 
   return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
-function normUrlForCompare(url: string | undefined): string {
-  const raw = (url ?? "").trim();
-  try {
-    const u = new URL(raw);
-    const scheme = u.protocol.toLowerCase();
-    const host = u.hostname.toLowerCase();
-    const defaultPort = (scheme === "https:" && u.port === "443") || (scheme === "http:" && u.port === "80");
-    const port = u.port && !defaultPort ? `:${u.port}` : "";
-    return `${scheme}//${host}${port}${u.pathname.replace(/\/+$/, "")}${u.search}`;
-  } catch {
-    return raw;
-  }
-}
-
-/** Describe whether saving changes to an own-app or service server signs SPA out and keeps/drops its secret. */
+/** Describe whether saving changes to an own-app or service server signs SPA out and keeps/drops its secret.
+ * Matches spa-core's McpServerSettings.identity() and keeps_app_secret() exactly (ADR-0078). */
 export function appSettingsChange(
   saved: ServerAppFields | undefined,
   draft: ServerAppFields,
@@ -165,9 +152,16 @@ export function appSettingsChange(
   if (!saved || (saved.auth !== "own_app" && saved.auth !== "service")) {
     return { needsWarning: false, keepsSecret: true, message: "", secretNote: "" };
   }
-  const urlChanged = normUrlForCompare(saved.url) !== normUrlForCompare(draft.url);
-  const clientChanged = (saved.client_id ?? "").trim() !== (draft.client_id ?? "").trim();
-  const issuerChanged = (saved.issuer ?? "").trim() !== (draft.issuer ?? "").trim();
+  const savedUrl = (saved.url ?? "").trim();
+  const draftUrl = (draft.url ?? "").trim();
+  const savedClient = (saved.client_id ?? "").trim();
+  const draftClient = (draft.client_id ?? "").trim();
+  const savedIssuer = (saved.issuer ?? "").trim();
+  const draftIssuer = (draft.issuer ?? "").trim();
+
+  const urlChanged = savedUrl !== draftUrl;
+  const clientChanged = savedClient !== draftClient;
+  const issuerChanged = savedIssuer !== draftIssuer;
   const scopesChanged = !sameScopeList(saved.scopes, draft.scopes);
   const hostChanged = (saved.redirect_host ?? "127.0.0.1") !== (draft.redirect_host ?? "127.0.0.1");
   const authChanged = saved.auth !== draft.auth;
@@ -175,7 +169,8 @@ export function appSettingsChange(
   if (!urlChanged && !clientChanged && !issuerChanged && !scopesChanged && !hostChanged && !authChanged) {
     return { needsWarning: false, keepsSecret: true, message: "", secretNote: "" };
   }
-  const keepsSecret = !urlChanged && !clientChanged && !issuerChanged && !authChanged;
+  // Matches keeps_app_secret(): auth is ignored; issuer going from "" -> non-empty keeps the secret.
+  const keepsSecret = !urlChanged && !clientChanged && (savedIssuer === "" || savedIssuer === draftIssuer);
   return {
     needsWarning: true,
     keepsSecret,
@@ -184,6 +179,70 @@ export function appSettingsChange(
       ? "Your saved client secret stays."
       : "Your saved client secret will be removed.",
   };
+}
+
+/** Build the mcp_servers list to send when saving one server row, leaving all other rows untouched. */
+export function patchOneServer<T extends { id: string }>(
+  savedServers: readonly T[],
+  draftServers: readonly T[],
+  serverId: string,
+): { toSend: T[]; nextDraft: T[] } {
+  const edited = draftServers.find((row) => row.id === serverId);
+  const toSend = edited
+    ? savedServers.map((row) => (row.id === serverId ? { ...edited } : { ...row }))
+    : savedServers.map((row) => ({ ...row }));
+  const nextDraft = draftServers.map((row) => ({ ...row }));
+  return { toSend, nextDraft };
+}
+
+/** Sync one freshly-saved server from the core into draft and original settings without losing other edits. */
+export function reconcileConnectedServer(
+  draft: Record<string, any>,
+  original: Record<string, any>,
+  serverId: string,
+  savedServer: Record<string, any>,
+  normUrl: (url: string) => string,
+): { nextDraft: Record<string, any>; nextOriginal: Record<string, any>; otherDirty: boolean } {
+  const savedNorm = savedServer.url ? normUrl(String(savedServer.url)) : "";
+  const origList: any[] = Array.isArray(original.mcp_servers) ? original.mcp_servers : [];
+  const origIds = new Set(origList.map((r) => r.id));
+
+  const nextOrigServers = origList.some((r) => r.id === serverId)
+    ? origList.map((r) => (r.id === serverId ? structuredClone(savedServer) : r))
+    : [...origList, structuredClone(savedServer)];
+
+  const draftList: any[] = Array.isArray(draft.mcp_servers) ? draft.mcp_servers : [];
+  let replaced = false;
+  const nextDraftServers: any[] = [];
+  for (const row of draftList) {
+    if (row.id === serverId) {
+      nextDraftServers.push(structuredClone(savedServer));
+      replaced = true;
+      continue;
+    }
+    const isPlaceholder =
+      !origIds.has(row.id) &&
+      !row.command &&
+      row.url &&
+      savedNorm &&
+      normUrl(String(row.url)) === savedNorm;
+    if (isPlaceholder) {
+      if (!replaced) {
+        nextDraftServers.push(structuredClone(savedServer));
+        replaced = true;
+      }
+      continue;
+    }
+    nextDraftServers.push(row);
+  }
+  if (!replaced) {
+    nextDraftServers.push(structuredClone(savedServer));
+  }
+
+  const nextOriginal = { ...original, mcp_servers: nextOrigServers };
+  const nextDraft = { ...draft, mcp_servers: nextDraftServers };
+  const otherDirty = JSON.stringify(nextDraft) !== JSON.stringify(nextOriginal);
+  return { nextDraft, nextOriginal, otherDirty };
 }
 
 /** Keep every saved own-app/service field intact when updating or saving a server object. */
