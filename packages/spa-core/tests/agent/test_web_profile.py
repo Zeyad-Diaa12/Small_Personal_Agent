@@ -207,6 +207,19 @@ def test_one_question_for_a_form_of_two_pages(site: Site) -> None:
     ]
 
 
+def test_another_port_is_another_question(site: Site) -> None:
+    def moved() -> Any:
+        site.page = _page("https://example.org:8443/join", "Email")
+        return say("", call(NAME, "2", only=["email"]))
+
+    site.desk.replies(say("", call(NAME, only=["email"])), moved, say("Ok"))
+    site.desk.run("Join")
+    assert [card["arguments"]["address"] for card in site.cards] == [
+        "https://example.org:443",
+        "https://example.org:8443",
+    ]
+
+
 def test_the_yes_ends_with_the_task_and_never_covers_the_tool(site: Site) -> None:
     site.desk.settings.tool_approvals = {NAME: "never"}
     site.desk.settings.always_allow = [NAME]

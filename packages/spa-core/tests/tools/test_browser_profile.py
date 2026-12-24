@@ -15,6 +15,7 @@ import pytest
 from spa_core.integrations.browser.pictures import browser_shows
 from spa_core.integrations.browser.session import BrowserSession
 from spa_core.integrations.browser.veil import Veil
+from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.storage.web_profile import Cipher, WebProfileStore
 from spa_core.tools.base import NeedsUser, Tool, ToolFailed, images_of
 from spa_core.tools.builtin import browser
@@ -238,21 +239,57 @@ def test_already_right_is_what_the_page_holds_now(desk: Desk) -> None:
     desk.quiet()
 
 
+TRAP = '<input id=trap aria-label="Phone number" type=tel {}>'
 HIDDEN = {
-    "display": "display:none", "visibility": "visibility:hidden", "opacity": "opacity:0",
-    "tiny": "width:1px;height:1px;padding:0;border:0", "clip": "clip-path:inset(100%)",
-    "aside": "position:absolute;left:-9999px",
+    "display": TRAP.format('style="display:none"'),
+    "visibility": TRAP.format('style="visibility:hidden"'),
+    "collapse": TRAP.format('style="visibility:collapse"'),
+    "opacity": TRAP.format('style="opacity:0"'),
+    "no size": TRAP.format('style="width:0;height:0;padding:0;border:0"'),
+    "one pixel": TRAP.format('style="width:1px;height:1px;padding:0;border:0;overflow:hidden"'),
+    "clip path": TRAP.format('style="clip-path:inset(100%)"'),
+    "clip": TRAP.format('style="position:absolute;clip:rect(0,0,0,0)"'),
+    "left of the page": TRAP.format('style="position:absolute;left:-9999px"'),
+    "above the page": TRAP.format('style="position:absolute;top:-9999px"'),
+    "aria": TRAP.format("aria-hidden=true"),
+    "aria above it": f"<div aria-hidden=true>{TRAP.format('')}</div>",
+    "faded box": f'<div style="opacity:0">{TRAP.format("")}</div>',
+    "closed box": f'<div style="height:0;overflow:hidden">{TRAP.format("")}</div>',
+    "left of its box": '<div style="overflow:hidden;position:relative;width:200px;height:40px">'
+    + TRAP.format('style="position:absolute;left:-400px"') + "</div>",
+    "type hidden": "<label>Phone number <input id=trap type=hidden></label>",
 }  # fmt: skip
 
 
 @pytest.mark.parametrize("how", list(HIDDEN))
 def test_a_field_nobody_can_see_gets_nothing(desk: Desk, how: str) -> None:
-    desk.open(
-        "<label>Email <input id=e></label>"
-        f'<input id=trap aria-label="Phone number" type=tel style="{HIDDEN[how]}">'
-    )
-    desk.do("browser_fill_profile")
+    desk.open(f"<label>Email <input id=e></label>{HIDDEN[how]}")
+    out = desk.do("browser_fill_profile")
     assert desk.held("#e") == SAVED["email"] and desk.held("#trap") == ""
+    assert "Filled in 1 field " in out
+
+
+def test_what_came_up_since_the_last_read_is_told(desk: Desk) -> None:
+    desk.open("<label>Email <input id=e></label>")
+    desk.js("document.body.insertAdjacentHTML('beforeend', '<button>Next step</button>')")
+    desk.plan()  # a question the user says no to
+    assert '"Next step"' in desk.do("browser_scroll", direction="down")
+    desk.js("document.body.insertAdjacentHTML('beforeend', '<button>Later step</button>')")
+    assert '"Later step"' in desk.do("browser_fill_profile")
+
+
+def test_the_name_of_a_detail_is_not_typed_as_if_it_were_the_detail(desk: Desk) -> None:
+    page = desk.open("<label>Email <input id=e></label><label>Contact <input id=c></label>")
+    desk.do("browser_fill_profile")
+    for call in (
+        lambda: desk.do("browser_type", n=_n(page, "Contact"), text="(your email)"),
+        lambda: desk.do("browser_fill", fields={"Contact": "Me, (your email)"}),
+    ):
+        with pytest.raises(ToolFailed, match="browser_fill_profile"):
+            call()
+    assert desk.held("#c") == ""
+    desk.do("browser_fill", fields={"Contact": "(your choice)"})
+    assert desk.held("#c") == "(your choice)"
 
 
 @pytest.mark.parametrize("how", ["display:none", "opacity:0"])
@@ -465,6 +502,19 @@ def test_a_guess_is_not_confirmed_by_search_or_wait(desk: Desk, monkeypatch) -> 
     desk.quiet()
 
 
+def test_a_guess_beside_a_common_word_is_not_confirmed_on_a_long_page(desk: Desk) -> None:
+    links = "".join(f"<button>Place {i}</button>" for i in range(260))
+    desk.open(
+        f"<label>City <input id=c></label>{links}"
+        "<button id=late>Later</button><p><button>Place last</button> <span id=s></span></p>"
+    )
+    desk.do("browser_fill_profile")
+    desk.js("late.textContent = 'Place ' + c.value; s.textContent = c.value")
+    right = desk.do("browser_read", query="Riverton place")
+    wrong = desk.do("browser_read", query="Lakeside place")
+    assert right == wrong and '"Place last"' in desk.do("browser_read", query="place last")
+
+
 def test_waiting_goes_on_while_the_page_loads_anew(desk: Desk) -> None:
     desk.site.pages["/next"] = "<p>Welcome back</p>"
     desk.open("<button>Hold on</button><script>setTimeout(() => location = '/next', 1500)</script>")
@@ -576,6 +626,17 @@ def test_no_picture_while_the_page_shows_a_detail(desk: Desk) -> None:
     assert not images_of(_look(desk))
     desk.js("p.textContent = 'Hello'; r.placeholder = 'Northshire'")
     assert not images_of(_look(desk))
+
+
+def test_computer_use_tells_the_real_browser_from_other_apps(desk: Desk) -> None:
+    desk.open("<p>Hello</p>")
+    own = OwnBrowser(desk.veil, desk.session, shows=lambda: True)
+    pid = desk.session.pid()
+    assert isinstance(pid, int)
+    said = json.dumps({"text": SAVED["email"], "structured": None, "images": []})
+    read = own.raw("get_window_state", lambda args: said)
+    assert SAVED["email"] not in read({"pid": pid})
+    assert SAVED["email"] in read({"pid": pid + 1})
 
 
 def test_no_picture_when_the_browser_does_not_answer(desk: Desk, monkeypatch) -> None:

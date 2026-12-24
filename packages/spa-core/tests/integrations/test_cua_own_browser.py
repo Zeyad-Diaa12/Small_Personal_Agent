@@ -154,6 +154,19 @@ def test_what_a_click_would_send_and_its_errors_hold_no_detail(desk: Desk) -> No
     assert MAIL not in f"{failed.value} {failed.value.target}"
 
 
+def test_the_name_of_a_detail_is_not_typed_into_any_app(desk: Desk) -> None:
+    desk.do("get_window_state", pid=APP, window_id=2)
+    with pytest.raises(ToolFailed, match="only the name"):
+        desk.do("type_text", pid=APP, window_id=2, text="(your email)")
+    with pytest.raises(ToolFailed, match="only the name"):
+        desk.do("set_value", pid=APP, window_id=2, fields={"Email": "(your phone)"})
+    own = desk.driver.browser
+    assert own is not None
+    steps = [{"tool": "set_value", "args": {"value": "(your email)"}}]
+    with pytest.raises(ToolFailed, match="only the name"):
+        own.tool("run_steps", lambda args: "ran", lambda: None)({"steps": steps})
+
+
 def test_a_hidden_name_is_still_judged_as_what_it_does(desk: Desk) -> None:
     out = desk.do("get_window_state", pid=BROWSER, window_id=1)
     assert "Delete it all now" not in out and "(your Reason)" in out

@@ -96,16 +96,13 @@ def navigation_tools(
 
     def read(a: dict[str, Any]) -> str:
         query = a.get("query") or None
-        out = b.run(
-            lambda page: None, diff=False, query=str(query) if query else None, retry_read=True
-        )
+        # The page itself is never asked for the word while there is something to hide: which
+        # controls come first would say whether a guess is right.
+        asked = str(query) if query and not b.veil.on else None
+        out = b.run(lambda page: None, diff=False, query=asked, retry_read=True)
         explicit = a.get("include_screenshot") is True
         if query and b.current:
-            # The page was searched as the model may see it. While there is something to hide, the
-            # answer to a word that is hidden is the answer to one that is not there.
             found = reader.only(b.current, str(query))
-            if b.veil.on and not found.elements:
-                b.run(lambda page: None, diff=False, retry_read=True)
             if found.elements:
                 shown = shield(reader.format_view(found))
             else:  # a small model guesses numbers when it sees none (v0.2.0 report)

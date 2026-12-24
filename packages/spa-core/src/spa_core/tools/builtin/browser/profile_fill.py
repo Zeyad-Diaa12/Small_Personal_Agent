@@ -98,7 +98,7 @@ class _Work:
     # ---- the fields, one by one ------------------------------------------------------------
     def run(self) -> str:
         b, page = self.b, self.page
-        before = b.current
+        before = b.views.get(id(page))  # what the model was told last
         self.still_agreed()
         checks: list[form.FieldResult] = []
         records: list[form.CheckRecord] = []

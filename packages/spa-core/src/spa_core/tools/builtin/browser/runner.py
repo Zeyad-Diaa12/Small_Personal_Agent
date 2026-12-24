@@ -6,6 +6,7 @@ import contextlib
 import sys
 from collections.abc import Callable
 from concurrent.futures import CancelledError
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -358,11 +359,21 @@ class BrowserRunner:
         return self.keep(page, reader.read(page, since=self.views.get(id(page))))
 
     def look_again(self) -> PageView | None:
-        """The page as it is now, not as it was at the last read; None before the first one."""
+        """The page as it is now, not as it was at the last read; None before the first one. What
+        changed since then is still told by the next action: the model did not see this read."""
         if self.current is None or not self.session.running:
             return None
+
+        def look(ctx: BrowserContext) -> PageView:
+            page = self.session.page()
+            told = self.views.get(id(page))
+            now = self._refresh(ctx)
+            if told is not None:
+                self.views[id(page)] = replace(told, next_n=now.next_n)
+            return now
+
         try:
-            return self.session.call(self._refresh, timeout=30)
+            return self.session.call(look, timeout=30)
         except (BrowserUnavailable, TimeoutError, CancelledError, Error) as exc:
             raise ToolFailed(
                 "Error: SPA's browser could not read the page now. Nothing was typed.",

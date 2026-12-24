@@ -239,6 +239,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         el = b.guard(a)
         before = b.current
         text = str(a.get("text", ""))
+        b.veil.refuse_names(text)
 
         def act(page: Page) -> str | None:
             target = b.locate_target(page, a)
@@ -351,6 +352,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
 
     def fill(a: dict[str, Any]) -> str:
         texts = form.wanted(a)
+        b.veil.refuse_names(*texts.values())
         if b.current is None:
             raise ToolFailed("Error: read the page first (browser_read).", kind="STALE_STATE")
         for label in texts:  # if any matching field is private, nothing at all is typed

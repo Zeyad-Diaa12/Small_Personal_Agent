@@ -68,6 +68,7 @@ class OwnBrowser:
             return named if any(named) else (last() or named)
 
         def covered(args: dict[str, Any]) -> str:
+            self._veil.refuse_names(*_typed(args))
             self._dropped = False
             try:
                 out = run(args)
@@ -105,3 +106,15 @@ class OwnBrowser:
         if isinstance(value, list):
             return [self._in_all(v) for v in value]
         return value
+
+
+def _typed(args: Any) -> list[str]:
+    """The texts a call would type, also in the steps of ``run_steps``."""
+    if isinstance(args, list):
+        return [text for step in args for text in _typed(step)]
+    if not isinstance(args, dict):
+        return []
+    fields = args.get("fields")
+    entries = fields.values() if isinstance(fields, dict) else ()
+    typed = [str(text) for text in (args.get("text"), args.get("value"), *entries) if text]
+    return typed + _typed(args.get("steps")) + _typed(args.get("args"))

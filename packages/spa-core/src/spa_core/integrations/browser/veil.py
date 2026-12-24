@@ -20,7 +20,7 @@ from typing import Any
 
 from spa_core.integrations.browser.reader import Element, PageView
 from spa_core.shared.urls import registrable_domain
-from spa_core.storage.web_profile import WebProfile
+from spa_core.storage.web_profile import WebProfile, values_of
 from spa_core.tools.base import ToolFailed, with_text
 
 ALWAYS = ("email", "phone", "street")  # these point at one person: hidden before they are used
@@ -74,6 +74,22 @@ class Veil:
         """The detail SPA filled into the field with this token."""
         secret = self._filled.get(token)
         return secret.detail if secret else None
+
+    def refuse_names(self, *texts: str) -> None:
+        """The model reads "(your email)" and may type that: a field would then hold these words
+        and look as if it held the detail."""
+        now = self._profile()
+        named = [_Secret(d, "") for d in [*values_of(now), *now.answers]]
+        with self._lock:
+            named += self._filled.values()
+        marks = {secret.mark.casefold() for secret in named}
+        if any(mark in text.casefold() for text in texts for mark in marks):
+            raise ToolFailed(
+                "Error: that is only the name SPA shows in place of a saved detail. Nothing was "
+                "typed. In SPA's browser, browser_fill_profile fills in the detail itself: name it "
+                "in only.",
+                kind="INVALID_ARGS",
+            )
 
     # ---- hiding ----------------------------------------------------------------------------
     def hide(self, text: str, *urls: str) -> str:
