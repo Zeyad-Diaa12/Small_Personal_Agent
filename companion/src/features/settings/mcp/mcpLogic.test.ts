@@ -1,0 +1,229 @@
+// Self-contained tests for MCP Services page logic and sign-in mode registry.
+// Runnable via `pnpm test` in companion/.
+
+const load = (rel: string) => import(new URL(rel, import.meta.url).href);
+const {
+  entryConnectId,
+  entryDetail,
+  entryState,
+  entryToolCount,
+  filterCatalog,
+  filterTools,
+  hostOf,
+  isLoopbackHost,
+  needsRemoteConfirm,
+  remoteHostOf,
+  serverMode,
+  serverStatus,
+  splitCatalogForDisplay,
+  syncRegistryResults,
+  toolParams,
+  toolsForServer,
+  urlProblem,
+} = (await load("./mcpLogic.ts")) as typeof import("./mcpLogic");
+const { activeManualAuth, canStartSignIn, MANUAL_AUTH_OPTIONS } = (await load(
+  "./authModes.ts",
+)) as typeof import("./authModes");
+const { authModeLabel, normalizeUrl, toolCountLabel } = (await load(
+  "../mcpMarketplace.ts",
+)) as typeof import("../mcpMarketplace");
+
+function eq(actual: unknown, expected: unknown, what: string): void {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+// Address and host checks
+eq(hostOf("https://Example.ORG:8443/mcp"), "example.org", "hostOf lowercases and strips port");
+eq(hostOf("http://[::1]:3000/mcp"), "::1", "hostOf strips IPv6 brackets");
+eq(hostOf("not a url"), "", "hostOf rejects invalid URL");
+
+eq(isLoopbackHost("localhost"), true, "localhost is loopback");
+eq(isLoopbackHost("app.localhost"), true, "subdomain localhost is loopback");
+eq(isLoopbackHost("127.0.0.1"), true, "127.0.0.1 is loopback");
+eq(isLoopbackHost("::1"), true, "::1 is loopback");
+eq(isLoopbackHost("example.org"), false, "remote domain is not loopback");
+
+eq(remoteHostOf({ url: "https://api.example.org/mcp", command: "" }), "api.example.org", "remote host");
+eq(remoteHostOf({ url: "http://127.0.0.1:8080/mcp", command: "" }), "", "loopback is not remote");
+eq(remoteHostOf({ url: "https://api.example.org/mcp", command: "npx" }), "", "program is not remote");
+
+eq(serverMode({ url: "https://api.example.org/mcp", command: "" }), "url", "url mode");
+eq(serverMode({ url: "", command: "npx" }), "program", "program mode");
+eq(serverMode({ url: "", command: "npx" }, "url"), "url", "mode override wins");
+
+eq(urlProblem({ url: "", command: "" }), "", "empty url has no problem");
+eq(urlProblem({ url: "ftp://example.org/mcp", command: "" }), "Use an http:// or https:// address.", "non-http rejected");
+eq(
+  urlProblem({ url: "http://api.example.org/mcp", command: "" }),
+  "api.example.org is not this computer, so its address must start with https://.",
+  "remote http rejected",
+);
+eq(urlProblem({ url: "http://127.0.0.1:4000/mcp", command: "" }), "", "local http allowed");
+eq(urlProblem({ url: "https://api.example.org/mcp", command: "" }), "", "remote https allowed");
+
+// Remote confirmation rules
+eq(needsRemoteConfirm({ url: "https://api.example.org/mcp" }, undefined, undefined), true, "new remote needs ok");
+eq(
+  needsRemoteConfirm(
+    { url: "https://api.example.org/mcp" },
+    { enabled: true, url: "https://api.example.org/mcp" },
+    undefined,
+  ),
+  false,
+  "already enabled remote does not re-ask",
+);
+eq(needsRemoteConfirm({ url: "https://api.example.org/mcp" }, undefined, "api.example.org"), false, "acknowledged remote ok");
+eq(needsRemoteConfirm({ url: "http://127.0.0.1:4000/mcp" }, undefined, undefined), false, "local needs no ok");
+
+// Server status chips
+eq(serverStatus({ id: "1", name: "a", enabled: true }, undefined, false, toolCountLabel), {
+  label: "not saved yet",
+  tone: "warn",
+}, "unsaved status");
+eq(serverStatus({ id: "1", name: "a", enabled: false }, undefined, true, toolCountLabel), {
+  label: "off",
+  tone: "",
+}, "off status");
+eq(
+  serverStatus({ id: "1", name: "a", enabled: true }, { state: "connected", tools: 3 }, true, toolCountLabel),
+  { label: "3 tools", tone: "ok" },
+  "connected tools status",
+);
+eq(
+  serverStatus({ id: "1", name: "a", enabled: true }, { state: "sign_in", tools: 0 }, true, toolCountLabel),
+  { label: "sign in needed", tone: "warn" },
+  "sign_in status",
+);
+eq(
+  serverStatus({ id: "1", name: "a", enabled: true }, { state: "error", tools: 0 }, true, toolCountLabel),
+  { label: "error", tone: "bad" },
+  "error status",
+);
+eq(serverStatus({ id: "1", name: "a", enabled: true }, undefined, true, toolCountLabel), {
+  label: "not started",
+  tone: "",
+}, "not started status");
+
+// Catalog filtering and split
+const baseEntry = {
+  category: "notes",
+  description: "Read notes",
+  url: "https://notes.example.org/mcp",
+  host: "notes.example.org",
+  source_url: "https://notes.example.org/docs",
+  verified_at: "2026-12-01",
+  unverified: false,
+  source: "bundled",
+  server_id: null,
+  server_name: null,
+  enabled: false,
+  signed_in: false,
+  connect_id: null,
+  state: "available" as const,
+  tool_count: 0,
+  detail: "",
+};
+const entries = [
+  { ...baseEntry, id: "a", name: "Calendar", description: "Sync notes and events", auth_mode: "oauth" as const },
+  { ...baseEntry, id: "b", name: "Notes App", description: "Manage items", auth_mode: "api_key" as const },
+  { ...baseEntry, id: "c", name: "Legacy Notes", description: "Old", auth_mode: "unsupported" as const },
+];
+const filteredNotes = filterCatalog(entries, "notes", "all", authModeLabel);
+eq(filteredNotes.map((e) => e.id), ["b", "c", "a"], "name matches sort before description matches");
+eq(splitCatalogForDisplay(entries, "").shown.map((e) => e.id), ["a", "b"], "browse hides unsupported");
+eq(splitCatalogForDisplay(entries, "").unsupported.map((e) => e.id), ["c"], "browse groups unsupported");
+eq(splitCatalogForDisplay(entries, "notes").shown.map((e) => e.id), ["a", "b", "c"], "search shows all");
+eq(splitCatalogForDisplay(entries, "notes").unsupported.length, 0, "search clears unsupported bucket");
+
+// Live entry state / tools / detail / connect id
+const configured = { ...entries[0], server_id: "s1", server_name: "Cal", enabled: true };
+eq(
+  entryState(configured, { "https://notes.example.org/mcp": { state: "waiting", connect_id: "c1" } }, {}, normalizeUrl),
+  "waiting",
+  "live waiting wins",
+);
+eq(
+  entryState(configured, { "https://notes.example.org/mcp": { state: "failed", detail: "boom" } }, {}, normalizeUrl),
+  "error",
+  "live failed maps to error",
+);
+eq(entryState(configured, {}, { Cal: { state: "connected", tools: 4 } }, normalizeUrl), "connected", "core connected");
+eq(entryState({ ...configured, enabled: false }, {}, { Cal: { state: "connected" } }, normalizeUrl), "off", "disabled is off");
+eq(entryToolCount(configured, { Cal: { tools: 4 } }), 4, "core tool count wins");
+eq(
+  entryDetail(configured, { "https://notes.example.org/mcp": { state: "failed", detail: "bad key" } }, {}, normalizeUrl),
+  "bad key",
+  "live failure detail",
+);
+eq(entryDetail(configured, {}, { Cal: { state: "error", detail: "timeout" } }, normalizeUrl), "timeout", "core error detail");
+eq(
+  entryConnectId(configured, { "https://notes.example.org/mcp": { state: "waiting", connect_id: "c9" } }, normalizeUrl),
+  "c9",
+  "live connect id wins",
+);
+
+// Registry sync
+const synced = syncRegistryResults(
+  [{ ...entries[0], id: "r1", source: "registry", unverified: true }],
+  [{ id: "srv-1", name: "My Notes", url: "https://notes.example.org/mcp/", command: "", enabled: true }],
+  { "My Notes": { state: "connected", tools: 2, detail: "" } },
+  normalizeUrl,
+);
+eq(synced[0].server_id, "srv-1", "registry sync maps server_id");
+eq(synced[0].state, "connected", "registry sync maps state");
+eq(synced[0].tool_count, 2, "registry sync maps tool_count");
+
+// Tool sorting, filtering, and schema params
+const tools = [
+  { name: "z_tool", remote_name: "z_tool", description: "Last", spa: { source: "S1" } },
+  {
+    name: "a_tool",
+    remote_name: "a_tool",
+    description: "Find records",
+    spa: { source: "S1" },
+    inputSchema: {
+      properties: {
+        q: { type: "string", description: "Search text" },
+        limit: { type: ["integer", "null"] },
+        filter: { anyOf: [{ type: "string" }, { type: "number" }] },
+      },
+      required: ["q"],
+    },
+  },
+  { name: "other", remote_name: "other", description: "Elsewhere", spa: { source: "S2" } },
+];
+const s1Tools = toolsForServer(tools, "S1");
+eq(s1Tools.map((t) => t.name), ["a_tool", "z_tool"], "toolsForServer filters and sorts");
+eq(filterTools(s1Tools, "find").map((t) => t.name), ["a_tool"], "filterTools matches description");
+eq(toolParams(s1Tools[0]), [
+  { name: "q", type: "string", required: true, description: "Search text" },
+  { name: "limit", type: "integer|null", required: false, description: "" },
+  { name: "filter", type: "string|number", required: false, description: "" },
+], "toolParams reads types and required");
+
+// Manual auth mode descriptors
+eq(MANUAL_AUTH_OPTIONS.map((o) => o.id), ["none", "oauth"], "manual auth options");
+eq(activeManualAuth("oauth"), "oauth", "oauth stays oauth");
+eq(activeManualAuth("none"), "none", "none stays none");
+eq(activeManualAuth(undefined), "none", "undefined maps to none");
+eq(canStartSignIn({ auth: "oauth", url: "https://a.example.org/mcp" }, undefined), false, "unsaved cannot sign in");
+eq(
+  canStartSignIn(
+    { auth: "oauth", url: "https://a.example.org/mcp" },
+    { auth: "oauth", url: "https://b.example.org/mcp" },
+  ),
+  false,
+  "changed URL cannot sign in",
+);
+eq(
+  canStartSignIn(
+    { auth: "oauth", url: "https://a.example.org/mcp" },
+    { auth: "oauth", url: "https://a.example.org/mcp" },
+  ),
+  true,
+  "saved matching oauth can sign in",
+);
+
+console.log("mcpLogic: all tests passed");
