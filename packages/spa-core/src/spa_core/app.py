@@ -100,7 +100,10 @@ class Application:
         )
         self.arbiter = self.lifecycle.arbiter
         self._leased = LeasedBackend(
-            self._backend, self.arbiter, cancelled=lambda: self.agent.cancel_requested
+            self._backend,
+            self.arbiter,
+            cancelled=lambda: self.agent.cancel_requested,
+            server=self.model,
         )
         self._hold_lock = threading.Lock()
         self._task_hold: AbstractContextManager[None] | None = None

@@ -1122,10 +1122,18 @@ class Agent:
         (ADR-0056)."""
         run, ladder, config = turn.run, turn.ladder, step.config
 
-        def ask_for(config: GenerationConfig) -> ModelResponse:
+        def ask_once(config: GenerationConfig) -> ModelResponse:
             return self._context.generate(
                 turn.model, step.system, turn.history, turn.messages, step.specs, config, progress
             )
+
+        def ask_for(config: GenerationConfig) -> ModelResponse:
+            try:
+                return ask_once(config)
+            except BackendError:
+                if not self._revive(turn):
+                    raise
+                return ask_once(config)  # nothing of the failed one was used or shown
 
         response = ask_for(config)
         empty_thinking = (
@@ -1154,6 +1162,29 @@ class Agent:
         if response.tool_calls or not response.text.strip():
             raise BackendError("The model reached its output limit. Try a shorter request.")
         return replace(response, text=response.text.rstrip() + CUT_OFF)
+
+    def _revive(self, turn: TurnState) -> bool:
+        """Once a task, start SPA's model server again when it died on the last request, and say
+        whether that request can be made again. It takes a step of the task (ADR-0075)."""
+        # Only a model server that SPA runs has these.
+        restart = getattr(turn.model, "restart_if_dead", None)
+        wait = getattr(turn.model, "wait_ready", None)
+        run = turn.run
+        if restart is None or wait is None or turn.revived or self._cancel.is_set():
+            return False
+        if run.info["steps"] >= turn.settings.max_steps:
+            return False
+        self._checkpoint()
+        if not restart():
+            return False
+        turn.revived = True
+        run.info["steps"] += 1
+        self._audit.write("repair", task_id=run.id, repair="model_restart")
+        said = "Trying again: SPA's model program had stopped, so it started it again."
+        self._event("agent.message", {"text": said, "intermediate": True})
+        ready = wait(self._cancel.is_set)  # ends on Stop and with the task's time (ADR-0075)
+        self._checkpoint()
+        return ready
 
     def _tell_effort(self, run: TaskRun, step: int, surface: str, effort: EffortDecision) -> None:
         """Say when a reply is asked to think harder or steps up locally (ADR-0056, ADR-0072)."""

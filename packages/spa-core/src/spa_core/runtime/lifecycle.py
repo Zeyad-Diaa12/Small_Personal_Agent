@@ -21,6 +21,9 @@ P0_INTERACTIVE = 0
 P1_PROACTIVE = 1
 P2_LEARNING = 2
 
+RESTART_WAIT_S = 60.0
+"""How long a task waits for a model server it started again after it died (ADR-0075)."""
+
 
 @dataclass
 class InferenceLease:
@@ -137,20 +140,31 @@ class InferenceArbiter:
             return operation(time.monotonic() - self._last_release)
 
 
+class RestartableServer(Protocol):
+    @property
+    def generation(self) -> int: ...
+
+    def restart_if_dead(self, generation: int) -> bool: ...
+
+
 class LeasedBackend:
     """The agent's view of the local model: every request holds the interactive slot (P0),
     which wakes a parked model first and keeps standby from parking it mid-request.
-    ``cancelled`` says the task was stopped, which ends a wait for the model to wake."""
+    ``cancelled`` says the task was stopped, which ends a wait for the model to wake.
+    ``server`` runs the model, when SPA does: a request it died on can then be made again."""
 
     def __init__(
         self,
         backend: Callable[[], Any],
         arbiter: InferenceArbiter,
         cancelled: Callable[[], bool] | None = None,
+        server: RestartableServer | None = None,
     ) -> None:
         self._backend = backend
         self._arbiter = arbiter
         self._cancelled = cancelled
+        self._server = server
+        self._asked: int | None = None  # the server's generation when last asked
 
     def _current(self) -> Any:
         backend = self._backend()
@@ -180,7 +194,22 @@ class LeasedBackend:
                 raise BackendError("The model is busy.")
             if self._cancelled is not None and self._cancelled():
                 raise BackendError("Stopped while the model was waking.")
+            # After waking, which starts a parked server anew.
+            self._asked = self._server.generation if self._server is not None else None
             return self._current().generate(messages, tools, config)
+
+    def restart_if_dead(self) -> bool:
+        """Start the model server again if the one last asked has died."""
+        if self._server is None or self._asked is None:
+            return False
+        return self._server.restart_if_dead(self._asked)
+
+    def wait_ready(self, cancelled: Callable[[], bool] | None = None) -> bool:
+        """Wait up to ``RESTART_WAIT_S`` for a server started again, until ``cancelled``."""
+        with self._arbiter.acquire(
+            P0_INTERACTIVE, warm_timeout_s=RESTART_WAIT_S, cancelled=cancelled
+        ) as lease:
+            return lease is not None and lease.ready
 
     def abort(self) -> None:
         """Stop: end the call in flight. Never wakes the model or waits for the slot."""

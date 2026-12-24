@@ -29,7 +29,7 @@ from spa_core.agent.state import Cancelled, OutOfTime, TaskRun
 
 TICK = 0.05  # seconds between two looks at Stop and the time
 GRACE = 1.0  # seconds an aborted call gets to end by itself
-_WAITS = frozenset({"choose", "count_tokens"})  # the optional calls that ask the server
+_WAITS = frozenset({"choose", "count_tokens", "wait_ready"})  # the optional calls that wait
 
 
 class BoundedBackend:

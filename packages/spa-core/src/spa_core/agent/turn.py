@@ -92,6 +92,7 @@ class TurnState:
     nudged: bool = False
     emptied: bool = False
     retried: bool = False
+    revived: bool = False  # the model server that died was started again (ADR-0075)
     told_to_ask: bool = False
     fired_hooks: set[str] = field(default_factory=set)
 
