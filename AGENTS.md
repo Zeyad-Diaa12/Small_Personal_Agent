@@ -139,7 +139,9 @@ memory, few checkpoints per prompt, and an upgrade that clears the version befor
 and one end for every task that keeps its work, every action noted before it runs, failures that carry
 their kind, and repairs by code only where nothing can happen twice (ADR-0075), and a page reader that
 looks at up to 2,000 controls and shows the 200 that matter, lists only what a person can see, checks the
-whole page for card and sign-in fields, and fills forms with an answer per field (ADR-0076).
+whole page for card and sign-in fields, and fills forms with an answer per field (ADR-0076),
+and connected services through the user's own OAuth app or a service account, with the sign-in server
+fixed at setup, one local return address, and every call to a service sent once (ADR-0078).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
