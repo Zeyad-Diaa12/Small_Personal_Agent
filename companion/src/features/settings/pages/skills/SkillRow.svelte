@@ -149,6 +149,7 @@
           class="ghost icon"
           aria-label={`Delete ${displayName}`}
           title="Delete"
+          disabled={editingOpen}
           onclick={onAskDelete}
         >
           <Icon name="trash" size={12} />
@@ -252,7 +253,13 @@
         {/if}
         <button type="button" class="ghost" onclick={onEdit} disabled={editingOpen}>Edit</button>
         {#if historyCount > 0}
-          <button type="button" class="ghost" onclick={onRevert} title="Revert to previous version before patch">
+          <button
+            type="button"
+            class="ghost"
+            disabled={editingOpen}
+            onclick={onRevert}
+            title="Revert to previous version before patch"
+          >
             Revert
           </button>
         {/if}

@@ -156,9 +156,9 @@ Steps for SPA to follow, in your own words.
   const scheduleReload = (...scopes: ReloadScope[]) => reloader.schedule(...scopes);
 
   async function openCheck(name: string): Promise<void> {
+    if (editing) return;
     error = "";
     checkError = "";
-    editing = null;
     try {
       const got = (await core.request("skills.get", { name })) as SkillDetail;
       checking = got;
@@ -260,6 +260,7 @@ Steps for SPA to follow, in your own words.
   }
 
   async function edit(name: string | null): Promise<void> {
+    if (editing) return;
     error = "";
     checking = null;
     checkError = "";
@@ -295,6 +296,7 @@ Steps for SPA to follow, in your own words.
   }
 
   async function remove(name: string): Promise<void> {
+    if (editing?.old === name) return;
     try {
       await core.request("skills.delete", { name });
       deleting = "";
@@ -313,14 +315,13 @@ Steps for SPA to follow, in your own words.
 
   async function doImport(e: SubmitEvent): Promise<void> {
     e.preventDefault();
-    if (!importPath.trim()) return;
+    if (editing || !importPath.trim()) return;
     importing = true;
     error = "";
     checkError = "";
     try {
       const got = (await core.request("skills.import", { path: importPath.trim() })) as SkillDetail;
       importPath = "";
-      editing = null;
       // Open Check and trust immediately using the exact snapshot returned by skills.import.
       checking = got;
       store.flash(`Imported ${got.name}: check it to trust it`);
@@ -490,12 +491,19 @@ Steps for SPA to follow, in your own words.
         bind:value={importPath}
         placeholder="Folder or .zip file"
         aria-label="Skill folder or zip to import"
+        disabled={!!editing}
       />
-      <button type="submit" class="ghost" disabled={!importPath.trim() || importing}>
+      <button
+        type="submit"
+        class="ghost"
+        disabled={!!editing || !importPath.trim() || importing}
+        aria-describedby={editing ? "editor-lock-note" : undefined}
+      >
         {importing ? "Importing…" : "Import"}
       </button>
     </form>
   </div>
+  {#if editing}<p class="note editor-lock" id="editor-lock-note" role="status">Save or cancel your skill first.</p>{/if}
   {#if error}<p class="note err" role="alert">{error}</p>{/if}
 </section>
 
@@ -637,6 +645,9 @@ Steps for SPA to follow, in your own words.
   }
   .note.err {
     color: var(--dest);
+  }
+  .editor-lock {
+    color: var(--warn-ink);
   }
   code {
     font-size: 12px;
