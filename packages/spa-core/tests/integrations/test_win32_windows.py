@@ -65,6 +65,8 @@ def test_an_owned_window_is_found_through_its_owners(windows: Windows) -> None:
     inner = windows.open("Replace it?", dialog)
     assert {p.hwnd for p in win32_ui.opened_over(main)} == {dialog, inner}
     assert [p.hwnd for p in win32_ui.opened_over(dialog)] == [inner]
+    more = windows.open("Which one?", dialog)  # Windows itself names only one of the two
+    assert {p.hwnd for p in win32_ui.opened_over(main)} == {dialog, inner, more}
 
 
 def test_the_dialog_that_blocks_a_window_is_the_one_that_waits(windows: Windows) -> None:
@@ -74,6 +76,17 @@ def test_the_dialog_that_blocks_a_window_is_the_one_that_waits(windows: Windows)
     user32.EnableWindow(main, False)
     assert win32_ui.is_disabled(main) and win32_ui.waiting_over(main) == (dialog, "Save As")
     assert win32_ui.opened_over(dialog) == []  # never the window behind it
+
+
+def test_another_store_app_is_not_what_waits(
+    windows: Windows, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One process of Windows frames every Store app, so its other windows are other apps."""
+    main, _ = windows.open("Sums"), windows.open("Weather")
+    user32.EnableWindow(main, False)
+    assert win32_ui.waiting_over(main) is not None  # a program of its own: any window counts
+    monkeypatch.setattr(win32_ui, "class_of", lambda hwnd: win32_ui.STORE_FRAME)
+    assert win32_ui.waiting_over(main) is None
 
 
 def test_what_a_window_says_about_itself(windows: Windows) -> None:

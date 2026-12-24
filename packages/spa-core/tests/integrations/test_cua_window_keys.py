@@ -212,6 +212,9 @@ def test_a_part_of_another_program_inside_the_window_gets_nothing(sums: Sums) ->
     assert "no other program" in str(sums.refused())
     sums.desktop.keyboard, sums.desktop.holder = None, Holder(9, "Pane")
     assert "no other program" in str(sums.refused())
+    sums.desktop.keyboard, sums.desktop.holder = (OTHER, 1), Holder(1, "Edit", "Find")
+    assert "no other program" in str(sums.refused())  # another window of the same program
+    sums.desktop.keyboard = None
     sums.desktop.holder = None  # not knowing is a no
     assert "cannot confirm" in str(sums.refused())
 
@@ -221,6 +224,12 @@ def test_an_open_dialog_of_any_program_comes_first(sums: Sums, pid: int) -> None
     sums.desktop.windows[77] = Win("Reset?", pid=pid, owner=SUMS)
     why = sums.refused()
     assert why.kind == "COVERED" and '"Reset?" (window_id 77)' in str(why)
+
+
+def test_an_off_limits_dialog_over_the_window_is_not_named(sums: Sums) -> None:
+    sums.desktop.windows[77] = Win("Bank InPrivate", owner=SUMS)
+    why = sums.refused()
+    assert why.kind == "COVERED" and "InPrivate" not in str(why) and "77" not in str(why)
 
 
 def test_a_window_that_takes_no_input_gets_nothing(sums: Sums) -> None:
@@ -260,6 +269,13 @@ def test_a_web_part_inside_a_window_counts_as_a_web_page(
     sums: Sums, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(win32_ui, "has_class", lambda h, *names: True)
+    assert "web-based app" in str(sums.refused())
+
+
+def test_a_page_is_known_by_what_the_window_shows(sums: Sums) -> None:
+    """Not every program that shows pages has a window class SPA knows."""
+    view = sums.driver.views[(1, SUMS)]
+    view.nodes = [replace(n, web=True) for n in view.nodes]  # as the driver marks a page
     assert "web-based app" in str(sums.refused())
 
 

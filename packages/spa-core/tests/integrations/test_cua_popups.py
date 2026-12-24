@@ -169,6 +169,9 @@ def test_of_two_dialogs_the_front_one_is_read_and_the_other_named(desktop: Deskt
     said = read(t)
     assert '[0] Edit "File name"' in said
     assert 'Another window of it is open too: "Styles" (window_id 78)' in said
+    desktop.windows[78].title = "Styles InPrivate"
+    said = read(t)
+    assert "File name" in said and "InPrivate" not in said and "78" not in said
 
 
 def test_a_dialogs_own_dialog_is_the_one_that_waits(desktop: Desktop) -> None:
@@ -269,6 +272,20 @@ def test_a_dialog_the_driver_fails_on_is_described_and_no_repair_is_used(desktop
     assert "'Save As' (window_id 77) is open and waiting" in said and 'Button "Save"' in said
     assert not restarts
     assert "same as the last time" in read(t)  # said again, with what that means
+    assert d.last == (1, DIALOG)
+
+
+def test_what_a_dialog_showed_before_is_not_used_once_it_cannot_be_read(desktop: Desktop) -> None:
+    save_as(desktop)
+    fake = Trees({DIALOG: ASKS})
+    d, t = ready(fake, "click")
+    read(t)
+    fake.trees[DIALOG] = RuntimeError("Request 'tools/call' timed out")
+    assert "Its controls cannot be read" in read(t)
+    assert (1, DIALOG) not in d.views
+    with pytest.raises(ToolFailed):
+        t["click"].run({"pid": 1, "window_id": DIALOG, "label": "Save"})
+    assert "click" not in fake.sent
 
 
 def test_text_goes_into_the_field_of_a_dialog_only_windows_can_describe(desktop: Desktop) -> None:
@@ -324,6 +341,10 @@ def test_a_click_behind_the_dialog_names_the_dialog(desktop: Desktop) -> None:
     with pytest.raises(ToolFailed, match=r'"Save As" \(window_id 77\) is open over') as why:
         t["click"].run({"pid": 1, "window_id": MAIN, "label": "Clear"})
     assert why.value.kind == "COVERED" and "click" not in fake.sent
+    desktop.windows[DIALOG].title = "Save As InPrivate"
+    with pytest.raises(ToolFailed) as why:
+        t["click"].run({"pid": 1, "window_id": MAIN, "label": "Clear"})
+    assert "InPrivate" not in str(why.value) and "77" not in str(why.value)
 
 
 def test_a_press_that_opens_something_late_gets_one_more_look(
