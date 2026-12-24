@@ -24,6 +24,7 @@ from spa_core.storage.web_profile import WebProfile, values_of
 from spa_core.tools.base import ToolFailed, with_text
 
 ALWAYS = ("email", "phone", "street")  # these point at one person: hidden before they are used
+# Ordinary words: hidden only as what a field holds, so the rest of a page stays readable.
 _COMMON = ("given_name", "family_name", "city", "region", "country", "company", "job_title")
 MIN_CHARS = 4  # a shorter value is part of too many words to be replaced in running text
 _CUT_CHARS = 8  # a value cut off at the end of a text is known by this many characters
@@ -75,15 +76,19 @@ class Veil:
         secret = self._filled.get(token)
         return secret.detail if secret else None
 
-    def refuse_names(self, *texts: str) -> None:
-        """The model reads "(your email)" and may type that: a field would then hold these words
-        and look as if it held the detail."""
+    def names_in(self, *texts: str) -> bool:
+        """Whether a text holds a name such as "(your email)" that stands for a detail."""
         now = self._profile()
         named = [_Secret(d, "") for d in [*values_of(now), *now.answers]]
         with self._lock:
             named += self._filled.values()
         marks = {secret.mark.casefold() for secret in named}
-        if any(mark in text.casefold() for text in texts for mark in marks):
+        return any(mark in text.casefold() for text in texts for mark in marks)
+
+    def refuse_names(self, *texts: str) -> None:
+        """The model reads "(your email)" and may type that: a field would then hold these words
+        and look as if it held the detail."""
+        if self.names_in(*texts):
             raise ToolFailed(
                 "Error: that is only the name SPA shows in place of a saved detail. Nothing was "
                 "typed. In SPA's browser, browser_fill_profile fills in the detail itself: name it "
@@ -93,15 +98,19 @@ class Veil:
 
     # ---- hiding ----------------------------------------------------------------------------
     def hide(self, text: str, *urls: str) -> str:
-        """``text`` with every detail replaced by its name. ``urls`` say which pages it is from;
-        a detail that is a plain word is hidden only on the site that got it. Without any,
-        nothing is known about where it comes from and all are hidden."""
+        """``text`` with every detail replaced by its name, except common words. ``urls`` say
+        which pages it is from; a detail that is a plain word is hidden only on the site that got
+        it. Without any, nothing is known about where it comes from and all are hidden."""
         return self._cover(urls).hide(text) if text else text
 
     def whole(self, text: str, *urls: str) -> str:
-        """``hide`` for a text that stands alone, such as what a field holds: there also a short
-        value is hidden."""
+        """``hide`` for a text that stands alone, such as a title: there also a short value is
+        hidden."""
         return self._cover(urls).whole(text) if text else text
+
+    def held(self, text: str, *urls: str) -> str:
+        """``whole`` for what a field holds: there also a common word is hidden."""
+        return self._cover(urls).held(text) if text else text
 
     def element(self, el: Element, url: str) -> Element:
         """``el`` as it may be shown. ``as_read`` gives back what the page says."""
@@ -136,7 +145,7 @@ class Veil:
         if any(str(value).strip() for token, value in tokens.items() if token in self._filled):
             return True
         cover = self._cover(urls)
-        if any(cover.whole(str(v)) != str(v) for v in got.get("values") or []):
+        if any(cover.held(str(v)) != str(v) for v in got.get("values") or []):
             return True
         return any(cover.hide(t) != t for t in (str(got["title"]), str(got["text"]), *urls))
 
@@ -145,11 +154,13 @@ class Veil:
         if filled and el.value.strip() and el.value != self._typed.get(el.token):
             value = filled.mark
         else:
-            value = cover.whole(el.value)
+            value = cover.held(el.value)
+        # A field without a label is named by what it holds.
+        named = cover.whole if value == el.value else cover.held
         shown = replace(
             el,
             value=value,
-            name=cover.whole(el.name),
+            name=named(el.name),
             near=cover.whole(el.near),
             match=cover.whole(el.match),
             submit=cover.whole(el.submit),
@@ -179,7 +190,8 @@ class Veil:
     def _cover(self, urls: Iterable[str]) -> _Cover:
         """What to hide on these pages, the longest first: one may be part of another."""
         now = self._profile().details
-        sites = {registrable_domain(url) for url in urls}
+        # An empty tab or a frame without an address belongs to a page that is not known here.
+        sites = {registrable_domain(url) for url in urls} - {""}
         found = [_Secret(d, now[d]) for d in ALWAYS if d in now]
         found += [
             s for s in list(self._filled.values()) if not sites or not s.site or s.site in sites
@@ -194,7 +206,8 @@ class _Cover:
     def __init__(self, secrets: list[_Secret], anywhere: list[_Secret] | None = None) -> None:
         self._secrets = secrets if anywhere is None else anywhere
         self._all = secrets
-        self._alone = {_flat(s.value): s.mark for s in reversed(secrets)}
+        self._held = {_flat(s.value): s.mark for s in reversed(secrets)}
+        self._alone = {_flat(s.value): s.mark for s in reversed(secrets) if s.detail not in _COMMON}
 
     def on_page(self, said: str) -> _Cover:
         """The same for parts of ``said``, one per line, without looking for what is not in it."""
@@ -217,6 +230,9 @@ class _Cover:
             return text
         return self._alone.get(_flat(text)) or self.hide(text)
 
+    def held(self, text: str) -> str:
+        return self._held.get(_flat(text)) or self.hide(text) if text else text
+
 
 def _texts(el: Element) -> tuple[str, ...]:
     return (el.name, el.value, el.near, el.match, el.submit, el.error, el.frame)
@@ -236,7 +252,7 @@ LIVE = """() => {
       else if (el.isContentEditable) held = el.innerText || "";
       if (token) tokens[token] = held;
       if (held) values.push(held);
-      if (el.placeholder) values.push(el.placeholder);
+      if (el.placeholder) text.push(el.placeholder);
     }
   };
   walk(document);
@@ -273,6 +289,8 @@ _PHONE_DIGITS = 20  # more is no phone number
 
 @lru_cache(maxsize=256)
 def _pattern(detail: str, value: str) -> re.Pattern[str]:
+    if detail in _COMMON:  # as a window's controls are printed
+        return re.compile(rf"(?<=value=\"){_joined(_units(value))}(?=\")", re.IGNORECASE)
     ways = [_as_argument(value)]
     if detail == "phone" and (number := _phone(value)):
         ways.insert(0, number)

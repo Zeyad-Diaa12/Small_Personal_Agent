@@ -126,30 +126,67 @@ def test_other_details_are_hidden_once_filled() -> None:
 
 
 def test_a_plain_word_is_hidden_only_on_the_site_that_got_it() -> None:
-    veil = _filled("city")
-    assert veil.hide("Shops in RIVERTON", SITE) == "Shops in (your city)"
-    assert veil.hide("Rivertonians", SITE) == "Rivertonians"
-    assert veil.hide("/?place=Riverton&x=1", SITE) == "/?place=(your city)&x=1"
-    assert veil.hide("/?q=Shops%20Riverton%20centre", SITE) == "/?q=Shops%20(your city)%20centre"
-    assert veil.hide("Shops in Riverton", OTHER) == "Shops in Riverton"
+    veil = Veil(lambda: WebProfile({}, {"Club": "Riverside"}, "r"))
+    veil.filling("e:1", "Club", "Riverside", SITE)
+    assert veil.hide("Shops in RIVERSIDE", SITE) == "Shops in (your Club)"
+    assert veil.hide("Riversiders", SITE) == "Riversiders"
+    assert veil.hide("/?place=Riverside&x=1", SITE) == "/?place=(your Club)&x=1"
+    assert veil.hide("/?q=Shops%20Riverside%20centre", SITE) == "/?q=Shops%20(your Club)%20centre"
+    assert veil.hide("Shops in Riverside", OTHER) == "Shops in Riverside"
     # Where the text comes from is not known: hidden.
-    assert veil.hide("Shops in Riverton") == "Shops in (your city)"
+    assert veil.hide("Shops in Riverside") == "Shops in (your Club)"
+    assert veil.hide("Shops in Riverside", "about:blank") == "Shops in (your Club)"
+
+
+COMMON = {
+    "given_name": "Alexandra", "family_name": "Example", "city": "Riverton", "region": "Northland",
+    "country": "Egypt", "company": "Example Works", "job_title": "Engineer",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("detail", COMMON)
+def test_a_common_word_is_hidden_only_as_what_a_field_holds(detail: str) -> None:
+    word = COMMON[detail]
+    veil = Veil(lambda: WebProfile(COMMON, {}, "r"))
+    veil.filling("e:1", detail, word, SITE)
+    name = detail.replace("_", " ")
+    said = f"{word} and others"
+    view = veil.view(
+        _view(
+            _el(1, "textbox", "First", value=word, mark="e:1"),
+            _el(2, "textbox", "Again", value=word.upper(), mark="e:2", near=word),
+            _el(3, "link", word, match=said, mark="e:3"),
+            _el(4, "textbox", "Notes", value=said, mark="e:4"),
+            _el(5, "textbox", word, value=word, mark="e:1"),  # named by what it holds
+            title=word,
+            text=said,
+        )
+    )
+    assert [e.value for e in view.elements] == [f"(your {name})"] * 2 + ["", said, f"(your {name})"]
+    assert [e.name for e in view.elements] == ["First", "Again", word, "Notes", f"(your {name})"]
+    assert view.title == word and view.text == said and view.elements[2].match == said
+    assert veil.hide(said, SITE) == said and veil.hide(f"/?a={word}", SITE) == f"/?a={word}"
+    printed = f'[2] Edit "{word}" [value="{word}" actions=[set_value]]'
+    assert veil.hide(printed) == f'[2] Edit "{word}" [value="(your {name})" actions=[set_value]]'
+    # A picture would show the field.
+    page = {"title": word, "text": said, "values": [], "tokens": {}}
+    assert not veil.shows(page, SITE) and veil.shows({**page, "values": [word]}, SITE)
 
 
 def test_a_short_value_stays_in_running_text_but_not_in_an_address() -> None:
-    veil = _filled("given_name", own=("T-shirt",))
-    assert veil.hide("Alignment, Ali, XL", SITE) == "Alignment, Ali, XL"
-    out = veil.hide("https://forms.example.org/?first=Ali&size=XL#done", SITE)
-    assert out == "https://forms.example.org/?first=(your given name)&size=(your T-shirt)#done"
+    veil = _filled(own=("T-shirt",))
+    assert veil.hide("Size XL, XLIX", SITE) == "Size XL, XLIX"
+    out = veil.hide("https://forms.example.org/?size=XL#done", SITE)
+    assert out == "https://forms.example.org/?size=(your T-shirt)#done"
 
 
 def test_hiding_twice_changes_nothing_more() -> None:
-    profile = WebProfile({"company": "Your Email", "city": "City"}, {}, "r")
+    profile = WebProfile({"full_name": "Your Email"}, {"Club": "Name"}, "r")
     veil = Veil(lambda: profile)
-    veil.filling("e:1", "company", "Your Email", SITE)
-    veil.filling("e:2", "city", "City", SITE)
-    once = veil.hide("Your Email in City", SITE)
-    assert once == "(your company) in (your city)"
+    veil.filling("e:1", "full_name", "Your Email", SITE)
+    veil.filling("e:2", "Club", "Name", SITE)
+    once = veil.hide("Your Email in Name", SITE)
+    assert once == "(your full name) in (your Club)"
     assert veil.hide(once, SITE) == once
 
 

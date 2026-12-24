@@ -67,3 +67,13 @@ another site. Typing alone can already send data, because a page can read a fiel
 - The model can still learn a detail another way, for example when the user writes it in the chat or when a page prints a first name.
 - Forms with unusual labels are filled in only partly. The list of what is left says which.
 - **Revisit when** people need more than one profile, or want to allow a site for good.
+
+## Note, 2026-12-24: which details stay readable on a page
+
+Point 4 said that short values stay readable. This is the exact list:
+
+- **Email, phone and street** are hidden everywhere on every page, also before SPA filled them in.
+- **Given name, family name, city, region, country, company and job title** are ordinary words. They stay readable in the text of a page, in
+  its title and address, and in names, links and lists, also after SPA filled them in. They are hidden only where they are the value of a
+  field: the field SPA filled, and another field that holds exactly that value.
+- **The other details** (full name, postcode, birthday, website, second address line and own answers) are hidden once SPA filled them in.

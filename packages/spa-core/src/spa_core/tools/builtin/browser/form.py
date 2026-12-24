@@ -450,7 +450,7 @@ def leave_and_recheck(
                 bad_detail = v_reason or (
                     "the page cleared or replaced this field after a later one was filled"
                     if rebound
-                    else f"after leaving it shows {held[:120]!r}"
+                    else f"after leaving it shows {b.veil.held(held, page.url)[:120]!r}"
                 )
             if not ok:
                 results[rec.index] = FieldResult(
@@ -808,7 +808,8 @@ def fill_one(
     if invalid and v_reason:
         raise Stop(v_reason, kind="VERIFICATION_FAILED")
     if not form_values.values_match(input_type, held, value, is_phone=is_phone):
-        reason = f"it shows {held[:120]!r} instead of {value[:120]!r}"
+        shown = b.veil.held(held, page.url)
+        reason = f"it shows {shown[:120]!r} instead of {value[:120]!r}"
         if v_reason:
             reason = f"{v_reason} ({reason})"
         raise Stop(reason, kind="VERIFICATION_FAILED")

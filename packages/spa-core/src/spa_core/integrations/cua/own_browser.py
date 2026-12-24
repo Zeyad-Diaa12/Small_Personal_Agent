@@ -91,9 +91,9 @@ class OwnBrowser:
             return True
         return own in (pid, owner_of(int(window)) if window else None)
 
-    def _in_all(self, value: Any) -> Any:
+    def _in_all(self, value: Any, key: str = "") -> Any:
         if isinstance(value, str):
-            hidden = self._veil.whole(value)
+            hidden = (self._veil.held if key == "value" else self._veil.whole)(value)
             # A button named like a detail is still judged by what pressing it does.
             kind = page_signals.kind(value)
             if kind and page_signals.kind(hidden) != kind:
@@ -102,7 +102,7 @@ class OwnBrowser:
                 hidden += " (send)"
             return hidden
         if isinstance(value, dict):
-            return {k: self._in_all(v) for k, v in value.items()}
+            return {k: self._in_all(v, k) for k, v in value.items()}
         if isinstance(value, list):
             return [self._in_all(v) for v in value]
         return value

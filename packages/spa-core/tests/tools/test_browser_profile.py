@@ -30,10 +30,9 @@ SAVED = {
     "birthday": "1990-04-07", "region": "Northshire",
 }  # fmt: skip
 ANSWERS = {"Dietary needs": "No nuts please"}
+# First name, city, region, country, company and job title are common words: they stay readable.
 SECRET = re.compile(
-    r"alex|\bdoe\b|555.{0,3}010|0199|12 Example|Riverton|90210|Example Works|Archivist|"
-    r"1990|Northshire|nuts",
-    re.IGNORECASE,
+    r"alex.{0,3}doe|\bdoe\b|555.{0,3}010|0199|12 Example|90210|1990|nuts", re.IGNORECASE
 )
 
 
@@ -486,9 +485,9 @@ def test_a_guess_is_not_confirmed_by_search_or_wait(desk: Desk, monkeypatch) -> 
     monkeypatch.setattr(navigation, "MAX_WAIT_S", 0.6)
     desk.open(ECHO)
     desk.do("browser_fill_profile")
-    right = desk.do("browser_read", query="Riverton")
-    wrong = desk.do("browser_read", query="Lakeside")
-    assert right.replace("Riverton", "") == wrong.replace("Lakeside", "")
+    right = desk.do("browser_read", query="90210")
+    wrong = desk.do("browser_read", query="80203")
+    assert right == wrong
     assert "Nothing matched" in right
     said = []
     for guess in (SAVED["email"], "someone.else@example.org"):
@@ -505,14 +504,30 @@ def test_a_guess_is_not_confirmed_by_search_or_wait(desk: Desk, monkeypatch) -> 
 def test_a_guess_beside_a_common_word_is_not_confirmed_on_a_long_page(desk: Desk) -> None:
     links = "".join(f"<button>Place {i}</button>" for i in range(260))
     desk.open(
-        f"<label>City <input id=c></label>{links}"
+        f"<label>Postcode <input id=c></label>{links}"
         "<button id=late>Later</button><p><button>Place last</button> <span id=s></span></p>"
     )
     desk.do("browser_fill_profile")
     desk.js("late.textContent = 'Place ' + c.value; s.textContent = c.value")
-    right = desk.do("browser_read", query="Riverton place")
-    wrong = desk.do("browser_read", query="Lakeside place")
+    right = desk.do("browser_read", query="90210 place")
+    wrong = desk.do("browser_read", query="80203 place")
     assert right == wrong and '"Place last"' in desk.do("browser_read", query="place last")
+
+
+def test_a_common_word_stays_readable_beside_the_field_that_holds_it(desk: Desk) -> None:
+    page = desk.open(
+        "<label>City <input id=c></label><label>From <input id=f></label>"
+        "<button id=b>Trips</button><p id=s></p>"
+    )
+    desk.do("browser_fill_profile")
+    desk.js(
+        "f.value = c.value; b.textContent = `Trips from ${c.value}`;"
+        "s.textContent = `Six trains leave ${c.value} today`"
+    )
+    out = desk.do("browser_read")
+    assert "Six trains leave Riverton today" in out and '"Trips from Riverton"' in out
+    assert f'[{_n(page, "City")}] textbox "City" = (your city)' in out
+    assert f'[{_n(page, "From")}] textbox "From" = (your city)' in out
 
 
 def test_waiting_goes_on_while_the_page_loads_anew(desk: Desk) -> None:
@@ -625,6 +640,8 @@ def test_no_picture_while_the_page_shows_a_detail(desk: Desk) -> None:
     desk.js(f"p.textContent = {json.dumps(SAVED['phone'])}")
     assert not images_of(_look(desk))
     desk.js("p.textContent = 'Hello'; r.placeholder = 'Northshire'")
+    assert images_of(_look(desk))  # a common word outside a field
+    desk.js(f"r.placeholder = {json.dumps(SAVED['email'])}")
     assert not images_of(_look(desk))
 
 
