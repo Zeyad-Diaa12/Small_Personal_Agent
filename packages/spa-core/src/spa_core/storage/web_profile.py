@@ -164,7 +164,7 @@ def _checked_details(given: object) -> dict[str, str]:
     for name, value in _texts(given).items():
         if name not in DETAILS:
             raise ValueError("SPA does not know one of these details.")
-        if value := _allowed(value, name.replace("_", " ").capitalize()):
+        if value := _allowed(value, name.replace("_", " ").capitalize(), phone=name == "phone"):
             kept[name] = value
     return kept
 
@@ -201,16 +201,23 @@ def _texts(given: object) -> dict[str, str]:
     return given
 
 
-def _allowed(text: str, what: str) -> str:
+def _allowed(text: str, what: str, *, phone: bool = False) -> str:
     """``text`` as it is kept; ValueError when it is too long or a number SPA never keeps."""
     text = clean(text)
     if len(text) > MAX_CHARS:
         raise ValueError(f"{what} is longer than {MAX_CHARS} characters.")
-    if _has_card_number(text):
+    if not (phone and _has_country_code(text)) and _has_card_number(text):
         raise ValueError(f"{what} looks like a card number. {_YOURSELF}")
     if _has_iban(text):
         raise ValueError(f"{what} looks like a bank account number (IBAN). {_YOURSELF}")
     return text
+
+
+def _has_country_code(text: str) -> bool:
+    """A whole phone number written with + or 00 in front, which has at most 15 digits. About one
+    long number in ten also passes the check digit of a card."""
+    number = re.fullmatch(r"\s*(?:\+|00)([\d\W]+)", plain(text))
+    return number is not None and sum(c.isdigit() for c in number[1]) <= 15
 
 
 def _has_card_number(text: str) -> bool:

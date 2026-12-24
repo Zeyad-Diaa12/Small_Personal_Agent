@@ -77,3 +77,6 @@ Point 4 said that short values stay readable. This is the exact list:
   its title and address, and in names, links and lists, also after SPA filled them in. They are hidden only where they are the value of a
   field: the field SPA filled, and another field that holds exactly that value.
 - **The other details** (full name, postcode, birthday, website, second address line and own answers) are hidden once SPA filled them in.
+
+Also for point 2: a phone number that starts with + or 00 and has at most 15 digits is kept in `phone`, although about one long number in ten
+also passes the check digit of a card number. Everywhere else such a number is refused.

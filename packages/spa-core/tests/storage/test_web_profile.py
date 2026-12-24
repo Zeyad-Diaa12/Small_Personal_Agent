@@ -91,6 +91,30 @@ IBANS = (
 )  # fmt: skip
 
 
+# Phone numbers with a country code whose digits happen to pass the check of a card number.
+@pytest.mark.parametrize(
+    "value",
+    ["+49 30 555010002", "0049 (30) 555-010-002", "+491555010019007", "+٤٩٣٠٥٥٥٠١٠٠٠٢"],
+)
+def test_a_phone_number_with_a_country_code_is_no_card_number(
+    store: WebProfileStore, value: str
+) -> None:
+    assert store.save({"phone": value}, {}).details["phone"] == value
+    with pytest.raises(ValueError, match="card number"):
+        store.save({"company": value}, {})
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["4930555010002", "+4111 1111 1111 1111", "+49 30 555010002 code 7", *CARDS],
+)
+def test_any_other_card_number_is_refused_as_a_phone_too(
+    store: WebProfileStore, value: str
+) -> None:
+    with pytest.raises(ValueError, match="card number"):
+        store.save({"phone": value}, {})
+
+
 @pytest.mark.parametrize("value", [*CARDS, *IBANS])
 @pytest.mark.parametrize("where", ["detail", "answer", "label"])
 def test_card_and_bank_numbers_are_refused(
