@@ -94,6 +94,7 @@
     margin-bottom: 10px;
   }
   .tools-drawer-head b { font-size: 13px; color: var(--navy); }
+  .tools-search { max-width: 280px; }
   .search-box {
     display: flex; align-items: center; gap: 8px; flex: 1 1 240px; min-width: 0;
     padding: 0 10px; background: var(--surface-raised); border: 2px solid var(--line-strong); color: var(--muted);
@@ -104,8 +105,6 @@
     box-shadow: none; color: var(--ink); font-size: 13px;
   }
   .search-box input:focus { outline: none; box-shadow: none; }
-  .tools-search { flex: 1 1 180px; max-width: 280px; }
-  .tools-search input { padding: 4px 0; font-size: 12.5px; }
   .small-btn { min-height: 26px !important; padding: 2px 10px; font-size: 12px; }
   .tools-list {
     list-style: none; margin: 0; padding: 0;

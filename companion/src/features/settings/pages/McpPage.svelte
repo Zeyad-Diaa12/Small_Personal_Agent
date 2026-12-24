@@ -1,5 +1,7 @@
 <script lang="ts">
   // MCP Marketplace + manual MCP server configuration (ADR-0011, ADR-0031, ADR-0068).
+  // Browsing the curated catalog works offline with zero network calls. Clicking Connect starts
+  // an atomic browser sign-in or key verification; Registry search runs only when explicitly asked.
   // Coordinates data loading, core events, and actions across the parts in ../mcp/.
   import { onMount, tick } from "svelte";
   import { core } from "../../../core/client.svelte";
@@ -23,6 +25,7 @@
     type SecretInfo,
     type SecretKind,
     type ServerMode,
+    type ServerPatch,
     type SignInState,
   } from "../mcp/mcpLogic";
   import ServerList from "../mcp/ServerList.svelte";
@@ -231,6 +234,11 @@
     registryError = "";
   }
 
+  function editServer(m: any, patch: ServerPatch): void {
+    const target = s.mcp_servers.find((row: any) => row.id === m.id);
+    if (target) Object.assign(target, patch);
+  }
+
   function setEnabled(m: any, on: boolean): void {
     if (on && needsRemoteConfirm(m, saved.get(m.id), acknowledged[m.id])) {
       confirming[m.id] = remoteHostOf(m);
@@ -419,6 +427,7 @@
   onHideTools={(serverId) => (toolsOpen[serverId] = false)}
   onRefreshConnections={() => void refreshConnections()}
   onSetEnabled={setEnabled}
+  onEdit={editServer}
   onToggleOpen={(serverId, next) => (expanded[serverId] = next)}
   onSetMode={setMode}
   onUrlChanged={urlChanged}

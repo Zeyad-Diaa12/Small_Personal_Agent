@@ -13,6 +13,7 @@
     type SecretInfo,
     type SecretKind,
     type ServerMode,
+    type ServerPatch,
     type SignInState,
   } from "./mcpLogic";
   import ServerKeys from "./ServerKeys.svelte";
@@ -42,6 +43,7 @@
     onHideTools,
     onRefreshConnections,
     onSetEnabled,
+    onEdit,
     onToggleOpen,
     onSetMode,
     onUrlChanged,
@@ -81,6 +83,7 @@
     onHideTools: (serverId: string) => void;
     onRefreshConnections: () => void;
     onSetEnabled: (server: any, on: boolean) => void;
+    onEdit: (server: any, patch: ServerPatch) => void;
     onToggleOpen: (serverId: string, next: boolean) => void;
     onSetMode: (server: any, mode: ServerMode) => void;
     onUrlChanged: (server: any) => void;
@@ -179,7 +182,7 @@
   {#if open}
     <div class="server-settings" id={`mcp-settings-${server.id}`}>
       <div class="grid">
-        <label>Name<input id={`mcp-name-${server.id}`} bind:value={server.name} /></label>
+        <label>Name<input id={`mcp-name-${server.id}`} value={server.name} oninput={(e) => onEdit(server, { name: e.currentTarget.value })} /></label>
         <div class="howto">
           <span class="lbl-sm">Runs as</span>
           <div class="seg small" role="group" aria-label="How the server runs">
@@ -189,9 +192,9 @@
         </div>
 
         {#if currentMode === "program"}
-          <label class="span2">Command<input bind:value={server.command} placeholder="npx" /></label>
+          <label class="span2">Command<input value={server.command} oninput={(e) => onEdit(server, { command: e.currentTarget.value })} placeholder="npx" /></label>
           <label class="span2">Arguments <small>one per line</small>
-            <textarea rows="3" value={server.args.join("\n")} oninput={(e) => (server.args = e.currentTarget.value.split("\n").filter(Boolean))}></textarea></label>
+            <textarea rows="3" value={server.args.join("\n")} oninput={(e) => onEdit(server, { args: e.currentTarget.value.split("\n").filter(Boolean) })}></textarea></label>
           <ServerKeys
             {server}
             kind="env"
@@ -208,7 +211,7 @@
           />
         {:else}
           <label class="span2">URL <small>https:// for remote services; http:// only on this computer</small>
-            <input bind:value={server.url} onchange={() => onUrlChanged(server)} placeholder="https://mcp.example.com/mcp" class:bad={!!problem} /></label>
+            <input value={server.url} oninput={(e) => onEdit(server, { url: e.currentTarget.value })} onchange={() => onUrlChanged(server)} placeholder="https://mcp.example.com/mcp" class:bad={!!problem} /></label>
           {#if problem}<p class="note err span2">{problem}</p>{/if}
           {#if rh && !problem}
             <p class="note remote-note span2"><Icon name="info" size={12} /> Remote: what SPA sends to this server's tools leaves this computer and goes to <b>{rh}</b>.</p>

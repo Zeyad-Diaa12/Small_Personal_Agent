@@ -9,6 +9,7 @@
     type SecretInfo,
     type SecretKind,
     type ServerMode,
+    type ServerPatch,
     type SignInState,
   } from "./mcpLogic";
   import ServerCard from "./ServerCard.svelte";
@@ -38,6 +39,7 @@
     onHideTools,
     onRefreshConnections,
     onSetEnabled,
+    onEdit,
     onToggleOpen,
     onSetMode,
     onUrlChanged,
@@ -79,6 +81,7 @@
     onHideTools: (serverId: string) => void;
     onRefreshConnections: () => void;
     onSetEnabled: (server: any, on: boolean) => void;
+    onEdit: (server: any, patch: ServerPatch) => void;
     onToggleOpen: (serverId: string, next: boolean) => void;
     onSetMode: (server: any, mode: ServerMode) => void;
     onUrlChanged: (server: any) => void;
@@ -141,6 +144,7 @@
           {onHideTools}
           {onRefreshConnections}
           {onSetEnabled}
+          {onEdit}
           {onToggleOpen}
           {onSetMode}
           {onUrlChanged}

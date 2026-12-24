@@ -4,6 +4,7 @@
 import type { MarketplaceAuthMode, MarketplaceEntry } from "../mcpMarketplace";
 
 export type ServerMode = "program" | "url";
+export type ServerPatch = Partial<{ name: string; command: string; args: string[]; url: string }>;
 export type SecretKind = "env" | "header";
 export type SecretInfo = { env: string[]; header: string[]; signed_in: boolean };
 export type LiveConnect = { state: string; detail?: string; connect_id?: string };
@@ -119,7 +120,7 @@ export function filterCatalog(
     .sort((a, b) => (q ? Number(b.name.toLowerCase().includes(q)) - Number(a.name.toLowerCase().includes(q)) : 0));
 }
 
-/** When browsing without a search query, group unsupported entries into a collapsible section. */
+/** A search shows every match together. Browsing keeps what SPA can't connect yet out of the way. */
 export function splitCatalogForDisplay(
   filtered: MarketplaceEntry[],
   search: string,
