@@ -459,11 +459,15 @@ class McpManager:
                     return
                 attempt = 0
             except Exception as exc:
-                if not started:
+                signed_out = _caused_by(exc, mcp_oauth.SignInNeeded)
+                # ``started`` is set when a session ends, so a refused request can break the
+                # first one after it connected. ``start`` has returned and would not hear of it.
+                connected = self.status.get(server.name, {}).get("state") == "connected"
+                if not started and not (signed_out and connected):
                     raise
                 if is_stopped():
                     return
-                if _caused_by(exc, mcp_oauth.SignInNeeded):
+                if signed_out:
                     self._signed_out(server)
                     return
                 detail = self.secrets.mask(_message(exc))[:300]
