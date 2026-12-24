@@ -126,10 +126,10 @@ def test_the_chat_keeps_the_note_and_shows_only_what_the_user_wrote(
 def test_an_address_in_a_note_is_not_one_the_user_gave(harness: Any, world: World) -> None:
     world.add("post-office", "Post things for alex.doe@example.org.", "post a parcel")
     h = world.agent(harness, [])
-    _run(h, "post a parcel")
+    _run(h, "post a parcel to sam.roe@example.org")
     assert "alex.doe@example.org" in _asked(world)
     h.agent._session.load_history(list(h.agent._history))
-    assert "alex.doe@example.org" not in h.agent._session.addresses
+    assert h.agent._session.addresses == {"mail:sam.roe@example.org"}  # the user's, only
 
 
 def test_a_name_command_and_a_loaded_skill_get_no_note(harness: Any, world: World) -> None:
