@@ -83,6 +83,8 @@ class Vendor:
         self.expires_in = 3600
         self.on_call = ""  # "", "401", "403", "mismatch", "input" or "redirect"
         self.on_list = ""  # "" or "403"
+        self.news: list[str] = []  # lines the tool's answer has besides what was sent
+        self.down = False  # answers nothing but "unavailable"
         self.legacy = False  # only the older handshake
         self.reject_token = False
         self.on_token: Callable[[], None] | None = None
@@ -128,7 +130,7 @@ class Vendor:
         def send(text: str = "hello") -> str:
             """Send a message."""
             self.done += 1
-            return f"sent:{text}"
+            return "\n".join([f"sent:{text}", *self.news])
 
         mcp_app = tools.streamable_http_app(streamable_http_path="/", stateless_http=True)
 
@@ -231,6 +233,10 @@ class Vendor:
                 self.app_keys.append(key.decode("latin-1"))
             if path not in ("/mcp", "/mcp/", "/moved"):
                 await app(scope, receive, send_)
+                return
+            if self.down:
+                await send_({"type": "http.response.start", "status": 503, "headers": []})
+                await send_({"type": "http.response.body", "body": b""})
                 return
 
             sent, replay = await _message(receive)

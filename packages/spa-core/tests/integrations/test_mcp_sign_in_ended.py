@@ -113,8 +113,9 @@ def test_an_ended_sign_in_stays_ended_after_connecting_again(vendor: Vendor, aut
         assert _status(made.manager, "vendor", "sign_in") == "sign_in"
 
         vendor.on_call, vendor.reject_token = "", False
-        # Only a new sign-in clears it: its entries replace the old ones.
-        made.manager.token_storage(made.server).sign_out()
+        # Only a new sign-in clears it. One-click sign-in starts from an empty store in SPA.
+        if auth == "oauth":
+            made.manager.token_storage(made.server).sign_out()
         made.sign_in()
         made.manager.start([made.server])
         assert _status(made.manager, "vendor", "connected") == "connected"
@@ -249,6 +250,8 @@ def watching(
     vendor.registers = True
     data = tmp_path / "app-data"
     monkeypatch.setenv("SPA_DATA_DIR", str(data))
+    # The application keeps sign-ins only on Windows; here they stay in memory, on any system.
+    monkeypatch.setattr(Application, "_open_secrets", lambda self, folder: SecretStore())
     app = Application(data)
     app.settings.proactivity_level = "suggest"
     app.settings.quiet_hours_enabled = False
@@ -295,27 +298,58 @@ def _runs(app: Application, count: int, start: int = 1) -> None:
         app.watches.tick(NOW + timedelta(hours=hour))
 
 
+def _end(vendor: Vendor) -> None:
+    """Calls and the token are refused and can't be renewed."""
+    vendor.tokens.clear()
+    vendor.reject_token = True
+
+
+def _meeting(app: Application, monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The watches that came to say the service needs the user."""
+    met: set[str] = set()
+    say = app.watches._say_sign_in
+
+    def noted(watch: dict[str, Any], *args: Any) -> None:
+        met.add(watch["id"])
+        say(watch, *args)
+
+    monkeypatch.setattr(app.watches, "_say_sign_in", noted)
+    return met
+
+
+def _changes(app: Application) -> list[dict[str, Any]]:
+    return [
+        item
+        for item in app.watches.inbox()["items"]
+        if item.get("evidence", {}).get("outcome") != "sign_in"
+    ]
+
+
 def _sign_in_notices(app: Application) -> list[dict[str, Any]]:
     return [
         item
         for item in app.watches.inbox()["items"]
-        if item["evidence"].get("outcome") == "sign_in"
+        if item.get("evidence", {}).get("outcome") == "sign_in"
     ]
 
 
 def test_watches_that_meet_an_ended_sign_in_leave_one_notice(
-    vendor: Vendor, watching: Application
+    vendor: Vendor, watching: Application, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = watching
     first = _watch(app)
     second = _watch(app)
     app.watches.tick(NOW)  # the baseline
     assert _sign_in_notices(app) == []
-    vendor.tokens.clear()
-    vendor.reject_token = True
+    met = _meeting(app, monkeypatch)
+    _end(vendor)
 
-    _runs(app, 3)
+    _runs(app, 1)
+    # The connection closes on its own thread, with no tool call: the watch's read did it.
+    assert _status(app.mcp, "vendor", "sign_in") == "sign_in"
+    _runs(app, 2, start=2)
 
+    assert met == {first["id"], second["id"]}
     [notice] = _sign_in_notices(app)
     assert notice["title"] == "vendor needs you to sign in again"
     assert notice["evidence"]["reconnect"] == {"server_id": SERVER_ID, "name": "vendor"}
@@ -324,6 +358,49 @@ def test_watches_that_meet_an_ended_sign_in_leave_one_notice(
     assert app.watch_store.list_read_grants(), "the watches keep their reviewed access"
     audit = [e for e in app.audit.tail() if e["kind"] == "watch_tick_failed"]
     assert audit == [], "the run ends on its own, not in the worker's catch-all"
+
+
+def test_a_sign_in_that_a_call_is_refused_for_signs_the_service_out(
+    vendor: Vendor, watching: Application
+) -> None:
+    """The server still lists its tools, so nothing else ends the connection."""
+    app = watching
+    _watch(app)
+    app.watches.tick(NOW)
+    vendor.on_call, vendor.reject_token = "401", True
+
+    _runs(app, 1)
+
+    assert _status(app.mcp, "vendor", "sign_in") == "sign_in"
+
+
+def test_a_sign_in_that_ends_again_is_told_again(
+    vendor: Vendor, watching: Application, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = watching
+    monkeypatch.setattr(app.mcp_service, "_open_browser", browse)
+    _watch(app)
+    app.watches.tick(NOW)
+    _end(vendor)
+    _runs(app, 1)
+    assert _status(app.mcp, "vendor", "sign_in") == "sign_in"
+    assert len(_sign_in_notices(app)) == 1
+
+    vendor.reject_token = False
+    app.mcp_sign_in(SERVER_ID)  # as the button does
+    storage = app.mcp.token_storage(app.settings.mcp_servers[0])
+    for _ in range(500):
+        if not app.mcp_service._active_connects and not storage.ended():
+            break
+        time.sleep(0.02)
+    assert not storage.ended()
+    app.mcp.start(app.settings.mcp_servers)
+    _watch(app)  # a new sign-in ends what was allowed before, so the watch is approved anew
+    app.watches.tick(NOW + timedelta(hours=10))
+    _end(vendor)
+    _runs(app, 2, start=11)
+
+    assert len(_sign_in_notices(app)) == 2
 
 
 def test_a_watch_whose_service_was_already_signed_out_says_so_once(
@@ -344,8 +421,8 @@ def test_a_watch_whose_service_was_already_signed_out_says_so_once(
     assert len(_sign_in_notices(app)) == 1
 
 
-def test_a_watch_of_a_refused_key_says_to_check_it(vendor: Vendor, watching: Application) -> None:
-    app = watching
+def _keyed_watch(app: Application, vendor: Vendor) -> dict[str, Any]:
+    """A watch on a server that takes a key in place of the signed-in one."""
     app.mcp.stop()
     vendor.tokens.add(KEY.removeprefix("Bearer "))
     server = McpServerSettings(
@@ -354,7 +431,12 @@ def test_a_watch_of_a_refused_key_says_to_check_it(vendor: Vendor, watching: App
     app.secrets.set("mcp/s-keyed/header/Authorization", KEY)
     app.settings.mcp_servers = [server]
     app.mcp.start(app.settings.mcp_servers)
-    _watch(app)
+    return _watch(app)
+
+
+def test_a_watch_of_a_refused_key_says_to_check_it(vendor: Vendor, watching: Application) -> None:
+    app = watching
+    _keyed_watch(app, vendor)
     app.watches.tick(NOW)
     vendor.on_call = "401"
 
@@ -364,3 +446,40 @@ def test_a_watch_of_a_refused_key_says_to_check_it(vendor: Vendor, watching: App
     assert notice["title"] == "keyed did not accept its key"
     assert notice["evidence"]["key"] is True
     assert "sample" not in json.dumps(notice)
+
+
+def test_a_notice_about_the_key_is_not_a_change_the_watch_saw(
+    vendor: Vendor, watching: Application
+) -> None:
+    app = watching
+    watch = _keyed_watch(app, vendor)
+    app.watches.tick(NOW)
+    vendor.news = ["A sample entry"]
+    _runs(app, 1)
+    [change] = _changes(app)
+    told = (app.watch_store.get_state(watch["id"]) or {})["last_fingerprint"]
+
+    vendor.on_call = "401"
+    _runs(app, 1, start=2)
+    assert len(_sign_in_notices(app)) == 1
+    assert (app.watch_store.get_state(watch["id"]) or {})["last_fingerprint"] == told
+
+    vendor.on_call = ""  # the key works again
+    _runs(app, 2, start=3)
+    assert _changes(app) == [change], "the change is not told again"
+
+
+def test_a_service_that_only_cannot_be_reached_leaves_no_sign_in_notice(
+    vendor: Vendor, watching: Application
+) -> None:
+    app = watching
+    _watch(app)
+    app.watches.tick(NOW)
+    vendor.down = True
+    app.mcp.stop()
+    app.mcp.start(app.settings.mcp_servers)
+    assert _status(app.mcp, "vendor", "error") == "error"
+
+    _runs(app, 3)
+
+    assert _sign_in_notices(app) == []
