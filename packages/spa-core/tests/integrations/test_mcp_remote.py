@@ -12,12 +12,14 @@ from typing import Any
 
 import anyio
 import pytest
+from mcp import types as mcp_types
 from mcp.shared.auth import OAuthToken
 from spa_core.agent.recovery import classify_error
 from spa_core.config import McpServerSettings, Settings, mcp_url_problem
 from spa_core.config.settings import secret_key_problem
+from spa_core.integrations import mcp as mcp_mod
 from spa_core.integrations import mcp_oauth
-from spa_core.integrations.mcp import McpManager, McpPollingContract
+from spa_core.integrations.mcp import ManagedServer, McpManager, McpPollingContract
 from spa_core.storage.secrets import MASK, NoSecretStore, SecretStore, SecretsUnavailable
 from spa_core.tools.base import ToolFailed
 
@@ -500,3 +502,75 @@ def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
         assert mgr.tools[0].run({}) == "pong-2"
     finally:
         mgr.stop()
+
+
+class _BreaksOnce:
+    """Its first session breaks when a tool is called, and again while it closes."""
+
+    server_info = None
+    sessions = 0
+    opens = True
+
+    def __init__(self, target: Any, **kwargs: Any) -> None:
+        type(self).sessions += 1
+        self._first = type(self).sessions == 1
+        self.session = self
+
+    async def __aenter__(self) -> _BreaksOnce:
+        if not self._first and not self.opens:
+            raise ConnectionError("it does not start")
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        if self._first:
+            raise ConnectionError("the connection is gone")
+
+    async def list_tools(self, **kwargs: Any) -> mcp_types.ListToolsResult:
+        tool = mcp_types.Tool(name="ping", input_schema={"type": "object", "properties": {}})
+        return mcp_types.ListToolsResult(tools=[tool])
+
+    async def call_tool(self, name: str, args: Any, **kwargs: Any) -> mcp_types.CallToolResult:
+        if self._first:
+            raise anyio.ClosedResourceError("stream dropped")
+        return mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text="pong")])
+
+
+def test_a_first_connection_that_breaks_is_made_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_BreaksOnce, "sessions", 0)
+    monkeypatch.setattr(mcp_mod, "Client", _BreaksOnce)
+    events: list[tuple[str, dict[str, Any]]] = []
+    manager = McpManager(lambda method, params: events.append((method, params)), SecretStore())
+    manager._reconnect_delays = (0.02,)
+    try:
+        manager.start([McpServerSettings(name="gw", url="https://gw.example/mcp")])
+        with pytest.raises(anyio.ClosedResourceError):
+            manager.tools[0].run({})
+
+        deadline = time.monotonic() + 3
+        while _BreaksOnce.sessions < 2 or not manager.tools:
+            assert time.monotonic() < deadline, f"it stays {manager.status['gw']}"
+            time.sleep(0.02)
+
+        assert manager.tools[0].run({}) == "pong"
+        assert manager.status["gw"]["state"] == "connected"
+        errors = [params["detail"] for method, params in events if method == "mcp.error"]
+        assert errors == ["the connection is gone"]
+    finally:
+        manager.stop()
+
+
+def test_a_restart_that_fails_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session before it was connected; the new one never was."""
+    monkeypatch.setattr(_BreaksOnce, "sessions", 0)
+    monkeypatch.setattr(_BreaksOnce, "opens", False)
+    monkeypatch.setattr(mcp_mod, "Client", _BreaksOnce)
+    manager = McpManager(lambda *_: None, SecretStore())
+    try:
+        manager.start([], [ManagedServer(McpServerSettings(name="own", command="x"), lambda t: t)])
+        assert manager.status["own"]["state"] == "connected"
+
+        assert manager.restart("own") is False
+        assert manager.status["own"] == {"state": "error", "detail": "it does not start"}
+        assert manager.tools == []
+    finally:
+        manager.stop()

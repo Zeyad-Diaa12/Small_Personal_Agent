@@ -442,6 +442,14 @@ class McpManager:
             )
 
         started = False
+
+        def connected(tools: list[Tool]) -> None:
+            # ``start`` returns here and hears of nothing after it: what breaks the session from
+            # now on is handled below, the first session's too.
+            nonlocal started
+            started = True
+            task_status.started(tools)
+
         attempt = 0
         while True:
             try:
@@ -449,25 +457,20 @@ class McpManager:
                     server,
                     own,
                     stop,
-                    task_status=None if started else task_status,
+                    on_connected=None if started else connected,
                     reconnected=started,
                 )
-                started = True
                 if not signed_in:
                     if not is_stopped():
                         self._signed_out(server)
                     return
                 attempt = 0
             except Exception as exc:
-                signed_out = _caused_by(exc, mcp_oauth.SignInNeeded)
-                # ``started`` is set when a session ends, so a refused request can break the
-                # first one after it connected. ``start`` has returned and would not hear of it.
-                connected = self.status.get(server.name, {}).get("state") == "connected"
-                if not started and not (signed_out and connected):
+                if not started:
                     raise
                 if is_stopped():
                     return
-                if signed_out:
+                if _caused_by(exc, mcp_oauth.SignInNeeded):
                     self._signed_out(server)
                     return
                 detail = self.secrets.mask(_message(exc))[:300]
@@ -478,12 +481,13 @@ class McpManager:
             if is_stopped():
                 return
             if own is not None:
-                self.status[server.name] = {
-                    "state": "error",
-                    "tools": 0,
-                    "detail": "connection closed",
-                }
-                self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
+                if self.status.get(server.name, {}).get("state") == "connected":
+                    self.status[server.name] = {
+                        "state": "error",
+                        "tools": 0,
+                        "detail": "connection closed",
+                    }
+                    self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
                 return
 
             if self.status.get(server.name, {}).get("state") == "connected":
@@ -508,7 +512,7 @@ class McpManager:
         own: ManagedServer | None,
         stop: Any,
         *,
-        task_status: Any = None,
+        on_connected: Callable[[list[Tool]], None] | None = None,
         reconnected: bool = False,
     ) -> bool:
         """Run one MCP client session until ``stop`` or an unexpected disconnect.
@@ -611,8 +615,8 @@ class McpManager:
                     "mcp.tools_changed", {"server": server.name, "tools": [t.name for t in tools]}
                 )
                 await anyio.to_thread.run_sync(self._on_catalog_update)
-            if task_status is not None:
-                task_status.started(tools)
+            if on_connected is not None:
+                on_connected(tools)
 
             async def load_icon() -> None:
                 if icon_key in self._icons:
