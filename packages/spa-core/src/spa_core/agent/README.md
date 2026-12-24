@@ -46,6 +46,8 @@ The agent controller loop (ADR-0016) and its collaborators:
   (ADR-0049).
 - `proactive.py` — after a watch saw a change (ADR-0060, ADR-0061): the warm-only zero-tool
   digest, opening a notice in its own tainted chat, the routine rehearsal and the bounded Act run.
+- `skill_match.py` — which turned-on skills a message is about, picked by code (ADR-0079).
+  `tests/agent/skill_practice*.json` are its made-up practice messages.
 - `reflex.py` — work done without the model (ADR-0061): SPA's slash commands, `run_steps` for
   fixed policy-checked and verified steps, and the reflex compiler for proven skills.
 - Supporting modules: `approvals.py`, `chats.py`, `compaction.py`, `context.py`, `events.py`,
