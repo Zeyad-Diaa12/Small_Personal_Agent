@@ -166,7 +166,9 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         args = {k: v for k, v in raw.items() if not k.startswith("_")}
         el = b.element(args.get("n"))
         if b.current and el:
-            if kind := b.click_kind(args) or ("send" if page_signals.sends(el.name) else None):
+            if kind := b.click_kind(args) or (
+                "send" if page_signals.sends(reader.as_read(el).name) else None
+            ):
                 args["_commit"] = kind
                 args["_site"] = b.site(args)
             if el.role in ("tab", "treeitem", "menuitem", "option", "radio", "listitem"):
@@ -185,7 +187,9 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         args = {k: v for k, v in raw.items() if not k.startswith("_")}
         el = b.element(args.get("n"))
         if el and args.get("submit"):
-            kind = b.enter_kind(args) or ("send" if page_signals.sends(el.submit) else None)
+            kind = b.enter_kind(args) or (
+                "send" if page_signals.sends(reader.as_read(el).submit) else None
+            )
             if kind:
                 args.update(_commit=kind, _site=b.site(args))
         return args
@@ -266,6 +270,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             listed = ""
             offered_tokens: set[str] = set()
             try:
+                b.veil.typed(el.token, value)
                 with covered(b, target, el.name):
                     target.fill(value, timeout=ACT_TIMEOUT_MS)
                 held = str(target.evaluate(form.HELD) or "")
@@ -374,6 +379,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                     target=el.name,
                 )
             expected = matches[0]
+            b.veil.typed(el.token, str(expected["label"]))
             b.pressing(page)  # a list may post its form at once
             target.select_option(**expected, timeout=ACT_TIMEOUT_MS)
             if not target.evaluate(

@@ -41,6 +41,17 @@ class WebProfile:
     revision: str  # new with every save, and never made from the values
 
 
+def values_of(profile: WebProfile) -> dict[str, str]:
+    """The details that can be filled in. First and last name come from the full name only when
+    it has exactly two words: with more, where to split is a guess."""
+    values = dict(profile.details)
+    names = values.get("full_name", "").split()
+    if len(names) == 2:
+        for detail, name in zip(("given_name", "family_name"), names, strict=True):
+            values.setdefault(detail, name)
+    return {d: values[d] for d in DETAILS if d in values}
+
+
 @dataclass(frozen=True)
 class Cipher:
     protect: Callable[[bytes], bytes]

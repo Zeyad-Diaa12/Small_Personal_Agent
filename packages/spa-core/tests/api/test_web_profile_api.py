@@ -122,3 +122,17 @@ def test_no_tool_can_read_or_change_the_file(app: Any, check: Any, tmp_path: Pat
     ):  # fmt: skip
         assert check(tools[name], args, allowed=[tmp_path], mode="auto").action == "deny", name
     assert not any("web_profile" in name for name in tools)
+
+
+def test_the_browser_offers_the_details_while_there_are_some(app: Any) -> None:
+    revision = _call(app, "web_profile.get")["revision"]
+    _call(app, "web_profile.save", details={"email": EMAIL}, answers={}, revision=revision)
+
+    def names() -> set[str]:
+        return {t.name for t in app.tools.all()}
+
+    assert "browser_fill_profile" not in names()
+    app.settings.browser_use = True
+    assert {"browser_fill_profile", "browser_fill"} <= names()
+    _call(app, "web_profile.clear")
+    assert "browser_fill_profile" not in names() and "browser_fill" in names()

@@ -131,6 +131,20 @@ class ToolText(str):
         return obj
 
 
+def with_text(result: str, text: str) -> str:
+    """``result`` saying ``text`` instead, with everything else it carries."""
+    if not isinstance(result, ToolText):
+        return text
+    return ToolText(
+        text,
+        result.images,
+        confirmed=result.confirmed,
+        sent=result.sent,
+        window=result.window,
+        entered=result.entered,
+    )
+
+
 def images_of(result: str) -> tuple[Image, ...]:
     return result.images if isinstance(result, ToolText) else ()
 

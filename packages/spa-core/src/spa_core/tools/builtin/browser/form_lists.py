@@ -376,8 +376,7 @@ def find_offers(
 
 
 def read_view(b: BrowserRunner, page: Page) -> PageView:
-    b.current = b.views[id(page)] = reader.read(page, since=b.current)
-    return b.current
+    return b.keep(page, reader.read(page, since=b.current))
 
 
 def offer_choices(
@@ -437,6 +436,7 @@ def offer_choices(
                     frame_index=frame_idx,
                     frame_url=frame_url,
                 )
+                el = b.veil.element(el, view.url)
                 view.add_element(el)
                 by_token[tok] = el
         if el is not None:

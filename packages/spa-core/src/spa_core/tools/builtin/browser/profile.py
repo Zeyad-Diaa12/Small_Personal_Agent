@@ -9,14 +9,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from spa_core.integrations.browser.reader import Element, PageView
+from spa_core.integrations.browser.reader import Element, PageView, as_read
 from spa_core.shared.countries import code_of
 from spa_core.shared.labels import clean, squash, words_of
 from spa_core.shared.urls import exact_address, host_of
-from spa_core.storage.web_profile import DETAILS, WebProfile, WebProfileStore
+from spa_core.storage.web_profile import WebProfile, WebProfileStore, values_of
 from spa_core.tools.base import Given, Tool, ToolFailed, tool
 
 NAME = "browser_fill_profile"
@@ -208,17 +208,6 @@ def _declared(tokens: list[str]) -> str | None:
 
 
 # ---- the values --------------------------------------------------------------------------------
-def values_of(profile: WebProfile) -> dict[str, str]:
-    """The details that can be filled in. First and last name come from the full name only when
-    it has exactly two words: with more, where to split is a guess."""
-    values = dict(profile.details)
-    names = values.get("full_name", "").split()
-    if len(names) == 2:
-        for detail, name in zip(("given_name", "family_name"), names, strict=True):
-            values.setdefault(detail, name)
-    return {d: values[d] for d in DETAILS if d in values}
-
-
 def same(detail: str, held: str, value: str) -> bool:
     """Whether a field already holds ``value``, apart from how it is written."""
     if detail == "phone":
@@ -250,7 +239,7 @@ def _flat(text: str) -> str:
 _HINT = frozenset(["select", "choose", "please", "pick", "اختر", "حدد", "اختار", "يرجي", "الرجاء"])
 
 
-def _empty(el: Element) -> bool:
+def empty(el: Element) -> bool:
     """Nothing in it yet. A list always shows something: "Choose a country" is only a hint."""
     held = el.value.strip()
     if not held:
@@ -271,6 +260,7 @@ class Slot:
     label: str  # as the page writes it, short, for the card
     detail: str  # a name from DETAILS, or the user's own label
     own: bool = False
+    replaces: bool = False  # it holds something else now, and the model asked for it by name
 
 
 @dataclass(frozen=True)
@@ -286,6 +276,7 @@ class Plan:
     framed: tuple[tuple[int, str], ...] = ()  # in a frame of another address
     unsure: tuple[tuple[int, str], ...] = ()
     too_many: bool = False
+    epoch: str = ""  # which load of the page it was
 
 
 def make_plan(view: PageView, profile: WebProfile, only: list[str]) -> Plan:
@@ -300,12 +291,12 @@ def make_plan(view: PageView, profile: WebProfile, only: list[str]) -> Plan:
     found: dict[str, list[Slot]] = {k: [] for k in ("fill", "right", "other", "missing")}
     framed: list[tuple[int, str]] = []
     unsure: list[tuple[int, str]] = []
-    fields = [el for el in view.all_elements if usable(el)]
-    labels = [_same_label(el.name) for el in fields]
+    fields = [el for el in view.all_elements if usable(as_read(el))]
+    labels = [same_label(as_read(el).name) for el in fields]
     for el, label in zip(fields, labels, strict=True):
         shown = short_label(el)
         answer = own.get(label)
-        detail = answer or detail_of(el)
+        detail = answer or detail_of(as_read(el))
         if detail is None:
             unsure.append((el.n, shown))
         elif el.frame_index and exact_address(el.frame_url) != address:
@@ -314,18 +305,21 @@ def make_plan(view: PageView, profile: WebProfile, only: list[str]) -> Plan:
             if labels.count(label) > 1:  # which of them the user meant is a guess
                 unsure.append((el.n, shown))
                 continue
-            held = same("", el.value, profile.answers[answer])
-            found["right" if held else "fill"].append(Slot(el.n, el.token, shown, answer, True))
+            held = same("", as_read(el).value, profile.answers[answer])
+            slot = Slot(el.n, el.token, shown, answer, True, not empty(as_read(el)))
+            found["right" if held else "fill"].append(slot)
         elif only and detail not in named:
             continue
         else:
             slot = Slot(el.n, el.token, shown, detail)
             if detail not in values:
                 found["missing"].append(slot)
-            elif same(detail, el.value, values[detail]):
+            elif same(detail, as_read(el).value, values[detail]):
                 found["right"].append(slot)
-            elif _empty(el) or detail in named:
+            elif empty(as_read(el)):
                 found["fill"].append(slot)
+            elif detail in named:
+                found["fill"].append(replace(slot, replaces=True))
             else:
                 found["other"].append(slot)
     return Plan(
@@ -338,6 +332,7 @@ def make_plan(view: PageView, profile: WebProfile, only: list[str]) -> Plan:
         framed=tuple(framed),
         unsure=tuple(unsure),
         too_many=len(found["fill"]) > MAX_FIELDS,
+        epoch=view.epoch,
     )
 
 
@@ -348,22 +343,22 @@ def _named(
     named: set[str] = set()
     own: dict[str, str] = {}
     known = {squash(detail): detail for detail in values}
-    labels = {_same_label(label): label for label in answers}
+    labels = {same_label(label): label for label in answers}
     for name in only:
         if detail := known.get(squash(name)):
             named.add(detail)
-        elif label := labels.get(_same_label(name)):
-            own[_same_label(name)] = label
+        elif label := labels.get(same_label(name)):
+            own[same_label(name)] = label
         else:
             has = ", ".join([*values, *(f"'{label}'" for label in answers)])
             raise ToolFailed(
-                f"Error: the user's profile has no {name[:LABEL_CHARS]!r}. It has: {has}.",
+                f"Error: the user's profile has no such name. It has: {has}.",
                 kind="INVALID_ARGS",
             )
     return named, own
 
 
-def _same_label(label: str) -> str:
+def same_label(label: str) -> str:
     """Own answers go only where the label is the user's own, apart from case and spaces."""
     return "".join(label.split()).casefold()
 
@@ -400,7 +395,11 @@ def profile_tool(
             raise ToolFailed("Error: read the page first (browser_read).", kind="STALE_STATE")
         only = [str(name) for name in a.get("only") or []]
         plan = make_plan(page, store.get(), only)
-        fields = [{"n": s.n, "field": s.label, "detail": s.detail} for s in plan.fill]
+        fields = [
+            {"n": s.n, "field": s.label, "detail": s.detail}
+            | ({"replaces": True} if s.replaces else {})
+            for s in plan.fill
+        ]
         return {
             **({"only": only} if only else {}),
             "address": plan.address,

@@ -265,3 +265,93 @@ def test_an_open_card_is_shown_again_to_a_companion_that_reconnects(site: Site) 
     site.desk.replies(say("", call(NAME)), say("Done."))
     site.desk.run("Join")
     assert [v["value"] for v in seen[0]["values"]] == list(VALUES.values())
+
+
+ECHO = (
+    "<!doctype html><title>Join</title><form action='/next'>"
+    "<label>Name <input id=a name=who></label><label>Email <input id=b name=mail></label>"
+    "<label>Phone <input id=c name=tel type=tel></label><p id=said></p><button>Go</button></form>"
+    "<script>addEventListener('input', () => { const all = a.value + ' ' + b.value + ' ' + c.value;"
+    "said.textContent = all; document.title = all; history.replaceState(0, '', '?w=' + all); });"
+    "</script>"
+)
+BACK = (
+    "<!doctype html><title>Next</title><p id=p></p><label>City <input id=x></label>"
+    "<button onclick=\"alert('Bye ' + p.textContent)\">Leave</button><script>"
+    "p.textContent = document.title = decodeURIComponent(location.search)</script>"
+)
+
+
+@pytest.mark.browser
+def test_a_whole_task_in_a_real_browser_keeps_no_value(
+    site: Site, tmp_path: Path, tmp_path_factory: Any, caplog: Any
+) -> None:
+    """Open, fill in, send, and everything that can go wrong on the way: what the pages say back
+    is in nothing SPA keeps, sends to the model or logs."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from spa_core.integrations.browser.session import BrowserSession
+    from spa_core.integrations.browser.veil import Veil
+    from spa_core.tools.builtin.browser import browser_tools_now
+
+    class Pages(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            data = (BACK if self.path.startswith("/next") else ECHO).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    caplog.set_level(logging.DEBUG)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/join"
+    # The browser's own files are not SPA's: a form's address is in its history (ADR-0040).
+    session = BrowserSession(tmp_path_factory.mktemp("own") / "profile", headless=True)
+    audit = site.desk.h.audit
+    tools = browser_tools_now(
+        session, list, list, site.store, veil=Veil(site.store.get),
+        on_fill=lambda entry: audit.write("profile_filled", **entry),
+        on_download=lambda entry: audit.write("browser_download", **entry),
+    )  # fmt: skip
+    site.desk.agent._tools = tools
+
+    def last_number(label: str) -> int:
+        import re
+
+        text = repr(site.desk.requests[-1][0])
+        return int(re.findall(rf'\[(\d+)\] \w+ "{label}"', text)[-1])
+
+    site.desk.replies(
+        say("", call("browser_open", "1", url=url)),
+        say("", call(NAME, "2")),
+        say("", call("browser_type", "3", n=99, text="x")),
+        say("", call("browser_fill", "4", fields={"Name": "Sam", "Nothing": "x"})),
+        say("", call(NAME, "5", only=["full_name"])),
+        lambda: say("", call("browser_click", "6", n=last_number("Go"))),
+        lambda: say("", call("browser_click", "7", n=last_number("Leave"))),
+        say("", call("browser_tabs", "8", action="list")),
+        say("Done."),
+    )
+    try:
+        site.desk.agent.submit("Join the club for me")
+        site.desk.agent._thread.join(60)
+        assert not site.desk.agent._thread.is_alive()
+        there = session.call(lambda ctx: session.page().evaluate("p.textContent"))
+    finally:
+        session.close()
+        server.shutdown()
+        server.server_close()
+    assert VALUES["email"] in there and VALUES["full_name"].split()[0] in there
+    said = repr(site.desk.requests[-1])
+    assert "(your email)" in said and "(your full name)" in said and "Bye" in said
+    filled = [e for e in audit.tail() if e["kind"] == "profile_filled"]
+    assert [e["filled"] for e in filled] == [3, 1] and filled[0]["end"] == "done"
+    kept = everything_kept(site, tmp_path, caplog.text)
+    found = [(where, value) for where, text in kept.items() for value in SECRET if value in text]
+    assert not found

@@ -37,6 +37,7 @@ from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.integrations.browser import installed
 from spa_core.integrations.browser.session import BrowserSession
+from spa_core.integrations.browser.veil import Veil
 from spa_core.integrations.cua.constants import SERVER as CUA_SERVER
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
@@ -67,7 +68,7 @@ from spa_core.storage.watches import WatchStore, canonical_hash
 from spa_core.storage.web_profile import open_web_profile
 from spa_core.tools import builtin_tools
 from spa_core.tools.base import Tool, ToolFailed
-from spa_core.tools.builtin.browser import browser_tools
+from spa_core.tools.builtin.browser import browser_tools_now
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
 
@@ -126,10 +127,13 @@ class Application:
             on_user_site=self._add_user_site,
             launches=lambda: installed.launches(self.settings.browser, folder),
         )
-        self._browser_tools = browser_tools(
+        self._browser_tools = browser_tools_now(
             self.browser,
             lambda: list(self.settings.user_sites),
             lambda: list(self.settings.allowed_folders),
+            self.web_profile,
+            veil=Veil(self.web_profile.get),
+            on_fill=lambda entry: self.audit.write("profile_filled", **entry),
             vision=lambda: self.settings.for_agent().model.sees_images(),
             on_download=lambda entry: self.audit.write("browser_download", **entry),
             spa_browser=lambda: (
@@ -152,7 +156,7 @@ class Application:
             external=lambda: [
                 *self.mcp.tools,
                 *(self._skill_tools if on() else []),
-                *(self._browser_tools if self.settings.browser_use else []),
+                *(self._browser_tools() if self.settings.browser_use else []),
             ],
             settings=lambda: self.settings,
         )

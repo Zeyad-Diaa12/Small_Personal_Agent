@@ -69,6 +69,7 @@ class BrowserSession:
         # Set by the browser tools while they act; pages loaded while it is False were opened
         # by the user, so their sites count as the user's own (ADR-0040 §2).
         self.task_running = False
+        self.cancels = 0  # how often work here was cancelled
         self._on_user_site = on_user_site
         self._headless = headless
         self._channels = channels
@@ -103,7 +104,8 @@ class BrowserSession:
 
     def cancel_pending(self) -> None:
         """Drop the jobs that have not started (Cancel, the kill switch). A job already
-        running finishes."""
+        running finishes, unless it looks at ``cancels`` between its steps."""
+        self.cancels += 1
         stop = False
         while True:
             try:

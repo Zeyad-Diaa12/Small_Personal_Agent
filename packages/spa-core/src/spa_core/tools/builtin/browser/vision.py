@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from playwright.sync_api import BrowserContext, Error
 from spa_model import Image
 
+from spa_core.integrations.browser.pictures import WHY, page_shows
 from spa_core.integrations.browser.session import BrowserUnavailable
 from spa_core.integrations.visual_marks import annotate
 from spa_core.tools.base import ToolText
@@ -54,9 +55,14 @@ def visual_read(b: BrowserRunner, text: str, refs: list[int] | None = None) -> s
     ):
         return text
 
+    hidden = False
+
     def capture(_: BrowserContext) -> Image | None:
+        nonlocal hidden
         page = b.session.page()
         if b.views.get(id(page)) is not view or page.url != view.url:
+            return None
+        if hidden := page_shows(b.veil, page):
             return None
         raw = page.evaluate(_BOXES)
         if not raw or raw.get("epoch") != view.epoch:
@@ -79,6 +85,8 @@ def visual_read(b: BrowserRunner, text: str, refs: list[int] | None = None) -> s
         )
         if page.url != view.url or page.evaluate(_BOXES) != raw or not b.vision():
             return None
+        if hidden := page_shows(b.veil, page):  # it came while the picture was taken
+            return None
         return annotate(Image("image/png", pixels), marks)
 
     try:
@@ -86,5 +94,5 @@ def visual_read(b: BrowserRunner, text: str, refs: list[int] | None = None) -> s
     except (Error, TimeoutError, BrowserUnavailable, ValueError, KeyError, TypeError):
         return text
     if not image:
-        return text
+        return f"{text}\n{WHY}" if hidden else text
     return ToolText(text, (image,))

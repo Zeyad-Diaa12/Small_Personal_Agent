@@ -110,7 +110,7 @@ class FieldResult:
 
 
 @dataclass
-class _CheckRecord:
+class CheckRecord:
     index: int
     label: str
     by_number: bool
@@ -271,7 +271,7 @@ def _validation(target: Locator) -> tuple[bool, str]:
     return bool(raw.get("invalid")), str(raw.get("reason") or "").strip()
 
 
-def _page_epoch(page: Page) -> str:
+def page_epoch(page: Page) -> str:
     try:
         return str(page.evaluate("() => window.__spaEpoch || ''") or "")
     except Error:
@@ -347,6 +347,12 @@ def _fail_summary(
     )
 
 
+def _told(b: BrowserRunner, el: Element, detail: str, plain: str) -> str:
+    """What to say about a field: never what it holds, or held, when SPA filled in one of the
+    user's details there (ADR-0077)."""
+    return plain if b.veil.holds(el.token) else detail
+
+
 def _new_page_result(
     b: BrowserRunner,
     results: list[FieldResult],
@@ -361,16 +367,16 @@ def _new_page_result(
     )
 
 
-def _blur_and_recheck(
+def leave_and_recheck(
     b: BrowserRunner,
     page: Page,
     results: list[FieldResult],
-    records: list[_CheckRecord],
+    records: list[CheckRecord],
     start_epoch: str,
     notes_start: int,
 ) -> tuple[bool, list[str]]:
     """Leave the last field like a person and re-check filled/already-right fields after blur."""
-    if _page_epoch(page) != start_epoch:
+    if page_epoch(page) != start_epoch:
         return True, []
     if len(b.notes) > notes_start:
         return False, list(b.notes[notes_start:])
@@ -384,7 +390,7 @@ def _blur_and_recheck(
         page.wait_for_timeout(BLUR_WAIT_MS)
     except Error:
         pass
-    if _page_epoch(page) != start_epoch:
+    if page_epoch(page) != start_epoch:
         return True, []
     if len(b.notes) > notes_start:
         return False, list(b.notes[notes_start:])
@@ -450,7 +456,7 @@ def _blur_and_recheck(
                 results[rec.index] = FieldResult(
                     rec.label,
                     "refused",
-                    bad_detail,
+                    _told(b, rec.el, bad_detail, "it changed after leaving the field"),
                     "VERIFICATION_FAILED",
                 )
         except Error:
@@ -462,10 +468,10 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
     before_view = b.current
     if before_view is None:
         raise ToolFailed("Error: read the page first (browser_read).", kind="STALE_STATE")
-    start_epoch = _page_epoch(page)
+    start_epoch = page_epoch(page)
     notes_start = len(b.notes)
     results: list[FieldResult] = []
-    records: list[_CheckRecord] = []
+    records: list[CheckRecord] = []
     keys = list(texts)
     b.last_unconfirmed_list = None
 
@@ -521,16 +527,22 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                     )
                 )
                 continue
-            status, detail, rec = _one(b, page, label, by_number, el, target, text, len(results))
-            results.append(FieldResult(label, status, detail))
+            b.veil.typed(el.token, text)
+            status, detail, rec = fill_one(
+                b, page, label, by_number, el, target, text, len(results)
+            )
+            if status == "already right" and b.veil.holds(el.token):
+                status = "filled"  # "already" would say that a guess is right
+            results.append(FieldResult(label, status, _told(b, el, detail, "it holds this text")))
             if rec is not None:
                 records.append(rec)
         except NeedsUser:
             raise
         except Stop as exc:
-            results.append(FieldResult(label, "refused", str(exc), exc.kind))
+            told = _told(b, el, str(exc), "the field did not take this text")
+            results.append(FieldResult(label, "refused", told, exc.kind))
         except PageTimeout as exc:
-            if _page_epoch(page) != start_epoch:
+            if page_epoch(page) != start_epoch:
                 if idx + 1 == len(keys) and all(
                     r.status in ("filled", "already right") for r in results
                 ):
@@ -558,7 +570,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
         except Error as exc:
             msg = str(exc).casefold()
             if (
-                _page_epoch(page) != start_epoch
+                page_epoch(page) != start_epoch
                 or "execution context was destroyed" in msg
                 or "navigation" in msg
             ):
@@ -580,7 +592,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                 break
             results.append(FieldResult(label, "refused", _human_error(exc), "VERIFICATION_FAILED"))
 
-        if _page_epoch(page) != start_epoch:
+        if page_epoch(page) != start_epoch:
             if idx + 1 < len(keys):
                 raise _fail_summary(
                     results,
@@ -608,7 +620,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                 dialog_notes=dialog_notes,
             )
 
-    new_page, dialog_notes = _blur_and_recheck(b, page, results, records, start_epoch, notes_start)
+    new_page, dialog_notes = leave_and_recheck(b, page, results, records, start_epoch, notes_start)
     if dialog_notes:
         raise _fail_summary(
             results,
@@ -630,7 +642,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
     )
 
 
-def _one(
+def fill_one(
     b: BrowserRunner,
     page: Page,
     label: str,
@@ -639,7 +651,7 @@ def _one(
     target: Locator,
     text: str,
     result_index: int,
-) -> tuple[str, str, _CheckRecord | None]:
+) -> tuple[str, str, CheckRecord | None]:
     if el.role in TICKED:
         answer = text.strip().casefold()
         if answer not in YES + NO:
@@ -647,7 +659,7 @@ def _one(
         want = answer in YES
         already = bool(target.evaluate(IS_CHECKED, timeout=CHECK_MS))
         if already == want:
-            rec = _CheckRecord(
+            rec = CheckRecord(
                 result_index, label, by_number, el, "", "", False, "ticked", want_checked=want
             )
             return "already right", "is checked" if want else "is not checked", rec
@@ -665,7 +677,7 @@ def _one(
         now = bool(target.evaluate(IS_CHECKED, timeout=CHECK_MS))
         if now != want:
             raise Stop("the toggle did not keep the new state.", kind="VERIFICATION_FAILED")
-        rec = _CheckRecord(
+        rec = CheckRecord(
             result_index, label, by_number, el, "", "", False, "ticked", want_checked=want
         )
         return "filled", "is checked" if want else "is not checked", rec
@@ -712,7 +724,7 @@ def _one(
             if not open_items:
                 invalid, _ = _validation(target)
                 if not invalid:
-                    rec = _CheckRecord(
+                    rec = CheckRecord(
                         result_index, label, by_number, el, value, input_type, is_phone, "text"
                     )
                     return "already right", f"already holds {held_before[:120]!r}", rec
@@ -720,7 +732,7 @@ def _one(
                 picked = _pick_from_items(b, page, el, target, value, open_items, open_handle)
                 if picked:
                     b.unconfirmed_fields.pop(el.token, None)
-                    rec = _CheckRecord(
+                    rec = CheckRecord(
                         result_index,
                         label,
                         by_number,
@@ -746,7 +758,7 @@ def _one(
                     picked = _pick_from_items(b, page, el, target, value, open_items, open_handle)
                     if picked:
                         b.unconfirmed_fields.pop(el.token, None)
-                        rec = _CheckRecord(
+                        rec = CheckRecord(
                             result_index,
                             label,
                             by_number,
@@ -776,14 +788,14 @@ def _one(
                     handle.dispose()
                 held_search = str(target.evaluate(HELD, timeout=CHECK_MS) or "")
                 suffix = "; suggestions are open" if items else ""
-                rec = _CheckRecord(
+                rec = CheckRecord(
                     result_index, label, by_number, el, value, input_type, is_phone, "text"
                 )
                 return "filled", f"now holds {held_search[:120]!r}{suffix}", rec
             picked = _offered(b, page, el, target, value, before_handle, is_aria=is_aria)
             if picked:
                 b.unconfirmed_fields.pop(el.token, None)
-                rec = _CheckRecord(
+                rec = CheckRecord(
                     result_index, label, by_number, el, picked[1], input_type, is_phone, "choice"
                 )
                 return "filled", picked[0], rec
@@ -802,7 +814,7 @@ def _one(
         raise Stop(reason, kind="VERIFICATION_FAILED")
     if invalid:
         raise Stop("the page marked this field invalid.", kind="VERIFICATION_FAILED")
-    rec = _CheckRecord(result_index, label, by_number, el, value, input_type, is_phone, "text")
+    rec = CheckRecord(result_index, label, by_number, el, value, input_type, is_phone, "text")
     return "filled", f"now holds {held[:120]!r}", rec
 
 
@@ -813,7 +825,7 @@ def _select(
     el: Element,
     text: str,
     result_index: int,
-) -> tuple[str, str, _CheckRecord]:
+) -> tuple[str, str, CheckRecord]:
     offered = [str(t).strip() for t in target.locator("option").all_inner_texts()]
     same = [t for t in offered if form_values.flat(t) == form_values.flat(text)]
     if len(same) != 1:
@@ -823,7 +835,7 @@ def _select(
         )
     current = str(target.evaluate("e => e.selectedOptions[0]?.label || ''", timeout=CHECK_MS) or "")
     if form_values.flat(current) == form_values.flat(same[0]):
-        rec = _CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
+        rec = CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
         return "already right", f"already holds {same[0]!r}", rec
     target.select_option(label=same[0], timeout=TIMEOUT_MS)
     if target.evaluate("e => e.selectedOptions[0]?.label", timeout=CHECK_MS) != same[0]:
@@ -831,7 +843,7 @@ def _select(
             "the selected option did not stick. Check the field before continuing.",
             kind="VERIFICATION_FAILED",
         )
-    rec = _CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
+    rec = CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
     return "filled", f"now holds {same[0]!r}", rec
 
 

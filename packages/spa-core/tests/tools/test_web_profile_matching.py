@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 from spa_core.integrations.browser.reader import Element, PageView
-from spa_core.storage.web_profile import DETAILS, WebProfile
+from spa_core.storage.web_profile import DETAILS, WebProfile, values_of
 from spa_core.tools.base import ToolFailed
-from spa_core.tools.builtin.browser.profile import detail_of, make_plan, option_for, values_of
+from spa_core.tools.builtin.browser.profile import detail_of, make_plan, option_for
 
 HERE = "https://example.org/join?step=1"
 PROFILE = WebProfile(

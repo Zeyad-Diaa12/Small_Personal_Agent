@@ -16,10 +16,12 @@ from spa_core.config.settings import MAX_USER_SITES
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.reader import PageView, StaleRead
 from spa_core.integrations.browser.session import BrowserSession, BrowserUnavailable
+from spa_core.integrations.browser.veil import Veil
 from spa_core.shared import page_signals as danger
 from spa_core.shared.paths import is_inside, normalize
 from spa_core.shared.text import shield
 from spa_core.shared.urls import host_of, redact, registrable_domain
+from spa_core.storage.web_profile import WebProfile
 from spa_core.tools.base import (
     EffectUnknown,
     ErrorKind,
@@ -37,6 +39,11 @@ IS_DOWNLOAD_LINK = "e => !!e.closest('a[download]')"
 LIVE_NAME = (
     "e => (e.getAttribute('aria-label') || e.innerText || e.value || e.title || '')"
     ".trim().slice(0, 200)"
+)
+HOLDS_TEXT = (  # it is a field, and this is what it holds
+    "(e, text) => (e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && "
+    "!['button', 'submit', 'reset', 'image'].includes(e.type))) && "
+    "e.value.trim().slice(0, 200) === text"
 )
 MAX_WAIT_S = 30
 READ_METHODS = ("GET", "HEAD", "OPTIONS")  # a script's request that changes nothing
@@ -182,12 +189,15 @@ class BrowserRunner:
         allowed_folders: Callable[[], list[str]],
         downloads: Callable[[], Path],
         on_download: Callable[[dict[str, Any]], object],
+        veil: Veil | None = None,
     ) -> None:
         self.session = session
         self.user_sites = user_sites
         self.allowed_folders = allowed_folders
         self.downloads = downloads
         self.on_download = on_download
+        # Knows the user's saved details and hides them (ADR-0077).
+        self.veil = veil or Veil(lambda: WebProfile({}, {}, ""))
         self.vision: Callable[[], bool] = lambda: False
         self.views: dict[int, PageView] = {}
         self.current: PageView | None = None
@@ -241,7 +251,8 @@ class BrowserRunner:
         el = self.element(a.get("n"))
         if el is None or self.current is None:
             return None
-        return danger.kind(el.name, el.submit, self.pays_page())
+        page = reader.as_read(el)
+        return danger.kind(page.name, page.submit, self.pays_page())
 
     def click_kind(self, a: dict[str, Any]) -> str | None:
         if a.get("accept_dialog") is True and self.last_dismissed:
@@ -250,7 +261,7 @@ class BrowserRunner:
 
     def grants(self, a: dict[str, Any]) -> bool:
         el = self.element(a.get("n"))
-        return el is not None and danger.grants(el.name)
+        return el is not None and danger.grants(reader.as_read(el).name)
 
     def option_kind(self, a: dict[str, Any]) -> str | None:
         return danger.kind(str(a.get("option", "")))
@@ -259,7 +270,7 @@ class BrowserRunner:
         el = self.element(a.get("n"))
         if not a.get("submit") or el is None or self.current is None:
             return None
-        return danger.kind(el.submit, "", self.pays_page())
+        return danger.kind(reader.as_read(el).submit, "", self.pays_page())
 
     # ---- element safety guards --------------------------------------------------------------
     def where(self) -> str:
@@ -344,9 +355,28 @@ class BrowserRunner:
 
     def _refresh(self, ctx: BrowserContext) -> PageView:
         page = self.session.page()
-        view = reader.read(page, since=self.views.get(id(page)))
-        self.views[id(page)] = self.current = view
-        return view
+        return self.keep(page, reader.read(page, since=self.views.get(id(page))))
+
+    def look_again(self) -> PageView | None:
+        """The page as it is now, not as it was at the last read; None before the first one."""
+        if self.current is None or not self.session.running:
+            return None
+        try:
+            return self.session.call(self._refresh, timeout=30)
+        except (BrowserUnavailable, TimeoutError, CancelledError, Error) as exc:
+            raise ToolFailed(
+                "Error: SPA's browser could not read the page now. Nothing was typed.",
+                kind="STALE_STATE",
+            ) from exc
+
+    def keep(self, page: Page, view: PageView) -> PageView:
+        """The page as it was read now, with the user's details hidden (ADR-0077)."""
+        self.views[id(page)] = self.current = shown = self.veil.view(view)
+        return shown
+
+    def addresses(self) -> tuple[str, ...]:
+        """Where the text of the page read last comes from."""
+        return (self.current.url, *self.current.frame_urls) if self.current else ()
 
     def guard(self, a: dict[str, Any]) -> reader.Element:
         el = self.element(a.get("n"))
@@ -367,7 +397,12 @@ class BrowserRunner:
         target = reader.locate(page, self.current, int(a["n"]))
         el = self.element(a["n"])
         live = str(target.evaluate(LIVE_NAME) or "")
-        if el is not None and danger.kind(live) not in (None, danger.kind(el.name)):
+        if el is not None and self.veil.holds(el.token) and target.evaluate(HOLDS_TEXT, live):
+            return target  # a field without a label is named by its text, here the user's own
+        if el is not None and danger.kind(live) not in (
+            None,
+            danger.kind(reader.as_read(el).name),
+        ):
             raise StaleRead(el.n, f"its label now reads {live[:80]!r}")
         return target
 
@@ -527,7 +562,7 @@ class BrowserRunner:
         if before is not None and view.epoch != before.epoch:
             self.unconfirmed_fields.clear()
             self.last_unconfirmed_list = None
-        self.views[id(page)] = self.current = view
+        view = self.keep(page, view)
         shown = reader.format_view(view, since=since if diff else None)
         notes, self.notes = self.notes, []
         body = "\n".join([*(x for x in [said] if x), *notes, shown])
@@ -574,7 +609,8 @@ class BrowserRunner:
         by = "spa" if self.session.task_running else "user"
         folder = self.downloads()
         name = Path(download.suggested_filename).name or "download"
-        entry = {"by": by, "site": host_of(download.url), "file": name}
+        shown = self.veil.hide(name, *self.addresses())  # for the log; the file keeps its name
+        entry = {"by": by, "site": host_of(download.url), "file": shown}
         allowed = [Path(f) for f in self.allowed_folders()]
         if by == "spa" and not any(is_inside(normalize(str(folder)), f) for f in allowed):
             download.cancel()
@@ -589,6 +625,7 @@ class BrowserRunner:
         while target.exists():
             target, i = folder / f"{stem} ({i}){suffix}", i + 1
         download.save_as(target)
-        self.on_download({**entry, "file": target.name, "saved": True})
+        saved = self.veil.hide(target.name, *self.addresses())
+        self.on_download({**entry, "file": saved, "saved": True})
         if by == "spa":
             self.notes.append(f"The page downloaded {target}.")

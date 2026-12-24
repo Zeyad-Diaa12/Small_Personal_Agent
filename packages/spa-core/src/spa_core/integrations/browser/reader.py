@@ -100,6 +100,13 @@ class Element:
     invalid: bool = False
     error: str = ""  # the page's own message for this field, at most 160 characters
     input_type: str = ""  # "date", "number", "email", ...
+    # What the page says, when this one is shown with the user's details hidden (ADR-0077).
+    raw: Element | None = field(default=None, compare=False, repr=False)
+
+
+def as_read(el: Element) -> Element:
+    """``el`` as the page has it: to find and judge the control, never to show it."""
+    return el.raw or el
 
 
 @dataclass
@@ -352,7 +359,8 @@ def locate(page: Page, view: PageView, n: int) -> Locator:
     if sum(1 for item in source if item.n == n) > 1:
         raise StaleRead(n, "two elements share this number")
     if not el.token:  # from the accessibility snapshot
-        same = page.get_by_role(el.role, name=el.name, exact=True)  # type: ignore[arg-type]
+        name = as_read(el).name
+        same = page.get_by_role(el.role, name=name, exact=True)  # type: ignore[arg-type]
         if same.count() != el.twins:
             raise StaleRead(n, "the page changed since the read")
         return same.nth(el.nth)

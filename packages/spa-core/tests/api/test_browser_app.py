@@ -113,22 +113,25 @@ def test_cancel_and_the_kill_switch_drop_queued_browser_jobs(
     assert dropped == ["x", "x"]
 
 
-def test_page_downloads_go_to_the_audit_log(
+def test_downloads_and_filled_in_details_go_to_the_audit_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from spa_core.tools.builtin.browser import browser_tools
+    from spa_core.tools.builtin.browser import browser_tools_now
 
     seen: dict = {}
 
     def spy(*args, **kwargs):
         seen.update(kwargs)
-        return browser_tools(*args, **kwargs)
+        return browser_tools_now(*args, **kwargs)
 
-    monkeypatch.setattr("spa_core.app.browser_tools", spy)
+    monkeypatch.setattr("spa_core.app.browser_tools_now", spy)
     app = Application(tmp_path)
     seen["on_download"]({"by": "user", "site": "example.org", "file": "a.pdf", "saved": True})
     last = app.audit.tail()[-1]
     assert last["kind"] == "browser_download" and last["file"] == "a.pdf"
+    seen["on_fill"]({"address": "https://example.org:443", "details": ["email"], "end": "done"})
+    last = app.audit.tail()[-1]
+    assert last["kind"] == "profile_filled" and last["details"] == ["email"]
 
 
 def test_opening_the_window_needs_browser_use_on(tmp_path: Path) -> None:

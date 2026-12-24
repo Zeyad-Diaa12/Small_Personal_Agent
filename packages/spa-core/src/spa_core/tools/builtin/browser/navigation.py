@@ -11,6 +11,7 @@ from playwright.sync_api import BrowserContext, Error, Page
 
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.session import BrowserUnavailable
+from spa_core.integrations.browser.veil import LIVE
 from spa_core.shared.text import shield
 from spa_core.shared.urls import host_of, redact
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
@@ -23,6 +24,26 @@ from spa_core.tools.builtin.browser.runner import (
     url_domain,
 )
 from spa_core.tools.builtin.browser.vision import visual_read
+
+
+def _wait_for_shown(b: BrowserRunner, page: Page, text: str) -> None:
+    """Wait for ``text`` as the model would read it, so waiting is no way to try out a guess."""
+    wanted = " ".join(text.split()).casefold()
+    end = time.monotonic() + MAX_WAIT_S
+    while True:
+        try:
+            said = b.veil.hide(str(page.evaluate(LIVE)["text"]), page.url)
+        except Error:  # the page is loading anew
+            if page.is_closed():
+                raise
+            said = ""
+        if wanted in " ".join(said.split()).casefold():
+            return
+        if time.monotonic() >= end:
+            raise ToolFailed(
+                "Error: timed out waiting for that text.", kind="EXTERNAL_RATE_OR_BLOCK"
+            )
+        page.wait_for_timeout(200)
 
 
 def navigation_tools(
@@ -80,12 +101,17 @@ def navigation_tools(
         )
         explicit = a.get("include_screenshot") is True
         if query and b.current:
+            # The page was searched as the model may see it. While there is something to hide, the
+            # answer to a word that is hidden is the answer to one that is not there.
             found = reader.only(b.current, str(query))
+            if b.veil.on and not found.elements:
+                b.run(lambda page: None, diff=False, retry_read=True)
             if found.elements:
                 shown = shield(reader.format_view(found))
             else:  # a small model guesses numbers when it sees none (v0.2.0 report)
+                what = "" if b.veil.on else f' "{query}"'
                 shown = shield(
-                    f'Nothing matched "{query}"; here is the whole page.\n'
+                    f"Nothing matched{what}; here is the whole page.\n"
                     + reader.format_view(b.current)
                 )
             url = redact(b.current.url)
@@ -141,7 +167,9 @@ def navigation_tools(
         text, seconds = a.get("text"), a.get("seconds")
 
         def act(page: Page) -> None:
-            if text:
+            if text and b.veil.on:
+                _wait_for_shown(b, page, str(text))
+            elif text:
                 page.get_by_text(str(text)).first.wait_for(timeout=MAX_WAIT_S * 1000)
             else:
                 time.sleep(min(max(float(seconds or 1), 0), MAX_WAIT_S))

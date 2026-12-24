@@ -1,0 +1,229 @@
+"""Hiding the user's saved details in everything SPA's browser says (ADR-0077)."""
+
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import quote, quote_plus
+
+import pytest
+from spa_core.integrations.browser import reader
+from spa_core.integrations.browser.reader import Element, PageView
+from spa_core.integrations.browser.veil import Veil
+from spa_core.storage.web_profile import WebProfile
+
+SITE = "https://forms.example.org/join"
+OTHER = "https://news.example.com/"
+SAVED = {
+    "full_name": "Alex Marie Doe",
+    "given_name": "Ali",
+    "email": "alex.doe@example.org",
+    "phone": "+1 555 010 0199",
+    "street": '12 "Old Mill" Example Street, Building 7, Second Entrance, North Side',
+    "city": "Riverton",
+    "birthday": "1990-04-07",
+}
+ANSWERS = {"Dietary needs": "No nuts please", "T-shirt": "XL"}
+
+
+def _el(n: int, role: str, name: str, value: str = "", **more: Any) -> Element:
+    token = more.pop("mark", "")  # the number SPA put on it
+    return Element(n, role, name, value, more.pop("frame", ""), "", token=token, **more)
+
+
+def _veil(details: dict[str, str] | None = None) -> Veil:
+    profile = WebProfile(SAVED if details is None else details, ANSWERS, "r1")
+    return Veil(lambda: profile)
+
+
+def _filled(*details: str, own: tuple[str, ...] = ()) -> Veil:
+    veil = _veil()
+    for i, detail in enumerate(details):
+        veil.filling(f"e:{i + 1}", detail, SAVED[detail], SITE)
+    for i, label in enumerate(own):
+        veil.filling(f"e:{i + 50}", label, ANSWERS[label], SITE)
+    return veil
+
+
+def test_without_a_profile_nothing_changes() -> None:
+    veil = Veil(lambda: WebProfile({}, {}, "r0"))
+    view = PageView("e", SITE, "Join", [_el(1, "textbox", "Email", value="a@b.example")], "Hi")
+    assert not veil.on
+    assert veil.hide("Write to a@b.example", SITE) == "Write to a@b.example"
+    assert veil.view(view) is view
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Signed in as alex.doe@example.org",
+        "ALEX.DOE@Example.ORG",
+        "alex.doe @ example.org",
+        "al\u200bex.d\u00adoe@example.org",
+        f"https://x.example/?q={quote('alex.doe@example.org', safe='')}",
+        f"https://x.example/?q={quote(quote('alex.doe@example.org', safe=''), safe='')}",
+        "/u/%61lex.doe%40example.org/start",
+    ],
+)
+def test_the_email_is_hidden_anywhere_even_before_it_was_filled(said: str) -> None:
+    out = _veil().hide(said, OTHER)
+    assert "(your email)" in out
+    assert "doe" not in out.casefold()
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "+1 555 010 0199", "15550100199", "(555) 010-0199", "555.010.0199", "001 555 0100199",
+        "0555 010 0199", "010-0199", "+1%20555%20010%200199", "%2B15550100199", "٥٥٥٠١٠٠١٩٩",
+        "555\u00a0010\u2011 0199",
+    ],
+)  # fmt: skip
+def test_the_phone_is_hidden_however_it_is_grouped(said: str) -> None:
+    out = _veil().hide(f"Call {said} now", OTHER)
+    assert "(your phone)" in out
+    assert "0199" not in out and "٠١٩٩" not in out
+
+
+def test_a_space_in_an_address_stays_whole() -> None:
+    assert _veil().hide("/?w=Hi%20+1%20555%20010%200199", OTHER) == "/?w=Hi%20(your phone)"
+
+
+def test_a_number_beside_the_phone_does_not_save_it() -> None:
+    assert "0199" not in _veil().hide("Table 4 555 010 0199 12 guests", OTHER)
+    assert _veil().hide("Order 7730021456", OTHER) == "Order 7730021456"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        SAVED["street"], SAVED["street"].upper(), SAVED["street"].replace(",", "\n"),
+        SAVED["street"].replace(" ", "   "), quote_plus(SAVED["street"]), quote(SAVED["street"]),
+        repr(SAVED["street"].replace(",", "\n")), SAVED["street"].replace('"', '\\"'),
+    ],
+)  # fmt: skip
+def test_the_street_is_hidden_with_quotes_line_breaks_and_encoding(said: str) -> None:
+    out = _veil().hide(f"Send to: {said}!", OTHER)
+    assert "(your street)" in out
+    assert "mill" not in out.casefold() and "north" not in out.casefold()
+
+
+@pytest.mark.parametrize("length", [10, 16, 40, 60])
+def test_a_value_cut_short_is_hidden_too(length: int) -> None:
+    cut = SAVED["street"].replace('"', "'")[:length]
+    for text in (f'button "Send to {SAVED["street"][:length]}"', SAVED["street"][:length]):
+        assert "(your street)" in _veil().hide(text, OTHER), (cut, text)
+    assert "alex.doe" not in _veil().hide("Reply to alex.doe@exam", OTHER)
+
+
+def test_other_details_are_hidden_once_filled() -> None:
+    assert "Alex Marie Doe" in _veil().hide("Hello Alex Marie Doe", SITE)
+    veil = _filled("full_name", "birthday", own=("Dietary needs",))
+    out = veil.hide("Hello alex  marie doe, born 07/04/1990 or 4/7/1990. No nuts please!", OTHER)
+    assert out == (
+        "Hello (your full name), born (your birthday) or (your birthday). (your Dietary needs)!"
+    )
+
+
+def test_a_plain_word_is_hidden_only_on_the_site_that_got_it() -> None:
+    veil = _filled("city")
+    assert veil.hide("Shops in RIVERTON", SITE) == "Shops in (your city)"
+    assert veil.hide("Rivertonians", SITE) == "Rivertonians"
+    assert veil.hide("/?place=Riverton&x=1", SITE) == "/?place=(your city)&x=1"
+    assert veil.hide("/?q=Shops%20Riverton%20centre", SITE) == "/?q=Shops%20(your city)%20centre"
+    assert veil.hide("Shops in Riverton", OTHER) == "Shops in Riverton"
+    # Where the text comes from is not known: hidden.
+    assert veil.hide("Shops in Riverton") == "Shops in (your city)"
+
+
+def test_a_short_value_stays_in_running_text_but_not_in_an_address() -> None:
+    veil = _filled("given_name", own=("T-shirt",))
+    assert veil.hide("Alignment, Ali, XL", SITE) == "Alignment, Ali, XL"
+    out = veil.hide("https://forms.example.org/?first=Ali&size=XL#done", SITE)
+    assert out == "https://forms.example.org/?first=(your given name)&size=(your T-shirt)#done"
+
+
+def test_hiding_twice_changes_nothing_more() -> None:
+    profile = WebProfile({"company": "Your Email", "city": "City"}, {}, "r")
+    veil = Veil(lambda: profile)
+    veil.filling("e:1", "company", "Your Email", SITE)
+    veil.filling("e:2", "city", "City", SITE)
+    once = veil.hide("Your Email in City", SITE)
+    assert once == "(your company) in (your city)"
+    assert veil.hide(once, SITE) == once
+
+
+def _view(*elements: Element, **more: Any) -> PageView:
+    return PageView("e", SITE, more.pop("title", "Join"), list(elements), more.pop("text", ""))
+
+
+def test_a_filled_field_reads_as_the_name_of_what_it_holds() -> None:
+    veil = _filled("given_name", "phone")
+    view = veil.view(
+        _view(
+            _el(1, "textbox", "First name", value="Ali", mark="e:1"),
+            _el(2, "textbox", "Phone", value="555-0100 (199)", mark="e:2"),
+            _el(3, "textbox", "Nickname", value="ALI", mark="e:3"),
+            _el(4, "textbox", "Notes", value="Ali was here", mark="e:4"),
+        )
+    )
+    lines = [reader.line(e) for e in view.elements]
+    assert lines[0] == '[1] textbox "First name" = (your given name)'
+    assert lines[1] == '[2] textbox "Phone" = (your phone)'
+    assert lines[2] == '[3] textbox "Nickname" = (your given name)'  # a copy of it
+    assert lines[3].endswith("= Ali was here")
+    assert view.element(1) is view.elements[0]
+
+
+def test_an_emptied_field_and_the_models_own_text_read_as_they_are() -> None:
+    veil = _filled("given_name")
+    empty = _view(_el(1, "textbox", "First name", value="", mark="e:1"))
+    assert veil.view(empty).elements[0].value == ""
+    veil.typed("e:1", "Sam")
+    mine = _view(_el(1, "textbox", "First name", value="Sam", mark="e:1"))
+    assert veil.view(mine).elements[0].value == "Sam"
+    changed = _view(_el(1, "textbox", "First name", value="Al", mark="e:1"))
+    assert veil.view(changed).elements[0].value == "(your given name)"
+
+
+def test_every_text_of_an_element_and_the_page_is_hidden() -> None:
+    mail = SAVED["email"]
+    el = _el(
+        1, "button", f"Send to {mail}", value=mail, frame=mail, submit=mail, near=mail, match=mail,
+        error=f"{mail} is taken", mark="e:9",
+    )  # fmt: skip
+    raw = _view(el, title=f"Hi {mail}", text=f"Line\n{mail}")
+    view = _veil().view(raw)
+    assert mail not in reader.format_view(view)
+    assert mail not in reader.format_view(view, since=_view())
+    shown = view.elements[0]
+    assert mail not in repr(shown) and mail not in repr(view)
+    # Finding and judging the control still use what the page really says.
+    assert reader.as_read(shown) is el
+    assert raw.elements[0] is el and raw.title == f"Hi {mail}"
+
+
+def test_whether_a_page_shows_a_detail() -> None:
+    veil = _filled("given_name")
+    quiet = {"title": "Join", "text": "Alignment", "values": ["Al"], "tokens": {"e:7": "x"}}
+    assert not veil.shows(quiet, SITE)
+    assert veil.shows({**quiet, "tokens": {"e:1": "Ali"}}, SITE)
+    assert not veil.shows({**quiet, "tokens": {"e:1": ""}}, SITE)
+    assert veil.shows({**quiet, "values": ["ali"]}, SITE)
+    assert veil.shows({**quiet, "text": SAVED["phone"]}, OTHER)
+    assert veil.shows({**quiet, "title": SAVED["email"]}, OTHER)
+    assert veil.shows(quiet, f"{OTHER}?m=alex.doe%40example.org")
+
+
+def test_what_was_filled_stays_hidden_after_the_profile_is_cleared() -> None:
+    now = [WebProfile(SAVED, {}, "r1")]
+    veil = Veil(lambda: now[0])
+    veil.filling("e:1", "email", SAVED["email"], SITE)
+    now[0] = WebProfile({}, {}, "r2")
+    assert veil.on
+    assert "alex" not in veil.hide(SAVED["email"], OTHER)
+    assert SAVED["phone"] in veil.hide(SAVED["phone"], OTHER)
+
+
+def test_no_value_in_its_repr() -> None:
+    veil = _filled("email", "city")
+    assert "alex" not in repr(vars(veil)) and "Riverton" not in repr(vars(veil))
