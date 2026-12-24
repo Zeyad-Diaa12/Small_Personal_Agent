@@ -45,7 +45,7 @@ export const DETAIL_FIELDS: readonly DetailFieldDef[] = [
   { key: "company", label: "Company", group: "contact", inputType: "text", placeholder: "Example Corp", autocomplete: "organization" },
   { key: "job_title", label: "Job title", group: "contact", inputType: "text", placeholder: "Designer", autocomplete: "organization-title" },
   { key: "street", label: "Street", group: "address", inputType: "text", placeholder: "12 Oak Street", autocomplete: "address-line1" },
-  { key: "street2", label: "Street 2", group: "address", inputType: "text", placeholder: "Apt 4B", autocomplete: "address-line2" },
+  { key: "street2", label: "Address line 2", group: "address", inputType: "text", placeholder: "Apt 4B", autocomplete: "address-line2" },
   { key: "city", label: "City", group: "address", inputType: "text", placeholder: "Portland", autocomplete: "address-level2" },
   { key: "region", label: "Region", group: "address", inputType: "text", placeholder: "Oregon", autocomplete: "address-level1" },
   { key: "postcode", label: "Postcode", group: "address", inputType: "text", placeholder: "97201", autocomplete: "postal-code", dir: "ltr" },
@@ -69,12 +69,63 @@ export interface ProfileDraft {
   answers: AnswerRow[];
 }
 
+export interface CachedDraft {
+  draft: ProfileDraft;
+  saved: ProfileDraft;
+  revision: string;
+  nextRowId: number;
+  showSeparateNames: boolean;
+}
+
+// In-memory only: keeps unsaved edits when switching Settings tabs. Never written to disk or localStorage.
+let stashedDraft: CachedDraft | null = null;
+
+export function stashDraft(entry: CachedDraft): void {
+  stashedDraft = {
+    draft: cloneDraft(entry.draft),
+    saved: cloneDraft(entry.saved),
+    revision: entry.revision,
+    nextRowId: entry.nextRowId,
+    showSeparateNames: entry.showSeparateNames,
+  };
+}
+
+export function takeStashedDraft(): CachedDraft | null {
+  if (!stashedDraft) return null;
+  const copy: CachedDraft = {
+    draft: cloneDraft(stashedDraft.draft),
+    saved: cloneDraft(stashedDraft.saved),
+    revision: stashedDraft.revision,
+    nextRowId: stashedDraft.nextRowId,
+    showSeparateNames: stashedDraft.showSeparateNames,
+  };
+  return copy;
+}
+
+export function clearStashedDraft(): void {
+  stashedDraft = null;
+}
+
 export function emptyDetails(): Record<DetailKey, string> {
   return Object.fromEntries(DETAIL_FIELDS.map((f) => [f.key, ""])) as Record<DetailKey, string>;
 }
 
 export function emptyDraft(): ProfileDraft {
   return { details: emptyDetails(), answers: [] };
+}
+
+/** Produce a plain deep copy of a ProfileDraft (safe for Svelte `$state.snapshot` inputs). */
+export function cloneDraft(source: ProfileDraft): ProfileDraft {
+  const details = emptyDetails();
+  for (const def of DETAIL_FIELDS) {
+    details[def.key] = String(source.details?.[def.key] ?? "");
+  }
+  const answers: AnswerRow[] = (source.answers ?? []).map((r) => ({
+    id: r.id,
+    label: String(r.label ?? ""),
+    value: String(r.value ?? ""),
+  }));
+  return { details, answers };
 }
 
 /** Convert a server snapshot into an editable draft with stable row ids. */
@@ -107,10 +158,6 @@ export function needsSeparateNameFields(draft: ProfileDraft): boolean {
   return splitNamePreview(full) === null;
 }
 
-function squash(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
-}
-
 function normalizedAnswers(rows: AnswerRow[]): [string, string][] {
   return rows
     .map((r) => [r.label.trim(), r.value.trim()] as [string, string])
@@ -133,14 +180,14 @@ export function isDraftDirty(draft: ProfileDraft, saved: ProfileDraft): boolean 
 export interface PreparedSave {
   details: Record<string, string>;
   answers: Record<string, string>;
-  /** Row id at each 1-based position in `answers`, used to place core errors beside the right row. */
+  /** Row id at each 1-based position in `Object.keys(answers)` as serialized and sent. */
   sentAnswerRowIds: number[];
   fieldErrors: Partial<Record<DetailKey, string>>;
   answerErrors: Record<number, string>;
   formError: string;
 }
 
-/** Build the full save payload expected by `web_profile.save` and catch client-visible row issues. */
+/** Build the full save payload expected by `web_profile.save` and catch issues a JSON object cannot hold. */
 export function prepareSavePayload(draft: ProfileDraft): PreparedSave {
   const details: Record<string, string> = {};
   const fieldErrors: Partial<Record<DetailKey, string>> = {};
@@ -153,36 +200,39 @@ export function prepareSavePayload(draft: ProfileDraft): PreparedSave {
     details[def.key] = value;
   }
 
-  const answers: Record<string, string> = {};
-  const sentAnswerRowIds: number[] = [];
+  const entries: [string, string][] = [];
+  const rowIdByLabel = new Map<string, number>();
   const answerErrors: Record<number, string> = {};
   const seen = new Set<string>();
-  const known = new Set(DETAIL_FIELDS.map((f) => squash(f.key)));
   let formError = "";
 
   for (const row of draft.answers) {
     const label = row.label.trim();
     const value = row.value.trim();
     if (!label && !value) continue;
+    if (!label && value) {
+      answerErrors[row.id] = "Add a label or remove this row.";
+      continue;
+    }
     if (label && !value) {
       answerErrors[row.id] = "Add an answer or remove this row.";
       continue;
     }
     if (label.length > MAX_CHARS || value.length > MAX_CHARS) {
       answerErrors[row.id] = `Keep labels and answers under ${MAX_CHARS} characters.`;
-    } else if (label) {
-      const key = squash(label);
-      if (known.has(key)) {
-        answerErrors[row.id] = "This label is already one of your details above.";
-      } else if (seen.has(key)) {
-        answerErrors[row.id] = "Another answer already uses this label.";
-      } else {
-        seen.add(key);
-      }
+    } else if (seen.has(label)) {
+      answerErrors[row.id] = "Another answer already uses this label.";
+    } else {
+      seen.add(label);
+      rowIdByLabel.set(label, row.id);
+      entries.push([label, value]);
     }
-    answers[label] = value;
-    sentAnswerRowIds.push(row.id);
   }
+
+  // Object.fromEntries defines `__proto__` as a normal own data property instead of mutating prototype.
+  const answers = Object.fromEntries(entries) as Record<string, string>;
+  // JS puts integer-index keys (e.g. "7") before other keys, so map errors using Object.keys(answers).
+  const sentAnswerRowIds = Object.keys(answers).map((k) => rowIdByLabel.get(k) ?? -1);
 
   if (sentAnswerRowIds.length > MAX_ANSWERS) {
     formError = `SPA keeps at most ${MAX_ANSWERS} own answers.`;
@@ -208,7 +258,7 @@ export function mapSaveError(raw: string, sentAnswerRowIds: number[]): MappedSav
   if (answerMatch) {
     const idx = Number(answerMatch[1]) - 1;
     const rowId = sentAnswerRowIds[idx];
-    if (rowId !== undefined) return { answerRowId: rowId, message };
+    if (rowId !== undefined && rowId >= 0) return { answerRowId: rowId, message };
   }
 
   // The core formats detail names as `name.replace("_", " ").capitalize()`.

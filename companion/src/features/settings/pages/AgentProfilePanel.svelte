@@ -2,7 +2,7 @@
   // Settings > Desktop & Apps > Browser > Agent profile (ADR-0077).
   // Kept separate from the Settings Save bar: this profile lives in its own encrypted file
   // and saves only through `web_profile.save` / `web_profile.clear`.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { core } from "../../../core/client.svelte";
   import type { WebProfileSnapshot } from "../../../core/types";
   import Icon from "../../../ui/Icon.svelte";
@@ -10,6 +10,8 @@
     DETAIL_FIELDS,
     MAX_ANSWERS,
     MAX_CHARS,
+    clearStashedDraft,
+    cloneDraft,
     emptyDraft,
     fromServerProfile,
     hasAnyProfileData,
@@ -18,13 +20,14 @@
     needsSeparateNameFields,
     prepareSavePayload,
     splitNamePreview,
+    stashDraft,
+    takeStashedDraft,
     type DetailFieldDef,
     type DetailKey,
     type ProfileDraft,
   } from "../webProfile";
 
   let loading = $state(true);
-  let loadedOnce = false;
   let loadError = $state("");
   let available = $state(true);
   let unreadable = $state(false);
@@ -48,6 +51,9 @@
   let fieldErrors = $state<Partial<Record<DetailKey, string>>>({});
   let answerErrors = $state<Record<number, string>>({});
 
+  let loadedOnce = false;
+  let wasConnected = false;
+
   const dirty = $derived(isDraftDirty(draft, saved));
   const hasSavedData = $derived(hasAnyProfileData(saved));
   const namePreview = $derived(splitNamePreview(draft.details.full_name));
@@ -61,15 +67,20 @@
   const addressFields = DETAIL_FIELDS.filter((f) => f.group === "address");
   const otherFields = DETAIL_FIELDS.filter((f) => f.group === "other");
 
+  function snapshotPlain(source: ProfileDraft): ProfileDraft {
+    return cloneDraft($state.snapshot(source));
+  }
+
   function applySnapshot(snap: WebProfileSnapshot): void {
+    clearStashedDraft();
     available = Boolean(snap.available);
     unreadable = Boolean(snap.unreadable);
     unavailableReason = snap.reason ?? "";
     revision = snap.revision ?? "";
     const parsed = fromServerProfile(snap);
     nextRowId = parsed.answers.reduce((m, r) => Math.max(m, r.id), 0) + 1;
-    saved = structuredClone(parsed);
-    draft = structuredClone(parsed);
+    saved = cloneDraft(parsed);
+    draft = cloneDraft(parsed);
     showSeparateNames = needsSeparateNameFields(parsed);
     conflict = false;
     conflictMessage = "";
@@ -83,11 +94,25 @@
     answerErrors = {};
   }
 
-  function clearSensitiveState(): void {
-    clearTimeout(savedTimer);
-    draft = emptyDraft();
-    saved = emptyDraft();
-    revision = "";
+  async function focusFirstError(field?: DetailKey, answerRowId?: number, message = ""): Promise<void> {
+    if (field === "given_name" || field === "family_name") {
+      showSeparateNames = true;
+    }
+    await tick();
+    let id = "";
+    if (field) {
+      id = `wp-${field}`;
+    } else if (answerRowId !== undefined) {
+      const row = draft.answers.find((r) => r.id === answerRowId);
+      const focusLabel = !row?.label.trim() || /label/i.test(message);
+      id = focusLabel ? `wp-ans-l-${answerRowId}` : `wp-ans-v-${answerRowId}`;
+    }
+    if (!id) return;
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+    }
   }
 
   async function load(): Promise<void> {
@@ -103,16 +128,57 @@
     }
   }
 
-  // Load once when connected; avoid extra requests because the core rate-limits per connection.
+  // Restore any unsaved in-memory draft on mount; otherwise load once from the core.
+  // On reconnect after a drop, reload only when nothing is unsaved so typed edits survive.
   $effect(() => {
-    if (core.connected && !loadedOnce) {
-      loadedOnce = true;
+    const nowConnected = core.connected;
+    if (!loadedOnce) {
+      const cached = takeStashedDraft();
+      if (cached) {
+        loadedOnce = true;
+        wasConnected = nowConnected;
+        available = true;
+        unreadable = false;
+        unavailableReason = "";
+        revision = cached.revision;
+        nextRowId = cached.nextRowId;
+        saved = cloneDraft(cached.saved);
+        draft = cloneDraft(cached.draft);
+        showSeparateNames = cached.showSeparateNames;
+        loading = false;
+        return;
+      }
+      if (nowConnected) {
+        loadedOnce = true;
+        wasConnected = true;
+        void load();
+      }
+      return;
+    }
+    if (nowConnected && !wasConnected && !dirty) {
       void load();
     }
+    wasConnected = nowConnected;
   });
 
   onMount(() => {
-    return () => clearSensitiveState();
+    return () => {
+      clearTimeout(savedTimer);
+      if (available && !unreadable && isDraftDirty($state.snapshot(draft), $state.snapshot(saved))) {
+        stashDraft({
+          draft: snapshotPlain(draft),
+          saved: snapshotPlain(saved),
+          revision,
+          nextRowId,
+          showSeparateNames,
+        });
+      } else {
+        clearStashedDraft();
+      }
+      draft = emptyDraft();
+      saved = emptyDraft();
+      revision = "";
+    };
   });
 
   function onDetailInput(key: DetailKey, value: string): void {
@@ -157,9 +223,12 @@
   }
 
   function discard(): void {
-    draft = structuredClone(saved);
-    showSeparateNames = needsSeparateNameFields(saved);
+    clearStashedDraft();
+    draft = snapshotPlain(saved);
+    showSeparateNames = needsSeparateNameFields(draft);
     confirmDelete = false;
+    conflict = false;
+    conflictMessage = "";
     clearErrors();
   }
 
@@ -169,15 +238,14 @@
     clearErrors();
     savedBanner = false;
 
-    const prepared = prepareSavePayload(draft);
-    if (
-      prepared.formError ||
-      Object.keys(prepared.fieldErrors).length > 0 ||
-      Object.keys(prepared.answerErrors).length > 0
-    ) {
+    const prepared = prepareSavePayload($state.snapshot(draft));
+    const firstField = DETAIL_FIELDS.find((f) => prepared.fieldErrors[f.key])?.key;
+    const firstRowId = draft.answers.find((r) => prepared.answerErrors[r.id])?.id;
+    if (prepared.formError || firstField || firstRowId !== undefined) {
       formError = prepared.formError;
       fieldErrors = prepared.fieldErrors;
       answerErrors = prepared.answerErrors;
+      await focusFirstError(firstField, firstRowId, firstRowId !== undefined ? prepared.answerErrors[firstRowId] : "");
       return;
     }
 
@@ -201,8 +269,10 @@
         conflictMessage = mapped.message;
       } else if ("field" in mapped) {
         fieldErrors = { ...fieldErrors, [mapped.field]: mapped.message };
+        await focusFirstError(mapped.field);
       } else if ("answerRowId" in mapped) {
         answerErrors = { ...answerErrors, [mapped.answerRowId]: mapped.message };
+        await focusFirstError(undefined, mapped.answerRowId, mapped.message);
       } else {
         formError = mapped.form;
       }
@@ -287,14 +357,6 @@
     <p class="note help">
       Common words, such as a city or a first name, stay readable when a page shows them itself.
     </p>
-
-    {#if conflict}
-      <div class="callout warn wp-conflict" role="alert">
-        <span class="glyph" aria-hidden="true">!</span>
-        <span>{conflictMessage || "The profile was changed in another window. Open it again first."}</span>
-        <button type="button" class="ghost" onclick={() => load()}>Load again</button>
-      </div>
-    {/if}
 
     <form class="wp-form" onsubmit={save} novalidate>
       <fieldset class="wp-group">
@@ -412,6 +474,14 @@
       <p class="never-note">
         Never put passwords or card numbers here. SPA leaves those fields to you.
       </p>
+
+      {#if conflict}
+        <div class="callout warn wp-conflict" role="alert">
+          <span class="glyph" aria-hidden="true">!</span>
+          <span>{conflictMessage || "The profile was changed in another window. Open it again first."} Loading again drops what you typed here.</span>
+          <button type="button" class="ghost" onclick={() => load()}>Load again</button>
+        </div>
+      {/if}
 
       {#if formError}
         <p class="note err" role="alert">{formError}</p>
