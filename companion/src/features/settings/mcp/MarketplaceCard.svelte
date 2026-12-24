@@ -22,6 +22,9 @@
     openKeyCard,
     keyValue,
     disconnecting,
+    savedServer,
+    ownAppDrafts,
+    onOwnAppDraftChange,
     onShowKeyCard,
     onKeyValueChange,
     onClearLiveError,
@@ -41,6 +44,9 @@
     openKeyCard: string | null;
     keyValue: string;
     disconnecting: Record<string, boolean>;
+    savedServer?: { client_id?: string; scopes?: string[] };
+    ownAppDrafts?: Record<string, { client_id: string; scopes: string[] }>;
+    onOwnAppDraftChange?: (entry: MarketplaceEntry, draft: { client_id: string; scopes: string[] }) => void;
     onShowKeyCard: (entry?: MarketplaceEntry) => void;
     onKeyValueChange: (value: string) => void;
     onClearLiveError: (entry: MarketplaceEntry) => void;
@@ -223,6 +229,9 @@
       <OwnAppSetupForm
         {entry}
         hasAppSecret={Boolean(entry.has_app_secret)}
+        {savedServer}
+        rememberedDraft={ownAppDrafts?.[credentialTarget(entry)]}
+        onDraftChange={(d) => onOwnAppDraftChange?.(entry, d)}
         {onLookUpAuthServer}
         onConnect={(target, input) => onConnect(target, input)}
         onCancel={() => { closeForm(); onClearLiveError(entry); }}
@@ -252,6 +261,9 @@
       <OwnAppSetupForm
         {entry}
         hasAppSecret={Boolean(entry.has_app_secret)}
+        {savedServer}
+        rememberedDraft={ownAppDrafts?.[credentialTarget(entry)]}
+        onDraftChange={(d) => onOwnAppDraftChange?.(entry, d)}
         {onLookUpAuthServer}
         onConnect={(target, input) => onConnect(target, input)}
         onCancel={closeForm}

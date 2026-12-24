@@ -5,6 +5,7 @@
   import { safeHttpsUrl, type MarketplaceEntry } from "../mcpMarketplace";
   import {
     createLookupTracker,
+    initialOwnAppDraft,
     parseScopes,
     type AuthServerInfo,
     type ConnectFormInput,
@@ -18,6 +19,9 @@
   let {
     entry,
     hasAppSecret = false,
+    savedServer,
+    rememberedDraft,
+    onDraftChange,
     onLookUpAuthServer,
     onConnect,
     onCancel,
@@ -26,6 +30,9 @@
   }: {
     entry: MarketplaceEntry;
     hasAppSecret?: boolean;
+    savedServer?: { client_id?: string; scopes?: string[] };
+    rememberedDraft?: { client_id: string; scopes: string[] };
+    onDraftChange?: (draft: { client_id: string; scopes: string[] }) => void;
     onLookUpAuthServer: (url: string) => Promise<AuthServerInfo>;
     onConnect: (entry: MarketplaceEntry, input: ConnectFormInput) => Promise<void>;
     onCancel: () => void;
@@ -45,20 +52,31 @@
   let lookupInfo = $state<AuthServerInfo | null>(null);
   let lookupError = $state("");
 
-  // Initialize prefilled scopes when the form opens for this entry (and clear any prior secret).
+  // Initialize from remembered non-secret draft -> saved server -> catalog entry defaults.
   $effect(() => {
     const key = `${entry.source}:${entry.id}:${entry.url}`;
     if (initializedFor !== key) {
       tracker.cancel();
       initializedFor = key;
-      clientId = "";
+      const seed = initialOwnAppDraft(entry, savedServer, rememberedDraft);
+      clientId = seed.client_id;
       secret = "";
-      scopesText = (entry.scopes ?? []).join("\n");
+      scopesText = seed.scopes.join("\n");
       lookingUp = false;
       lookupInfo = null;
       lookupError = "";
     }
   });
+
+  function updateClientId(next: string): void {
+    clientId = next;
+    onDraftChange?.({ client_id: next, scopes: parseScopes(scopesText).scopes });
+  }
+
+  function updateScopesText(next: string): void {
+    scopesText = next;
+    onDraftChange?.({ client_id: clientId, scopes: parseScopes(next).scopes });
+  }
 
   onDestroy(() => {
     tracker.cancel();
@@ -110,6 +128,7 @@
     const typedSecret = secret;
     secret = ""; // clear as soon as sent
     const info = lookupInfo;
+    onDraftChange?.({ client_id: clientId.trim(), scopes: parsedScopes.scopes });
     await onConnect(entry, {
       client_id: clientId.trim(),
       secret: typedSecret,
@@ -137,7 +156,7 @@
         id={`own-scopes-${entry.id}`}
         value={scopesText}
         offered={lookupInfo?.scopes_offered ?? []}
-        onChange={(next) => (scopesText = next)}
+        onChange={updateScopesText}
       />
     </li>
 
@@ -154,7 +173,8 @@
             autocomplete="off"
             spellcheck="false"
             placeholder="Paste client ID"
-            bind:value={clientId}
+            value={clientId}
+            oninput={(e) => updateClientId(e.currentTarget.value)}
           />
         </label>
         <OwnAppSecretField

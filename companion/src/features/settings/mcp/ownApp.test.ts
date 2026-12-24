@@ -11,6 +11,7 @@ const {
   createLookupTracker,
   filterOfferedScopes,
   friendlyAuthError,
+  initialOwnAppDraft,
   isCrossSite,
   parseScopes,
   patchOneServer,
@@ -304,6 +305,35 @@ const twoKeyParams = buildConnectParams(
   { secret: "k1", second_secret: "k2" },
 );
 eq(twoKeyParams, { catalog_id: "dual", secret: "k1", second_secret: "k2" }, "two-key entry sends both secrets");
+
+// Marketplace own-app draft seeding: remembered draft > saved server > catalog entry
+eq(
+  initialOwnAppDraft(
+    { scopes: ["catalog:read"] },
+    undefined,
+    undefined,
+  ),
+  { client_id: "", scopes: ["catalog:read"] },
+  "fresh entry uses catalog scopes",
+);
+eq(
+  initialOwnAppDraft(
+    { scopes: ["catalog:read"] },
+    { client_id: "saved-cid", scopes: ["saved:read"] },
+    undefined,
+  ),
+  { client_id: "saved-cid", scopes: ["saved:read"] },
+  "already-saved entry starts with saved client_id and scopes",
+);
+eq(
+  initialOwnAppDraft(
+    { scopes: ["catalog:read"] },
+    { client_id: "saved-cid", scopes: ["saved:read"] },
+    { client_id: "draft-cid", scopes: ["draft:read"] },
+  ),
+  { client_id: "draft-cid", scopes: ["draft:read"] },
+  "remembered non-secret draft survives failed sign-in",
+);
 
 // Plain-word errors
 eq(

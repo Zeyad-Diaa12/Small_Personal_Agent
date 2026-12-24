@@ -25,6 +25,9 @@
     openKeyCard,
     keyValue,
     disconnecting,
+    serversById,
+    ownAppDrafts,
+    onOwnAppDraftChange,
     onSearchChange,
     onCategoryChange,
     onRegistrySearch,
@@ -60,6 +63,9 @@
     openKeyCard: string | null;
     keyValue: string;
     disconnecting: Record<string, boolean>;
+    serversById: Map<string, any>;
+    ownAppDrafts: Record<string, { client_id: string; scopes: string[] }>;
+    onOwnAppDraftChange: (entry: MarketplaceEntry, draft: { client_id: string; scopes: string[] }) => void;
     onSearchChange: (value: string) => void;
     onCategoryChange: (id: string) => void;
     onRegistrySearch: () => Promise<void>;
@@ -124,6 +130,9 @@
     {openKeyCard}
     {keyValue}
     {disconnecting}
+    {serversById}
+    {ownAppDrafts}
+    {onOwnAppDraftChange}
     onRetry={onRegistryRetry}
     onClear={onRegistryClear}
     {onShowKeyCard}
@@ -179,6 +188,9 @@
             {openKeyCard}
             {keyValue}
             {disconnecting}
+            savedServer={entry.server_id ? serversById.get(entry.server_id) : undefined}
+            {ownAppDrafts}
+            {onOwnAppDraftChange}
             {onShowKeyCard}
             {onKeyValueChange}
             {onClearLiveError}
@@ -208,6 +220,9 @@
               {openKeyCard}
               {keyValue}
               {disconnecting}
+              savedServer={entry.server_id ? serversById.get(entry.server_id) : undefined}
+              {ownAppDrafts}
+              {onOwnAppDraftChange}
               {onShowKeyCard}
               {onKeyValueChange}
               {onClearLiveError}

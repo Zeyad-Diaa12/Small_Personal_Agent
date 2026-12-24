@@ -16,6 +16,9 @@
     openKeyCard,
     keyValue,
     disconnecting,
+    serversById,
+    ownAppDrafts,
+    onOwnAppDraftChange,
     onRetry,
     onClear,
     onShowKeyCard,
@@ -40,6 +43,9 @@
     openKeyCard: string | null;
     keyValue: string;
     disconnecting: Record<string, boolean>;
+    serversById: Map<string, any>;
+    ownAppDrafts: Record<string, { client_id: string; scopes: string[] }>;
+    onOwnAppDraftChange: (entry: MarketplaceEntry, draft: { client_id: string; scopes: string[] }) => void;
     onRetry: () => Promise<void>;
     onClear: () => void;
     onShowKeyCard: (entry?: MarketplaceEntry) => void;
@@ -82,6 +88,9 @@
             {openKeyCard}
             {keyValue}
             {disconnecting}
+            savedServer={entry.server_id ? serversById.get(entry.server_id) : undefined}
+            {ownAppDrafts}
+            {onOwnAppDraftChange}
             {onShowKeyCard}
             {onKeyValueChange}
             {onClearLiveError}

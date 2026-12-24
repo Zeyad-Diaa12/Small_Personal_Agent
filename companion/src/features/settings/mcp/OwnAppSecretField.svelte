@@ -62,29 +62,34 @@
 
 <div class="secret-field">
   <div class="secret-head">
-    <label for={id}>
-      {label}
-      <small>{required ? "required" : "optional"}</small>
-    </label>
     {#if hasSaved && !replacing}
+      <span class="secret-title">
+        {label}
+        <small>{required ? "required" : "optional"}</small>
+      </span>
       <span class="chip ok">Saved</span>
+    {:else}
+      <label for={id}>
+        {label}
+        <small>{required ? "required" : "optional"}</small>
+      </label>
     {/if}
   </div>
 
   {#if hasSaved && !replacing}
     {#if confirmingRemove}
       <div class="confirm-rm" role="alert">
-        <span>Remove the saved client secret?</span>
+        <span>Remove the saved {label.toLowerCase()}?</span>
         <div class="rm-actions">
           <button type="button" class="ghost" disabled={busy} onclick={() => (confirmingRemove = false)}>Cancel</button>
-          <button type="button" class="danger" disabled={busy} onclick={confirmDelete}>{busy ? "Removing…" : "Remove"}</button>
+          <button type="button" class="danger" aria-label={`Confirm remove ${label.toLowerCase()}`} disabled={busy} onclick={confirmDelete}>{busy ? "Removing…" : "Remove"}</button>
         </div>
       </div>
     {:else}
       <div class="saved-actions">
-        <button type="button" class="ghost" disabled={busy} onclick={() => { value = ""; replacing = true; }}>Replace</button>
+        <button type="button" class="ghost" aria-label={`Replace ${label.toLowerCase()}`} disabled={busy} onclick={() => { value = ""; replacing = true; }}>Replace</button>
         {#if onDeleteDirect}
-          <button type="button" class="ghost" disabled={busy} onclick={() => (confirmingRemove = true)}>Remove</button>
+          <button type="button" class="ghost" aria-label={`Remove ${label.toLowerCase()}`} disabled={busy} onclick={() => (confirmingRemove = true)}>Remove</button>
         {/if}
       </div>
     {/if}
@@ -114,8 +119,8 @@
 <style>
   .secret-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .secret-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .secret-head label { display: flex; flex-direction: row; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink); }
-  .secret-head label small { font-weight: 400; color: var(--muted); }
+  .secret-head label, .secret-title { display: flex; flex-direction: row; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink); }
+  .secret-head label small, .secret-title small { font-weight: 400; color: var(--muted); font-size: 12px; }
   .input-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .input-row input { flex: 1 1 200px; min-width: 0; }
   .saved-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -282,6 +282,25 @@ export function createLookupTracker(): {
   };
 }
 
+/** Seed a marketplace own-app form: remembered draft after a failed try, else saved server, else entry defaults.
+ * Never holds a client secret. */
+export function initialOwnAppDraft(
+  entry: { scopes?: readonly string[] },
+  savedServer: { client_id?: string; scopes?: readonly string[] } | undefined,
+  remembered: { client_id: string; scopes: readonly string[] } | undefined,
+): { client_id: string; scopes: string[] } {
+  if (remembered) {
+    return { client_id: remembered.client_id, scopes: [...remembered.scopes] };
+  }
+  if (savedServer) {
+    return {
+      client_id: savedServer.client_id ?? "",
+      scopes: [...(savedServer.scopes ?? entry.scopes ?? [])],
+    };
+  }
+  return { client_id: "", scopes: [...(entry.scopes ?? [])] };
+}
+
 /** Build the JSON-RPC params for `mcp.connect` without retaining empty secret fields. */
 export function buildConnectParams(
   entry: Pick<

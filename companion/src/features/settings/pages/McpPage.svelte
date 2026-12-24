@@ -58,6 +58,8 @@
   let openKeyCard = $state<string | null>(null);
   let keyValue = $state("");
   let disconnecting = $state<Record<string, boolean>>({});
+  // Remembers only client_id and scopes across failed marketplace setups (never the secret).
+  let ownAppDrafts = $state<Record<string, { client_id: string; scopes: string[] }>>({});
 
   // Opt-in official MCP Registry search state
   let registryQuery = $state("");
@@ -217,6 +219,7 @@
     try {
       await core.request("mcp.disconnect", { server: sid });
       delete liveConnect[normalizeUrl(entry.url)];
+      delete ownAppDrafts[credentialTarget(entry)];
       await refreshConnections();
       store.flash(`Disconnected ${entry.name}`);
     } catch (e) {
@@ -310,16 +313,11 @@
   }
 
   async function setAppSecret(serverId: string, secret: string): Promise<boolean> {
-    try {
-      await core.request("mcp.set_app_secret", { server_id: serverId, secret });
-      await loadSecrets();
-      await loadCatalog();
-      store.flash("Client secret saved");
-      return true;
-    } catch (e) {
-      message[serverId] = String((e as Error).message ?? e);
-      return false;
-    }
+    await core.request("mcp.set_app_secret", { server_id: serverId, secret });
+    await loadSecrets();
+    await loadCatalog();
+    store.flash("Client secret saved");
+    return true;
   }
 
   async function deleteAppSecret(serverId: string): Promise<void> {
@@ -477,6 +475,9 @@
         }
         if (p.state === "done") {
           delete liveConnect[norm];
+          for (const key of Object.keys(ownAppDrafts)) {
+            if (normalizeUrl(JSON.parse(key)[2] ?? "") === norm) delete ownAppDrafts[key];
+          }
           if (p.server_id) {
             if (rowId && rowId !== p.server_id) {
               delete expanded[rowId];
@@ -598,6 +599,11 @@
   {openKeyCard}
   {keyValue}
   {disconnecting}
+  serversById={saved}
+  {ownAppDrafts}
+  onOwnAppDraftChange={(entry, draft) => {
+    ownAppDrafts = { ...ownAppDrafts, [credentialTarget(entry)]: draft };
+  }}
   onSearchChange={(v) => (search = v)}
   onCategoryChange={(id) => (activeCategory = id)}
   onRegistrySearch={() => { registryQuery = search.trim(); return runRegistrySearch(); }}
