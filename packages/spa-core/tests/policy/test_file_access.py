@@ -540,6 +540,7 @@ def test_a_typed_path_opens_neither_its_folder_nor_a_neighbour(
         assert _read(check, tools, other, root, user_words=words).action == "ask", words
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="a drive letter ends the path before it")
 def test_a_folder_typed_beside_a_longer_name_still_passes(check, tools, root, tmp_path) -> None:
     base = tmp_path / "elsewhere" / "dev"
     app, old = _file(base / "app" / "x.txt"), _file(base / "app two" / "x.txt")

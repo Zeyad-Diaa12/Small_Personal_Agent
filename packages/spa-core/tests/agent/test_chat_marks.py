@@ -3,6 +3,7 @@ Commands run only inside temporary folders."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +113,7 @@ def test_a_move_the_user_did_not_name_still_asks_after_outside_text(
     assert decision.action == action
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere these are two files")
 def test_a_case_only_rename_is_not_an_unrequested_copy(tools, check, tmp_path: Path) -> None:
     (tmp_path / "Report.txt").write_text("figures", encoding="utf-8")
     move = {"source": str(tmp_path / "Report.txt"), "destination": str(tmp_path / "report.txt")}
