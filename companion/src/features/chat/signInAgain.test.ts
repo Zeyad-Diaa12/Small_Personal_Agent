@@ -11,7 +11,7 @@ const nodeModule = "node:module";
 );
 const load = (rel: string) => import(new URL(rel, import.meta.url).href);
 const { replay } = (await load("../../core/transcript.ts")) as typeof import("../../core/transcript");
-const { lookUpService, requestBefore, signInLook, withoutSignInRepeats } = (await load(
+const { requestBefore, signInLook, watchService, withoutSignInRepeats } = (await load(
   "./signInAgain.ts",
 )) as typeof import("./signInAgain");
 
@@ -52,14 +52,92 @@ eq(signInLook(hub, [{ ...server, id: "s-2" }], {}), "gone", "the same name under
 // A service that takes a key has nothing to sign in to, connected or not.
 eq(signInLook(hub, [{ ...server, auth: "none" }], { Hub: { state: "connected" } }), "key", "a key");
 
-// Looked up in the core's settings and state.
-const asked: string[] = [];
-const request = async (method: string) => {
-  asked.push(method);
-  return method === "settings.get" ? { mcp_servers: [server] } : { mcp: { Hub: { state: "sign_in" } } };
-};
-eq(await lookUpService(request, hub), "sign_in", "looked up");
-eq(asked.sort(), ["settings.get", "state.get"], "from settings and state");
+/** A core that holds what settings.get and state.get answer, and sends events. */
+function fakeCore() {
+  const listeners = new Set<(method: string, params: any) => void>();
+  const tick = () => new Promise((done) => setTimeout(done, 0));
+  const core = {
+    servers: [server] as (typeof server)[],
+    mcp: { Hub: { state: "sign_in" } } as Record<string, { state: string }>,
+    request: async (method: string) => {
+      const answer = method === "settings.get" ? { mcp_servers: core.servers } : { mcp: core.mcp };
+      await tick();
+      return answer;
+    },
+    onEvent: (fn: (method: string, params: any) => void) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    },
+    send: (method: string, params: any = {}) => listeners.forEach((fn) => fn(method, params)),
+    async emit(method: string, params: any = {}) {
+      core.send(method, params);
+      await tick();
+      await tick();
+    },
+  };
+  return core;
+}
+const done = { server_id: "s-1", state: "done" };
+
+// The core's own order after a sign-in: "done", then an empty state while it connects again,
+// then connected. "Signed in" holds all the way.
+const core = fakeCore();
+let seen = "";
+const watching = watchService(hub, core, (view) => (seen = view.look));
+await watching.read();
+eq(seen, "sign_in", "looked up");
+await core.emit("mcp.sign_in", { ...done, server_id: "s-2" });
+eq(seen, "sign_in", "another service's sign-in");
+await core.emit("mcp.sign_in", done);
+eq(seen, "signed_in", "done, the state not yet changed");
+core.mcp = {};
+await core.emit("mcp.tools_changed");
+eq(seen, "signed_in", "connecting again");
+core.mcp = { Hub: { state: "connected" } };
+await core.emit("mcp.connected");
+eq(seen, "signed_in", "connected");
+
+// It is taken back when the core says the sign-in ended again, or the service is off or gone.
+core.mcp = { Hub: { state: "sign_in" } };
+await core.emit("mcp.error", { sign_in: "s-1" });
+eq(seen, "sign_in", "ended again");
+core.mcp = {};
+await core.emit("mcp.tools_changed");
+eq(seen, "sign_in", "and stays so while connecting");
+await core.emit("mcp.sign_in", done);
+core.servers = [{ ...server, enabled: false }];
+await core.emit("settings.changed");
+eq(seen, "off", "turned off after signing in");
+core.servers = [];
+await core.emit("settings.changed");
+eq(seen, "gone", "removed after signing in");
+
+// An answer asked for before the sign-in finished, arriving after it, changes nothing.
+core.servers = [server];
+core.mcp = { Hub: { state: "sign_in" } };
+core.send("settings.changed");
+await core.emit("mcp.sign_in", done);
+eq(seen, "signed_in", "a late answer");
+watching.stop();
+core.servers = [];
+await core.emit("settings.changed");
+eq(seen, "signed_in", "stopped");
+
+// Signed in before the card was there (while the closing note was saved): connected says so.
+const early = fakeCore();
+early.mcp = {};
+let late = "";
+await watchService(hub, early, (view) => (late = view.look)).read();
+eq(late, "sign_in", "not connected yet");
+early.mcp = { Hub: { state: "connected" } };
+await early.emit("mcp.connected");
+eq(late, "signed_in", "connected");
+
+// A service account signs in without a browser.
+const robot = fakeCore();
+robot.servers = [{ ...server, auth: "service" }];
+eq((await watchService(hub, robot, () => {}).read())?.browser, false, "service account");
+eq((await watchService(hub, fakeCore(), () => {}).read())?.browser, true, "browser sign-in");
 
 // A saved chat that is opened again keeps what the card needs, and the message of its own task.
 const cardIn = (chat: ChatItem[]) => chat.find((c) => c.end?.kind === "auth_expired")!;
@@ -80,5 +158,18 @@ for (const order of [[...events, failedLine], [...events.slice(0, 3), failedLine
 eq(errors(withoutSignInRepeats(replay([failedLine]))).length, 1, "no card");
 const other = { ...failedLine, params: { ...failedLine.params, server: "Other", sign_in: "s-9" } };
 eq(errors(withoutSignInRepeats(replay([...events, other]))).length, 2, "another service");
+
+// The closing note is written by code and names things as the user typed them, so it is shown as
+// typed: a name that looks like a link or like bold never becomes one.
+const linked = "Hub **one** [open](https://example.org/x)";
+const note = `SPA stopped before finishing. The sign-in to ${linked} has ended.`;
+const named = events.map((e) => (e.method === "agent.message" ? { ...e, params: { ...e.params, text: note } } : e));
+const replies = (chat: ChatItem[]) => chat.filter((c) => c.kind === "agent").map((c) => [c.text, c.plain ?? false]);
+eq(replies(replay(named)), [[note, true]], "the note, as typed");
+const stopped = [...named.slice(0, 4), { method: "task.cancelled", params: { task_id: "t1" }, time: 5 }];
+eq(replies(replay(stopped)), [[note, true]], "of a stopped task too");
+const answered = { method: "task.completed", params: { task_id: "t0", answer: "**Two** rows." }, time: 0 };
+const failedLater = [answered, events[0], events[4]];
+eq(replies(replay(failedLater)), [["**Two** rows.", false]], "an earlier answer keeps its Markdown");
 
 console.log("# signInAgain: all tests passed");

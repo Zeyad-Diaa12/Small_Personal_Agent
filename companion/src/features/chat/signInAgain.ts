@@ -11,18 +11,66 @@ export interface ServiceRow {
 }
 export type ServiceStates = Record<string, { state?: string } | undefined>;
 export type SignInLook = "sign_in" | "key" | "signed_in" | "off" | "gone";
+export interface ServiceView {
+  look: SignInLook;
+  /** Signing in opens a browser; a service account does it without one. */
+  browser: boolean;
+}
+export interface ServiceSource {
+  request: (method: string) => Promise<any>;
+  onEvent: (fn: (method: string, params: any) => void) => () => void;
+}
 
-export function signInLook(reconnect: Reconnect, servers: readonly ServiceRow[], states: ServiceStates): SignInLook {
+/** ``signedIn``: a sign-in was seen to finish. The core empties the service's state while it
+ * connects again, so only a state that says otherwise takes that back. */
+export function signInLook(
+  reconnect: Reconnect,
+  servers: readonly ServiceRow[],
+  states: ServiceStates,
+  signedIn = false,
+): SignInLook {
   const server = servers.find((s) => s.id === reconnect.server_id);
   if (!server) return "gone";
   if (server.enabled === false) return "off";
   if ((server.auth ?? "none") === "none") return "key"; // there is nothing to sign in to
-  return states[server.name]?.state === "connected" ? "signed_in" : "sign_in";
+  const state = states[server.name]?.state;
+  return state === "connected" || (signedIn && state !== "sign_in") ? "signed_in" : "sign_in";
 }
 
-export async function lookUpService(request: (method: string) => Promise<any>, reconnect: Reconnect): Promise<SignInLook> {
-  const [settings, state] = await Promise.all([request("settings.get"), request("state.get")]);
-  return signInLook(reconnect, settings?.mcp_servers ?? [], state?.mcp ?? {});
+/** Keeps ``show`` up to date for the chat's card and the HUD. */
+export function watchService(reconnect: Reconnect, source: ServiceSource, show: (view: ServiceView) => void) {
+  let signedIn = false;
+  let browser = true;
+  let latest = 0; // an older answer that arrives late is dropped
+
+  async function read(): Promise<ServiceView | null> {
+    const mine = ++latest;
+    try {
+      const [settings, state] = await Promise.all([source.request("settings.get"), source.request("state.get")]);
+      if (mine !== latest) return null;
+      const servers: ServiceRow[] = settings?.mcp_servers ?? [];
+      browser = servers.find((s) => s.id === reconnect.server_id)?.auth !== "service";
+      const view = { look: signInLook(reconnect, servers, state?.mcp ?? {}, signedIn), browser };
+      show(view);
+      return view;
+    } catch {
+      return null; // the core is not reachable: keep what is shown
+    }
+  }
+
+  const stop = source.onEvent((method, p) => {
+    if (method === "mcp.sign_in" && p?.server_id === reconnect.server_id && p.state === "done") {
+      signedIn = true;
+      latest++; // the state read now is still the one from before the sign-in
+      show({ look: "signed_in", browser });
+    } else if (method === "mcp.error" && p?.sign_in === reconnect.server_id) {
+      signedIn = false;
+      void read();
+    } else if (method === "settings.changed" || method === "mcp.connected" || method === "mcp.tools_changed") {
+      void read();
+    }
+  });
+  return { read, stop };
 }
 
 /** The message whose task ended at ``item``: offered to be written again, never sent. */

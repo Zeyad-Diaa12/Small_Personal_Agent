@@ -87,9 +87,13 @@
     }
   }
 
+  let lastTop = 0;
   function onScroll() {
     if (!log) return;
-    awayFromBottom = log.scrollHeight - log.scrollTop - log.clientHeight > 64;
+    // Only going up leaves the bottom: SPA's own scroll on its way down does not.
+    if (log.scrollHeight - log.scrollTop - log.clientHeight <= 64) awayFromBottom = false;
+    else if (log.scrollTop < lastTop) awayFromBottom = true;
+    lastTop = log.scrollTop;
   }
 
   function jumpToBottom() {
@@ -97,14 +101,17 @@
     awayFromBottom = false;
   }
 
+  /** Stays on the newest, unless the user has scrolled up to read. */
+  function keepBottom() {
+    if (!awayFromBottom) log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+  }
+
   $effect(() => {
     core.chat.length;
     core.approvals.length;
     core.waiting;
     core.busy;
-    tick().then(() => {
-      if (!awayFromBottom) log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" });
-    });
+    tick().then(keepBottom);
   });
 </script>
 
@@ -170,6 +177,8 @@
                 Summarize this update
               </button>
             {/if}
+          {:else if item.plain}
+            <div class="outside-text" dir="auto">{item.text}</div>
           {:else}
             {@const parts = splitLeadingNotice(item.text)}
             {#if parts.notice}
@@ -217,7 +226,7 @@
       </div>
     {:else if row.item.kind === "error" && row.item.end?.reconnect}
       <SignInCard reconnect={row.item.end.reconnect} why={row.item.end.why}
-        message={requestBefore(core.chat, row.item)} {onrewrite} />
+        message={requestBefore(core.chat, row.item)} {onrewrite} onresize={keepBottom} />
     {:else if row.item.kind === "error"}
       <div class="msg error" role="alert">
         <b>{row.item.text}</b>

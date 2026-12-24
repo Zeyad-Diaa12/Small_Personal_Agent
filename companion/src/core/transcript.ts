@@ -5,6 +5,13 @@ import { explain } from "./errors";
 import { ending, sanitizeToolArgs, summarizeToolCall } from "../features/chat/format";
 import type { ChatItem, LearningSuggestion, SkillDraft, TaskReport, UndoResult } from "./types";
 
+/** The reply before a failed or stopped end is the closing note (ADR-0075). Code writes it and
+ * names things as the user typed them, so it is shown as typed, not as Markdown. */
+function plainNote(chat: ChatItem[]): void {
+  const last = chat.at(-1);
+  if (last?.kind === "agent" && !last.noticeSource && !last.end) last.plain = true;
+}
+
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
 export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date.now()): void {
   const add = (item: Omit<ChatItem, "time">) => chat.push({ ...item, time });
@@ -98,11 +105,13 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       }
       break;
     case "task.failed": {
+      plainNote(chat);
       const why = explain(p.error);
       add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw, ...ending(p) });
       break;
     }
     case "task.cancelled":
+      plainNote(chat);
       add({ kind: "info", text: "Cancelled.", ...ending(p) });
       break;
     case "agent.stopped":
