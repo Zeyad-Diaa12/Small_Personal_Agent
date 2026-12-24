@@ -6,6 +6,7 @@ classic controls (ADR-0038), and keys can answer it."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from collections.abc import Callable
@@ -54,7 +55,9 @@ def read(driver: CuaDriver, args: dict[str, Any], raw: dict[str, Any], call: Rea
         if driver.settle:
             time.sleep(driver.settle * 3)
         if not any(own(window, pid)) and not _silent(raw):
-            raw = json.loads(call(args))
+            # When this look fails, the first read stands: it is no reason for a repair.
+            with contextlib.suppress(Exception):
+                raw = json.loads(call(args))
             if _shows(raw):
                 driver.readable(window)
                 return Seen(raw)
@@ -142,7 +145,7 @@ def _nothing(driver: CuaDriver, args: dict[str, Any], raw: dict[str, Any], windo
             "in this window needs a model that can see screenshots (Settings > Model)."
         )
     said = "SPA can read nothing in this window, and no window of its program is open over it. "
-    if window in driver.blank and not raw.get("images"):
+    if said in driver.blank.get(window, "") and not raw.get("images"):
         raise ToolFailed(
             "Still nothing to read in this window. Do not read it again. " + other,
             kind="ENVIRONMENT_MISSING",

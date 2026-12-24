@@ -121,6 +121,18 @@ def test_a_store_apps_content_belongs_to_the_window_around_it(sums: Sums) -> Non
     assert "no other program" in str(sums.refused())
 
 
+def test_a_store_app_may_be_named_by_its_own_process_too(sums: Sums) -> None:
+    sums.desktop.exes |= {1: r"C:\Windows\System32\ApplicationFrameHost.exe", 5: r"C:\a\sums.exe"}
+    sums.desktop.windows[SUMS].content = {5}
+    sums.desktop.holder = Holder(5, "Button", "One")
+    sums.desktop.keyboard = (SUMS, 5)
+    sums.driver.views[(5, SUMS)] = sums.driver.views[(1, SUMS)]
+    assert "Display is 144" in sums.type(pid=5)
+    sums.typed.clear()
+    sums.driver.views[(9, SUMS)] = sums.driver.views[(1, SUMS)]
+    assert "no other program" in str(sums.refused(pid=9))
+
+
 def test_only_windows_own_frame_may_hold_another_program(sums: Sums) -> None:
     sums.desktop.windows[SUMS].content = {5}  # says it is one, but its program is another
     sums.desktop.holder = Holder(5, "Pane")

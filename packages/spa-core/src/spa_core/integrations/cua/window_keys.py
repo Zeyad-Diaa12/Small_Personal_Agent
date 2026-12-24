@@ -133,12 +133,12 @@ def _programs(window: int, pid: int) -> set[int]:
     """The processes that are this window's program. Windows frames every Store app with one
     process of its own; the app itself is the content of that frame."""
     owner = win32_ui.owner_of(window) or 0
-    if not owner or (pid and pid != owner):
+    if not owner:
         return set()
-    exe = private_windows.process_exe(owner) or ""
-    if app_key(exe) != local_apps.STORE_HOST:
-        return {owner}
-    return {owner} | win32_ui.store_content(window)
+    programs = {owner}
+    if app_key(private_windows.process_exe(owner) or "") == local_apps.STORE_HOST:
+        programs |= win32_ui.store_content(window)
+    return programs if not pid or pid in programs else set()
 
 
 def send(

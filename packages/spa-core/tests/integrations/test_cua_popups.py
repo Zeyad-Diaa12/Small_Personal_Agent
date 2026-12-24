@@ -236,6 +236,30 @@ def test_a_window_that_fills_late_is_simply_shown(desktop: Desktop) -> None:
     assert '[0] Edit "Note" = "Agenda"' in said and "nothing" not in said
 
 
+def test_a_second_look_that_fails_keeps_the_first_answer_and_no_repair_is_used(
+    desktop: Desktop,
+) -> None:
+    desktop.windows = {MAIN: Win("Notes")}
+    fake = Trees({})
+    late = RuntimeError("Request 'tools/call' timed out")
+    fake.on_read = lambda nth: fake.trees.update({MAIN: late}) if nth == 2 else None
+    d, t = ready(fake)
+    restarts: list[bool] = []
+    d.on_hang = lambda: restarts.append(True) or True
+    assert "no window of its program is open over it" in read(t)
+    assert fake.asked == [MAIN, MAIN] and not restarts
+
+
+def test_a_window_still_empty_after_its_dialog_closed_is_explained_first(desktop: Desktop) -> None:
+    save_as(desktop)
+    _, t = ready(Trees({DIALOG: ASKS}))
+    assert '[0] Edit "File name"' in read(t)
+    desktop.windows = {MAIN: Win("Notes")}
+    assert "no window of its program is open over it" in read(t)
+    with pytest.raises(ToolFailed, match="Do not read it again"):
+        read(t)
+
+
 def test_a_dialog_the_driver_fails_on_is_described_and_no_repair_is_used(desktop: Desktop) -> None:
     save_as(desktop)
     d, t = ready(Trees({DIALOG: RuntimeError("Request 'tools/call' timed out")}))
