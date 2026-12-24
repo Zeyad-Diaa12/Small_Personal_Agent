@@ -322,6 +322,55 @@ def test_a_press_that_opens_something_late_gets_one_more_look(
     assert "It opened the window 'Save As' (window_id 77)" in out and waits == [0.01, 0.03]
 
 
+def test_a_switch_pressed_twice_is_told_apart_from_progress(desktop: Desktop) -> None:
+    """Words that fit part of a switch's name turned it on and off until the steps ran out
+    (2026-12-22): every press changed something, so nothing looked wrong."""
+    desktop.windows = {MAIN: Win("Notes")}
+    off = (
+        '- Window "Notes"\n  - [1] Button "Bold text" [id=1 actions=[invoke]]\n'
+        '  - [2] Button "Next" [id=2 actions=[invoke]]\n  - [3] Text "Plain" [actions=[text]]\n'
+    )
+    fake = Trees({MAIN: off})
+    d, t = ready(fake)
+
+    def click(args: dict) -> str:
+        now = str(fake.trees[MAIN])
+        if args["element_token"].endswith(":2"):
+            fake.trees[MAIN] = now + '  - [9] Text "Page" [actions=[text]]\n'
+        else:
+            swap = ("Plain", "Heavy") if "Plain" in now else ("Heavy", "Plain")
+            fake.trees[MAIN] = now.replace(*swap)
+        return json.dumps({"text": "Performed"})
+
+    t["click"] = offered(d, replace(fake.tool("click"), run=click))
+    read(t)
+    said = [str(t["click"].run({"label": "Bold"})) for _ in range(3)]
+    assert ["took back" in s for s in said] == [False, True, True]
+    t["click"].run({"label": "Next"})
+    assert "took back" not in str(t["click"].run({"label": "Bold"}))
+
+
+def test_only_going_back_counts_as_taking_back(desktop: Desktop) -> None:
+    desktop.windows = {MAIN: Win("Notes")}
+    tree = (
+        '- Window "Notes"\n  - [1] Button "Next view" [id=1 actions=[invoke]]\n'
+        '  - [2] Button "Previous view" [id=2 actions=[invoke]]\n'
+        '  - [3] Text "View 1" [actions=[text]]\n'
+    )
+    fake, at = Trees({MAIN: tree}), [1]
+    d, t = ready(fake)
+
+    def click(args: dict) -> str:
+        at[0] += 1 if args["element_token"].endswith(":1") else -1
+        fake.trees[MAIN] = tree.replace("View 1", f"View {at[0]}")
+        return json.dumps({"text": "Performed"})
+
+    t["click"] = offered(d, replace(fake.tool("click"), run=click))
+    read(t)
+    pressed = ("Next view", "Next view", "Previous view")  # on, further on, and back on purpose
+    assert not any("took back" in str(t["click"].run({"label": name})) for name in pressed)
+
+
 # ---- the window manager's own words, on any system ---------------------------------------------
 
 

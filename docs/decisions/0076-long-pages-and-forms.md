@@ -79,3 +79,5 @@ What the recorded runs of 0.4.0 showed when the two desktop failures were fixed:
 - **A space or a line break** is refused while a button has the keyboard, because it would press that button.
 - **The dialog was blamed on the window behind it.** A read of the dialog named the disabled main window as the one that
   waits, so the model went back and forth. A window that takes no input no longer counts as waiting.
+- **A switch pressed again and again.** Part of a switch's name was enough to press it, and each press took back the one
+  before. SPA now says so.

@@ -178,6 +178,7 @@ def send(
             exc.window, exc.entered = window, True  # part of it may be in
         raise
     driver._cursor.pop((pid, window), None)
+    driver._flipped.pop((pid, window), None)
     said, changed = _outcome(driver, args, window, pid, title)
     name = grounding.quote(title) if title else "the window"
     if not changed:

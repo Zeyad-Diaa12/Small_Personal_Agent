@@ -100,6 +100,11 @@ FRAME_ONLY = (
 )
 
 
+def _shown_by(view: grounding.View) -> list[tuple[Any, ...]]:
+    """What a window shows, whatever numbers its controls have."""
+    return [(n.role, n.name, n.enabled, n.value, n.selected) for n in view.nodes]
+
+
 @dataclass
 class CuaDriver:
     """The installed cua-driver: version, telemetry, and SPA's view of its tools."""
@@ -144,6 +149,10 @@ class CuaDriver:
     # another window was open over (ADR-0076).
     blank: dict[int, str] = field(default_factory=dict, repr=False)
     covered: set[int] = field(default_factory=set, repr=False)
+    # The control pressed last in each window, and what the window showed before that press.
+    _flipped: dict[tuple[int, int], tuple[tuple[str, ...], list[tuple[Any, ...]]]] = field(
+        default_factory=dict, repr=False
+    )
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -376,7 +385,10 @@ class CuaDriver:
         inner: Callable[[dict[str, Any]], str],
     ) -> str:
         commit = args.get("_commit")
+        flipped = None
         if remote in APP_TOOLS:
+            acts_in = (as_int(args.get("pid")) or 0, as_int(args.get("window_id")) or 0)
+            flipped = self._flipped.pop(acts_in if all(acts_in) else self.last or acts_in, None)
             self._check_content(remote, args)
             if commit == "send" and (hint := self._pending_hint(args)):
                 raise ToolFailed("Nothing submitted. " + hint, kind="NEEDS_SELECTION")
@@ -578,6 +590,8 @@ class CuaDriver:
                 out = f"Verified selection of {choice.describe()}.\n{out}"
             elif remote == "click" and hit[0] is not None:
                 out = self._after_click(args, hit[0], driver_props, out, inner, how)
+            if remote == "click" and hit[0] is not None:
+                out += self._flips(args, hit[0], shown, flipped)
             if unsure and grounding.NO_CHANGE in out:
                 out = self._typed_again(remote, args, hit, driver_props, out, inner, how)
             if unsure and grounding.NO_CHANGE in out:
@@ -1531,6 +1545,30 @@ class CuaDriver:
         """A read of this window showed what it holds."""
         self.blank.pop(window or 0, None)
         self.covered.discard(window or 0)
+
+    def _flips(
+        self,
+        args: dict[str, Any],
+        row: grounding.Row,
+        before: grounding.View | None,
+        last: tuple[tuple[str, ...], list[tuple[Any, ...]]] | None,
+    ) -> str:
+        """Say when a press only took back the one before it. A model whose words fit part of a
+        switch's name pressed it until its steps ran out (2026-12-22)."""
+        key = (as_int(args.get("pid")) or 0, as_int(args.get("window_id")) or 0)
+        now = self._view(args)
+        if before is None or now is None:
+            return ""
+        pressed = (row.role, row.name, row.ident)
+        was, shows = _shown_by(before), _shown_by(now)
+        self._flipped[key] = (pressed, was)
+        if last is None or last[0] != pressed or shows == was or shows != last[1]:
+            return ""
+        return (
+            f"\nThis took back what the press before it did: {row.describe()} switches between two "
+            "states, and the window is as it was before both presses. Pressing it again only "
+            "switches it once more. If neither state is what you need, use another control."
+        )
 
     def _hung(
         self, remote: str, args: dict[str, Any], hit: tuple[grounding.Row | None, str]
