@@ -56,3 +56,16 @@ Skills written for other agents carry more fields than SPA reads: `metadata`, `c
   suggestion where none is needed.
 - Skills imported before this change are not trusted until the user looks at them once.
 - **Revisit when** SPA has an embedding model for another reason.
+
+**Note (2026-12-24, from review):**
+
+- **A tool outside `allowed-tools` is refused when it is called. The list of tools sent to the model
+  stays the same.** A changed list would make the local model read the whole chat again, the cost that
+  ruled out Option A. So "offers" in decision 4 means that the tool search neither finds nor loads
+  such a tool, and a call to it is refused before any approval or card.
+- **An unchecked skill is matched by its name only.** Its description and triggers are its author's
+  words, and they would choose when the skill is suggested.
+- **A learned reflex ([ADR-0061](0061-approved-local-routines-and-reflex.md)) belongs to the files it was
+  learned from.** It is used only while the skill has those files and every step is within
+  `allowed-tools`. After a change the message goes to the model, and three clean runs teach the reflex
+  again. A reflex saved before this change takes the skill's present files.
