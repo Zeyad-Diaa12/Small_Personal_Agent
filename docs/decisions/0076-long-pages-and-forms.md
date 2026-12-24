@@ -1,0 +1,65 @@
+# ADR-0076: Reading long pages and forms
+
+- **Status:** Accepted
+- **Date:** 2026-12-24
+- **Deciders:** project owner
+- **Related:** amends [ADR-0040](0040-browser-use.md) (the page reader) and
+  [ADR-0069](0069-windows-as-data-and-filling-forms.md) (filling forms);
+  [baseline of 0.4.0](../research/2026-12-22-baseline-0.4.0.md)
+
+## Context
+
+With the 4B model, SPA passes 45 of 60 browser runs. The failures are not spread out. Three tasks cause most of them:
+
+- **A form below many buttons.** The reader stopped after the first 200 controls of a page and searched only those. The
+  model could see the labels of the form in the page text and never got the numbers of its fields.
+- **A suggestion list.** The text was typed, no suggestion was chosen, and the page ignored the field.
+- **A field people can't see.** The reader listed a field that was off the page and hidden from screen readers, and the
+  model filled it in.
+
+Two desktop tasks fail for similar reasons: typing is refused in a window that takes keys but has no text field, and a window
+shows no readable controls while its own dialog is open.
+
+## Options considered
+
+### Option A: raise the limit of 200
+- Pros: one number.
+- Cons: a list of 1,000 controls does not fit a small model's context, and every step would carry it.
+
+### Option B: look at the whole page, show the 200 that matter (chosen)
+- Pros: the model's list stays as short as today, and a search finds everything.
+- Cons: the order needs rules, and looking at more of the page costs time.
+
+### Option C: let the model scroll and read in parts
+- Pros: like a person.
+- Cons: this is what the 4B model fails at now, at 20 steps per try.
+
+## Decision
+
+1. **The reader looks at all controls a person could use, up to 2,000,** and shows the model at most 200: matches for its
+   search first, then an open dialog, the form in use, what is on screen, then page order. It says how many there are:
+   "Showing 200 of 343 controls. Use query to find others." If a page has more than 2,000, it says that the page was too long to
+   check completely.
+2. **Safety checks have no limit.** Card, password, sign-in and CAPTCHA fields are looked for on the whole page, in every shown frame
+   and open shadow root, in a separate light pass. They count whether or not they are among the controls shown.
+3. **A search matches words,** in any order. Controls that match all of them come first.
+4. **Only what a person can see is listed.** Not a field that is hidden from screen readers, clipped to nothing, fully transparent or
+   placed outside the page. A field that only needs scrolling is listed. A check box or file field drawn by its label stays
+   usable through that label.
+5. **Fields say more:** what the page expects in them, whether they are required, and the page's own error text.
+6. **Filling answers per field:** filled, already right, refused with the page's reason, or not found with the closest names.
+   Dates and numbers are compared with the value the page really holds. In a suggestion list, SPA chooses only an exact or a single
+   match. Otherwise it returns the choices and the field counts as not filled.
+7. **An element number that fits two elements fits none.** SPA reads the page again instead of taking the first.
+8. **On the desktop,** SPA types into a window that takes keys without a text field only while that window is in front, checked right
+   before the keys. When a window can't be read, SPA looks for its own open dialog.
+
+## Consequences
+
+- Long pages work without a longer prompt.
+- Reading a very long page takes a little more time. The page's styles are read once per element, and full details only for the
+  controls that are shown.
+- Pages can still fool a rule about what is visible. The rule protects against fields nobody would fill in by hand. It is not a
+  defence against a site the user chose to trust.
+- **Revisit when** a page people really use has more than 2,000 controls, or if reading adds more than half a second to a step on a
+  normal page.

@@ -135,7 +135,11 @@ incident-to-eval / consequence-coverage gates (ADR-0072), and approval floors no
 folders asked once per folder per task, computer use that stays out of SPA's own windows, and an
 activity log without file or page text, kept 30 days (ADR-0073),
 and a budget for memory and disk: old prompts limited by the model's own size and the computer's
-memory, few checkpoints per prompt, and an upgrade that clears the version before it (ADR-0074).
+memory, few checkpoints per prompt, and an upgrade that clears the version before it (ADR-0074),
+and one end for every task that keeps its work, every action noted before it runs, failures that carry
+their kind, and repairs by code only where nothing can happen twice (ADR-0075), and a page reader that
+looks at up to 2,000 controls and shows the 200 that matter, lists only what a person can see, checks the
+whole page for card and sign-in fields, and fills forms with an answer per field (ADR-0076).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
