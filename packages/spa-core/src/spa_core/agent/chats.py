@@ -9,6 +9,7 @@ old chat gives the model its context back. Switching is refused while a task run
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from collections.abc import Callable
 from typing import Any
 
@@ -81,12 +82,15 @@ class ChatSession:
         """Reopen the chat that was open when SPA last stopped, after telling every chat with
         a task SPA did not survive what became of it."""
         for interrupted in self._store.interrupted():
-            with contextlib.suppress(ValueError):  # one unreadable chat must not stop SPA's start
+            # An unreadable chat or a full disk must not stop SPA's start. The notes stay.
+            with contextlib.suppress(ValueError, sqlite3.Error):
                 self._report_interrupted(interrupted)
         chat_id = self._store.active()
         if chat_id and self._store.get(chat_id):
-            self.active = chat_id
-            self._load_history(*self._saved(chat_id))
+            with contextlib.suppress(ValueError):  # an unreadable chat is not opened
+                saved = self._saved(chat_id)
+                self.active = chat_id
+                self._load_history(*saved)
 
     def _report_interrupted(self, chat_id: str) -> None:
         """Close a task whose notes were left behind (ADR-0075). A step that was never settled

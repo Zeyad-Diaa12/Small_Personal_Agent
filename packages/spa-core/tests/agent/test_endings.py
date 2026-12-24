@@ -17,9 +17,10 @@ from typing import Any
 import pytest
 from spa_core.agent import bounded, controller, judge
 from spa_core.agent.chats import ChatSession
-from spa_core.agent.ending import EndKind, OutOfTime, TaskEnd, close_task
+from spa_core.agent.ending import EndKind, OutOfTime, TaskEnd, close_task, error_text
 from spa_core.agent.state import Action, Cancelled
 from spa_core.config import McpServerSettings
+from spa_core.runtime.cloud import BACK_HOME, PLAN_ERRORS
 from spa_core.shared.intents import only_offers_more
 from spa_core.storage.chats import ChatStore
 from spa_core.tools.base import EffectUnknown, NeedsUser, Tool, ToolText, tool
@@ -758,10 +759,33 @@ def test_a_chat_that_cannot_be_read_does_not_stop_the_start(tmp_path: Path) -> N
     store._db.execute(
         "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'history', '[')", (crashed[0],)
     )
-    store.set_active(None)
+    chats.active = None
+    store.set_active(crashed[0])  # the chat SPA had open when it crashed
     chats.restore()
     assert store.history(crashed[1])[-1].content.startswith("SPA closed")
-    assert store.interrupted() == [crashed[0]]
+    assert store.interrupted() == [crashed[0]] and chats.active is None
+
+
+def test_a_full_disk_does_not_stop_the_start(tmp_path: Path, monkeypatch: Any) -> None:
+    store = ChatStore(tmp_path / "chats.db")
+    opened: list[Any] = []
+    chats = ChatSession(
+        store, emit=lambda m, p: None, load_history=lambda *a: opened.append(a), busy=lambda: False
+    )
+    chats.record("instruction.received", {"task_id": "t1", "text": "send the row"})
+    chats.keep_action("k1", Action("c1", "send"))
+
+    def full(*args: Any) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(store, "close_interrupted", full)
+    chats.restore()
+    assert opened and store.interrupted() == [chats.active]
+
+
+@pytest.mark.parametrize("said", [*PLAN_ERRORS.values(), f"X did not answer (500). {BACK_HOME}"])
+def test_what_spa_says_about_a_cloud_model_is_kept_whole(said: str) -> None:
+    assert error_text(BackendError(said)) == said
 
 
 def test_deleting_a_chat_deletes_its_notes(tmp_path: Path) -> None:
