@@ -30,10 +30,13 @@ SAVED = {
     "birthday": "1990-04-07", "region": "Northshire",
 }  # fmt: skip
 ANSWERS = {"Dietary needs": "No nuts please"}
-# First name, city, region, country, company and job title are common words: they stay readable.
 SECRET = re.compile(
     r"alex.{0,3}doe|\bdoe\b|555.{0,3}010|0199|12 Example|90210|1990|nuts", re.IGNORECASE
 )
+
+
+# Common words: hidden only as what a field holds, so a page may print them elsewhere.
+COMMON = re.compile(r"\balex\b|Riverton|Egypt|Example Works|Archivist|Northshire", re.IGNORECASE)
 
 
 class Site:
@@ -135,10 +138,13 @@ class Desk:
         self.said.append(out)
         return out
 
-    def quiet(self) -> None:
-        """No value in anything the model, the log or an error got."""
+    def quiet(self, *, printed: bool = False) -> None:
+        """No value in anything the model, the log or an error got. ``printed``: the page itself
+        writes common words outside its fields, where they stay readable."""
         kept = "\n".join([*self.said, json.dumps([self.filled, self.downloads])])
-        assert not SECRET.search(kept), SECRET.findall(kept)
+        for values in (SECRET,) if printed else (SECRET, COMMON):
+            found = [kept[max(m.start() - 60, 0) : m.end() + 20] for m in values.finditer(kept)]
+            assert not found, found[:4]
 
 
 @pytest.fixture(scope="module")
@@ -206,7 +212,7 @@ def test_a_long_form_is_filled_in_one_call(desk: Desk) -> None:
     assert "Already right" in again and "Filled in 0" not in again
     assert desk.filled[0]["end"] == "done" and desk.filled[0]["filled"] == 12
     assert "email" in desk.filled[0]["details"]
-    desk.quiet()
+    desk.quiet(printed=True)  # the list offers the country as one of its choices
 
 
 def test_what_is_left_alone_is_said_with_its_number(desk: Desk) -> None:
@@ -557,7 +563,7 @@ def test_a_page_that_reads_back_what_was_typed_tells_the_model_nothing(desk: Des
     assert "mail=alex.doe%40example.org" in desk.js("location.href")
     desk.do("browser_read")
     desk.do("browser_back")
-    desk.quiet()
+    desk.quiet(printed=True)  # the page writes them in its text
 
 
 def test_a_guess_is_not_confirmed_by_search_or_wait(desk: Desk, monkeypatch) -> None:
@@ -579,7 +585,34 @@ def test_a_guess_is_not_confirmed_by_search_or_wait(desk: Desk, monkeypatch) -> 
     desk.do("browser_wait", text="you  WROTE")  # what is not hidden is found
     assert '"First name"' in desk.do("browser_read", query="first name")
     desk.said = [s for s in desk.said if "'query'" not in s and "'text'" not in s]
-    desk.quiet()
+    desk.quiet(printed=True)  # the page writes them in its text
+
+
+def test_a_search_does_not_find_a_common_word_that_only_a_field_holds(desk: Desk) -> None:
+    desk.open(
+        "<label>City <input id=c></label><label>From <input id=f name=start></label>"
+        "<label>State <input></label><button>Go</button>"
+    )
+    desk.do("browser_fill_profile")
+    desk.js("f.value = c.value")
+    assert desk.held("#f") == SAVED["city"]
+    right = desk.do("browser_read", query="Riverton")
+    assert right == desk.do("browser_read", query="Lakeside") and "Nothing matched" in right
+
+
+def test_a_list_that_goes_back_to_the_users_country_does_not_say_it(desk: Desk) -> None:
+    """The second list was not filled in by SPA, but holds the same in the end."""
+    desk.open(
+        "<label>Country <input id=c></label><label>Trip to <select id=t><option>Choose"
+        "<option>Egypt<option>Norway</select></label><label>Notes <input id=n></label>"
+        "<script>n.oninput = () => t.value = 'Egypt'</script>"
+    )
+    desk.do("browser_fill_profile")
+    with pytest.raises(ToolFailed) as failed:
+        desk.do("browser_fill", fields={"Trip to": "Norway", "Notes": "Window seat"})
+    said = str(failed.value)
+    assert "after leaving it shows" in said and "'(your country)'" in said
+    assert "shows 'Egypt'" not in said
 
 
 def test_a_guess_beside_a_common_word_is_not_confirmed_on_a_long_page(desk: Desk) -> None:

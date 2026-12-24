@@ -436,7 +436,7 @@ def leave_and_recheck(
                 bad_detail = v_reason or (
                     "the page cleared or replaced this field after a later one was filled"
                     if rebound
-                    else f"after leaving it shows {now_label[:120]!r}"
+                    else f"after leaving it shows {b.veil.held(now_label, page.url)[:120]!r}"
                 )
             else:
                 held = str(target.evaluate(HELD, timeout=CHECK_MS) or "")
