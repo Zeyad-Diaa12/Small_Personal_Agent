@@ -449,8 +449,9 @@ def test_a_saved_sign_in_without_the_address_asks_the_server_for_it(
 
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("auth", ["own_app", "oauth"])
+@pytest.mark.parametrize("document", ["resource_status", "metadata_status"])
 def test_a_server_error_is_not_read_as_nothing_published(
-    vendor: Vendor, auth: str, status: int
+    vendor: Vendor, auth: str, status: int, document: str
 ) -> None:
     if auth == "oauth":
         made = _registered(vendor, issuer="")
@@ -464,7 +465,7 @@ def test_a_server_error_is_not_read_as_nothing_published(
     try:
         tool = made.start()
         before = len(vendor.token_requests)
-        vendor.resource_status = status
+        setattr(vendor, document, status)
         made.end_soon()
         with pytest.raises(ToolFailed, match="did not run"):
             tool.run({})

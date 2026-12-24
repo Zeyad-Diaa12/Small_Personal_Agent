@@ -368,16 +368,18 @@ async def discover(
             "the server no longer names the sign-in server saved for it. "
             "Set it up again if the change is expected."
         )
-    metadata = None
+    metadata, failed = None, False
     for address in build_oauth_authorization_server_metadata_discovery_urls(named, url):
         if not _secure(address, url):
             continue
         response = await _get(client, address)
         carry_on, metadata = await handle_auth_metadata_response(response)
-        if not carry_on:
-            raise SignInUnreachable("the sign-in server is not answering")
+        # "Try later" is not publishing nothing, whatever else reads it that way.
+        failed = failed or not carry_on or response.status_code == 429
         if metadata is not None:
             break
+    if metadata is None and failed:
+        raise SignInUnreachable("the sign-in server is not answering")
     if metadata is not None and not issuers_match(str(metadata.issuer), chosen):
         raise SignInFailed("the sign-in information names another sign-in server")
     return SignInServer(url, chosen, metadata, resource)

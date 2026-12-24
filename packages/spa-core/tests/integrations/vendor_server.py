@@ -64,6 +64,7 @@ class Vendor:
         self.token_delay = 0.0
         self.own_path = False  # resource metadata only where the 401 says
         self.resource_status = 200
+        self.metadata_status = 200  # the sign-in server's own published information
         self.resource_delay = 0.0
         self.app_keys: list[str] = []  # the X-App-Key header of each request that had one
         self.tokens: set[str] = set()
@@ -108,6 +109,8 @@ class Vendor:
             return JSONResponse({"resource": self.url, "authorization_servers": self.auth_servers})
 
         async def metadata(_request: Request) -> Response:
+            if self.metadata_status != 200:
+                return Response(status_code=self.metadata_status)
             return JSONResponse(
                 {
                     "issuer": self.issuer,
