@@ -448,8 +448,33 @@ def test_browser_read_tool_passes_query_to_reader_on_long_page(
     assert "Nothing matched" not in hit
 
     miss = tools["browser_read"].run({"query": "zzzznomatch"})
+    assert "but this text does" not in miss
     assert 'Nothing matched "zzzznomatch"; here is the whole page.' in miss
     assert "Showing 200 of 302 controls. Use query to find others." in miss
+
+
+@pytest.mark.browser
+def test_a_read_that_matches_only_text_starts_with_that_text(
+    session: BrowserSession, html_server: tuple[str, dict[str, str]], tmp_path: Path
+) -> None:
+    """The answer is often in a sentence, not on a button. On a long page it stood behind
+    everything else, under "Nothing matched"."""
+    from spa_core.tools.builtin.browser import browser_tools
+
+    base, pages = html_server
+    lines = "".join(f"<p>Paragraph {i} about boats.</p>" for i in range(400))
+    pages["/terms.html"] = (
+        "<!doctype html><title>Terms</title><button>Contact</button>"
+        f"{lines}<p>The refund window is 41 days.</p>"
+    )
+    tools = {t.name: t for t in browser_tools(session, list, lambda: [str(tmp_path)])}
+    tools["browser_open"].run({"url": f"{base}/terms.html"})
+    out = tools["browser_read"].run({"query": "refund window"})
+    assert "Nothing matched" not in out
+    assert out.index("The refund window is 41 days.") < 500
+    assert '"Contact"' in out, "the controls are there too, so no number is guessed"
+    many = tools["browser_read"].run({"query": "boats"})
+    assert many.index("Here is the whole page") < 2600
 
 
 @pytest.mark.browser

@@ -12,7 +12,7 @@ from playwright.sync_api import BrowserContext, Error, Page
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.session import BrowserUnavailable
 from spa_core.integrations.browser.veil import LIVE
-from spa_core.shared.text import shield
+from spa_core.shared.text import clip_strings, shield
 from spa_core.shared.urls import host_of, redact
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
 from spa_core.tools.builtin.apps import own_browser_steer
@@ -24,6 +24,8 @@ from spa_core.tools.builtin.browser.runner import (
     url_domain,
 )
 from spa_core.tools.builtin.browser.vision import visual_read
+
+MATCHED_CHARS = 2000  # of the text a search found, before the page itself
 
 
 def _wait_for_shown(b: BrowserRunner, page: Page, text: str) -> None:
@@ -107,10 +109,14 @@ def navigation_tools(
                 shown = shield(reader.format_view(found))
             else:  # a small model guesses numbers when it sees none (v0.2.0 report)
                 what = "" if b.veil.on else f' "{query}"'
-                shown = shield(
-                    f"Nothing matched{what}; here is the whole page.\n"
-                    + reader.format_view(b.current)
+                said = clip_strings(found.text, MATCHED_CHARS)
+                head = (
+                    f"No control matches{what}, but this text does:\n{said}\n\n"
+                    "Here is the whole page.\n"
+                    if said
+                    else f"Nothing matched{what}; here is the whole page.\n"
                 )
+                shown = shield(head + reader.format_view(b.current))
             url = redact(b.current.url)
             out = f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
             if explicit or len(found.elements) != 1:
