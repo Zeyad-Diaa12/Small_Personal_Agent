@@ -24,13 +24,13 @@ from spa_core import __version__
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.effort import EffortProfile
-from spa_core.agent.ending import TaskEnd
+from spa_core.agent.ending import TaskEnd, closing_note, end_of
 from spa_core.agent.learning import LearningCoordinator
 from spa_core.agent.proactive import ProactiveRunner, routine_policy_hash, validate_routine
 from spa_core.agent.recall import NAME as RECALL_TOOL
 from spa_core.agent.reflex import ReflexCompiler, SlashCommands, Step, run_steps
 from spa_core.agent.skills import SkillBook
-from spa_core.agent.state import TaskRun
+from spa_core.agent.state import Action, TaskRun
 from spa_core.agent.undo import TaskUndo
 from spa_core.api.connection import write_connection
 from spa_core.api.handlers import RpcHandlers
@@ -951,6 +951,25 @@ class Application:
         self.audit.write(
             "reflex_ran", skill=skill, ok=outcome.ok, steps=len(outcome.ran), why=outcome.why
         )
+        if outcome.sign_in is not None:
+            # The model would meet the same refusal, so the task ends here. It says nothing
+            # about the reflex.
+            ended = end_of(outcome.sign_in)
+            done = [
+                Action("", s["tool"], state="ok") for s in outcome.ran if s["risk"] != "read_only"
+            ]
+            note = closing_note(ended, done, text)
+            self._agent_event("agent.message", {"task_id": task_id, "text": note})
+            self._agent_event(
+                "task.failed", {"task_id": task_id, "error": ended.why, "end": ended.to_event()}
+            )
+            return {
+                "task_id": task_id,
+                "fast_path": "reflex",
+                "skill": skill,
+                "undo_key": key,
+                "error": ended.why,
+            }
         if not outcome.ok:
             self.reflexes.fell_back(skill)
             ended = TaskEnd("error", f"The {skill} reflex stopped.")

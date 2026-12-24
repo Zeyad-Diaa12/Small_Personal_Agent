@@ -36,7 +36,7 @@ from spa_core.agent.verifier import verify_step
 from spa_core.policy import Decision
 from spa_core.shared.clock import utc_now
 from spa_core.storage.audit import AuditLog
-from spa_core.tools.base import NeedsUser, Tool, ToolFailed
+from spa_core.tools.base import NeedsUser, SignInEnded, Tool, ToolFailed
 from spa_core.tools.changes import Journal, recording
 
 # ---- slash commands --------------------------------------------------------------------------
@@ -86,6 +86,7 @@ class StepsOutcome:
     why: str = ""
     failed_step: int | None = None
     decision: str = ""  # "ask" or "deny" when the policy stopped it
+    sign_in: SignInEnded | None = None  # a service that only the user can let SPA back into
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -158,6 +159,8 @@ def run_steps(
         try:
             with recording(journal):
                 result = str(tool.run(args))
+        except SignInEnded as exc:
+            return StepsOutcome(False, ran, f"{tool.name} failed: {exc}", i, sign_in=exc)
         except (ToolFailed, NeedsUser, OSError, ValueError, RuntimeError) as exc:
             return StepsOutcome(False, ran, f"{tool.name} failed: {exc}", i)
         if on_step_done is not None:
