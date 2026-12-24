@@ -144,13 +144,13 @@ class Desk:
         assert self.chats.active is not None
         history = self.store.history(self.chats.active)
         _every_call_is_answered(history)
-        assert not self.notes(), "the notes go with the history that replaces them"
+        assert not self.store.interrupted(), "the notes go with the history that replaces them"
         return history
 
     def notes(self) -> list[tuple[Any, ...]]:
         with sqlite3.connect(self.path) as db:
             return db.execute(
-                "SELECT call_id, tool, target, state, outcome FROM actions"
+                "SELECT call_id, tool, target, state, outcome FROM actions WHERE tool != ''"
             ).fetchall()
 
     def skipped(self) -> list[str]:
@@ -727,6 +727,30 @@ def test_a_crash_in_the_middle_of_an_action_is_reported_once(tmp_path: Path) -> 
     assert tainted is True and private is True and read_text is True
     assert [e["method"] for e in events][-2:] == ["agent.message", "task.failed"]
     assert events[-1]["params"]["end"]["kind"] == "error"
+
+
+def test_a_crash_before_anything_was_done_keeps_the_message(desk: Desk) -> None:
+    """SPA can close while the model still reads or thinks. The chat then has the user's message
+    and says that nothing was done."""
+    seen: list[list[Message]] = []
+
+    def crash() -> ModelResponse:
+        # What the next start finds, while this task still waits for its model.
+        chats = ChatSession(
+            desk.store,
+            emit=lambda m, p: None,
+            load_history=lambda history, *marks: seen.append(list(history)),
+            busy=lambda: False,
+        )
+        chats.restore()
+        chats.restore()
+        return say("Two rows.")
+
+    desk.replies(crash)
+    desk.run("check the table")
+    assert [m.role for m in seen[0]] == ["user", "assistant"] and seen[0] == seen[1]
+    assert seen[0][0].content == "check the table"
+    assert seen[0][1].content.endswith("No action was completed.")
 
 
 def test_a_crash_in_a_chat_that_is_not_open_is_reported_there(tmp_path: Path) -> None:

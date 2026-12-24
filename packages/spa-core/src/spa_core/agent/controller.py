@@ -514,6 +514,9 @@ class Agent:
         finally:  # this event makes the chat, also when the log can't be written
             self._set_state("listening")
             self._event("instruction.received", {"text": turn.text, **extra})
+        # So that a crash is told in the chat even when nothing had been done yet (ADR-0075).
+        with contextlib.suppress(Exception):  # a task that only looks can do without
+            self._keep_action(turn.run.key, Action("", ""))
 
     def _end(
         self, run: TaskRun, turn: TurnState | None, end: TaskEnd, answer: str, error: str

@@ -11,9 +11,10 @@ Each chat keeps two kinds of items:
   (ADR-0027), the user's own data (ADR-0041) or a file on this computer (ADR-0057), saved
   with it.
 
-A task that can change something notes each such step in ``actions`` right before it runs, and how
-it went right after (ADR-0075): the tool's name and a short, masked target, never a value or text it
-read. Saving the history removes them. Any that are left belong to a task SPA did not survive.
+A task leaves a note in ``actions`` when it begins, without a tool, and one for each step that
+can change something right before it runs, with how it went right after (ADR-0075): the tool's name
+and a short, masked target, never a value or text it read. Saving the history removes them. Any
+that are left belong to a task SPA did not survive.
 
 The messages a chat shows (the user's, SPA's and clipped tool results) are also indexed in an
 FTS5 table, ``recall``, so SPA can look back at the parts of a long chat it only has a summary of

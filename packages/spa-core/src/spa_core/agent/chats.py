@@ -98,6 +98,7 @@ class ChatSession:
         actions = [
             Action(a["call_id"], a["tool"], a["target"], a["outcome"] or "pending")
             for a in self._store.actions(chat_id)
+            if a["tool"]  # the first note only says that a task began
         ]
         started: dict[str, Any] = {}
         ended = False
