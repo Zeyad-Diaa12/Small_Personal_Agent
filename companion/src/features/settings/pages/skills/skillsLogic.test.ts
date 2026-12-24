@@ -266,4 +266,125 @@ ok(
 );
 ok(!logic.hasExtraMetadata(makeSkill()), "extra metadata false when empty");
 
+// 15. Optimistic toggle updates both enabled and listing state immediately.
+eq(
+  logic.applyOptimisticToggle(makeSkill({ enabled: true, listed: true, not_listed: "" }), false, {}),
+  { enabled: false, listed: false, not_listed: "off" },
+  "turning off clears In list to Off",
+);
+eq(
+  logic.applyOptimisticToggle(makeSkill({ enabled: false, listed: false, not_listed: "off" }), true, {}),
+  { enabled: true, listed: true, not_listed: "" },
+  "turning on own skill moves off to In list",
+);
+eq(
+  logic.applyOptimisticToggle(
+    makeSkill({ source: "imported", enabled: false, trusted: false, listed: false, not_listed: "off" }),
+    true,
+    {},
+  ),
+  { enabled: true, listed: false, not_listed: "not_trusted" },
+  "turning on unchecked imported skill reports not_trusted",
+);
+
+// 16. Scoped reload batching: 10 switches at 1 per second stay under 25 requests in any 10s window,
+// and no announced change is ever dropped.
+{
+  let clock = 0;
+  let nextId = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const requests: { t: number; method: string }[] = [];
+
+  const scheduler = logic.createReloadScheduler(
+    async (scopes) => {
+      if (scopes.has("skills")) {
+        requests.push({ t: clock, method: "skills.list" });
+        requests.push({ t: clock, method: "settings.get" });
+      }
+      if (scopes.has("learning")) {
+        requests.push({ t: clock, method: "learning.drafts" });
+        requests.push({ t: clock, method: "learning.skill_stats" });
+        requests.push({ t: clock, method: "learning.skill_history" });
+      }
+    },
+    {
+      debounceMs: 500,
+      maxWaitMs: 2000,
+      minIntervalMs: 2000,
+      now: () => clock,
+      setTimer: (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { at: clock + ms, fn });
+        return id;
+      },
+      clearTimer: (h) => {
+        timers.delete(h as number);
+      },
+    },
+  );
+
+  const advanceTo = async (target: number) => {
+    while (true) {
+      let earliest: { id: number; at: number; fn: () => void } | null = null;
+      for (const [id, entry] of timers.entries()) {
+        if (entry.at <= target && (!earliest || entry.at < earliest.at)) {
+          earliest = { id, ...entry };
+        }
+      }
+      if (!earliest) break;
+      timers.delete(earliest.id);
+      clock = earliest.at;
+      earliest.fn();
+      await Promise.resolve();
+    }
+    clock = target;
+  };
+
+  for (let i = 0; i < 10; i++) {
+    await advanceTo(i * 1000);
+    requests.push({ t: clock, method: "skills.set_enabled" });
+    // Core emits skills.changed after each toggle.
+    scheduler.schedule("skills");
+  }
+  await advanceTo(15_000);
+
+  let maxIn10s = 0;
+  for (const r of requests) {
+    const count = requests.filter((x) => x.t >= r.t && x.t < r.t + 10_000).length;
+    if (count > maxIn10s) maxIn10s = count;
+  }
+  ok(maxIn10s < 25, `expected <25 requests in any 10s window, got ${maxIn10s}`);
+  const lastSwitch = requests.filter((r) => r.method === "skills.set_enabled").at(-1)!;
+  const lastReload = requests.filter((r) => r.method === "skills.list").at(-1)!;
+  ok(lastReload.t >= lastSwitch.t, "last skills.changed reload was not dropped");
+  ok(
+    !requests.some((r) => r.method.startsWith("learning.")),
+    "skills.changed must not request learning.* endpoints",
+  );
+
+  // Separate learning.* event loads only learning endpoints.
+  requests.length = 0;
+  scheduler.schedule("learning");
+  await advanceTo(20_000);
+  eq(
+    requests.map((r) => r.method),
+    ["learning.drafts", "learning.skill_stats", "learning.skill_history"],
+    "learning event loads only learning scope",
+  );
+
+  // Single burst past maxWaitMs fires within 2s (not starved forever).
+  requests.length = 0;
+  clock = 30_000;
+  for (let t = 30_000; t <= 31_800; t += 300) {
+    await advanceTo(t);
+    scheduler.schedule("skills");
+  }
+  await advanceTo(32_100);
+  ok(
+    requests.some((r) => r.method === "skills.list" && r.t <= 32_000),
+    "continuous burst flushes by maxWaitMs (2s)",
+  );
+  scheduler.cancel();
+}
+
 console.log("skillsLogic: all tests passed");

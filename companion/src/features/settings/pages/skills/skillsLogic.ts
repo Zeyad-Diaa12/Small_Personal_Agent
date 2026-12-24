@@ -290,3 +290,131 @@ export function normalizeTrustMarks(raw: unknown): Record<string, string> {
   }
   return out;
 }
+
+export type ReloadScope = "skills" | "learning";
+
+export interface OptimisticToggleResult {
+  enabled: boolean;
+  listed: boolean;
+  not_listed: SkillNotListed;
+}
+
+/** Immediate visual state after flipping a skill switch, before the core replies. */
+export function applyOptimisticToggle(
+  skill: Pick<SkillItem, "name" | "source" | "digest" | "trusted">,
+  on: boolean,
+  trustMarks: Record<string, string>,
+): OptimisticToggleResult {
+  if (!on) return { enabled: false, listed: false, not_listed: "off" };
+  if (!isTrustedSkill(skill, trustMarks)) {
+    return { enabled: true, listed: false, not_listed: "not_trusted" };
+  }
+  return { enabled: true, listed: true, not_listed: "" };
+}
+
+export interface ReloadSchedulerOptions {
+  debounceMs?: number;
+  maxWaitMs?: number;
+  minIntervalMs?: number;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}
+
+export interface ReloadScheduler {
+  schedule: (...scopes: ReloadScope[]) => void;
+  flush: (...scopes: ReloadScope[]) => Promise<void>;
+  cancel: () => void;
+}
+
+/** Group scoped reload events so bursts coalesce into one run per scope batch,
+ * firing 500 ms after the last event, at most 2 s after the first (or after
+ * minIntervalMs while sustained clicks continue), and never dropping a scope. */
+export function createReloadScheduler(
+  run: (scopes: Set<ReloadScope>) => Promise<void>,
+  options: ReloadSchedulerOptions = {},
+): ReloadScheduler {
+  const debounceMs = options.debounceMs ?? 500;
+  const maxWaitMs = options.maxWaitMs ?? 2000;
+  const minIntervalMs = options.minIntervalMs ?? 2000;
+  const now = options.now ?? (() => Date.now());
+  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+
+  const pending = new Set<ReloadScope>();
+  let timer: unknown = null;
+  let firstPendingAt: number | null = null;
+  let lastRunAt = -Infinity;
+  let active: Promise<void> | null = null;
+  let cancelled = false;
+
+  const stopTimer = (): void => {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  };
+
+  const arm = (): void => {
+    stopTimer();
+    if (cancelled || active || pending.size === 0) return;
+    const t = now();
+    if (firstPendingAt === null) firstPendingAt = t;
+    const debounceDue = t + debounceMs;
+    const maxDue = firstPendingAt + maxWaitMs;
+    const baseDue = Math.min(debounceDue, maxDue);
+    const cooldownDue = lastRunAt === -Infinity ? baseDue : lastRunAt + minIntervalMs;
+    const delay = Math.max(0, Math.max(baseDue, cooldownDue) - t);
+    timer = setTimer(() => {
+      timer = null;
+      void execute();
+    }, delay);
+  };
+
+  const execute = async (): Promise<void> => {
+    if (cancelled || active || pending.size === 0) return;
+    const batch = new Set(pending);
+    pending.clear();
+    firstPendingAt = null;
+    lastRunAt = now();
+    const job = (async () => {
+      try {
+        await run(batch);
+      } catch {
+        // Callers handle errors inside `run`; keep future reloads working.
+      } finally {
+        active = null;
+        if (!cancelled && pending.size > 0) arm();
+      }
+    })();
+    active = job;
+    await job;
+  };
+
+  return {
+    schedule(...scopes: ReloadScope[]): void {
+      cancelled = false;
+      for (const s of scopes) pending.add(s);
+      if (pending.size === 0) return;
+      if (active) return;
+      arm();
+    },
+    async flush(...scopes: ReloadScope[]): Promise<void> {
+      cancelled = false;
+      for (const s of scopes) pending.add(s);
+      stopTimer();
+      if (active) {
+        await active;
+      }
+      if (!cancelled && pending.size > 0) {
+        await execute();
+      }
+    },
+    cancel(): void {
+      cancelled = true;
+      stopTimer();
+      pending.clear();
+      firstPendingAt = null;
+    },
+  };
+}

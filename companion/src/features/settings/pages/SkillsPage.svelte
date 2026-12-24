@@ -7,7 +7,6 @@
   import type { RoutineStep } from "../../../core/types";
   import Icon from "../../../ui/Icon.svelte";
   import { requestSettingsTab } from "../../updates/updates.svelte";
-  import { createCoalescedLoader } from "../mcp/mcpLogic";
   import type { SettingsStore } from "../store.svelte";
   import { normalizeFolderGlob } from "../watchDraft";
   import SkillCheckView from "./skills/SkillCheckView.svelte";
@@ -15,7 +14,9 @@
   import SkillEditor from "./skills/SkillEditor.svelte";
   import SkillRow from "./skills/SkillRow.svelte";
   import {
+    applyOptimisticToggle,
     countUncheckedImported,
+    createReloadScheduler,
     filterSkills,
     isDigestRefusedError,
     normalizeTrustMarks,
@@ -23,6 +24,7 @@
     shouldShowSkillSearch,
     skillFolderPath,
     uncheckedBannerText,
+    type ReloadScope,
     type SkillDetail,
     type SkillDraft,
     type SkillFilter,
@@ -51,9 +53,11 @@ Steps for SPA to follow, in your own words.
   let skills = $state<SkillItem[]>([]);
   let drafts = $state<SkillDraft[]>([]);
   let statsByName = $state<Record<string, SkillStat>>({});
+  let historyAll: Record<string, number> = {};
   let historyByName = $state<Record<string, number>>({});
   let trustMarks = $state<Record<string, string>>({});
   let loaded = $state(false);
+  let wasConnected = false;
   let error = $state("");
 
   let search = $state("");
@@ -104,38 +108,52 @@ Steps for SPA to follow, in your own words.
     }
   }
 
-  // One load at a time; events arriving mid-load trigger one trailing reload so nothing is missed.
-  const load = createCoalescedLoader(async () => {
+  // Scoped, batched loader: groups bursts (500ms after last event, max 2s wait, min 2s between
+  // reloads) and asks only for endpoints that can have changed.
+  async function loadScopes(scopes: Set<ReloadScope>): Promise<void> {
+    const wantSkills = scopes.has("skills");
+    const wantLearning = scopes.has("learning");
+    if (!wantSkills && !wantLearning) return;
     try {
-      const [sk, dr, st, hist, set] = await Promise.all([
-        core.request("skills.list"),
-        core.request("learning.drafts"),
-        core.request("learning.skill_stats"),
-        core.request("learning.skill_history"),
-        core.request("settings.get"),
+      const [sk, set, dr, st, hist] = await Promise.all([
+        wantSkills ? core.request("skills.list") : null,
+        wantSkills ? core.request("settings.get") : null,
+        wantLearning ? core.request("learning.drafts") : null,
+        wantLearning ? core.request("learning.skill_stats") : null,
+        wantLearning ? core.request("learning.skill_history") : null,
       ]);
-      const listedSkills = (sk?.skills ?? []) as SkillItem[];
-      skills = listedSkills;
-      drafts = (dr?.drafts ?? []) as SkillDraft[];
-      const statsMap: Record<string, SkillStat> = {};
-      for (const row of (st?.stats ?? []) as SkillStat[]) statsMap[row.skill_name] = row;
-      statsByName = statsMap;
-      historyByName = pickSkillHistories(
-        hist?.histories as Record<string, number> | undefined,
-        listedSkills,
-      );
-      const nextMarks = normalizeTrustMarks(set?.skills_trusted);
-      trustMarks = nextMarks;
-      syncSkillSettings(
-        Array.isArray(set?.enabled_skills) ? (set.enabled_skills as string[]) : undefined,
-        nextMarks,
-      );
+      if (wantSkills) {
+        const listedSkills = (sk?.skills ?? []) as SkillItem[];
+        skills = listedSkills;
+        const nextMarks = normalizeTrustMarks(set?.skills_trusted);
+        trustMarks = nextMarks;
+        syncSkillSettings(
+          Array.isArray(set?.enabled_skills) ? (set.enabled_skills as string[]) : undefined,
+          nextMarks,
+        );
+      }
+      if (wantLearning) {
+        drafts = (dr?.drafts ?? []) as SkillDraft[];
+        const statsMap: Record<string, SkillStat> = {};
+        for (const row of (st?.stats ?? []) as SkillStat[]) statsMap[row.skill_name] = row;
+        statsByName = statsMap;
+        historyAll = (hist?.histories ?? {}) as Record<string, number>;
+      }
+      historyByName = pickSkillHistories(historyAll, skills);
     } catch (e) {
       error = String((e as Error).message);
     } finally {
       loaded = true;
     }
+  }
+
+  const reloader = createReloadScheduler(loadScopes, {
+    debounceMs: 500,
+    maxWaitMs: 2000,
+    minIntervalMs: 2000,
   });
+
+  const scheduleReload = (...scopes: ReloadScope[]) => reloader.schedule(...scopes);
 
   async function openCheck(name: string): Promise<void> {
     error = "";
@@ -158,7 +176,7 @@ Steps for SPA to follow, in your own words.
       await core.request("skills.trust", { name, digest, on });
       checking = null;
       store.flash(on ? `Trusted ${name}` : `Stopped trusting ${name}`);
-      await load();
+      scheduleReload("skills");
     } catch (e) {
       const msg = String((e as Error).message ?? e);
       if (checking && checking.name === name && isDigestRefusedError(msg)) {
@@ -169,7 +187,7 @@ Steps for SPA to follow, in your own words.
           checking = null;
         }
         checkError = msg;
-        void load();
+        scheduleReload("skills");
       } else if (checking && checking.name === name) {
         checkError = msg;
       } else {
@@ -190,7 +208,7 @@ Steps for SPA to follow, in your own words.
     try {
       const res = await core.request("learning.approve_draft", { id, enable: true });
       store.flash(`Saved ${res.skill?.name ?? "skill"}`);
-      await load();
+      scheduleReload("skills", "learning");
     } catch (e) {
       error = String((e as Error).message);
     }
@@ -200,7 +218,7 @@ Steps for SPA to follow, in your own words.
     error = "";
     try {
       await core.request("learning.dismiss_draft", { id });
-      await load();
+      scheduleReload("learning");
     } catch (e) {
       error = String((e as Error).message);
     }
@@ -211,22 +229,33 @@ Steps for SPA to follow, in your own words.
     try {
       await core.request("learning.revert_skill", { name });
       store.flash(`Reverted ${name} to previous version`);
-      await load();
+      scheduleReload("skills", "learning");
     } catch (e) {
       error = String((e as Error).message);
     }
   }
 
   async function toggle(k: SkillItem, on: boolean): Promise<void> {
+    const prev = { enabled: k.enabled, listed: k.listed, not_listed: k.not_listed };
+    const optimistic = applyOptimisticToggle(k, on, trustMarks);
+    k.enabled = optimistic.enabled;
+    k.listed = optimistic.listed;
+    k.not_listed = optimistic.not_listed;
+    error = "";
     try {
       const got = await core.request("skills.set_enabled", { name: k.name, enabled: on });
       if (Array.isArray(got?.enabled_skills)) {
         syncSkillSettings(got.enabled_skills as string[]);
       }
-      k.enabled = on;
-      error = "";
+      scheduleReload("skills");
     } catch (e) {
-      error = String((e as Error).message);
+      const target = skills.find((s) => s.name === k.name);
+      if (target) {
+        target.enabled = prev.enabled;
+        target.listed = prev.listed;
+        target.not_listed = prev.not_listed;
+      }
+      error = String((e as Error).message ?? e);
     }
   }
 
@@ -257,7 +286,7 @@ Steps for SPA to follow, in your own words.
       editing = null;
       error = "";
       store.flash(`Saved ${got.name}`);
-      await load();
+      scheduleReload("skills");
     } catch (e) {
       error = String((e as Error).message);
     } finally {
@@ -276,7 +305,7 @@ Steps for SPA to follow, in your own words.
         delete next[name];
         expandedByName = next;
       }
-      await load();
+      scheduleReload("skills");
     } catch (e) {
       error = String((e as Error).message);
     }
@@ -295,7 +324,7 @@ Steps for SPA to follow, in your own words.
       // Open Check and trust immediately using the exact snapshot returned by skills.import.
       checking = got;
       store.flash(`Imported ${got.name}: check it to trust it`);
-      await load();
+      scheduleReload("skills");
     } catch (e) {
       error = String((e as Error).message);
     } finally {
@@ -410,18 +439,33 @@ Steps for SPA to follow, in your own words.
     filter = "all";
   }
 
+  // If the core disconnected and came back, reload so optimistic switches match true state.
+  $effect(() => {
+    const connected = core.connected;
+    if (loaded && connected && !wasConnected) {
+      void reloader.flush("skills", "learning");
+    }
+    wasConnected = connected;
+  });
+
   onMount(() => {
-    void load();
-    return core.onEvent((method) => {
-      if (
-        method === "skills.changed" ||
+    wasConnected = core.connected;
+    void reloader.flush("skills", "learning");
+    const off = core.onEvent((method) => {
+      if (method === "skills.changed") {
+        scheduleReload("skills");
+      } else if (
         method === "learning.changed" ||
         method === "learning.draft_proposed" ||
         method === "learning.draft_resolved"
       ) {
-        void load();
+        scheduleReload("learning");
       }
     });
+    return () => {
+      reloader.cancel();
+      off();
+    };
   });
 </script>
 
