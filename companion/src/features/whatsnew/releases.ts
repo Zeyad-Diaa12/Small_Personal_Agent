@@ -21,7 +21,7 @@ export interface ReleaseNote {
 export const RELEASES: ReleaseNote[] = [
   {
     version: "0.4.1",
-    date: "2026-12-23",
+    date: "2026-12-24",
     headline: "Approvals no setting removes, and a log that keeps less",
     items: [
       {
