@@ -180,6 +180,8 @@ uv run spa-eval desktop --gguf models\gguf\Qwen3.5-4B-Q4_K_M.gguf --llama-server
 - It needs a desktop session, so it runs by hand before a release, not in CI.
 - A numeric result must match the whole number in both the answer and the window when
   both are checked. Digits inside a longer number or decimal do not count.
+- A name must match as a whole too: a note saved as `plan.txt.txt` is not `plan.txt`. Results
+  from before 2026-12-24 counted it, so their `pad_save_as` rate is too high.
 
 ## Websites (browser suite)
 
