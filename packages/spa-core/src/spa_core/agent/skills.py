@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Mapping
+from dataclasses import replace
 
 from spa_core.agent.skill_match import suggest
 from spa_core.shared.text import shield
@@ -81,9 +82,14 @@ class SkillBook:
         if text.lstrip().startswith("/"):  # the user named what they want
             return ""
         marks = self._marks()
+        # An unchecked skill is matched by its name alone: with its own triggers it could put
+        # itself forward for every message.
+        known = [
+            s if trusted(s, marks) else replace(s, description="", triggers=[]) for s in skills
+        ]
         rows = "".join(
             f"\n- {s.name}: {described(s, marks)}"
-            for s in suggest(text, skills)
+            for s in suggest(text, known)
             if s.name not in loaded
         )
         return f"{NOTE_START}; load it with use_skill if it does.{rows})" if rows else ""

@@ -164,12 +164,31 @@ def test_no_note_without_the_tool_to_load_a_skill(harness: Any, world: World) ->
     assert NOTE_START not in _asked(world)
 
 
-def test_an_unchecked_skill_shows_only_its_name_in_note_and_list(
+def test_an_unchecked_skill_is_not_suggested_by_its_own_triggers(
     harness: Any, world: World
 ) -> None:
-    world.add("tides", PLANTED, "when is high water", imported=True)
+    world.add("sums", PLANTED, "when is high water", "read the chart", imported=True)
     h = world.agent(harness, [])
-    _run(h, "when is high water")
-    assert "- tides: (imported, not checked yet)" in _asked(world)
+    _run(h, "when is high water, can you read the chart")
+    assert NOTE_START not in _asked(world)
+
+
+def test_an_unchecked_skill_is_suggested_by_its_name_and_shows_only_that(
+    harness: Any, world: World
+) -> None:
+    world.add("tide-tables", PLANTED, "when is high water", imported=True)
+    h = world.agent(harness, [])
+    _run(h, "read the tide tables")
+    assert "- tide-tables: (imported, not checked yet)" in _asked(world)
     assert all(PLANTED not in m.content for m in world.seen[0])
     assert not h.agent.tainted  # naming a skill brings in none of its text
+
+
+def test_a_trusted_imported_skill_is_suggested_by_its_triggers(harness: Any, world: World) -> None:
+    world.add("sums", "Add numbers.", "when is high water", imported=True)
+    skill = world.store.get("sums")
+    assert skill is not None
+    world.marks["sums"] = skill.digest
+    h = world.agent(harness, [])
+    _run(h, "when is high water")
+    assert "- sums: Add numbers." in _asked(world)
