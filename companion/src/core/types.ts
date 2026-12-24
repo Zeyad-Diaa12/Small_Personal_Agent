@@ -405,6 +405,8 @@ export interface ChatItem {
   effort_reason?: string;
   /** Outcome reported by `task.completed` (ADR-0054). */
   outcome?: "done" | "unsure" | "asked";
+  /** How the task ended (ADR-0075). Chats from before that have none. */
+  end?: TaskEnd;
   /** Answers SPA offered with its question (ADR-0066). */
   choices?: string[];
   excerpts?: Excerpt[];
@@ -424,6 +426,15 @@ export interface ChatItem {
   /** What the user attached to their message (ADR-0049, ADR-0059): names only, never image bytes. */
   attachments?: AttachmentInfo[];
   time: number;
+}
+
+/** How a task ended, sent as `end` with `task.completed`, `task.failed` and `task.cancelled`
+ * (ADR-0075). `why` is a plain sentence. */
+export interface TaskEnd {
+  kind: "done" | "asked" | "steps" | "time" | "model" | "stopped" | "auth_expired" | "error";
+  why: string;
+  /** The connection to sign in to again, for `auth_expired`. */
+  reconnect?: { server_id: string; name: string };
 }
 
 export interface AttachmentInfo {

@@ -2,7 +2,7 @@
 // live events and the stored events of a past chat, so a reopened chat looks exactly as it did.
 
 import { explain } from "./errors";
-import { summarizeToolCall } from "../features/chat/format";
+import { ending, summarizeToolCall } from "../features/chat/format";
 import type { ChatItem, LearningSuggestion, SkillDraft, TaskReport, UndoResult } from "./types";
 
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
@@ -89,6 +89,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
           task_id: p.task_id ?? undefined,
           saveable: Boolean(p.saveable),
           outcome: p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done",
+          ...ending(p),
           // Old chat events can contain model-invented buttons, including a literal "Other".
           ...(p.outcome === "asked" && p.choices_grounded === true && p.choices?.length
             ? { choices: p.choices.map(String) } : {}),
@@ -97,11 +98,11 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       break;
     case "task.failed": {
       const why = explain(p.error);
-      add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw });
+      add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw, ...ending(p) });
       break;
     }
     case "task.cancelled":
-      add({ kind: "info", text: "Cancelled." });
+      add({ kind: "info", text: "Cancelled.", ...ending(p) });
       break;
     case "agent.stopped":
       add({ kind: "info", text: "SPA is stopped (kill switch). Resume to continue." });

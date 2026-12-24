@@ -1,5 +1,5 @@
 // Display helpers for the chat: tool names, risk labels, approval scopes, arguments, and row grouping.
-import type { ChatItem } from "../../core/types";
+import type { ChatItem, TaskEnd } from "../../core/types";
 
 export const RISK: Record<string, { label: string; tone: string }> = {
   read_only: { label: "Read-only", tone: "ok" },
@@ -9,6 +9,16 @@ export const RISK: Record<string, { label: string; tone: string }> = {
   destructive: { label: "Destructive", tone: "dest" },
   unknown: { label: "Unknown risk", tone: "unk" },
 };
+
+/** How a task ended, from its last event. Chats from before ADR-0075 have none. */
+export function ending(p: { end?: TaskEnd }): { end?: TaskEnd } {
+  return typeof p.end?.kind === "string" ? { end: p.end } : {};
+}
+
+/** Whether a limit ended the task: its answer is what SPA had until then. */
+export function cutShort(item: ChatItem): boolean {
+  return item.end?.kind === "time" || item.end?.kind === "steps";
+}
 
 // Each answer names what it allows: "For this task" alone did not say it allowed anything.
 export const SCOPE: Record<string, string> = { once: "Allow once", task: "Allow for this task", always: "Always allow" };

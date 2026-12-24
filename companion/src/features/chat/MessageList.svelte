@@ -12,7 +12,7 @@
   import ApprovalCard from "./ApprovalCard.svelte";
   import LearningCard from "./LearningCard.svelte";
   import WaitingCard from "./WaitingCard.svelte";
-  import { SUGGESTIONS, groupChatRows, speakerLabel, when } from "./format";
+  import { SUGGESTIONS, cutShort, groupChatRows, speakerLabel, when } from "./format";
   import TaskReport from "./TaskReport.svelte";
   import ToolSteps from "./ToolSteps.svelte";
 
@@ -177,7 +177,9 @@
               <RichText text={parts.body} />
             {/if}
           {/if}
-          {#if item.outcome === "unsure" && !alreadyExplainsUnsure(item.text)}
+          {#if cutShort(item)}
+            <p class="unsure-note"><Icon name="warn" size={11} /> Not finished. Say "continue" to go on.</p>
+          {:else if item.outcome === "unsure" && !alreadyExplainsUnsure(item.text)}
             <p class="unsure-note"><Icon name="warn" size={11} /> Could not confirm the final result — please check.</p>
           {/if}
         </div>

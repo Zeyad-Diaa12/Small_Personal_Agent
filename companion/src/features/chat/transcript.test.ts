@@ -4,7 +4,7 @@
 import type { ChatItem } from "../../core/types";
 
 const load = (rel: string) => import(new URL(rel, import.meta.url).href);
-const { argRows, formatDuration, formattedArgs, groupChatRows, scopeLabel, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
+const { argRows, cutShort, ending, formatDuration, formattedArgs, groupChatRows, scopeLabel, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
 
 function eq(actual: unknown, expected: unknown, what: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -95,5 +95,14 @@ eq(formatDuration(2450), "2.5s", "seconds duration formatting");
 
 // 5. The "for this task" button names the folder the answer covers (ADR-0073).
 eq(scopeLabel("task", "C:\\Work\\Notes"), "Allow C:\\Work\\Notes for this task", "task button names folder");
+
+// 6. How a task ended comes with its last event (ADR-0075); older chats have no `end`.
+const late = ending({ end: { kind: "time", why: "The time for this task is up." } });
+eq(late, { end: { kind: "time", why: "The time for this task is up." } }, "the end is kept");
+eq(ending({}), {}, "an older chat has none");
+const answer: ChatItem = { kind: "agent", text: "Two rows.", outcome: "unsure", time: 1 };
+ok(cutShort({ ...answer, ...late }), "a time limit cut the task short");
+ok(cutShort({ ...answer, end: { kind: "steps", why: "" } }), "so did a step limit");
+ok(!cutShort({ ...answer, end: { kind: "done", why: "" } }) && !cutShort(answer), "an answer did not");
 
 console.log("transcript: all tests passed");
