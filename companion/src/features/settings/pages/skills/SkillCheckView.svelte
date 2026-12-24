@@ -63,21 +63,22 @@
     }
   });
 
+  function onKeyDown(e: KeyboardEvent): void {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    }
+  }
+
   onMount(() => {
     // Focus the heading so "I trust this skill" is never the first focused control.
     headingEl?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    addEventListener("keydown", onKeyDown);
-    return () => removeEventListener("keydown", onKeyDown);
   });
 </script>
 
-<section class="panel check-view" aria-labelledby="skill-check-heading">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="panel check-view" aria-labelledby="skill-check-heading" onkeydown={onKeyDown}>
   <div class="panel-top">
     <div class="check-head">
       <h2 id="skill-check-heading" tabindex="-1" bind:this={headingEl}>
