@@ -24,7 +24,7 @@ from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.effort import EffortProfile
 from spa_core.agent.learning import LearningCoordinator
-from spa_core.agent.proactive import ProactiveRunner, routine_policy_hash, validate_routine
+from spa_core.agent.proactive import ProactiveRunner
 from spa_core.agent.recall import NAME as RECALL_TOOL
 from spa_core.agent.reflex import ReflexCompiler, SlashCommands
 from spa_core.agent.skills import SkillBook
@@ -59,12 +59,13 @@ from spa_core.services import (
 from spa_core.services.mcp_service import end_permissions, keeps_app_secret
 from spa_core.services.model_service import name_known_model
 from spa_core.services.reflex_service import ReflexService
+from spa_core.services.routine_service import RoutineService
 from spa_core.services.watch_service import WatchService
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
-from spa_core.storage.watches import WatchStore, canonical_hash
+from spa_core.storage.watches import WatchStore
 from spa_core.storage.web_profile import open_web_profile
 from spa_core.tools import builtin_tools
 from spa_core.tools.base import Tool
@@ -372,6 +373,15 @@ class Application:
             on_item=lambda watch, item: self.proactive.act(watch, item),
             on_suggest=self.proactive.suggest,
             on_analysis=self.proactive.schedule_analysis,
+        )
+        self.routine_service = RoutineService(
+            watches=self.watches,
+            watch_store=self.watch_store,
+            proactive=self.proactive,
+            skills=self.skills,
+            get_settings=get_settings,
+            settings_lock=self.settings_lock,
+            audit=self.audit,
         )
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
         self._move_name_to_profile()
@@ -736,6 +746,17 @@ class Application:
     ) -> dict[str, Any] | None:
         return self.reflex_service.fast_path(text, attachments)
 
+    def approve_proposal(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.routine_service.approve_proposal(params)
+
+    def save_routine(
+        self, watch_id: str, steps: Any, *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        return self.routine_service.save_routine(watch_id, steps, expected_version=expected_version)
+
+    def save_skill_as_routine(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.routine_service.save_skill_as_routine(params)
+
     # ---- the model's standby, effort and the inference slot (ADR-0056, ADR-0058) ------------
     def _agent_backend(self) -> Any:
         """The agent's backend: a cloud model as it is; the local one behind the arbiter, so a
@@ -907,119 +928,6 @@ class Application:
             return
         self.audit.write("routine_watch_proposed", watch_id=watch["id"], tool=tool)
         self.server.emit("inbox.changed", {"unread_count": self.watch_store.unread_count()})
-
-    def approve_proposal(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Approve a proposed watch, or raise a watch to Act after its rehearsal."""
-        watch_id = params.get("watch_id")
-        if not isinstance(watch_id, str) or not watch_id:
-            raise ValueError("watch_id is required")
-        if params.get("level") != "act":
-            with self.settings_lock:
-                watch = self.watches.get(watch_id)
-                if watch["status"] != "proposed":
-                    raise ValueError("That automation is no longer waiting for approval.")
-                version = params.get("expected_version")
-                if version is not None and (
-                    type(version) is not int or version != watch["version"]
-                ):
-                    raise ValueError("This proposal changed. Review it again.")
-                level = params.get("level", watch["level"])
-                review = self.watch_store.review(watch_id)
-                token = params.get("review_token", "")
-                if (review or token) and token != canonical_hash(watch):
-                    raise ValueError("This proposal changed. Review it again.")
-                analysis = self.watch_store.analysis(watch_id)
-                if analysis:
-                    if params.get("allow_local_task") is not True or level != "notice":
-                        raise ValueError("Review the local task and its wake permission.")
-                    approved = self.watches.approve_analysis(
-                        watch,
-                        token,
-                        lambda resolved: self.proactive.analysis_scope(resolved, analysis["spec"]),
-                    )
-                elif review and review["replaces"] and watch["kind"] != "mcp":
-                    approved = self.watches.accept_edit(watch, level, token)
-                elif watch["kind"] == "mcp":
-                    approved = self.watches.approve_mcp_proposal(
-                        watch, level, token, params.get("mcp_binding")
-                    )
-                else:
-                    approved = self.watches.approve_proposal(
-                        watch_id, level, expected_version=watch["version"]
-                    )
-                return {"approved": True, "watch": approved}
-        with self.settings_lock:
-            watch = self.watches.get(watch_id)
-            if watch["status"] == "proposed":
-                raise ValueError("Approve the watch at Notice or Suggest first.")
-            confirm = params.get("confirm") is True
-            rehearsal = self._routine_rehearsal(watch, stage=not confirm)
-            if not confirm:
-                return {"approved": False, "rehearsal": rehearsal}
-            revision = params.get("revision")
-            if type(revision) is not int or revision != watch["revision"]:
-                raise ValueError("The watch changed since the rehearsal. Rehearse it again.")
-            dry_run_hash = params.get("dry_run_hash")
-            if dry_run_hash != rehearsal["dry_run_hash"]:
-                raise ValueError("The dry run changed. Review the rehearsal again.")
-            if not rehearsal["approvable"]:
-                raise ValueError(". ".join(rehearsal["problems"]) or "The rehearsal failed.")
-            approved = self.watches.approve_act(
-                watch_id, revision=revision, dry_run_hash=dry_run_hash
-            )
-            return {"approved": True, "watch": approved, "rehearsal": rehearsal}
-
-    def _routine_rehearsal(self, watch: dict[str, Any], *, stage: bool) -> dict[str, Any]:
-        evidence, sample = self.watches.rehearsal_evidence(watch)
-        rehearsal = self.proactive.rehearse_routine(
-            watch,
-            evidence,
-            list(self.settings.allowed_folders),
-            sample_source=sample,
-        )
-        if (
-            stage
-            and rehearsal["approvable"]
-            and not self.watch_store.save_rehearsal(
-                watch["id"],
-                watch["revision"],
-                rehearsal["dry_run_hash"],
-                routine_policy_hash(self.settings),
-            )
-        ):
-            raise ValueError("The watch changed during its rehearsal. Rehearse it again.")
-        return rehearsal
-
-    def save_routine(
-        self, watch_id: str, steps: Any, *, expected_version: int | None = None
-    ) -> dict[str, Any]:
-        with self.settings_lock:
-            watch = self.watches.save_routine(watch_id, steps, expected_version=expected_version)
-            return {"watch": watch, "rehearsal": self._routine_rehearsal(watch, stage=True)}
-
-    def save_skill_as_routine(self, params: dict[str, Any]) -> dict[str, Any]:
-        with self.settings_lock:
-            skill_name = params.get("skill")
-            if (
-                not isinstance(skill_name, str)
-                or skill_name not in self.settings.enabled_skills
-                or self.skills.get(skill_name) is None
-            ):
-                raise ValueError("Choose an existing enabled skill.")
-            target = params.get("target")
-            if not isinstance(target, dict):
-                raise ValueError("A routine needs a target object.")
-            kind = params.get("kind", "folder" if "path" in target else "time")
-            if kind not in ("folder", "time"):
-                raise ValueError("A skill routine needs a folder or time trigger.")
-            steps = validate_routine(params.get("steps"))
-            watch = self.watches.create(
-                {"name": params.get("name") or skill_name, "kind": kind, "target": target,
-                 "level": "suggest", "predicate": {"routine": steps}}, status="proposed",
-            )  # fmt: skip
-            rehearsal = self._routine_rehearsal(watch, stage=True)
-            self.audit.write("skill_saved_as_routine", skill=skill_name, watch_id=watch["id"])
-            return {"watch": watch, "rehearsal": rehearsal}
 
     def egress_summary(self) -> dict[str, Any]:
         """Everything that can leave this computer, in one place (principle 1)."""

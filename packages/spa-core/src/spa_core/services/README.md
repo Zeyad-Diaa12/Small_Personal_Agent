@@ -16,5 +16,7 @@ Application-level domain services extracted from the composition root (`app.py`,
 - `watch_service.py` — proactive watches (ADR-0060): one scheduler thread (never with proactivity
   off), Tier 1 checks, the inbox, dry runs with an egress preview, and the kill switch.
 - `sensors/` — the deterministic checks per kind of watch and the anti-nagging `NoticeGate`.
+- `routine_service.py` — approving a proposed watch and saving routines (ADR-0060, ADR-0061);
+  Act needs a rehearsal that was reviewed.
 
 Each service receives its collaborators through its constructor; only `app.py` wires them.
