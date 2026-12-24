@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from urllib.parse import quote, quote_plus
 
@@ -227,3 +228,89 @@ def test_what_was_filled_stays_hidden_after_the_profile_is_cleared() -> None:
 def test_no_value_in_its_repr() -> None:
     veil = _filled("email", "city")
     assert "alex" not in repr(vars(veil)) and "Riverton" not in repr(vars(veil))
+
+
+# ---- a page can't make it slow ------------------------------------------------------------------
+_LONG = 200_000
+# What a user may well have saved, with the marks the patterns treat in a special way.
+_ODD = {
+    "Languages": "C + + Java", "Handle": "@alexdoe", "Role": "Lead @ Example Works, North",
+    "Motto": '"Slow" . . . and \\ steady', "Weight": "+ 5 kg", "Dots": ". . . .",
+    "Twos": "2 2 2 2 2",
+    "Page": "https://example.org/a, b/?x=%20&y=1",
+}  # fmt: skip
+_RUNS = {
+    "open": "(", "plus": "+", "zero": "0", "dash": "-", "space": " ", "coded percent": "%25",
+    "equals": "=", "value": '="', "unseen": "\u200b", "plus open": "+(", "zero open": "0(",
+    "open space": "( ", "digits": "1 ", "ones": "1", "slash": "\\", "quote": '\\"', "dot": ".",
+    "coded space": "%20", "coded twice": "%2520", "percent": "%", "at": "@", "at space": "@ ",
+    "comma": ", ", "nbsp": "\u00a0", "unseen space": "\u200b ", "nines": "99 ", "marks": "\ufdd0",
+}  # fmt: skip
+_AFTER = {  # a start that fits, and then the same thing for ever
+    "email": "alex.doe", "email at": "alex.doe@", "name": "alex", "street": "12", "phone": "+1 555",
+    "phone middle": "0100", "language": "=C", "role": "Lead", "motto": "Slow", "birthday": "1990",
+}  # fmt: skip
+
+
+def _everything() -> Veil:
+    saved = {
+        **SAVED, "family_name": "Doe", "company": "Example Works", "job_title": "Archivist",
+        "website": "https://alex.example.org", "address_line2": "Floor 2 - Door 22",
+        "postcode": "90210", "region": "North", "country": "Egypt",
+    }  # fmt: skip
+    answers = {**ANSWERS, **_ODD}
+    veil = Veil(lambda: WebProfile(saved, answers, "r1"))
+    for i, (name, value) in enumerate([*saved.items(), *answers.items()]):
+        veil.filling(f"e:{i}", name, value, SITE)
+    return veil
+
+
+def _seconds(veil: Veil, text: str) -> float:
+    """Of this thread's own work, so a busy computer makes no difference."""
+    start = time.thread_time()
+    veil.hide(text)
+    return time.thread_time() - start
+
+
+def _is_quick(veil: Veil, unit: str, start: str = "", size: int = _LONG) -> None:
+    text = start + unit * (size // len(unit))
+    took = _seconds(veil, text)
+    assert took < 1.5
+    # In proportion to the text; very short times say nothing.
+    assert _seconds(veil, start + unit * (2 * size // len(unit))) < 3 * max(took, 0.1)
+
+
+@pytest.mark.parametrize("unit", _RUNS.values(), ids=_RUNS.keys())
+def test_a_long_run_of_one_mark_is_searched_quickly(unit: str) -> None:
+    _is_quick(_everything(), unit)
+
+
+@pytest.mark.parametrize("start", _AFTER.values(), ids=_AFTER.keys())
+def test_a_long_run_after_a_start_that_fits_is_searched_quickly(start: str) -> None:
+    veil = _everything()
+    for unit in ("(", "+", " ", ".", "0", "-", "\u200b", "%25", "%20", "\\", " .", "+ "):
+        _is_quick(veil, unit, start, _LONG // 8)
+
+
+@pytest.mark.parametrize("detail", ["email", "street", "phone", "full_name", "birthday"])
+def test_the_first_half_of_a_detail_over_and_over_is_searched_quickly(detail: str) -> None:
+    half = SAVED[detail][: len(SAVED[detail]) // 2]
+    veil = _everything()
+    _is_quick(veil, half)
+    _is_quick(veil, half + " ")
+
+
+def test_a_million_marks_take_in_proportion() -> None:
+    veil = _everything()
+    assert _seconds(veil, "(" * 1_000_000) < 8 * max(_seconds(veil, "(" * _LONG), 0.1)
+
+
+@pytest.mark.parametrize("value", [*_ODD.values(), "a.b @ c", "...", "+"])
+def test_a_value_with_odd_marks_is_hidden_and_hides_nothing_else(value: str) -> None:
+    veil = Veil(lambda: WebProfile({}, {"Note": value}, "r"))
+    veil.filling("e:1", "Note", value, SITE)
+    assert veil.whole(value, SITE) == "(your Note)"
+    assert veil.hide(f"/?a={quote_plus(value)}&b=2", SITE) == "/?a=(your Note)&b=2"
+    assert (
+        veil.hide("Nothing of it, here (1) or there.", SITE) == "Nothing of it, here (1) or there."
+    )

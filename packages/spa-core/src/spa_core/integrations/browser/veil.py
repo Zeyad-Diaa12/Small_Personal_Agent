@@ -253,15 +253,22 @@ def _flat(text: str) -> str:
 
 
 # ---- how a value may be written -----------------------------------------------------------------
-_UNSEEN = "[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]*"
+# A page chooses the text these run over, and a search stops everything else in SPA meanwhile. So
+# no two neighbours here can take the same character: there is one way to read a run, however long
+# it is, and no pattern begins with a run.
+_UNSEEN_MARKS = "\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+_UNSEEN = f"[{_UNSEEN_MARKS}]*"
 _CODED = "%(?:25)*"  # a percent-encoded address may itself be encoded again
-_SPACE = rf"(?:[\s,.+]|{_CODED}(?:20|0A|0D|09|2C|2E|2B)|\\[nrt])"
+_GAPS = r"\s,.+"
+_GAP = rf"(?:[{_GAPS}]|{_CODED}(?:20|0A|0D|09|2C|2E|2B)|\\[nrt])"
+_AROUND_AT = rf"(?:[\s+]|{_CODED}(?:20|0A|0D|09))*"
 _DASHES = "\u2010-\u2015\u2212"
-_BETWEEN = rf"(?:[\s().\-/·_+{_DASHES}]|{_CODED}(?:20|28|29|2D|2E|2B|2F|A0)|{_UNSEEN[:-1]}){{0,4}}"
+_BETWEEN = rf"(?:[\s().\-/·_+{_DASHES}{_UNSEEN_MARKS}]|{_CODED}(?:20|28|29|2D|2E|2B|2F|A0)){{0,4}}"
 _BEFORE = r"(?:(?<![^\W_])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt]))"
 _AFTER = r"(?![^\W_])"
 _END = r"(?=[\"'…\n)\]\\]|$)"  # where a text was cut
 _ESCAPED = {'"': "&quot;", "'": "&#39;", "&": "&amp;"}
+_PHONE_DIGITS = 20  # more is no phone number
 
 
 @lru_cache(maxsize=256)
@@ -277,16 +284,20 @@ def _pattern(detail: str, value: str) -> re.Pattern[str]:
     return re.compile("|".join(ways), re.IGNORECASE)
 
 
+def _joined(units: list[str]) -> str:
+    return "".join(units) or r"(?!)"  # nothing to look for is found nowhere
+
+
 def _as_argument(value: str) -> str:
     """The whole of one argument, however short: forms put values into addresses, and a window's
     controls are printed with ``value="..."``."""
-    whole = "".join(_units(value))
+    whole = _joined(_units(value))
     return rf"(?:(?<==){whole}(?=[&#;\s\"'<>)]|$)|(?<==\"){whole}(?=\"))"
 
 
 def _words(value: str) -> str:
-    units = _units(re.sub(r"^https?://|/+$", "", value.strip(), flags=re.IGNORECASE))
-    whole = "".join(units)
+    units = _units(re.sub(r"^https?://|/+$", "", value.strip(), flags=re.IGNORECASE), alone=False)
+    whole = _joined(units)
     if len(value) < 6 or value.isalnum():
         return f"{_BEFORE}{whole}{_AFTER}"  # one word: not inside another
     if len(units) < _CUT_CHARS + 4:
@@ -294,15 +305,26 @@ def _words(value: str) -> str:
     return f"(?:{whole}|{''.join(units[:_CUT_CHARS])}{_start_of(units[_CUT_CHARS:])}{_END})"
 
 
-def _units(value: str) -> list[str]:
-    """One pattern for each character, and one for each run of spaces and commas."""
+def _units(value: str, alone: bool = True) -> list[str]:
+    """One pattern for each character, and one for each run of spaces with the commas, points and
+    plus signs around it. In running text (not ``alone``) such a run at either end is no part of
+    the value: the search would begin at every space."""
+    space = r"\s" if "@" in value or "://" in value else r"[\s,]"
+    value = re.sub(r"\s*@\s*", "@", value)
+    parts = re.findall(rf"[{_GAPS}]*?{space}[{_GAPS}]*|.", value, flags=re.DOTALL)
+    runs = [len(part) > 1 or re.fullmatch(space, part) is not None for part in parts]
+    if not alone:
+        while runs and runs[0]:
+            del parts[0], runs[0]
+        while runs and runs[-1]:
+            del parts[-1], runs[-1]
     units = []
-    address = "@" in value or "://" in value
-    for part in re.findall(r"\s+|." if address else r"[\s,]+|.", value, flags=re.DOTALL):
-        if part.isspace() or "," in part:
-            units.append(f"{_SPACE}+{_UNSEEN}")
+    for i, (part, run) in enumerate(zip(parts, runs, strict=True)):
+        if run:
+            units.append(f"{_GAP}+{_UNSEEN}")
         elif part == "@":
-            units.append(rf"\s*(?:@|{_CODED}40|&#64;)\s*{_UNSEEN}")
+            before = _AROUND_AT if i or alone else ""
+            units.append(f"{before}(?:@|{_CODED}40|&#64;){_AROUND_AT}{_UNSEEN}")
         else:
             units.append(f"{_char(part)}{_UNSEEN}")
     return units
@@ -317,7 +339,7 @@ def _char(c: str) -> str:
     for s in {s for one in same for s in (one, one.lower(), one.upper())}:
         ways.append("".join(f"{_CODED}{byte:02X}" for byte in s.encode()))
     if c in _ESCAPED:
-        ways += [rf"\\+{c}", _ESCAPED[c]]
+        ways += [rf"\\{{1,8}}{c}", _ESCAPED[c]]
     return f"(?:{'|'.join(dict.fromkeys(ways))})"
 
 
@@ -340,15 +362,17 @@ def _phone(value: str) -> str:
         digits.pop(0)
     if len(digits) < MIN_CHARS:
         return ""
-    units = [f"{_char(d)}{_BETWEEN}" for d in digits]
+    units = [f"{_char(d)}{_BETWEEN}" for d in digits[-_PHONE_DIGITS:]]
     if len(units) < 7:
         return rf"(?<!\d){''.join(units)[: -len(_BETWEEN)]}(?!\d)"
-    first = "".join(f"(?:{u})?" for u in units[:-7])
-    # Not from inside a percent-encoded character: the 0 of %20 is no digit of the number.
-    lead = rf"(?<!%[0-9A-Fa-f])(?:(?:[+(0]|{_CODED}2B){_BETWEEN}){{0,4}}"
+    first = ""
+    for unit in units[:-7]:  # its end, from any digit on
+        first = f"(?:{first}{unit})?"
+    # A sign or a zero right before it goes too, but not the 0 of %20: that is a space.
+    lead = r"(?:[+(]{1,3}+)?(?:(?<![\w%])0{1,2}[\s()\-]{0,2})?"
     last = "".join(units[-7:])[: -len(_BETWEEN)]
     cut = f"{''.join(units[:7])}{_END}" if len(units) > 7 else ""
-    return f"(?:{lead}{first}{last}{f'|{lead}{cut}' if cut else ''})"
+    return f"{lead}(?:{first}{last}{f'|{cut}' if cut else ''})"
 
 
 def _birthday(value: str) -> str:
