@@ -279,7 +279,7 @@
     </div>
   {/if}
 </div>
-{#if awayFromBottom}
+{#if awayFromBottom && core.approvals.length === 0}
   <button type="button" class="jump" onclick={jumpToBottom} aria-label="Jump to latest message">
     <Icon name="chevron" size={11} /> Latest
   </button>
@@ -296,6 +296,10 @@
     background-image: radial-gradient(rgba(31, 42, 68, 0.06) 1px, transparent 1px); background-size: 12px 12px;
     /* The window turns selection off so the character can be dragged; the chat is text to copy. */
     user-select: text; cursor: auto;
+  }
+  /* Keep approval buttons flush with the bottom of the chat scrollport. */
+  .log :global(.approval .actions) {
+    bottom: -14px;
   }
   .jump {
     position: absolute; right: 14px; bottom: 10px; z-index: 6;

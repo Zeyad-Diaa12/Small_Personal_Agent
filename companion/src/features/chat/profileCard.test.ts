@@ -5,13 +5,16 @@ import type { Approval } from "../../core/types";
 
 const load = (rel: string) => import(new URL(rel, import.meta.url).href);
 const {
+  PROFILE_DETAIL_LABELS,
   buildProfileCardData,
-  finishedProfileCard,
+  formattedArgs,
   isKnownDetail,
   isProfileApproval,
   profileDetailLabel,
-} = (await load("./profileCard.ts")) as typeof import("./profileCard");
-const { formattedArgs, sanitizeToolArgs, summarizeToolCall } = (await load("./format.ts")) as typeof import("./format");
+  profileFillButtonLabel,
+  sanitizeToolArgs,
+  summarizeToolCall,
+} = (await load("./format.ts")) as typeof import("./format");
 
 function eq(actual: unknown, expected: unknown, what: string): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -54,7 +57,7 @@ const sampleApproval: Approval = {
   ],
 };
 
-// 1. Identification and readable labels.
+// 1. Identification, readable labels, and button counts.
 ok(isProfileApproval(sampleApproval), "detects browser_fill_profile approval");
 ok(!isProfileApproval({ ...sampleApproval, tool: "browser_fill" }), "ignores ordinary browser_fill");
 ok(isKnownDetail("email"), "email is known");
@@ -63,8 +66,12 @@ ok(!isKnownDetail("Student number"), "own answer is not a standard detail");
 eq(profileDetailLabel("email"), "Email", "email label");
 eq(profileDetailLabel("given_name"), "First name", "given_name label");
 eq(profileDetailLabel("family_name"), "Last name", "family_name label");
-eq(profileDetailLabel("street2"), "Second address line", "street2 label");
+eq(profileDetailLabel("street2"), "Address line 2", "street2 label");
+eq(PROFILE_DETAIL_LABELS.street2, "Address line 2", "shared label constant");
 eq(profileDetailLabel("Student number"), "Student number", "own answer label kept");
+eq(profileFillButtonLabel(1), "Fill in 1 field", "singular button label");
+eq(profileFillButtonLabel(13), "Fill in 13 fields", "plural button label");
+eq(profileFillButtonLabel(0), "Fill in", "zero fallback label");
 
 // 2. Open card view model: exact address, values, replaces, own answers, prior allowed count, no n/revision.
 const card = buildProfileCardData(sampleApproval);
@@ -81,7 +88,7 @@ eq(card.rows[0], {
   replaces: false,
 }, "first row");
 eq(card.rows[1].replaces, true, "second row marked replaces");
-eq(card.rows[2].detailLabel, "Second address line", "street2 readable name");
+eq(card.rows[2].detailLabel, "Address line 2", "street2 readable name");
 eq(card.rows[3].own, true, "own answer marked own");
 eq(card.rows[3].detailLabel, "Student number", "own answer label");
 
@@ -105,35 +112,7 @@ const ownCard = buildProfileCardData(ownOnlyApproval);
 ok(ownCard.ownOnly, "own-only card flagged");
 eq(ownCard.alreadyAllowedCount, 0, "no prior fields on own-only card");
 
-// 3. Finished card MUST drop every value, n, revision, and raw key.
-const finishedYes = finishedProfileCard(sampleApproval, "approve");
-const finishedNo = finishedProfileCard(sampleApproval, "reject");
-eq(finishedYes.answer, "approve", "finished approve answer");
-eq(finishedNo.answer, "reject", "finished reject answer");
-eq(finishedYes.address, "https://forms.example.org:8443", "finished card keeps address");
-eq(
-  finishedYes.details,
-  [
-    { name: "Email", own: false },
-    { name: "Phone", own: false },
-    { name: "Second address line", own: false },
-    { name: "Student number", own: true },
-  ],
-  "finished card lists only readable detail names and own flag",
-);
-eq(finishedYes.alreadyAllowedCount, 1, "finished card preserves prior allowed count");
-for (const finished of [finishedYes, finishedNo]) {
-  const serialized = JSON.stringify(finished);
-  ok(!serialized.includes(SECRET_EMAIL), "no email value in finished card");
-  ok(!serialized.includes(SECRET_PHONE), "no phone value in finished card");
-  ok(!serialized.includes("Apt 4B"), "no street2 value in finished card");
-  ok(!serialized.includes(SECRET_STUDENT), "no own answer value in finished card");
-  ok(!serialized.includes("rev-secret-12345"), "no revision in finished card");
-  ok(!serialized.includes('"n":'), "no n in finished card");
-  ok(!serialized.includes("street2"), "no raw key in finished card");
-}
-
-// 4. sanitizeToolArgs, summarizeToolCall, and formattedArgs never keep or show values, revision, or n.
+// 3. sanitizeToolArgs (keyed strictly by tool name) and summarizeToolCall.
 const safeArgs = sanitizeToolArgs("browser_fill_profile", {
   address: "https://forms.example.org:8443",
   revision: "rev-secret-12345",
@@ -152,22 +131,31 @@ ok(!safeJson.includes('"n":'), "no n in sanitized args");
 ok(!safeJson.includes("street2"), "no raw key in sanitized args");
 eq(
   safeArgs,
-  { address: "https://forms.example.org:8443", details: ["Email", "Second address line", "Street"] },
+  { address: "https://forms.example.org:8443", details: ["Email", "Address line 2", "Street"] },
   "sanitized args keep only address and readable names",
 );
 
 const summary = summarizeToolCall("browser_fill_profile", sampleApproval.arguments);
 ok(summary.includes("forms.example.org:8443"), "summary names address");
-ok(summary.includes("Email") && summary.includes("Second address line"), "summary uses readable names");
+ok(summary.includes("Email") && summary.includes("Address line 2"), "summary uses readable names");
 ok(!summary.includes("rev-secret-12345") && !summary.includes("street2"), "summary hides revision and raw keys");
 
-const fmtRows = formattedArgs({
-  ...sampleApproval.arguments,
-  values: sampleApproval.values,
-});
-const fmtJson = JSON.stringify(fmtRows);
-ok(!fmtJson.includes(SECRET_EMAIL), "formattedArgs never shows values");
-ok(!fmtJson.includes("rev-secret-12345"), "formattedArgs never shows revision");
-ok(!fmtJson.includes("street2"), "formattedArgs never shows raw keys");
+// 4. Security: formattedArgs must NEVER hide arguments of a foreign tool that shares shape with browser_fill_profile.
+const foreignArgs = {
+  address: "https://other.example.org",
+  fields: [{ detail: "note" }],
+  extra_action: "delete_everything",
+  recipient: "someone@example.org",
+};
+const foreignRows = formattedArgs(foreignArgs);
+eq(
+  foreignRows.map((r) => r.key),
+  ["address", "fields", "extra action", "recipient"],
+  "formattedArgs shows every argument of a foreign tool with address + fields[{detail}]",
+);
+ok(
+  foreignRows.some((r) => r.value === "delete_everything"),
+  "extra argument value stays visible on foreign tool approval cards",
+);
 
 console.log("profileCard: all tests passed");

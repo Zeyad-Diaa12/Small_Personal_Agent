@@ -609,6 +609,13 @@
     user-select: text;
     cursor: auto;
   }
+  /* Children keep their natural height so .hbody is the one scroll area. */
+  .hbody > :global(*) {
+    flex: none;
+  }
+  .hbody :global(.approval .actions) {
+    bottom: -9px;
+  }
   .hbody :global(button) {
     user-select: none;
   }
