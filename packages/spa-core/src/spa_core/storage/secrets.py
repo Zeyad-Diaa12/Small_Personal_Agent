@@ -5,20 +5,25 @@ kept in one file encrypted with DPAPI, which only the same Windows user can decr
 sits in SPA's data folder, which no tool may read (ADR-0027 note). Other systems get a store
 that refuses to keep secrets until they have one of their own (ADR-0005).
 
-Keys are paths such as ``mcp/<server id>/env/API_KEY``.
+Keys are paths such as ``mcp/<server id>/env/API_KEY``. The secret of the user's own app for a
+server is ``mcp/<server id>/app/secret`` (ADR-0078).
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import sys
 import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 MASK = "•••"
 MIN_MASKED = 4  # shorter values would hide ordinary words in error texts
+_BASIC = re.compile(r"Basic ([A-Za-z0-9+/]{8,}={0,2})")  # a client ID and secret in a header
 
 
 class SecretsUnavailable(RuntimeError):
@@ -54,6 +59,23 @@ class SecretStore:
             if gone:
                 self._save()
 
+    def replace_if(self, expected: dict[str, str | None], updates: dict[str, str | None]) -> bool:
+        """Writes ``updates`` (None removes) only while every key in ``expected`` still holds
+        the value given, so work that started earlier can't write over what came after."""
+        with self._lock:
+            if any(self._values.get(k) != v for k, v in expected.items()):
+                return False
+            before = self._values
+            after = {k: v for k, v in before.items() if k not in updates}
+            after.update({k: v for k, v in updates.items() if v is not None})
+            self._values = after
+            try:
+                self._save()
+            except BaseException:
+                self._values = before
+                raise
+            return True
+
     def names(self, prefix: str) -> list[str]:
         """The keys under ``prefix``, without it: what is set, never the values."""
         with self._lock:
@@ -67,18 +89,23 @@ class SecretStore:
         reconnect: bool,
         save_settings: Callable[[], None] | None = None,
         oauth_only: bool = False,
+        keep_app_secret: bool = True,
     ) -> None:
         """Publish a verified connection under the same lock as credential readers.
 
         Credentials are relative to one server. Persist one encrypted image and restore
         the old image if the settings file cannot be replaced. A manual OAuth sign-in
-        keeps the server's custom headers and environment. No grants change here.
+        keeps the server's custom headers and environment. The secret of the user's own app
+        stays unless the server's address or client ID changed. No grants change here.
         """
         prefix = f"mcp/{server_id}/"
         replaced = prefix + "oauth/" if oauth_only else prefix
         with self._lock:
             before = self._values
-            after = {k: v for k, v in before.items() if not k.startswith(replaced)}
+            kept = (prefix + "app/",) if keep_app_secret else ()
+            after = {
+                k: v for k, v in before.items() if not k.startswith(replaced) or k.startswith(kept)
+            }
             after.update({prefix + k: v for k, v in credentials.items()})
             if reconnect:
                 after[f"mcp-poll/{server_id}"] = uuid.uuid4().hex
@@ -114,12 +141,27 @@ class SecretStore:
                     for name in ("access_token", "refresh_token", "id_token", "client_secret"):
                         if isinstance(token := tokens.get(name), str):
                             values.add(token)
-        for v in sorted((v for v in values if len(v) >= MIN_MASKED), key=len, reverse=True):
+        forms = {form for v in values if len(v) >= MIN_MASKED for form in _written(v)}
+        text = _BASIC.sub(lambda m: f"Basic {MASK}" if _carries(m[1], forms) else m[0], text)
+        for v in sorted(forms, key=len, reverse=True):
             text = text.replace(v, MASK)
         return text
 
     def _save(self) -> None:
         """Keeps the values (called with the lock held); memory only here."""
+
+
+def _written(value: str) -> set[str]:
+    """``value`` as it can show up: plain, inside JSON, or in an address or a form."""
+    return {value, json.dumps(value)[1:-1], quote(value, safe=""), quote_plus(value)}
+
+
+def _carries(encoded: str, forms: set[str]) -> bool:
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode()
+    except ValueError:  # not base64, or not text
+        return False
+    return any(form in decoded for form in forms)
 
 
 class DpapiSecretStore(SecretStore):
