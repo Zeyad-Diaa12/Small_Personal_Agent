@@ -265,7 +265,7 @@
         {/if}
 
         <div class="inline span2">
-          <Switch on={server.trusted_for_auto} set={(v) => { if (!isWaiting) onSetTrusted(server, v); }} label="Trusted in Auto mode" />
+          <Switch on={server.trusted_for_auto} disabled={isWaiting} set={(v) => onSetTrusted(server, v)} label="Trusted in Auto mode" />
           <span>Trusted in Auto mode <small>its tools have no risk level, so Auto mode asks before them unless you trust this server</small></span>
         </div>
       </div>

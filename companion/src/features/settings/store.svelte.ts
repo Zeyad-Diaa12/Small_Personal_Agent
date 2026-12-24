@@ -38,7 +38,6 @@ export class SettingsStore {
   loading = $state(false);
   conflict = $state(false);
   #revision = "";
-  #lastSyncAt = 0;
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   saving = $state(false);
 
@@ -70,8 +69,6 @@ export class SettingsStore {
   }
 
   #refreshCoalesced = createCoalescedLoader(async () => {
-    // Skip a redundant snapshot right after syncSavedServer already adopted the latest revision.
-    if (Date.now() - this.#lastSyncAt < 600) return;
     try {
       const snap = await core.request("settings.snapshot");
       if (this.saving) return;
@@ -87,17 +84,16 @@ export class SettingsStore {
 
   #loadToolsCoalesced = createCoalescedLoader(async () => {
     this.tools = (await core.request("tools.list")).tools;
-    this.#lastToolsAt = Date.now();
   });
 
-  #lastToolsAt = 0;
-
-  async refresh(): Promise<void> {
+  /** Load the settings again. `announced` is the revision a `settings.changed` event names:
+   * nothing is asked when this page holds it already, as after its own save. */
+  async refresh(announced = ""): Promise<void> {
+    if (announced && announced === this.#revision) return;
     await this.#refreshCoalesced();
   }
 
-  async loadTools(force = false): Promise<void> {
-    if (!force && Date.now() - this.#lastToolsAt < 600) return;
+  async loadTools(): Promise<void> {
     await this.#loadToolsCoalesced();
   }
 
@@ -172,32 +168,32 @@ export class SettingsStore {
     }
   }
 
-  /** Reconcile a server saved by `mcp.connect` without triggering a false conflict banner. */
-  async syncSavedServer(serverId: string, normUrl: (url: string) => string): Promise<void> {
+  /** Take over servers that `mcp.connect` saved. Edits the user has not saved yet stay, and only
+   * they make a change elsewhere a conflict. */
+  async syncSavedServers(serverIds: string[], normUrl: (url: string) => string): Promise<void> {
     try {
       const snap = await core.request("settings.snapshot");
       if (this.saving || !this.s) return;
-      const saved = (snap.settings?.mcp_servers ?? []).find((r: any) => r.id === serverId);
-      if (!saved) {
-        await this.refresh();
+      let draft = this.s;
+      let base = JSON.parse(this.original);
+      for (const id of serverIds) {
+        const saved = (snap.settings?.mcp_servers ?? []).find((r: any) => r.id === id);
+        if (!saved) continue;
+        const rec = reconcileConnectedServer(draft, base, id, saved, normUrl);
+        draft = rec.nextDraft;
+        base = rec.nextOriginal;
+      }
+      if (JSON.stringify(draft) === JSON.stringify(base)) {
+        this.#accept(snap);
         return;
       }
-      const base = JSON.parse(this.original);
-      const rec = reconcileConnectedServer(this.s, base, serverId, saved, normUrl);
-      this.s = rec.nextDraft;
-      this.original = JSON.stringify(rec.nextOriginal);
-      this.#lastSyncAt = Date.now();
-      if (!rec.otherDirty) {
-        this.#revision = snap.revision;
-        this.conflict = false;
-      } else {
-        this.conflict = snap.revision !== this.#revision;
-      }
+      this.s = draft;
+      this.original = JSON.stringify(base);
+      this.conflict = snap.revision !== this.#revision;
     } catch (e) {
       this.loadError = String((e as Error).message);
     }
   }
-
   async save(): Promise<void> {
     this.saving = true;
     try {

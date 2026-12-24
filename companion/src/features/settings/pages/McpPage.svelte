@@ -141,54 +141,32 @@
     store.coreState = await core.request("state.get").catch(() => store.coreState);
   });
 
-  const loadTools = createCoalescedLoader(async () => {
-    await store.loadTools().catch(() => {});
-  });
-
-  // Coalesce bursts of core events into one refresh so we stay well below the core rate limit.
-  const pendingRefresh = {
-    state: false,
-    tools: false,
-    catalog: false,
-    secrets: false,
-    settings: false,
-    syncServerId: "" as string,
-  };
+  // Events that come close together cause one refresh: the core closes a connection that asks too
+  // often. The settings window itself reloads the settings and the tool list on events.
+  type Part = "state" | "secrets" | "catalog";
+  const stale = new Set<Part>();
+  const connected = new Set<string>(); // servers that a connect just saved
   const eventRefresh = createDebouncedAction(() => {
-    const wants = { ...pendingRefresh };
-    pendingRefresh.state = false;
-    pendingRefresh.tools = false;
-    pendingRefresh.catalog = false;
-    pendingRefresh.secrets = false;
-    pendingRefresh.settings = false;
-    pendingRefresh.syncServerId = "";
-    const tasks: Promise<unknown>[] = [];
-    if (wants.syncServerId) {
-      tasks.push(store.syncSavedServer(wants.syncServerId, normalizeUrl));
-    } else if (wants.settings) {
-      tasks.push(store.refresh());
-    }
-    if (wants.state) tasks.push(refreshState());
-    if (wants.secrets) tasks.push(loadSecrets());
-    if (wants.tools) tasks.push(store.loadTools().catch(() => {}));
-    if (wants.catalog) tasks.push(loadCatalog());
-    void Promise.all(tasks);
+    const parts = new Set(stale);
+    const ids = [...connected];
+    stale.clear();
+    connected.clear();
+    if (ids.length > 0) void store.syncSavedServers(ids, normalizeUrl);
+    if (parts.has("state")) void refreshState();
+    if (parts.has("secrets")) void loadSecrets();
+    if (parts.has("catalog")) void loadCatalog();
   }, 350);
 
-  function scheduleRefresh(opts: Partial<typeof pendingRefresh>): void {
-    if (opts.state) pendingRefresh.state = true;
-    if (opts.tools) pendingRefresh.tools = true;
-    if (opts.catalog) pendingRefresh.catalog = true;
-    if (opts.secrets) pendingRefresh.secrets = true;
-    if (opts.settings) pendingRefresh.settings = true;
-    if (opts.syncServerId) pendingRefresh.syncServerId = opts.syncServerId;
+  function scheduleRefresh(...parts: Part[]): void {
+    for (const part of parts) stale.add(part);
     eventRefresh.schedule();
   }
 
   async function refreshConnections(): Promise<void> {
-    await Promise.all([store.refresh(), refreshState(), loadSecrets(), loadTools(), loadCatalog()]);
+    await Promise.all([
+      store.refresh(), refreshState(), loadSecrets(), store.loadTools().catch(() => {}), loadCatalog(),
+    ]);
   }
-
   async function lookUpAuthServer(url: string): Promise<AuthServerInfo> {
     return await core.request<AuthServerInfo>("mcp.auth_server", { url });
   }
@@ -505,7 +483,7 @@
   onMount(() => {
     void loadCatalog();
     void loadSecrets();
-    if (!store.tools?.length) void loadTools();
+    if (!store.tools?.length) void store.loadTools().catch(() => {});
     const stop = core.onEvent((method, p: any) => {
       if (method === "mcp.connect" && p?.url) {
         const norm = normalizeUrl(String(p.url));
@@ -527,14 +505,13 @@
               delete expanded[rowId];
               expanded[p.server_id] = true;
             }
-            scheduleRefresh({ syncServerId: String(p.server_id), state: true, secrets: true, tools: true, catalog: true });
-          } else {
-            scheduleRefresh({ settings: true, state: true, secrets: true, tools: true, catalog: true });
+            connected.add(String(p.server_id));
           }
+          scheduleRefresh("state", "secrets", "catalog");
           store.flash(`Connected ${p.name || p.host || "server"}`);
         } else if (p.state === "cancelled") {
           delete liveConnect[norm];
-          scheduleRefresh({ catalog: true });
+          scheduleRefresh("catalog");
         } else {
           liveConnect[norm] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
         }
@@ -554,17 +531,17 @@
           else liveConnect[normalizeUrl(srv.url)] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
         }
         if (p.state === "done") {
-          scheduleRefresh({ secrets: true, catalog: true });
+          scheduleRefresh("secrets", "catalog");
         }
       }
       if (method === "settings.changed") {
-        scheduleRefresh({ secrets: true, catalog: true });
+        scheduleRefresh("secrets", "catalog");
       }
       if (method === "mcp.connected" || method === "mcp.error" || method === "mcp.tools_changed") {
-        scheduleRefresh({ state: true, tools: true, catalog: true });
+        scheduleRefresh("state", "catalog");
       }
       if (method === "mcp.icon") {
-        scheduleRefresh({ state: true });
+        scheduleRefresh("state");
       }
     });
     return () => {

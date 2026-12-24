@@ -216,19 +216,20 @@
     // Which global keys really work, from Rust; kept current by `shortcut-status`.
     void shortcutStatus().then((s) => shortcuts.setStatus(s)).catch(() => {});
     const offStatus = watchShortcutStatus();
-    let wantRefresh = false;
+    // The settings and the tool list are loaded here only, for every page.
+    let announced: string | null = null;
     let wantTools = false;
     const flushEvents = createDebouncedAction(() => {
-      const doRefresh = wantRefresh;
+      const revision = announced;
       const doTools = wantTools;
-      wantRefresh = false;
+      announced = null;
       wantTools = false;
-      if (doRefresh) void store.refresh();
+      if (revision !== null) void store.refresh(revision);
       if (doTools) void store.loadTools().catch(() => {});
     }, 450);
-    const off = core.onEvent((m) => {
+    const off = core.onEvent((m, p) => {
       if (m === "settings.changed") {
-        wantRefresh = true;
+        announced = String(p?.revision ?? "");
         wantTools = true;
         flushEvents.schedule();
       } else if (m === "mcp.connected" || m === "mcp.tools_changed" || m === "mcp.error") {
