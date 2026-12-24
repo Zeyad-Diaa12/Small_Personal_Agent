@@ -38,7 +38,7 @@ from spa_core.integrations import mcp_icon, mcp_oauth
 from spa_core.shared.text import shield
 from spa_core.storage.secrets import SecretStore, SecretsUnavailable
 from spa_core.storage.watches import canonical_hash
-from spa_core.tools.base import EffectUnknown, Tool, ToolFailed, ToolText
+from spa_core.tools.base import EffectUnknown, SignInEnded, Tool, ToolFailed, ToolText
 
 CALL_TIMEOUT = 60.0  # seconds, per MCP request
 WATCH_TIMEOUT = 15.0
@@ -65,6 +65,11 @@ def server_name_problem(servers: Sequence[McpServerSettings]) -> str | None:
             return f"Choose a unique MCP server name for {server.name!r}."
         seen.add(name)
     return None
+
+
+def _ended(server: McpServerSettings, exc: BaseException) -> SignInEnded:
+    """The typed error for a call that needs the user: which of their servers, by their names."""
+    return SignInEnded(server.id, server.name, key=isinstance(exc, mcp_oauth.KeyRefused))
 
 
 Adapter = Callable[[Tool], "Tool | None"]
@@ -411,6 +416,12 @@ class McpManager:
             (stop is not None and stop.is_set()) or (self._stop is not None and self._stop.is_set())
         )
 
+    def _signed_out(self, server: McpServerSettings) -> None:
+        detail = "sign in from this page to use this server"
+        self.status[server.name] = {"state": "sign_in", "tools": 0, "detail": detail}
+        self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
+        self._on_event("mcp.error", {"server": server.name, "detail": detail})
+
     async def _serve(
         self,
         server: McpServerSettings,
@@ -432,7 +443,7 @@ class McpManager:
         attempt = 0
         while True:
             try:
-                connected_now = await self._serve_once(
+                signed_in = await self._serve_once(
                     server,
                     own,
                     stop,
@@ -440,22 +451,18 @@ class McpManager:
                     reconnected=started,
                 )
                 started = True
-                if connected_now:
-                    attempt = 0
+                if not signed_in:
+                    if not is_stopped():
+                        self._signed_out(server)
+                    return
+                attempt = 0
             except Exception as exc:
                 if not started:
                     raise
                 if is_stopped():
                     return
                 if _caused_by(exc, mcp_oauth.SignInNeeded):
-                    detail = "sign in from this page to use this server"
-                    self.status[server.name] = {
-                        "state": "sign_in",
-                        "tools": 0,
-                        "detail": detail,
-                    }
-                    self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
-                    self._on_event("mcp.error", {"server": server.name, "detail": detail})
+                    self._signed_out(server)
                     return
                 detail = self.secrets.mask(_message(exc))[:300]
                 self.status[server.name] = {"state": "error", "tools": 0, "detail": detail}
@@ -498,7 +505,9 @@ class McpManager:
         task_status: Any = None,
         reconnected: bool = False,
     ) -> bool:
-        """Run one MCP client session until ``stop`` or an unexpected disconnect."""
+        """Run one MCP client session until ``stop`` or an unexpected disconnect.
+
+        False when it ended because the sign-in did."""
         target: Any
         auth: mcp_oauth.ConnectionAuth | None = None
         stack = AsyncExitStack()
@@ -552,6 +561,7 @@ class McpManager:
                         auth=auth,
                         # ``changed`` is replaced after each refresh: look it up when called.
                         on_stale=(lambda: changed.set()) if own is None else None,
+                        owner=server if own is None else None,
                     )
                     for t in catalog
                 ]
@@ -571,6 +581,7 @@ class McpManager:
                                 credential_generation,
                                 session_lock,
                                 auth,
+                                dropped.set,
                             )
                 self.tools = [t for t in self.tools if t.source != server.name] + selected
                 return selected
@@ -659,7 +670,9 @@ class McpManager:
                 for tool in tools:
                     self._polling_operations.pop(tool.permission_key, None)
                 self.tools = [t for t in self.tools if t.source != server.name]
-        return True
+        # Listing may still work with the old token, so connecting again would show a server
+        # that is signed in. It is not until the user signs in.
+        return not (auth is not None and isinstance(auth.problem, mcp_oauth.SignInNeeded))
 
     def _polling_operation(
         self,
@@ -669,11 +682,26 @@ class McpManager:
         credential_generation: str,
         session_lock: anyio.Lock,
         auth: mcp_oauth.ConnectionAuth | None = None,
+        on_drop: Callable[[], None] | None = None,
     ) -> McpPollingOperation:
         portal = self._portal
 
-        # The catalog refresh and request share this session's parameter-header state.
         async def call(args: dict[str, Any], authorized: Callable[[], bool]) -> str:
+            try:
+                return await read(args, authorized)
+            except Exception as exc:
+                if auth is not None and isinstance(exc, mcp_oauth.SignInNeeded):
+                    auth.problem = exc
+                # A broken catalog listing does not say why it broke; the sign-in does.
+                if auth is not None and isinstance(auth.problem, mcp_oauth.SignInNeeded):
+                    if on_drop is not None:
+                        on_drop()
+                elif not isinstance(exc, mcp_oauth.KeyRefused):
+                    raise
+                raise _ended(server, exc) from exc
+
+        # The catalog refresh and request share this session's parameter-header state.
+        async def read(args: dict[str, Any], authorized: Callable[[], bool]) -> str:
             with anyio.fail_after(WATCH_TIMEOUT):
                 async with session_lock:
                     catalog = await self._catalog(client, refresh=True)
@@ -815,6 +843,8 @@ class McpManager:
                     raise ToolFailed(
                         mcp_oauth.more_scopes_message(refused.scopes), kind="PERMISSION_OR_LOCKED"
                     ) from None
+                if auth.keyed:
+                    raise mcp_oauth.KeyRefused() from None
                 await auth.renew(refused=refused.token)  # SignInNeeded when it can't
                 raise ToolFailed(
                     "The server did not accept the call because the sign-in had ended. "
@@ -843,6 +873,7 @@ class McpManager:
         *,
         auth: mcp_oauth.ConnectionAuth | None = None,
         on_stale: Callable[[], None] | None = None,
+        owner: McpServerSettings | None = None,
     ) -> Tool:
         remote = tool.name
         portal = self._portal
@@ -852,6 +883,8 @@ class McpManager:
                 async with session_lock or contextlib.nullcontext():
                     return await self._send_once(client, auth, remote, args)
             except Exception as exc:
+                if auth is not None and isinstance(exc, mcp_oauth.SignInNeeded):
+                    auth.problem = exc  # this connection ends signed out
                 refused = auth.refused if auth is not None else None
                 if refused is not None and refused.redirected and on_stale is not None:
                     on_stale()  # listing again finds where the server answers now
@@ -872,7 +905,12 @@ class McpManager:
                 raise
 
         def run(args: dict[str, Any]) -> str:
-            result = portal.call(call, args)
+            try:
+                result = portal.call(call, args)
+            except (mcp_oauth.SignInNeeded, mcp_oauth.KeyRefused) as exc:
+                if owner is None:
+                    raise
+                raise _ended(owner, exc) from exc
             text = self.secrets.mask(
                 "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
             )

@@ -97,6 +97,10 @@ class SignInNeeded(Exception):
     """The server wants the user to sign in, from Settings > MCP servers."""
 
 
+class KeyRefused(Exception):
+    """A server that takes a key turned a call down (401). Nothing can renew a key."""
+
+
 class SignInFailed(Exception):
     """The sign-in did not finish: refused, timed out or the server answered wrongly."""
 
@@ -564,6 +568,7 @@ class ConnectionAuth(httpx2.Auth):
         self._url = url
         self._storage = storage
         self._app = server if server is not None and server.auth in OWN_CLIENT_AUTH else None
+        self.keyed = storage is None and server is not None and bool(server.header_keys)
         self._lock = lock or anyio.Lock()
         self._transport = transport
         self.refused: Refusal | None = None
@@ -695,10 +700,10 @@ class ConnectionAuth(httpx2.Auth):
             response.next_request = None  # not followed: the call goes out once
             if response.has_redirect_location:
                 self.refused = Refusal(response.status_code)
-            elif self._storage is not None:
+            elif self._storage is not None or self.keyed:
                 if response.status_code == 401:
                     self.refused = Refusal(401, token=token)
-                elif (asked := _asked_scopes(response)) is not None:
+                elif self._storage is not None and (asked := _asked_scopes(response)) is not None:
                     self.refused = Refusal(403, token=token, scopes=asked)
             return
         if self._storage is None:

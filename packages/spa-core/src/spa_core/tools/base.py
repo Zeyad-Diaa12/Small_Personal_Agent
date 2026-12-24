@@ -15,7 +15,10 @@ from typing import Any, Literal
 
 from spa_model import Image, ToolSpec
 
+from spa_core.shared.text import clip_strings
+
 RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
+NAME_SHOWN = 60  # characters of a service's name in a sentence; the settings keep all of it
 
 # Set around managed calls. Only the immediately preceding model decision can
 # use a point, and only on the same image object sent in that request.
@@ -78,6 +81,20 @@ class EffectUnknown(ToolFailed):
     ) -> None:
         # What may already have happened is never done again, whatever ``retry`` asks.
         super().__init__(message, kind=kind, target=target)
+
+
+class SignInEnded(ToolFailed):
+    """A connected service's sign-in ended and SPA could not renew it, so the service did not run
+    the call (ADR-0078 §6). ``server_id`` and ``name`` are the user's settings for it, never what
+    the server says. ``key``: it takes a key, which nothing can renew."""
+
+    def __init__(self, server_id: str, name: str, *, key: bool = False) -> None:
+        shown = clip_strings(name, NAME_SHOWN)
+        why = f"{shown} did not accept its key." if key else f"The sign-in to {shown} has ended."
+        super().__init__(why, kind="PERMISSION_OR_LOCKED", target=shown)
+        self.server_id = server_id
+        self.name = name
+        self.key = key
 
 
 class NeedsUser(Exception):

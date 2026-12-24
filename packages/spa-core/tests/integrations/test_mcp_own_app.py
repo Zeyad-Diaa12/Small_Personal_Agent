@@ -18,7 +18,7 @@ from spa_core.config import McpServerSettings
 from spa_core.integrations import mcp_oauth
 from spa_core.integrations.mcp import McpManager
 from spa_core.storage.secrets import SecretStore
-from spa_core.tools.base import EffectUnknown, Tool, ToolFailed
+from spa_core.tools.base import EffectUnknown, SignInEnded, Tool, ToolFailed
 
 from .vendor_server import CLIENT_ID, CLIENT_SECRET, SlashServer, Vendor, browse
 
@@ -193,7 +193,7 @@ def test_the_secret_goes_only_to_the_saved_sign_in_server(
         other.tokens = vendor.tokens
         vendor.auth_servers = [other.base]
         made.end_soon()
-        with pytest.raises(mcp_oauth.SignInNeeded):
+        with pytest.raises(SignInEnded):
             tool.run({})
         with pytest.raises(mcp_oauth.SignInFailed, match="sign-in server"):
             made.sign_in()
@@ -252,7 +252,7 @@ def test_a_registered_client_keeps_to_the_server_that_registered_it(vendor: Vend
     try:
         tool = made.start()
         made.end_soon()
-        with pytest.raises(mcp_oauth.SignInNeeded):
+        with pytest.raises(SignInEnded):
             tool.run({})
         assert vendor.token_requests == []
     finally:
@@ -311,7 +311,7 @@ def test_a_refused_call_with_no_way_to_renew_asks_for_a_sign_in(
     tool = signed_in.start()
     refresh = signed_in.tokens()["refresh_token"]
     vendor.on_call, vendor.reject_token = "401", True
-    with caplog.at_level(logging.DEBUG), pytest.raises(mcp_oauth.SignInNeeded) as failed:
+    with caplog.at_level(logging.DEBUG), pytest.raises(SignInEnded) as failed:
         tool.run({})
     assert vendor.calls == 1
     for hidden in (CLIENT_SECRET, refresh):
@@ -402,7 +402,7 @@ def test_a_renewal_that_ends_too_late_writes_nothing(
             signed_in.store.set(signed_in.prefix() + "tokens", "newer")
 
     vendor.on_token = meanwhile
-    with pytest.raises(mcp_oauth.SignInNeeded):
+    with pytest.raises(SignInEnded):
         tool.run({})
     if change == "new_key":
         assert kept() == before
