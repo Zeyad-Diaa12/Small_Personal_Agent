@@ -82,8 +82,9 @@ class Desk:
         self.downloads: list[dict[str, Any]] = []
         self.filled: list[dict[str, Any]] = []
         self.said: list[str] = []
+        self.folder, self.allowed = folder, [str(folder)]
         self.now = browser_tools_now(
-            session, list, lambda: [str(folder)], self.store, veil=self.veil,
+            session, list, lambda: self.allowed, self.store, veil=self.veil,
             vision=lambda: True, downloads=lambda: folder,
             on_download=self.downloads.append, on_fill=self.filled.append,
         )  # fmt: skip
@@ -95,6 +96,7 @@ class Desk:
         self.veil.__init__(self.store.get)  # type: ignore[misc]
         for kept in (self.downloads, self.filled, self.said):
             kept.clear()
+        self.allowed = [str(self.folder)]
         self.session.task_running = False  # a new task: what the page said before is gone
 
     def tool(self, name: str) -> Tool:
@@ -689,6 +691,19 @@ def test_filling_and_typing_over_a_detail_does_not_say_what_was_there(desk: Desk
     assert '"State" = Southshire' in desk.do("browser_read")
 
 
+def test_another_field_the_page_puts_a_detail_into_is_not_quoted(desk: Desk) -> None:
+    desk.open(
+        "<label>City <input id=c></label>"
+        "<label>Notes <input oninput=\"this.value='Riverton'\"></label>"
+        "<label>More <input onblur=\"this.value='Riverton'\"></label>"
+    )
+    desk.do("browser_fill_profile")
+    with pytest.raises(ToolFailed) as failed:
+        desk.do("browser_fill", fields={"Notes": "hello", "More": "hello"})
+    assert str(failed.value).count("it shows '(your city)'") == 2
+    desk.quiet()
+
+
 def test_a_short_detail_is_in_no_answer_about_its_field(desk: Desk) -> None:
     """Too short to be replaced in running text, so the answers must not quote it at all."""
     desk.store.save({"given_name": "Zoé"}, {})
@@ -763,6 +778,10 @@ def test_a_download_of_a_page_behind_says_no_value(behind: Desk) -> None:
     _in_first(behind, "a.download = `Shops near ${p.value}.txt`; setTimeout(() => a.click(), 50)")
     out = behind.do("browser_wait", seconds=1.5)
     assert behind.downloads and "Shops near (your postcode)" in out
+    behind.allowed = []  # SPA stops it
+    _in_first(behind, "setTimeout(() => a.click(), 50)")
+    out = behind.do("browser_wait", seconds=1.5)
+    assert "started a download of Shops near (your postcode).txt. SPA stopped it" in out
     behind.quiet()
 
 
