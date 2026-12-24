@@ -2,7 +2,7 @@
 // live events and the stored events of a past chat, so a reopened chat looks exactly as it did.
 
 import { explain } from "./errors";
-import { ending, summarizeToolCall } from "../features/chat/format";
+import { ending, sanitizeToolArgs, summarizeToolCall } from "../features/chat/format";
 import type { ChatItem, LearningSuggestion, SkillDraft, TaskReport, UndoResult } from "./types";
 
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
@@ -24,11 +24,12 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       // memory change as its own step with Undo (memory.changed), and a question as SPA's
       // message. A refusal still shows, as a failed step.
       if (p.tool === RECALL_TOOL || p.tool === ASK_TOOL || MEMORY_TOOLS.has(p.tool)) break;
+      const safeArgs = sanitizeToolArgs(p.tool, p.arguments);
       add({
         kind: "tool",
         text: p.tool,
         detail: summarizeToolCall(p.tool, p.arguments),
-        ...(p.arguments && typeof p.arguments === "object" ? { args: p.arguments } : {}),
+        ...(safeArgs ? { args: safeArgs } : {}),
         ...(typeof p.risk === "string" ? { risk: p.risk } : {}),
         status: "running",
         ...(typeof p.effort_rung === "number" && p.effort_rung > 0 ? { effort_rung: p.effort_rung } : {}),

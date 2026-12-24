@@ -80,9 +80,76 @@ export interface FormattedArg {
   multiline: boolean;
 }
 
+const PROFILE_TOOL = "browser_fill_profile";
+const PROFILE_DETAIL_LABELS: Record<string, string> = {
+  full_name: "Full name",
+  given_name: "First name",
+  family_name: "Last name",
+  email: "Email",
+  phone: "Phone",
+  company: "Company",
+  job_title: "Job title",
+  street: "Street",
+  street2: "Second address line",
+  city: "City",
+  region: "Region",
+  postcode: "Postcode",
+  country: "Country",
+  birthday: "Birthday",
+  website: "Website",
+};
+
+function readableProfileDetails(args: Record<string, unknown>): string[] {
+  const raw = Array.isArray(args.fields) ? args.fields : [];
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const detail = (item as Record<string, unknown>).detail;
+    if (typeof detail !== "string") continue;
+    const name = Object.prototype.hasOwnProperty.call(PROFILE_DETAIL_LABELS, detail)
+      ? PROFILE_DETAIL_LABELS[detail]
+      : detail.trim() || "Own answer";
+    const k = name.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+/** Strip profile values, `revision`, and element numbers (`n`) before anything enters the transcript. */
+export function sanitizeToolArgs(
+  tool: string,
+  args: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  if (tool !== PROFILE_TOOL) return args;
+  const out: Record<string, unknown> = {};
+  if (typeof args.address === "string" && args.address) out.address = args.address;
+  const names = readableProfileDetails(args);
+  if (names.length) out.details = names;
+  return out;
+}
+
 /** Structured argument rows for approval cards and step details, pretty-printing nested JSON. */
 export function formattedArgs(args: Record<string, unknown> | undefined): FormattedArg[] {
   if (!args || typeof args !== "object") return [];
+  // Never show `values`, `revision`, `n`, or raw profile detail keys from `browser_fill_profile`.
+  if (
+    typeof args.address === "string" &&
+    Array.isArray(args.fields) &&
+    args.fields.every((f) => Boolean(f) && typeof f === "object" && typeof (f as Record<string, unknown>).detail === "string")
+  ) {
+    const out: FormattedArg[] = [{ key: "Address", value: args.address, multiline: args.address.length > 72 }];
+    const names = readableProfileDetails(args);
+    if (names.length) {
+      const joined = names.join(", ");
+      out.push({ key: "Details", value: joined, multiline: joined.length > 72 });
+    }
+    return out;
+  }
   return Object.entries(args)
     .map(([key, v]) => {
       if (typeof v === "string") {
@@ -107,6 +174,12 @@ export function summarizeToolCall(tool: string, args: Record<string, unknown> | 
   const entries = Object.entries(args);
   if (!entries.length) return "";
 
+  if (tool === PROFILE_TOOL) {
+    const addr = typeof args.address === "string" ? args.address.replace(/^https?:\/\//i, "") : "";
+    const names = readableProfileDetails(args);
+    const joined = names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
+    return headOf([addr, joined].filter(Boolean).join(" · "), 64);
+  }
   if (tool === "run_command" && typeof args.command === "string") {
     return headOf(args.command, 64);
   }
