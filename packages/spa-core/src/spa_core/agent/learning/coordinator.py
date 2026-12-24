@@ -20,6 +20,7 @@ from spa_core.agent.learning.gate import should_reflect, substantive_tools
 from spa_core.agent.learning.reflector import ReflectionResult, reflect
 from spa_core.agent.learning.trace import TaskTrace, build_trace
 from spa_core.agent.recovery import RecoveryAdvisor
+from spa_core.agent.skills import described
 from spa_core.agent.state import TaskRun
 from spa_core.config import Settings
 from spa_core.runtime.lifecycle import P0_INTERACTIVE, P2_LEARNING, InferenceArbiter
@@ -138,6 +139,11 @@ class LearningCoordinator:
                 return self._recent[task_id]
             return next(reversed(self._recent.values()))
 
+    def installed_skills(self) -> list[tuple[str, str]]:
+        """What the reflection model is told exists, so it drafts no duplicate."""
+        marks = self._settings().skills_trusted
+        return [(k.name, described(k, marks)) for k in self._skills.list()[:12]]
+
     def on_task_finished(self, run: TaskRun) -> None:
         """Handle deterministic post-task telemetry and schedule reflection when gated in."""
         if getattr(run, "initiator", "user") == "watch":
@@ -239,7 +245,7 @@ class LearningCoordinator:
                         trace.instruction, limit=3, record_use=False
                     )
                 )
-                existing_skills = [(sk.name, sk.description) for sk in self._skills.list()[:12]]
+                existing_skills = self.installed_skills()
                 if lease is not None and lease.preempt_event.is_set():
                     return {"skipped": True, "reason": "preempted"}
                 result = reflect(

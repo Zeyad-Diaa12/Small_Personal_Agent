@@ -111,6 +111,22 @@ from spa_core.shared.urls import is_loopback_url as is_loopback_url
 from spa_core.shared.urls import url_host as url_host
 
 _SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+MAX_TRUST_MARKS = 1000
+
+
+def _clean_marks(values: Any) -> dict[str, str]:
+    """Trust marks by skill name. A value that is no digest becomes "": it trusts nothing but
+    still says the skill was imported (ADR-0079)."""
+    items = values.items() if isinstance(values, dict) else ()
+    kept = {
+        name: value if isinstance(value, str) and _DIGEST.fullmatch(value) else ""
+        for name, value in items
+        if isinstance(name, str) and _SKILL_NAME.fullmatch(name)
+    }
+    return dict(list(kept.items())[:MAX_TRUST_MARKS])
+
+
 _APP_NAME = re.compile(r"[\w .+-]{1,64}")
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 
@@ -189,6 +205,9 @@ class Settings:
     browser: str = "auto"
     user_sites: list[str] = field(default_factory=list)
     enabled_skills: list[str] = field(default_factory=list)
+    # ADR-0079: for imported skills, the digest of the files the user trusted ("" for none yet).
+    # Only skills.trust and SPA's own editor change it.
+    skills_trusted: dict[str, str] = field(default_factory=dict)
     approval_mode: str = "manual"
     learning_mode: str = "auto"
     max_steps: int = DEFAULT_STEPS
@@ -242,6 +261,7 @@ class Settings:
             self.browser = "auto"
         self.user_sites = clean_sites(self.user_sites)
         self.enabled_skills = clean_names(self.enabled_skills, _SKILL_NAME, limit=MAX_SKILLS_ON)
+        self.skills_trusted = _clean_marks(self.skills_trusted)
         if self.approval_mode not in APPROVAL_MODES:
             self.approval_mode = "manual"
         if self.learning_mode not in LEARNING_MODES:

@@ -27,6 +27,7 @@ from spa_core.agent.effort import EffortProfile
 from spa_core.agent.ending import TaskEnd
 from spa_core.agent.learning import LearningCoordinator
 from spa_core.agent.proactive import ProactiveRunner, routine_policy_hash, validate_routine
+from spa_core.agent.recall import NAME as RECALL_TOOL
 from spa_core.agent.reflex import ReflexCompiler, SlashCommands, Step, run_steps
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.state import TaskRun
@@ -204,7 +205,7 @@ class Application:
             emit=self._agent_event,
             save_always=self._save_always,
             on_history=self.chats.save_history,
-            skills=SkillBook(self.skills, on),
+            skills=SkillBook(self.skills, on, lambda: self.settings.skills_trusted),
             recall_search=self.chats.recall,
             record_change=self.chats.record_change,
             keep_action=self.chats.keep_action,
@@ -279,6 +280,7 @@ class Application:
             settings_lock=self.settings_lock,
             audit=self.audit,
             emit=emit,
+            known_tools=self._tool_names,
         )
         self.browser_service = BrowserService(
             folder,
@@ -625,6 +627,15 @@ class Application:
 
     def skill_set_enabled(self, name: str, on: bool) -> dict[str, Any]:
         return self.skill_service.set_enabled(name, on)
+
+    def skill_trust(self, name: str, digest: str, on: bool) -> dict[str, Any]:
+        return self.skill_service.trust(name, digest, on)
+
+    def _tool_names(self) -> set[str]:
+        """Every tool SPA has, also the ones turned off: what a skill's list is checked
+        against."""
+        every = (*self.tools.all(), *self._browser_tools, *self._skill_tools)
+        return {t.name for t in every} | {RECALL_TOOL}
 
     def _add_user_site(self, domain: str) -> None:
         self.browser_service.add_user_site(domain)

@@ -22,6 +22,33 @@ BODY_CAP = 12_000  # characters of a skill's instructions use_skill returns at o
 SCRIPT_TIMEOUT_S = 120
 SCRIPT_OUTPUT = 8000
 MAX_ARGS = 20
+# SPA's own tools that a skill's ``allowed-tools`` can never take away (ADR-0079).
+HELPERS = frozenset({"ask_user", "read_more", "use_skill", "read_skill_file", "find_tools"})
+# Names other agents give their tools, and what SPA calls the same.
+TOOL_NAMES: dict[str, tuple[str, ...]] = {
+    "Read": ("read_file",),
+    "Write": ("write_file", "create_folder"),
+    "Edit": ("read_file", "write_file", "append_to_file"),
+    "Glob": ("search_files", "list_files"),
+    "Grep": ("search_files", "read_file"),
+    "Bash": ("run_command", "run_skill_script"),
+    "WebFetch": ("fetch_url",),
+    "WebSearch": ("web_search",),
+}
+
+
+def translate_tools(listed: list[str], known: set[str]) -> tuple[set[str], list[str]]:
+    """The SPA tools a skill's ``allowed-tools`` names, and the names SPA does not have."""
+    allowed: set[str] = set()
+    unknown: list[str] = []
+    for name in listed:
+        if name in TOOL_NAMES:
+            allowed.update(TOOL_NAMES[name])
+        elif name in known or name in HELPERS:
+            allowed.add(name)
+        else:
+            unknown.append(name)
+    return allowed, unknown
 
 
 def skill_block(name: str, body: str) -> str:

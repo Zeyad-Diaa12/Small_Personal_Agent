@@ -49,6 +49,7 @@ class CapabilitiesApi(Protocol):
     def skill_delete(self, name: str) -> None: ...
     def skill_import(self, path: str) -> dict[str, Any]: ...
     def skill_set_enabled(self, name: str, on: bool) -> dict[str, Any]: ...
+    def skill_trust(self, name: str, digest: str, on: bool) -> dict[str, Any]: ...
 
 
 def computer_status(app: CapabilitiesApi) -> dict[str, Any]:
@@ -142,4 +143,10 @@ def register(server: EventServer, app: CapabilitiesApi) -> None:
     h(
         "skills.set_enabled",
         lambda p: checked(lambda: app.skill_set_enabled(str(p["name"]), p.get("enabled") is True)),
+    )
+    h(
+        "skills.trust",
+        lambda p: checked(
+            lambda: app.skill_trust(str(p["name"]), str(p.get("digest") or ""), p.get("on") is True)
+        ),
     )
