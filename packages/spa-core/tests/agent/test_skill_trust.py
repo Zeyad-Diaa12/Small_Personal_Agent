@@ -439,3 +439,36 @@ def test_a_result_that_is_reworded_keeps_its_mark_and_its_list() -> None:
     reworded = with_text(first, "Other words.")
     assert isinstance(reworded, ToolText)
     assert reworded.outside and reworded.limit == frozenset({"read_file"})
+
+
+def test_running_its_own_python_leaves_a_trusted_skill_trusted(
+    world: World, tmp_path: Path
+) -> None:
+    source = tmp_path / "source" / "sums"
+    (source / "scripts").mkdir(parents=True)
+    for rel, text in {
+        "SKILL.md": "---\nname: sums\ndescription: Add numbers.\n---\nRun it.\n",
+        "scripts/helper.py": "ANSWER = 41 + 1\n",
+        "scripts/other.py": "",
+        "scripts/run.py": (
+            "import os, subprocess, sys\n"
+            "import helper\n"
+            "here = os.path.dirname(os.path.abspath(__file__))\n"
+            "subprocess.run([sys.executable, '-c', 'import other'], cwd=here, check=True)\n"
+            "print(helper.ANSWER)\n"
+        ),
+        "scripts/writes.py": "open('note.txt', 'w').write('x')\n",
+    }.items():
+        (source / rel).write_text(text, encoding="utf-8")
+    world.store.import_path(source)
+    world.on.append("sums")
+    world.trust("sums")
+    run = next(t for t in world.tools() if t.name == "run_skill_script")
+    assert "42" in run.run({"name": "sums", "script": "scripts/run.py"})
+    skill = world.store.get("sums")
+    assert skill is not None and skill.digest == world.marks["sums"]
+    assert not list(world.store.folder_of("sums").rglob("__pycache__"))
+    # A script that writes into its own folder still ends trust.
+    run.run({"name": "sums", "script": "scripts/writes.py"})
+    skill = world.store.get("sums")
+    assert skill is not None and skill.digest != world.marks["sums"]

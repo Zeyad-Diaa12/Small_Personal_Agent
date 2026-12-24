@@ -12,6 +12,7 @@ task that loads it and never skip an approval (ADR-0079).
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -158,7 +159,8 @@ def _program(ext: str) -> list[str]:
             raise ToolFailed(
                 "Error: install Python to run a Python skill script.", kind="ENVIRONMENT_MISSING"
             )
-        return [exe or sys.executable]
+        # -B: bytecode written into the skill's folder would end the user's trust in it.
+        return [exe or sys.executable, "-B"]
     if ext == ".ps1":
         exe = shutil.which("powershell") or shutil.which("pwsh")
         if exe is None:
@@ -194,6 +196,7 @@ def _script(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[di
                 [*_program(ext), str(path), *args], cwd=store.folder_of(name),
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 stdin=subprocess.DEVNULL, timeout=SCRIPT_TIMEOUT_S, creationflags=flags,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},  # also for what it starts
             )  # fmt: skip
         except subprocess.TimeoutExpired:
             raise ToolFailed(
