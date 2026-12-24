@@ -127,6 +127,32 @@ def test_stop_is_answered_while_a_slow_request_runs() -> None:
         loop.call_soon_threadsafe(loop.stop)
 
 
+def test_looking_up_a_sign_in_server_does_not_hold_back_other_requests() -> None:
+    """It waits on a server the user just typed, while an approval may be waiting on the user."""
+    server = EventServer("t", "s1")
+    release = threading.Event()
+    server.handle("mcp.auth_server", lambda p: release.wait(10) and {"issuer": ""})
+    server.handle("state.get", lambda p: {"ok": True})
+    loop, port = _serve(server)
+
+    async def scenario() -> None:
+        async with connect(f"ws://127.0.0.1:{port}") as ws:
+            await ws.send(_auth("t"))
+            await ws.recv()
+            for rid, method in ((2, "mcp.auth_server"), (3, "state.get")):
+                await ws.send(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method}))
+            assert json.loads(await asyncio.wait_for(ws.recv(), 3))["id"] == 3
+            release.set()
+            assert json.loads(await asyncio.wait_for(ws.recv(), 3))["id"] == 2
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        asyncio.run_coroutine_threadsafe(server.close(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+
+
 def test_a_digest_does_not_queue_foreground_work_behind_it() -> None:
     server = EventServer("t", "s1")
     started, release = threading.Event(), threading.Event()

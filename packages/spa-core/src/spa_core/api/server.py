@@ -28,7 +28,8 @@ AUTH_TIMEOUT_S = 5.0
 # Answered as soon as they arrive, never behind a slow request on the same connection.
 TASK_CONTROLS = frozenset({"task.cancel", "task.pause", "task.resume", "agent.stop"})
 # A digest yields to chat work, including work requested on the same connection.
-OUT_OF_ORDER_METHODS = TASK_CONTROLS | {"proactive.summarize"}
+# Looking up a sign-in server waits on a server elsewhere, while an approval may be waiting.
+OUT_OF_ORDER_METHODS = TASK_CONTROLS | {"proactive.summarize", "mcp.auth_server"}
 # Tauri 2 serves the companion from these origins (Windows, macOS/Linux).
 COMPANION_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]
 DEV_ORIGINS = ["http://localhost:1420", "http://127.0.0.1:1420"]
