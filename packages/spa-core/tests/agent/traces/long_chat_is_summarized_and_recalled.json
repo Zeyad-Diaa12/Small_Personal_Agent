@@ -406,7 +406,11 @@
   "task_id": "t1",
   "answer": "It is 4417.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

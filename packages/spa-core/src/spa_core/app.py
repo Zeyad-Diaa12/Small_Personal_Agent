@@ -24,6 +24,7 @@ from spa_core import __version__
 from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.effort import EffortProfile
+from spa_core.agent.ending import TaskEnd
 from spa_core.agent.learning import LearningCoordinator
 from spa_core.agent.proactive import ProactiveRunner, routine_policy_hash, validate_routine
 from spa_core.agent.reflex import ReflexCompiler, SlashCommands, Step, run_steps
@@ -192,6 +193,7 @@ class Application:
             skills=SkillBook(self.skills, on),
             recall_search=self.chats.recall,
             record_change=self.chats.record_change,
+            keep_action=self.chats.keep_action,
             on_task_starting=self._task_starting,
             on_task_finished=self._task_finished,
             effort_profile=self._effort_profile,
@@ -893,13 +895,16 @@ class Application:
         )
         if not outcome.ok:
             self.reflexes.fell_back(skill)
+            ended = TaskEnd("error", f"The {skill} reflex stopped.")
             mutated = any(s.get("risk") != "read_only" for s in outcome.ran)
             if mutated:
                 note = (
                     f"The {skill} reflex stopped after changing files ({outcome.why}). "
                     "Use Undo if you want to revert those changes."
                 )
-                self._agent_event("task.failed", {"task_id": task_id, "error": note})
+                self._agent_event(
+                    "task.failed", {"task_id": task_id, "error": note, "end": ended.to_event()}
+                )
                 return {
                     "task_id": task_id,
                     "fast_path": "reflex",
@@ -908,7 +913,9 @@ class Application:
                     "error": note,
                 }
             note = f"The {skill} reflex stopped ({outcome.why}); SPA's model takes over."
-            self._agent_event("task.failed", {"task_id": task_id, "error": note})
+            self._agent_event(
+                "task.failed", {"task_id": task_id, "error": note, "end": ended.to_event()}
+            )
             # The model wakes only because a check failed before any side effects ran.
             return self.agent.submit(text)
         done = f"Done with the {skill} reflex, without the model ({len(outcome.ran)} steps)."
@@ -916,7 +923,7 @@ class Application:
         if last:  # what the last step found or did, as the tool said it
             done = f"{done}\n\n{last}"
         self._agent_event("agent.message", {"task_id": task_id, "text": done})
-        self._agent_event("task.completed", {"task_id": task_id})
+        self._agent_event("task.completed", {"task_id": task_id, "end": TaskEnd("done").to_event()})
         self.server.emit("reflex.ran", {"skill": skill, "task_id": task_id, "undo_key": key})
         return {"task_id": task_id, "fast_path": "reflex", "skill": skill, "undo_key": key}
 

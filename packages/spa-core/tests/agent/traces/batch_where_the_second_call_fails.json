@@ -314,7 +314,11 @@
   "task_id": "t1",
   "answer": "The table is locked.",
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

@@ -674,7 +674,7 @@
  {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "6 actions in a row changed nothing"
+  "reason": "6 actions in a row changed nothing."
  },
  {
   "state": "thinking"
@@ -874,21 +874,41 @@
    },
    {
     "role": "assistant",
-    "text": "Pressing does nothing."
+    "text": {
+     "lines": [
+      "Pressing does nothing.",
+      "",
+      "SPA stopped before finishing. 6 actions in a row changed nothing. Done: press x6."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "Pressing does nothing."
+  "answer": {
+   "chars": 105,
+   "hash": "cbe9162d946e"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "Pressing does nothing.",
+  "answer": {
+   "lines": [
+    "Pressing does nothing.",
+    "",
+    "SPA stopped before finishing. 6 actions in a row changed nothing. Done: press x6."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "6 actions in a row changed nothing."
+  }
  },
  {
   "state": "idle"
@@ -903,7 +923,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "Pressing does nothing.",
+  "answer": {
+   "lines": [
+    "Pressing does nothing.",
+    "",
+    "SPA stopped before finishing. 6 actions in a row changed nothing. Done: press x6."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -1159,7 +1185,13 @@
    },
    {
     "role": "assistant",
-    "text": "Pressing does nothing."
+    "text": {
+     "lines": [
+      "Pressing does nothing.",
+      "",
+      "SPA stopped before finishing. 6 actions in a row changed nothing. Done: press x6."
+     ]
+    }
    }
   ],
   "tainted": false,

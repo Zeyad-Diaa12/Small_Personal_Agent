@@ -421,7 +421,11 @@
   "task_id": "t1",
   "answer": "All read.",
   "saveable": true,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

@@ -142,14 +142,49 @@
   }
  },
  {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The server closed the connection. No action was completed."
+   }
+  ]
+ },
+ {
   "audit": "task_failed",
   "task_id": "t1",
-  "error": "the server closed the connection"
+  "error": "the server closed the connection",
+  "end": "model"
  },
  {
   "event": "task.failed",
   "task_id": "t1",
-  "error": "the server closed the connection"
+  "error": "the server closed the connection",
+  "end": {
+   "kind": "model",
+   "why": "The server closed the connection."
+  }
  },
  {
   "state": "idle"
@@ -192,7 +227,33 @@
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The server closed the connection. No action was completed."
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

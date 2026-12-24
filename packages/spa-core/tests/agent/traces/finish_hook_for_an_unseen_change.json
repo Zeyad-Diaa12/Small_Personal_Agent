@@ -373,7 +373,9 @@
      "lines": [
       "The box is ticked.",
       "",
-      "(SPA is not sure this is finished. Please check.)"
+      "(SPA is not sure this is finished. Please check.)",
+      "",
+      "May have happened, so check before doing it again: computer__click."
      ]
     }
    }
@@ -383,8 +385,8 @@
   "audit": "task_completed",
   "task_id": "t1",
   "answer": {
-   "chars": 69,
-   "hash": "e1d4aa5c5c3f"
+   "chars": 138,
+   "hash": "24162e7ccd6e"
   }
  },
  {
@@ -394,11 +396,17 @@
    "lines": [
     "The box is ticked.",
     "",
-    "(SPA is not sure this is finished. Please check.)"
+    "(SPA is not sure this is finished. Please check.)",
+    "",
+    "May have happened, so check before doing it again: computer__click."
    ]
   },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -417,7 +425,9 @@
    "lines": [
     "The box is ticked.",
     "",
-    "(SPA is not sure this is finished. Please check.)"
+    "(SPA is not sure this is finished. Please check.)",
+    "",
+    "May have happened, so check before doing it again: computer__click."
    ]
   },
   "tainted_at_end": false,
@@ -513,7 +523,9 @@
      "lines": [
       "The box is ticked.",
       "",
-      "(SPA is not sure this is finished. Please check.)"
+      "(SPA is not sure this is finished. Please check.)",
+      "",
+      "May have happened, so check before doing it again: computer__click."
      ]
     }
    }

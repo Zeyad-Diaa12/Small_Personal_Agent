@@ -77,38 +77,134 @@
   "source": "builtin"
  },
  {
-  "audit": "tool_result",
-  "task_id": "t1",
-  "tool": "look",
-  "ok": false,
-  "approved_by": "policy",
-  "duration_ms": "<ms>",
-  "result": {
-   "lines": [
-    "Error: RuntimeError: SPA reached the task time limit.",
-    "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]"
-   ]
-  },
-  "verified": false,
-  "images": 0
- },
- {
   "event": "tool.failed",
   "task_id": "t1",
   "tool": "look",
-  "preview": "Error: RuntimeError: SPA reached the task time limit.",
-  "duration_ms": "<ms>",
+  "preview": "Not run: SPA stopped here.",
   "companion_state": "tool_use"
  },
  {
-  "audit": "task_failed",
+  "audit": "tool_skipped",
   "task_id": "t1",
-  "error": "SPA reached the task time limit."
+  "tool": "look",
+  "reason": "Not run: SPA stopped here."
  },
  {
-  "event": "task.failed",
+  "audit": "last_answer",
   "task_id": "t1",
-  "error": "SPA reached the task time limit."
+  "reason": "The time for this task is up."
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": "last"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: the time for this task is up. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 94,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I had no time to look.",
+      "",
+      "SPA stopped before finishing. The time for this task is up. No action was completed."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 108,
+   "hash": "bcc4255f26e0"
+  },
+  "end": "time"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "I had no time to look.",
+    "",
+    "SPA stopped before finishing. The time for this task is up. No action was completed."
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure",
+  "end": {
+   "kind": "time",
+   "why": "The time for this task is up."
+  }
  },
  {
   "state": "idle"
@@ -119,39 +215,57 @@
  {
   "finished": "t1",
   "steps_taken": 1,
-  "completed": false,
+  "completed": true,
   "cancelled": false,
   "asked": false,
-  "doubted": false,
-  "answer": "",
+  "doubted": true,
+  "answer": {
+   "lines": [
+    "I had no time to look.",
+    "",
+    "SPA stopped before finishing. The time for this task is up. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
-  "steps": [
-   {
-    "tool": "look",
-    "args_preview": "",
-    "ok": false,
-    "duration_ms": "<ms>",
-    "error_category": "UNKNOWN",
-    "error_signature": "look:UNKNOWN:runtimeerror",
-    "error_preview": "Error: RuntimeError: SPA reached the task time limit.",
-    "verified": true,
-    "applied_fix_id": null,
-    "rung": 0,
-    "effort_reason": "",
-    "think_tokens": 0,
-    "uncertain_effect": false,
-    "commit": false,
-    "discovery": false,
-    "may_have_sent": false,
-    "entered": 0
-   }
-  ]
+  "steps": []
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I had no time to look.",
+      "",
+      "SPA stopped before finishing. The time for this task is up. No action was completed."
+     ]
+    }
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

@@ -245,7 +245,11 @@
   "task_id": "t1",
   "answer": "The first row is changed.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

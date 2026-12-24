@@ -1275,9 +1275,21 @@
   "estimated": false
  },
  {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run: SPA stopped here."
+ },
+ {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run: SPA stopped here."
+ },
+ {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "the model said the same thing 8 steps in a row"
+  "reason": "The model said the same thing 8 steps in a row."
  },
  {
   "event": "agent.thinking",
@@ -1288,6 +1300,38 @@
   "model": "scripted",
   "same_as_last_request": 23,
   "messages": [
+   {
+    "role": "assistant",
+    "text": "On.",
+    "calls": [
+     {
+      "id": "call_<id 15>",
+      "tool": "look",
+      "arguments": {
+       "page": 7
+      },
+      "raw": null
+     },
+     {
+      "id": "call_<id 16>",
+      "tool": "look",
+      "arguments": {
+       "page": 7.5
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 15>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 16>"
+   },
    {
     "role": "user",
     "text": "(SPA: the model said the same thing 8 steps in a row. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
@@ -1304,7 +1348,7 @@
  },
  {
   "event": "context.usage",
-  "tokens": 481,
+  "tokens": 522,
   "window": 16384,
   "point": 8985,
   "estimated": false
@@ -1572,21 +1616,73 @@
    },
    {
     "role": "assistant",
-    "text": "I read seven pages."
+    "text": "On.",
+    "calls": [
+     {
+      "id": "call_<id 15>",
+      "tool": "look",
+      "arguments": {
+       "page": 7
+      },
+      "raw": null
+     },
+     {
+      "id": "call_<id 16>",
+      "tool": "look",
+      "arguments": {
+       "page": 7.5
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 15>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 16>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I read seven pages.",
+      "",
+      "SPA stopped before finishing. The model said the same thing 8 steps in a row. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "I read seven pages."
+  "answer": {
+   "chars": 123,
+   "hash": "8eed380e3c0f"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "I read seven pages.",
+  "answer": {
+   "lines": [
+    "I read seven pages.",
+    "",
+    "SPA stopped before finishing. The model said the same thing 8 steps in a row. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "The model said the same thing 8 steps in a row."
+  }
  },
  {
   "state": "idle"
@@ -1601,7 +1697,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "I read seven pages.",
+  "answer": {
+   "lines": [
+    "I read seven pages.",
+    "",
+    "SPA stopped before finishing. The model said the same thing 8 steps in a row. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -2137,7 +2239,45 @@
    },
    {
     "role": "assistant",
-    "text": "I read seven pages."
+    "text": "On.",
+    "calls": [
+     {
+      "id": "call_<id 15>",
+      "tool": "look",
+      "arguments": {
+       "page": 7
+      },
+      "raw": null
+     },
+     {
+      "id": "call_<id 16>",
+      "tool": "look",
+      "arguments": {
+       "page": 7.5
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 15>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 16>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I read seven pages.",
+      "",
+      "SPA stopped before finishing. The model said the same thing 8 steps in a row. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

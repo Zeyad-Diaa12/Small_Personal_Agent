@@ -101,14 +101,121 @@
   "companion_state": "tool_use"
  },
  {
-  "audit": "task_failed",
+  "audit": "last_answer",
   "task_id": "t1",
-  "error": "SPA reached the task time limit."
+  "reason": "This task reached its limit of 1 step."
  },
  {
-  "event": "task.failed",
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
   "task_id": "t1",
-  "error": "SPA reached the task time limit."
+  "step": "last"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two rows.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: this is the step limit (1 steps) for one task. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 94,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two rows.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "There are two rows.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 1 step. No action was completed."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 114,
+   "hash": "8a65f3f08a47"
+  },
+  "end": "steps"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "There are two rows.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 1 step. No action was completed."
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "This task reached its limit of 1 step."
+  }
  },
  {
   "state": "idle"
@@ -119,11 +226,17 @@
  {
   "finished": "t1",
   "steps_taken": 1,
-  "completed": false,
+  "completed": true,
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "",
+  "answer": {
+   "lines": [
+    "There are two rows.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 1 step. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -151,7 +264,39 @@
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two rows.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "There are two rows.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 1 step. No action was completed."
+     ]
+    }
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

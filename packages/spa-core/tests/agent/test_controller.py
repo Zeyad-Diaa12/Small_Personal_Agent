@@ -104,8 +104,8 @@ def test_the_same_failure_three_times_ends_the_task(harness, tmp_path: Path) -> 
     (tmp_path / "ok").mkdir()
     h = harness([ModelResponse.of_call("read_file", missing)] * 5 + [ModelResponse.of_text("x")])
     h.agent.submit("read nope.txt")
-    failed = h.wait_for("task.failed")
-    assert "the same way 3 times" in failed["error"]
+    done = h.wait_for("task.completed")
+    assert "the same way 3 times" in done["answer"] and done["outcome"] == "unsure"
     results = [e for e in h.audit.tail() if e["kind"] == "tool_result"]
     assert len(results) == 3
 
@@ -122,8 +122,8 @@ def test_the_same_call_with_the_same_result_is_not_run_a_third_time(
     same = ModelResponse.of_call("read_file", {"path": str(note)})
     h = harness([same] * 8 + [ModelResponse.of_text("x")])
     h.agent.submit("read note.txt")
-    failed = h.wait_for("task.failed")
-    assert "the same way 3 times" in failed["error"]
+    done = h.wait_for("task.completed")
+    assert "the same way 3 times" in done["answer"] and done["outcome"] == "unsure"
     ran = [e for e in h.audit.tail() if e["kind"] == "tool_result" and e["ok"]]
     assert len(ran) == 2
 
@@ -752,7 +752,7 @@ def test_a_model_that_says_it_cannot_is_told_once_to_check_its_tools(harness) ->
     """Asked to open a site, Qwen 3.5 2B answered that it could not open websites, without
     trying a tool (v0.2.0 run, 2026-12-07). One note asks it to check its tools; the note
     stays out of the saved chat, and a second refusal is the answer."""
-    from spa_core.agent.controller import CANNOT_NUDGE
+    from spa_core.agent.ending import CANNOT_NUDGE
 
     seen: list[list[Message]] = []
     replies = iter(["أنا لا أستطيع فتح أي موقع.", "Opened it another way."])
@@ -890,7 +890,7 @@ def test_tool_markup_twice_in_a_row_stops_via_last_answer(harness) -> None:
     h.agent.submit("check time")
     done = h.wait_for("task.completed")
     assert calls == 3
-    assert done["answer"] == "I could not run the tool."
+    assert done["answer"].startswith("I could not run the tool.\n\nSPA stopped before finishing.")
     assert done["outcome"] == "unsure"
 
 

@@ -204,7 +204,11 @@
   "task_id": "t1",
   "answer": "There are two rows.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

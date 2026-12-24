@@ -347,9 +347,15 @@
   "companion_state": "tool_use"
  },
  {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run: SPA stopped here."
+ },
+ {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "read_lock failed the same way 3 times (Error: the table is locked.)"
+  "reason": "The tool read_lock failed the same way 3 times."
  },
  {
   "state": "thinking"
@@ -383,7 +389,7 @@
    },
    {
     "role": "tool",
-    "text": "Not run: SPA stopped here.",
+    "text": "Error: this did not work. SPA stopped here.",
     "answers": "call_<id 4>"
    },
    {
@@ -407,7 +413,7 @@
  },
  {
   "event": "context.usage",
-  "tokens": 331,
+  "tokens": 337,
   "window": 16384,
   "point": 8985,
   "estimated": false
@@ -499,7 +505,7 @@
    },
    {
     "role": "tool",
-    "text": "Not run: SPA stopped here.",
+    "text": "Error: this did not work. SPA stopped here.",
     "answers": "call_<id 4>"
    },
    {
@@ -509,21 +515,41 @@
    },
    {
     "role": "assistant",
-    "text": "The table stays locked."
+    "text": {
+     "lines": [
+      "The table stays locked.",
+      "",
+      "SPA stopped before finishing. The tool read_lock failed the same way 3 times. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "The table stays locked."
+  "answer": {
+   "chars": 127,
+   "hash": "6ea948766d04"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "The table stays locked.",
+  "answer": {
+   "lines": [
+    "The table stays locked.",
+    "",
+    "SPA stopped before finishing. The tool read_lock failed the same way 3 times. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "The tool read_lock failed the same way 3 times."
+  }
  },
  {
   "state": "idle"
@@ -538,7 +564,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "The table stays locked.",
+  "answer": {
+   "lines": [
+    "The table stays locked.",
+    "",
+    "SPA stopped before finishing. The tool read_lock failed the same way 3 times. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -689,7 +721,7 @@
    },
    {
     "role": "tool",
-    "text": "Not run: SPA stopped here.",
+    "text": "Error: this did not work. SPA stopped here.",
     "answers": "call_<id 4>"
    },
    {
@@ -699,7 +731,13 @@
    },
    {
     "role": "assistant",
-    "text": "The table stays locked."
+    "text": {
+     "lines": [
+      "The table stays locked.",
+      "",
+      "SPA stopped before finishing. The tool read_lock failed the same way 3 times. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

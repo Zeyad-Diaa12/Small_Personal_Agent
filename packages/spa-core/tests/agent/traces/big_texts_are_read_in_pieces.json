@@ -353,7 +353,11 @@
   "task_id": "t1",
   "answer": "The rows are all alike.",
   "saveable": true,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

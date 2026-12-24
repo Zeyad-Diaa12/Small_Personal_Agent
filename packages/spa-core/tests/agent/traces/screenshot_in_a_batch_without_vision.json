@@ -656,7 +656,11 @@
   "task_id": "t1",
   "answer": "It shows a table.",
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

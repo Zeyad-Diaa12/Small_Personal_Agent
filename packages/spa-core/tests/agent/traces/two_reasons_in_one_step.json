@@ -234,7 +234,11 @@
   "task_id": "t1",
   "answer": "There is no page.",
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

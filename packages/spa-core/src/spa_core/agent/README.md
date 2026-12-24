@@ -18,6 +18,10 @@ The agent controller loop (ADR-0016) and its collaborators:
   without guaranteeing that a search result identifies the exact source the user intended.
 - `state.py` — `SessionState` (chat-scoped history, taint, loaded tools, pieces) and `TaskRun`
   (fresh per-task journal, grants, rejections, deadline).
+- `ending.py` — `TaskEnd` and `close_task`, which every task ends in (ADR-0075): it saves the chat
+  with a closing note written by code and marks the run.
+- `bounded.py` — `BoundedBackend`: a model call that Stop and the task's time limit can end, also
+  when the model server hangs.
 - `guards.py` — `LoopGuard` (step/call budgets, repeated-error and repeated-result stoppers).
   Repeated selection cycles and potentially committed writes are tracked per task.
   The latter survive reads, unrelated writes and changed submit control numbers.

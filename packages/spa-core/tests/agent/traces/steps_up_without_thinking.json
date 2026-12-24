@@ -592,7 +592,7 @@
  {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "this is the step limit (5 steps) for one task"
+  "reason": "This task reached its limit of 5 steps."
  },
  {
   "state": "thinking"
@@ -765,21 +765,41 @@
    },
    {
     "role": "assistant",
-    "text": "Partly."
+    "text": {
+     "lines": [
+      "Partly.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "Partly."
+  "answer": {
+   "chars": 103,
+   "hash": "d4bb625a9c0f"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "Partly.",
+  "answer": {
+   "lines": [
+    "Partly.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "This task reached its limit of 5 steps."
+  }
  },
  {
   "state": "idle"
@@ -794,7 +814,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "Partly.",
+  "answer": {
+   "lines": [
+    "Partly.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -1015,7 +1041,13 @@
    },
    {
     "role": "assistant",
-    "text": "Partly."
+    "text": {
+     "lines": [
+      "Partly.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

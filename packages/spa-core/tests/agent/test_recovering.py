@@ -159,7 +159,7 @@ def test_the_same_invalid_call_is_not_looked_at_a_third_time(harness) -> None:
     bad = ModelResponse.of_call("delete_file", {"path": 3})
     h = harness([bad] * 8)
     h.agent.submit("x")
-    assert "the same way 3 times" in h.wait_for("task.failed")["error"]
+    assert "the same way 3 times" in h.wait_for("task.completed")["answer"]
     assert len([e for e in h.audit.tail() if e["kind"] == "tool_invalid"]) == 2
 
 

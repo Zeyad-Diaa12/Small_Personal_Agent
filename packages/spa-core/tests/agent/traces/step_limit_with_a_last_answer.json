@@ -211,7 +211,7 @@
  {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "this is the step limit (2 steps) for one task"
+  "reason": "This task reached its limit of 2 steps."
  },
  {
   "state": "thinking"
@@ -312,21 +312,41 @@
    },
    {
     "role": "assistant",
-    "text": "I read two pages."
+    "text": {
+     "lines": [
+      "I read two pages.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 2 steps. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "I read two pages."
+  "answer": {
+   "chars": 113,
+   "hash": "36e7935dc978"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "I read two pages.",
+  "answer": {
+   "lines": [
+    "I read two pages.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 2 steps. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "This task reached its limit of 2 steps."
+  }
  },
  {
   "state": "idle"
@@ -341,7 +361,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "I read two pages.",
+  "answer": {
+   "lines": [
+    "I read two pages.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 2 steps. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -433,7 +459,13 @@
    },
    {
     "role": "assistant",
-    "text": "I read two pages."
+    "text": {
+     "lines": [
+      "I read two pages.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 2 steps. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

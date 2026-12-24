@@ -324,7 +324,11 @@
   "task_id": "t1",
   "answer": "I read both rows.",
   "saveable": true,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

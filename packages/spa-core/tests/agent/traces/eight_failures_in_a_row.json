@@ -911,7 +911,7 @@
  {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "8 steps in a row failed"
+  "reason": "8 steps in a row failed."
  },
  {
   "state": "thinking"
@@ -1179,21 +1179,41 @@
    },
    {
     "role": "assistant",
-    "text": "No row could be read."
+    "text": {
+     "lines": [
+      "No row could be read.",
+      "",
+      "SPA stopped before finishing. 8 steps in a row failed. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "No row could be read."
+  "answer": {
+   "chars": 102,
+   "hash": "af1c1e75a579"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "No row could be read.",
+  "answer": {
+   "lines": [
+    "No row could be read.",
+    "",
+    "SPA stopped before finishing. 8 steps in a row failed. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "8 steps in a row failed."
+  }
  },
  {
   "state": "idle"
@@ -1208,7 +1228,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "No row could be read.",
+  "answer": {
+   "lines": [
+    "No row could be read.",
+    "",
+    "SPA stopped before finishing. 8 steps in a row failed. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -1575,7 +1601,13 @@
    },
    {
     "role": "assistant",
-    "text": "No row could be read."
+    "text": {
+     "lines": [
+      "No row could be read.",
+      "",
+      "SPA stopped before finishing. 8 steps in a row failed. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

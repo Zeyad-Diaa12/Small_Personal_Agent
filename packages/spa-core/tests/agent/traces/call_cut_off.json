@@ -81,14 +81,32 @@
   "estimated": false
  },
  {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The model reached its output limit. Try a shorter request. No action was completed."
+   }
+  ]
+ },
+ {
   "audit": "task_failed",
   "task_id": "t1",
-  "error": "The model reached its output limit. Try a shorter request."
+  "error": "The model reached its output limit. Try a shorter request.",
+  "end": "model"
  },
  {
   "event": "task.failed",
   "task_id": "t1",
-  "error": "The model reached its output limit. Try a shorter request."
+  "error": "The model reached its output limit. Try a shorter request.",
+  "end": {
+   "kind": "model",
+   "why": "The model reached its output limit. Try a shorter request."
+  }
  },
  {
   "state": "idle"
@@ -111,7 +129,16 @@
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The model reached its output limit. Try a shorter request. No action was completed."
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

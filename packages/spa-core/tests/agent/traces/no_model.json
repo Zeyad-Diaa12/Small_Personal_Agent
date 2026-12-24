@@ -16,14 +16,32 @@
   "text": "check the table"
  },
  {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The model is not ready yet. Check Settings > Model. No action was completed."
+   }
+  ]
+ },
+ {
   "audit": "task_failed",
   "task_id": "t1",
-  "error": "The model is not ready yet. Check Settings > Model."
+  "error": "The model is not ready yet. Check Settings > Model.",
+  "end": "model"
  },
  {
   "event": "task.failed",
   "task_id": "t1",
-  "error": "The model is not ready yet. Check Settings > Model."
+  "error": "The model is not ready yet. Check Settings > Model.",
+  "end": {
+   "kind": "model",
+   "why": "The model is not ready yet. Check Settings > Model."
+  }
  },
  {
   "state": "idle"
@@ -46,7 +64,16 @@
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The model is not ready yet. Check Settings > Model. No action was completed."
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

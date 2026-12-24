@@ -99,7 +99,11 @@
   "task_id": "t1",
   "answer": "One, two, three.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -240,7 +244,11 @@
    ]
   },
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

@@ -7,18 +7,28 @@ made before the model is looked up, so a task that never reaches a model has one
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from spa_model import GenerationConfig, Image, Message, ModelBackend, ToolCall, ToolSpec
+from spa_model import (
+    BackendError,
+    GenerationConfig,
+    Image,
+    Message,
+    ModelBackend,
+    ToolCall,
+    ToolSpec,
+)
 
 from spa_core.agent import judge
 from spa_core.agent.attachments import Attached, Selection
 from spa_core.agent.effort import EffortDecision, EffortLadder
 from spa_core.agent.guards import LoopGuard
 from spa_core.agent.service_task import ServiceTask
-from spa_core.agent.state import StepTrace, TaskRun
+from spa_core.agent.state import SessionState, StepTrace, TaskRun
 from spa_core.config import Settings
+from spa_core.storage.audit import AuditLog
 from spa_core.tools.base import Tool
 
 
@@ -29,10 +39,10 @@ class NextStep:
 
 @dataclass(frozen=True)
 class Answered:
-    """The task ends with this answer. ``kept`` is how the chat keeps it, when that differs."""
+    """The task ends with this answer, or with this question for the user."""
 
     answer: str
-    kept: str = ""
+    asked: bool = False
 
 
 @dataclass
@@ -40,6 +50,9 @@ class TurnState:
     """One task from the user's message to its end."""
 
     run: TaskRun
+    session: SessionState  # the open chat
+    audit: AuditLog
+    save: Callable[[list[Message]], None]  # keeps the chat's history and its trust marks
     text: str  # the user's message as they wrote it
     attached: Attached
     settings: Settings  # as they were when the task started
@@ -56,6 +69,7 @@ class TurnState:
     history: list[Message]
     messages: list[Message]
     asked_back: bool = False  # the message answers a question from the task before
+    closed: str | None = None  # what the task ended with, once it has (ADR-0075)
 
     # Known once the model was looked up.
     backend: ModelBackend | None = None
@@ -85,7 +99,7 @@ class TurnState:
     def model(self) -> ModelBackend:
         """The model that answers; an error that says so while there is none."""
         if self.backend is None:
-            raise RuntimeError("The model is not ready yet. Check Settings > Model.")
+            raise BackendError("The model is not ready yet. Check Settings > Model.")
         return self.backend
 
     @property

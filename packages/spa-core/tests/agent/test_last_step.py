@@ -94,7 +94,7 @@ def test_last_answer_with_only_tool_markup_falls_back_to_code_written_line(harne
     h.agent.submit("check time")
     done = h.wait_for("task.completed")
     assert "<tool_call>" not in done["answer"]
-    assert done["answer"].startswith("SPA stopped before finishing:")
+    assert done["answer"].startswith("SPA stopped before finishing.")
     assert done["outcome"] == "unsure"
     assert any(e["kind"] == "markup_in_answer" for e in h.audit.tail())
 
@@ -116,5 +116,6 @@ def test_no_answer_at_the_limit_still_says_why(harness) -> None:
     h = harness(script)
     h.settings.max_steps = 2
     h.agent.submit("loop forever")
-    failed = h.wait_for("task.failed")
-    assert "step budget" in failed["error"]
+    done = h.wait_for("task.completed")  # SPA's own note is the answer (ADR-0075)
+    assert done["answer"].startswith("SPA stopped before finishing.")
+    assert "its limit of 2 steps" in done["answer"] and done["outcome"] == "unsure"

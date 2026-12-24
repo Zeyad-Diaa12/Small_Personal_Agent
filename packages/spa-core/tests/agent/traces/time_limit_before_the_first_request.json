@@ -16,14 +16,95 @@
   "text": "check the table"
  },
  {
-  "audit": "task_failed",
+  "audit": "last_answer",
   "task_id": "t1",
-  "error": "SPA reached the task time limit."
+  "reason": "The time for this task is up."
  },
  {
-  "event": "task.failed",
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
   "task_id": "t1",
-  "error": "SPA reached the task time limit."
+  "step": "last"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: the time for this task is up. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 75,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I had no time to look.",
+      "",
+      "SPA stopped before finishing. The time for this task is up. No action was completed."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 108,
+   "hash": "bcc4255f26e0"
+  },
+  "end": "time"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "I had no time to look.",
+    "",
+    "SPA stopped before finishing. The time for this task is up. No action was completed."
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure",
+  "end": {
+   "kind": "time",
+   "why": "The time for this task is up."
+  }
  },
  {
   "state": "idle"
@@ -34,11 +115,17 @@
  {
   "finished": "t1",
   "steps_taken": 0,
-  "completed": false,
+  "completed": true,
   "cancelled": false,
   "asked": false,
-  "doubted": false,
-  "answer": "",
+  "doubted": true,
+  "answer": {
+   "lines": [
+    "I had no time to look.",
+    "",
+    "SPA stopped before finishing. The time for this task is up. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -46,7 +133,22 @@
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I had no time to look.",
+      "",
+      "SPA stopped before finishing. The time for this task is up. No action was completed."
+     ]
+    }
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

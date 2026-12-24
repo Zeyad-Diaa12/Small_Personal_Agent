@@ -157,6 +157,12 @@
   "companion_state": "tool_use"
  },
  {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run: SPA asked first."
+ },
+ {
   "saved": "chat",
   "messages": [
    {
@@ -237,7 +243,11 @@
    "spring",
    "autumn"
   ],
-  "choices_grounded": true
+  "choices_grounded": true,
+  "end": {
+   "kind": "asked",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -497,7 +507,11 @@
   "task_id": "t2",
   "answer": "I have no way to send the spring draft.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

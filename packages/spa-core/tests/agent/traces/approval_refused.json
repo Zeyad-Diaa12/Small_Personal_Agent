@@ -336,7 +336,11 @@
   "task_id": "t1",
   "answer": "I did not change it.",
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

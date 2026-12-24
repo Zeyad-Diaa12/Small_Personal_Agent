@@ -194,7 +194,7 @@
  {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "the model wrote tool calls as text instead of calling tools"
+  "reason": "The model wrote tool calls as text instead of calling them."
  },
  {
   "event": "agent.thinking",
@@ -274,21 +274,41 @@
    },
    {
     "role": "assistant",
-    "text": "I could not look."
+    "text": {
+     "lines": [
+      "I could not look.",
+      "",
+      "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "I could not look."
+  "answer": {
+   "chars": 133,
+   "hash": "caef11bce8d5"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "I could not look.",
+  "answer": {
+   "lines": [
+    "I could not look.",
+    "",
+    "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "The model wrote tool calls as text instead of calling them."
+  }
  },
  {
   "state": "idle"
@@ -303,7 +323,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "I could not look.",
+  "answer": {
+   "lines": [
+    "I could not look.",
+    "",
+    "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -352,7 +378,13 @@
    },
    {
     "role": "assistant",
-    "text": "I could not look."
+    "text": {
+     "lines": [
+      "I could not look.",
+      "",
+      "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

@@ -728,14 +728,14 @@ def task_started_by_a_watch(rig: Rig) -> None:
 @case
 def time_limit_before_the_first_request(rig: Rig) -> None:
     rig.on["instruction.received"] = rig.expire
-    rig.replies()
+    rig.replies(say("I had no time to look."))
     rig.run("check the table")
 
 
 @case
 def time_limit_before_a_later_request(rig: Rig) -> None:
     rig.offer(rig.tool("look", lambda a: rig.expire() or "Two rows."))
-    rig.replies(say("", call("look")))
+    rig.replies(say("", call("look")), say("There are two rows."))
     rig.run("check the table")
 
 
@@ -743,7 +743,7 @@ def time_limit_before_a_later_request(rig: Rig) -> None:
 def time_limit_right_before_a_tool(rig: Rig) -> None:
     rig.offer(rig.tool("look"))
     rig.on["tool.started"] = rig.expire
-    rig.replies(say("", call("look")))
+    rig.replies(say("", call("look")), say("I had no time to look."))
     rig.run("check the table")
 
 
@@ -751,7 +751,7 @@ def time_limit_right_before_a_tool(rig: Rig) -> None:
 def time_limit_at_the_step_limit(rig: Rig) -> None:
     rig.settings.max_steps = 1
     rig.offer(rig.tool("look", lambda a: rig.expire() or "Two rows."))
-    rig.replies(say("", call("look")))
+    rig.replies(say("", call("look")), say("There are two rows."))
     rig.run("check the table")
 
 

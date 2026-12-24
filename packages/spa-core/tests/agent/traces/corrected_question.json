@@ -132,7 +132,11 @@
   "task_id": "t1",
   "answer": "What subject should it have?",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "asked",
+  "end": {
+   "kind": "asked",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -143,9 +147,9 @@
  {
   "finished": "t1",
   "steps_taken": 2,
-  "completed": true,
+  "completed": false,
   "cancelled": false,
-  "asked": false,
+  "asked": true,
   "doubted": false,
   "answer": "What subject should it have?",
   "tainted_at_end": false,
@@ -291,7 +295,11 @@
   "task_id": "t2",
   "answer": "I have no way to send it.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

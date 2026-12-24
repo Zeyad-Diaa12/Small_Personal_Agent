@@ -173,7 +173,11 @@
   "choices": [
    "Paper Mill"
   ],
-  "choices_grounded": true
+  "choices_grounded": true,
+  "end": {
+   "kind": "asked",
+   "why": ""
+  }
  },
  {
   "state": "idle"

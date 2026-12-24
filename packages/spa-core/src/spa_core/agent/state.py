@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from spa_model import Message
 
@@ -26,17 +26,23 @@ class Cancelled(Exception):
     """Raised when the user cancels or stops the running task."""
 
 
+class OutOfTime(Exception):
+    """Raised when the task's time is up. It ends the task and is never a tool's error."""
+
+
 class OutOfSteps(Exception):
     """The work stops early; the model answers from what it found so far.
 
-    ``why`` is shown to the model in the final no-tools turn; ``error`` is reported as the task
-    error if that last turn yields no answer.
+    ``why`` is shown to the model in the final no-tools turn. ``error`` is the reason for the
+    user, and ``plain`` the same reason for what is kept, without the words of a tool or a page.
     """
 
-    def __init__(self, why: str, error: str = "") -> None:
+    def __init__(self, why: str, error: str = "", plain: str = "") -> None:
         super().__init__(why)
         self.why = why
         self.error = error or f"Stopped: {why}."
+        self.plain = plain or self.error
+        self.logged = False  # the call that hit the limit has its row in the audit log
 
 
 def may_hold_untrusted(messages: list[Message]) -> bool:
@@ -74,6 +80,21 @@ class StepTrace:
     may_have_sent: bool = False
     # The app window this step put text or a choice into; 0 when it put none (ADR-0070).
     entered: int = 0
+
+
+@dataclass
+class Action:
+    """One tool run, noted before it starts, so that no ending can lose it (ADR-0075).
+
+    ``target`` is short and masked: a file's name, a site, an app or part of an address, never
+    a value that was typed."""
+
+    call_id: str
+    tool: str
+    target: str = ""
+    state: Literal["pending", "ok", "failed", "uncertain"] = "pending"
+    acts: bool = True  # False for a tool that only looks: it is not kept with the chat
+    seq: int = 0  # its row in the chat store, 0 before it has one
 
 
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
@@ -195,6 +216,9 @@ class TaskRun:
         self.rejected: set[str] = set()
         self.deadline = deadline
         self.steps: list[StepTrace] = []
+        # What may have changed something, and the tool run of the call at hand (ADR-0075).
+        self.actions: list[Action] = []
+        self.running: Action | None = None
         self.skills_used: list[str] = []
         self.applied_fixes: list[int] = []
         self.recalled_lessons: list[int] = []

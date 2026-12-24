@@ -102,12 +102,63 @@
   "companion_state": "tool_use"
  },
  {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "other",
+  "reason": "Not run: SPA stopped here."
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "how many rows are there"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "other",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two rows.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. You stopped this task. No action was completed."
+   }
+  ]
+ },
+ {
   "audit": "task_cancelled",
   "task_id": "t1"
  },
  {
   "event": "task.cancelled",
-  "task_id": "t1"
+  "task_id": "t1",
+  "end": {
+   "kind": "stopped",
+   "why": "You stopped this task."
+  }
  },
  {
   "state": "idle"
@@ -150,7 +201,44 @@
  },
  {
   "end": "chat",
-  "history": [],
+  "history": [
+   {
+    "role": "user",
+    "text": "how many rows are there"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "other",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two rows.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA stopped here.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. You stopped this task. No action was completed."
+   }
+  ],
   "tainted": false,
   "private": false,
   "read_text": false,

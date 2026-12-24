@@ -188,7 +188,11 @@
   "task_id": "t1",
   "answer": "There are three new rows.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

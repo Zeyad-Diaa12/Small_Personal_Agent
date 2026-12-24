@@ -156,9 +156,21 @@
   "companion_state": "tool_use"
  },
  {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run: SPA stopped here."
+ },
+ {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run: SPA stopped here."
+ },
+ {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "this task reached its tool-call limit"
+  "reason": "SPA reached the tool-call limit for this task."
  },
  {
   "state": "thinking"
@@ -318,21 +330,41 @@
    },
    {
     "role": "assistant",
-    "text": "I read two pages of four."
+    "text": {
+     "lines": [
+      "I read two pages of four.",
+      "",
+      "SPA stopped before finishing. SPA reached the tool-call limit for this task. No action was completed."
+     ]
+    }
    }
   ]
  },
  {
   "audit": "task_completed",
   "task_id": "t1",
-  "answer": "I read two pages of four."
+  "answer": {
+   "chars": 128,
+   "hash": "7a67d4bdfa8a"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
   "task_id": "t1",
-  "answer": "I read two pages of four.",
+  "answer": {
+   "lines": [
+    "I read two pages of four.",
+    "",
+    "SPA stopped before finishing. SPA reached the tool-call limit for this task. No action was completed."
+   ]
+  },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "SPA reached the tool-call limit for this task."
+  }
  },
  {
   "state": "idle"
@@ -347,7 +379,13 @@
   "cancelled": false,
   "asked": false,
   "doubted": true,
-  "answer": "I read two pages of four.",
+  "answer": {
+   "lines": [
+    "I read two pages of four.",
+    "",
+    "SPA stopped before finishing. SPA reached the tool-call limit for this task. No action was completed."
+   ]
+  },
   "tainted_at_end": false,
   "recalled_lessons": [],
   "discovery_request": "",
@@ -459,7 +497,13 @@
    },
    {
     "role": "assistant",
-    "text": "I read two pages of four."
+    "text": {
+     "lines": [
+      "I read two pages of four.",
+      "",
+      "SPA stopped before finishing. SPA reached the tool-call limit for this task. No action was completed."
+     ]
+    }
    }
   ],
   "tainted": false,

@@ -13,17 +13,26 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import jsonschema
 from spa_model import ToolCall
 
 from spa_core.agent.approvals import action_digest
+from spa_core.agent.ending import NOT_RUN
 from spa_core.agent.guards import CircuitBreaker, LoopGuard
 from spa_core.agent.recovery import RecoveryAdvisor, classify_error, is_outage
 from spa_core.agent.service_task import discovery
-from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace, TaskRun
+from spa_core.agent.state import (
+    Action,
+    Cancelled,
+    OutOfSteps,
+    OutOfTime,
+    SessionState,
+    StepTrace,
+    TaskRun,
+)
 from spa_core.agent.tool_finder import parameters, rank
 from spa_core.agent.verifier import commit_scope, requires_receipt, unchanged_click, verify_step
 from spa_core.config import Settings
@@ -48,6 +57,8 @@ from spa_core.tools.base import (
     window_of,
 )
 from spa_core.tools.changes import recording
+
+TARGET_CHARS = 60
 
 
 def shielded(result: str) -> str:
@@ -102,7 +113,10 @@ class StepExecutor:
         ask_approval: Callable[[Tool, dict[str, Any], Decision], str],
         wait_for_user: Callable[[NeedsUser], str],
         user_words: Callable[[], str],
+        keep_action: Callable[[str, Action], None] = lambda task, action: None,
     ) -> None:
+        """``keep_action`` keeps a step with its chat before it runs and again once it has, so
+        that not even a crash loses it (ADR-0075)."""
         self._settings = settings
         self._audit = audit
         self._memory = memory
@@ -112,6 +126,7 @@ class StepExecutor:
         self._ask_approval = ask_approval
         self._wait_for_user = wait_for_user
         self._user_words = user_words
+        self._keep_action = keep_action
         self._advisor = RecoveryAdvisor(memory)
         self._breaker = CircuitBreaker()
 
@@ -199,7 +214,7 @@ class StepExecutor:
             # A tool that brings in outside text may quote it in why it could not prepare.
             logged = f"Error: {type(exc).__name__} while preparing." if tool.untrusted else None
             return self._refuse(call, guard, f"Error: {exc}", logged=logged)
-        except Cancelled:
+        except (Cancelled, OutOfTime):
             raise
         except Exception as exc:
             return self._unchecked(tool, exc, task.id if task is not None else None, guard)
@@ -261,6 +276,7 @@ class StepExecutor:
                 or guard.check_duplicate_call(call, watching=tool.watches)
             )
         except OutOfSteps as stop:
+            stop.logged = True
             self._audit.write(
                 "tool_refused",
                 task_id=task.id if task is not None else None,
@@ -355,7 +371,7 @@ class StepExecutor:
                 initiator=task.initiator if task else "user",
                 attached=tuple(session.attached),
             )
-        except Cancelled:
+        except (Cancelled, OutOfTime):
             raise
         except Exception as exc:
             return self._unchecked(tool, exc, task_id, guard)
@@ -462,6 +478,20 @@ class StepExecutor:
                 "source": tool.source,
             },
         )
+        # The last look at Stop and the time limit. From here the step may have happened; what
+        # ends the task before is never this tool's error.
+        try:
+            self._checkpoint()
+        except (Cancelled, OutOfTime):
+            self._emit_task(
+                "tool.failed",
+                {
+                    "tool": tool.name,
+                    "preview": NOT_RUN,
+                    "companion_state": tool.companion_state,
+                },
+            )
+            raise
         if tool.untrusted or _says(lambda a: _reads_outside(tool, a, s.allowed_folders), args):
             session.tainted = True
         reads, private = _says(tool.reads, args), _says(tool.private, args)
@@ -480,8 +510,10 @@ class StepExecutor:
         window, entered = 0, 0  # the app window acted in; the same one when text went into it
         said = ""  # an error SPA wrote itself, which the log may keep (ADR-0073)
         kind: ErrorKind | None = None  # what SPA knows the failure to be (ADR-0075)
+        # Only looking has no effect. A server's own word that a tool only looks is no proof.
+        looked = tool.risk == decision.risk == "read_only"
+        action = Action(call.id or "", tool.name, _target(tool, args), acts=external or not looked)
         try:
-            self._checkpoint()
             # Something the user's message did not ask for, with no card approved: the tool
             # may do something smaller instead (ADR-0036 note).
             instead = (
@@ -489,6 +521,15 @@ class StepExecutor:
                 if task is not None and approved_by != "user"
                 else None
             )
+            if instead is None and task is not None and action.acts:
+                self._keep_action(task.key, action)
+        except Exception as exc:  # what can't be kept does not run
+            return self._unchecked(tool, exc, task_id, guard)
+        if instead is None and task is not None:
+            task.running = action
+            if action.acts:
+                task.actions.append(action)
+        try:
             try:
                 if instead is not None:
                     result = instead
@@ -505,7 +546,6 @@ class StepExecutor:
                     task.untracked.note(tool, args, decision.risk)
                     # Only looking and undoable file changes can safely happen twice. A tool
                     # the user marked as read only still counts as what it says it is.
-                    looked = tool.risk == decision.risk == "read_only"
                     if not looked and not tool.records_changes:
                         task.repeatable = False
             # Read before the result can be replaced below.
@@ -538,7 +578,7 @@ class StepExecutor:
                     tool=tool.name,
                     detail=check.detail,
                 )
-        except Cancelled:
+        except (Cancelled, OutOfTime):
             raise
         except ToolFailed as exc:
             if external and isinstance(exc, EffectUnknown):
@@ -553,6 +593,17 @@ class StepExecutor:
                 verified = False
             result, ok = f"Error: {type(exc).__name__}: {exc}", False
             said = f"Error: {type(exc).__name__}"
+
+        # A press in an app window can only send what this task put there before (ADR-0070).
+        if sent == "pressed" and not (
+            window and task is not None and any(s.entered == window for s in task.steps)
+        ):
+            sent = ""
+        # A step that failed after something may have left could still have happened.
+        doubtful = (not verified and (ok or external)) or (not ok and bool(sent))
+        action.state = "uncertain" if doubtful else "ok" if ok else "failed"
+        if action.seq and task is not None:
+            self._settle(task, action)
 
         duration_ms = int((time.monotonic() - started_at) * 1000)
         error_category = ""
@@ -593,11 +644,6 @@ class StepExecutor:
                     breaker=breaker_key,
                 )
 
-        # A press in an app window can only send what this task put there before (ADR-0070).
-        if sent == "pressed" and not (
-            window and task is not None and any(s.entered == window for s in task.steps)
-        ):
-            sent = ""
         if task is not None:
             task.steps.append(
                 StepTrace(
@@ -674,6 +720,16 @@ class StepExecutor:
         # Identical failures are counted by the error alone; the model also gets the hint.
         return guard.record_failure(tool.name, raw_error, shown=result)
 
+    def _settle(self, task: TaskRun, action: Action) -> None:
+        """Keep how a step went. When that fails, its note stays open, which counts as uncertain
+        after a crash; the step itself is over and its result stands."""
+        try:
+            self._keep_action(task.key, action)
+        except Exception as exc:
+            self._audit.write(
+                "action_not_kept", task_id=task.id, tool=action.tool, error=type(exc).__name__
+            )
+
     def _unchecked(self, tool: Tool, exc: Exception, task_id: str | None, guard: LoopGuard) -> str:
         """The policy check itself failed: an ordinary failed call, never an allow. Only the
         kind of error is named, because its text can carry what the call was given."""
@@ -739,6 +795,24 @@ def _preview_args(arguments: dict[str, Any] | None) -> str:
         parts.append(f"{k}={text}")
     out = ", ".join(parts)
     return out[:160]
+
+
+def _target(tool: Tool, args: dict[str, Any]) -> str:
+    """What a step works on, short and masked, for the closing note (ADR-0075): a site, an app,
+    a file's name or part of an address. Never a value: only a built-in tool's own path and app
+    arguments are read, and of a server's only a web address or a whole email or phone number."""
+    target = url_host(str(args.get("url") or ""))
+    if tool.server_identity:
+        for value in args.values() if not target else ():
+            for one in value if isinstance(value, list) else [value]:
+                if isinstance(one, str) and (written := addresses.whole(one)):
+                    return addresses.masked(written)
+    else:
+        paths = (args.get(k) for k in ("destination", "path", "source"))
+        path = next((v for v in paths if isinstance(v, str) and v.strip()), "")
+        target = target or str(args.get("_site") or args.get("_app_name") or "")
+        target = target or PureWindowsPath(path).name
+    return shield(scrub(" ".join(target.split())))[:TARGET_CHARS]
 
 
 def _record_artifacts(task: TaskRun, args: dict[str, Any], result: str) -> None:

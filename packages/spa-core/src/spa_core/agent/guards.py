@@ -165,7 +165,8 @@ class LoopGuard:
         self._failures[key] = self._failures.get(key, 0) + 1
         times = self._failures[key]
         if times >= REPEATS_TO_STOP:
-            raise OutOfSteps(f"{tool_name} failed the same way {times} times ({error})")
+            said = f"{tool_name} failed the same way {times} times"
+            raise OutOfSteps(f"{said} ({error})", plain=f"The tool {said}.")
         shown = result if shown is None else shown
         if times > 1:
             return (

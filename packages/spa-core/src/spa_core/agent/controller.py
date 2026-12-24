@@ -7,6 +7,7 @@ fitting/compaction/recall (``context_pipeline.py``), and tool validation/policy/
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from spa_model import (
+    BackendError,
     GenerationConfig,
     Message,
     ModelBackend,
@@ -32,6 +34,7 @@ from spa_core.agent import attachments as attachments_
 from spa_core.agent import compaction, judge, pieces, recall
 from spa_core.agent.approvals import ApprovalBroker, action_digest
 from spa_core.agent.attachments import Attached
+from spa_core.agent.bounded import BoundedBackend
 from spa_core.agent.context_pipeline import (
     COMPACT_MESSAGES as COMPACT_MESSAGES,
 )
@@ -58,6 +61,19 @@ from spa_core.agent.context_pipeline import (
     note_skills as note_skills,
 )
 from spa_core.agent.effort import EffortDecision, EffortLadder, EffortProfile
+from spa_core.agent.ending import (
+    ANSWERED,
+    CANNOT_NUDGE,
+    EMPTY_NUDGE,
+    MARKUP_NUDGE,
+    NOT_RUN,
+    STOPPED,
+    TaskEnd,
+    close_task,
+    end_of,
+    error_text,
+    settle_calls,
+)
 from spa_core.agent.events import Emit
 from spa_core.agent.guards import FAILS_IN_A_ROW, LoopGuard
 from spa_core.agent.prompt import (
@@ -71,12 +87,14 @@ from spa_core.agent.report import task_report
 from spa_core.agent.service_task import ServiceTask, discovery
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.state import (
-    Cancelled as Cancelled,
-)
-from spa_core.agent.state import (
+    Action,
     OutOfSteps,
+    OutOfTime,
     SessionState,
     TaskRun,
+)
+from spa_core.agent.state import (
+    Cancelled as Cancelled,
 )
 from spa_core.agent.state import (
     may_hold_untrusted as may_hold_untrusted,
@@ -86,7 +104,7 @@ from spa_core.agent.tool_finder import defer_large_catalog, tool_finder
 from spa_core.agent.turn import Answered, Batch, ModelStep, NextStep, TurnState
 from spa_core.config import Settings
 from spa_core.policy import READ_GRANT, Decision
-from spa_core.shared.intents import says_cannot
+from spa_core.shared.intents import only_offers_more, says_cannot
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
 from spa_core.tools.base import NeedsUser, Tool, decision_image, images_of
@@ -104,21 +122,7 @@ LAST_ANSWER = (
     "(SPA: {why}. Do not call tools now. Answer the user from what you found so far, and say "
     "plainly what you could not finish.)"
 )
-# A first answer that says "I can't" without trying a tool gets this once a task: the 2B
-# model said it could not open websites while it had a browser (v0.2.0 run, 2026-12-07). It
-# is dropped from the saved chat.
-CANNOT_NUDGE = (
-    "(SPA: you said you cannot do this, without trying a tool. Look at your tools: if one of "
-    "them can do what the user asked, call it now. If none can, give your answer again.)"
-)
-EMPTY_NUDGE = (
-    "Your last reply was empty. Go on with the next step, or give the final answer if the task "
-    "is done."
-)
-MARKUP_NUDGE = (
-    "(SPA: your tool call was written as text and did not run. Call the tool, or answer in "
-    "plain sentences.)"
-)
+LAST_ANSWER_SECONDS = 45.0  # what a limit still allows for that call (ADR-0075)
 INITIATORS = ("user", "summon", "watch")  # who started a task (ADR-0057, ADR-0060)
 SNAPSHOT_STEPS = 20  # the last steps a snapshot lists
 PREVIEW_CHARS = 300  # of the text an approval card shows a call would type or send
@@ -145,10 +149,12 @@ class Agent:
         on_task_finished: Callable[[TaskRun], None] = lambda run: None,
         effort_profile: Callable[[], EffortProfile | None] = lambda: None,
         step_up: Callable[[str], ModelBackend | None] | None = None,
+        keep_action: Callable[[str, Action], None] = lambda task, action: None,
     ) -> None:
         """``effort_profile`` gives the loaded model's measured effort profile (ADR-0056);
         without one the model never thinks harder on its own. ``step_up`` optionally loads a
-        higher local model on Rung 2 (ADR-0072)."""
+        higher local model on Rung 2 (ADR-0072). ``keep_action`` keeps each step that can change
+        something with the open chat, before it runs and once it has (ADR-0075)."""
         self._settings = settings
         self._backend = backend
         self._tools = tools
@@ -164,6 +170,7 @@ class Agent:
         self._on_task_finished = on_task_finished
         self._effort_profile = effort_profile
         self._step_up = step_up
+        self._keep_action = keep_action
 
         self._lock = threading.Lock()
         self._session = SessionState()
@@ -201,6 +208,7 @@ class Agent:
             ask_approval=self._ask,
             wait_for_user=self._wait_for_user,
             user_words=self._user_words,
+            keep_action=lambda task, action: self._keep_action(task, action),
         )
 
     # ---- state properties (keep lifetime separation clear and tests compatible) -----------
@@ -470,44 +478,20 @@ class Agent:
         return self._memory.episodes.recall_lessons(instruction)
 
     def _run(self, run: TaskRun, text: str, attached: Attached | None = None) -> None:
-        attached = attached or Attached()
+        turn: TurnState | None = None
+        answer = error = ""
         try:
-            # Attachments are named, never stored: no image bytes in the audit log or events.
-            extra = {"attachments": attached.meta} if attached.meta else {}
-            self._audit.write("instruction", task_id=run.id, text=text, **extra)
-            self._set_state("listening")
-            self._event("instruction.received", {"text": text, **extra})
+            # Before anything that can fail, so that every end has a message to save.
+            turn = self._open_turn(run, text, attached or Attached())
+            self._begin(turn)
             with task_app_catalog():
-                answer = self._loop(run, text, attached)
-        except Cancelled:
-            run.cancelled = True
-            self._audit.write("task_cancelled", task_id=run.id)
-            self._event("task.cancelled", {})
-        except Exception as exc:
-            if self._cancel.is_set():
-                # Stop ended a wait inside the step, such as the model waking (ADR-0058).
-                run.cancelled = True
-                self._audit.write("task_cancelled", task_id=run.id)
-                self._event("task.cancelled", {})
-                return
-            try:
-                self._audit.write("task_failed", task_id=run.id, error=str(exc))
-            finally:
-                self._event("task.failed", {"error": str(exc)})
-        else:
-            run.completed = not run.asked
-            run.answer = answer
-            run.tainted_at_end = self._session.tainted
-            self._audit.write("task_completed", task_id=run.id, answer=answer)
-            self._event(
-                "task.completed",
-                {
-                    "answer": answer,
-                    "saveable": len(run.steps) >= 2 and not run.asked and not run.doubted,
-                    "outcome": "asked" if run.asked else "unsure" if run.doubted else "done",
-                    **({"choices": run.choices, "choices_grounded": True} if run.choices else {}),
-                },
-            )
+                end, answer = self._work(turn)
+        except BaseException as exc:  # nothing above this thread could tell the user
+            # Stop also ends a wait inside the step, such as the model waking (ADR-0058).
+            end = STOPPED if self._cancel.is_set() else end_of(exc)
+            error = error_text(exc)
+        try:
+            self._end(run, turn, end, answer, error or end.why)
         finally:
             try:
                 self._report(run)
@@ -521,6 +505,55 @@ class Agent:
                     self._set_state("idle")
                     self._emit("session.idle", {})
                 self._on_task_finished(run)
+
+    def _begin(self, turn: TurnState) -> None:
+        # Attachments are named, never stored: no image bytes in the audit log or events.
+        extra = {"attachments": turn.attached.meta} if turn.attached.meta else {}
+        try:
+            self._audit.write("instruction", task_id=turn.run.id, text=turn.text, **extra)
+        finally:  # this event makes the chat, also when the log can't be written
+            self._set_state("listening")
+            self._event("instruction.received", {"text": turn.text, **extra})
+
+    def _end(
+        self, run: TaskRun, turn: TurnState | None, end: TaskEnd, answer: str, error: str
+    ) -> None:
+        """Save the chat, then tell the companion and the log how the task ended."""
+        said = answer
+        if turn is not None:
+            try:
+                said = close_task(turn, end, answer)
+            except Exception as exc:
+                said = turn.closed or answer
+                with contextlib.suppress(OSError):  # the user still hears how it ended
+                    self._audit.write("chat_not_saved", task_id=run.id, error=type(exc).__name__)
+        info = {"end": end.to_event()}
+        if end.kind in ANSWERED:
+            limit = {} if end.kind in ("done", "asked") else {"end": end.kind}
+            payload = {
+                "answer": said,
+                "saveable": len(run.steps) >= 2 and not run.asked and not run.doubted,
+                "outcome": "asked" if run.asked else "unsure" if run.doubted else "done",
+                **({"choices": run.choices, "choices_grounded": True} if run.choices else {}),
+                **info,
+            }
+            self._tell("task_completed", "task.completed", payload, answer=said, **limit)
+            return
+        if run.actions:  # the note says more than the end alone
+            self._event("agent.message", {"text": said})
+        if end.kind == "stopped":
+            self._tell("task_cancelled", "task.cancelled", info)
+        else:
+            failed = {"error": error, **info}
+            self._tell("task_failed", "task.failed", failed, error=error, end=end.kind)
+
+    def _tell(self, row: str, event: str, payload: dict[str, Any], **logged: Any) -> None:
+        """The last row and event of a task; the event also when the log can't be written."""
+        run = self._active_run
+        try:
+            self._audit.write(row, task_id=run.id if run else None, **logged)
+        finally:
+            self._event(event, payload)
 
     def _report(self, run: TaskRun) -> None:
         """Emit ``task.report`` when files changed (ADR-0045)."""
@@ -539,21 +572,25 @@ class Agent:
         if self._cancel.is_set():
             raise Cancelled
         if run is not None and run.deadline and time.monotonic() >= run.deadline:
-            raise RuntimeError("SPA reached the task time limit.")
+            raise OutOfTime
 
-    def _loop(self, run: TaskRun, text: str, attached: Attached | None = None) -> str:
-        turn = self._open_turn(run, text, attached or Attached())
-        self._set_up(turn)
+    def _work(self, turn: TurnState) -> tuple[TaskEnd, str]:
+        """The task from the first look at the model to its answer. A limit still gets one last
+        answer; every other way out is an exception."""
         try:
+            self._set_up(turn)
             ended = self._run_steps(turn)
         except OutOfSteps as stop:
-            ended = self._last_answer(turn, stop)
-        self._finish(turn, ended.kept or ended.answer)
-        return ended.answer
+            end, why = end_of(stop), stop.why
+        except OutOfTime as late:
+            end, why = end_of(late), "the time for this task is up"
+        else:
+            return TaskEnd("asked" if ended.asked else "done"), ended.answer
+        return end, self._last_answer(turn, end, why)
 
     def _open_turn(self, run: TaskRun, text: str, attached: Attached) -> TurnState:
         """The task's shared state, from the open chat and the user's message. No model is needed
-        yet: the turn can already be saved with an answer."""
+        yet: the turn can already be closed."""
         pending_question = self._session.pending_question
         self._session.pending_question = None
         if (
@@ -576,6 +613,9 @@ class Agent:
         summary, history = compaction.split_summary(list(self._session.history))
         return TurnState(
             run=run,
+            session=self._session,
+            audit=self._audit,
+            save=lambda history: self._on_history(history),
             text=text,
             attached=attached,
             settings=s,
@@ -584,7 +624,7 @@ class Agent:
             guide=guide,
             request=request,
             selection=selection,
-            shown=text,
+            shown=(text + attached.note()).strip(),
             summary=summary,
             history=history,
             messages=[Message("user", text)],
@@ -594,7 +634,13 @@ class Agent:
     def _set_up(self, turn: TurnState) -> None:
         """Look the model up and put together what its first request holds."""
         s = turn.settings
-        turn.backend = self._backend()
+        try:
+            found = self._backend()
+        except (Cancelled, OutOfTime, BackendError):
+            raise
+        except Exception as exc:
+            raise BackendError(f"The model could not be reached: {type(exc).__name__}") from exc
+        turn.backend = self._bounded(turn.run, found) if found is not None else None
         backend = turn.model
         turn.profile = self._memory.profile()
         turn.defaults = self._memory.defaults()
@@ -628,6 +674,9 @@ class Agent:
             supports_thinking=getattr(backend, "supports_thinking", False) is True,
             allow_step_up=self._step_up is not None,
         )
+
+    def _bounded(self, run: TaskRun, backend: ModelBackend) -> ModelBackend:
+        return BoundedBackend(backend, run, self._cancel, self._running)
 
     def _first_message(self, turn: TurnState) -> str:
         """The user's message as the model gets it, with what helps for this task only. What the
@@ -696,7 +745,7 @@ class Agent:
                 return after
         raise OutOfSteps(
             f"this is the step limit ({most} steps) for one task",
-            f"Stopped after {most} steps without finishing (step budget).",
+            plain=f"This task reached its limit of {most} step{'s' if most > 1 else ''}.",
         )
 
     # ---- one step -------------------------------------------------------------------------
@@ -733,8 +782,8 @@ class Agent:
             turn.stepped_up = effort.step_up
             upgraded = self._step_up(effort.step_up)
             if upgraded is not None:
-                turn.backend = upgraded
-                turn.can_see = image_ready(upgraded, turn.settings.model.sees_images())
+                turn.backend = self._bounded(turn.run, upgraded)
+                turn.can_see = image_ready(turn.backend, turn.settings.model.sees_images())
         config = self._context.think_room(
             effort.apply(turn.config), system, turn.history, turn.messages, specs
         )
@@ -801,10 +850,13 @@ class Agent:
                 "outcome_unconfirmed", task_id=run.id, tool=pending.tool, status=pending.status
             )
         answer = judge.with_receipt_warning(run, text, answer)
+        claimed = judge.unbacked_claim(run, turn.request, answer)
         answer = judge.with_claim_warning(run, turn.request, answer)
-        if turn.may_be_continued and judge.asks_user(answer):
+        asked = turn.may_be_continued and judge.asks_user(answer)
+        if asked:
             self._session.pending_question = turn.guide.pending(answer, turn.selection)
-        return Answered(answer)
+        # An offer of more help waits for nothing, and a question never hides an unbacked claim.
+        return Answered(answer, asked and not claimed and not only_offers_more(answer))
 
     def _send_back(self, turn: TurnState, step: ModelStep, answer: str) -> str:
         """The note that sends the model on when its answer can't be the end yet, else ""."""
@@ -814,13 +866,13 @@ class Agent:
             if turn.invalid_in_row >= 2:
                 raise OutOfSteps(
                     "the model wrote tool calls as text instead of calling tools",
-                    "Stopped because the model wrote tool calls as text instead of calling them.",
+                    plain="The model wrote tool calls as text instead of calling them.",
                 )
             return MARKUP_NUDGE
         if not answer:
             # Once per task: a small model sometimes stops mid-task with nothing.
             if turn.emptied:
-                raise RuntimeError("The model returned no answer. Try again.")
+                raise BackendError("The model returned no answer. Try again.")
             turn.emptied = True
             self._audit.write("empty_reply", task_id=run.id)
             return EMPTY_NUDGE
@@ -912,16 +964,16 @@ class Agent:
     def _open_batch(self, turn: TurnState, step: ModelStep, response: ModelResponse) -> Batch:
         """Add the reply to the conversation and look at what it says next to its calls."""
         calls, tools = response.tool_calls, step.tools
-        # The same words step after step: a nudge, or a stop before these calls run.
-        # Not while only watching, where saying "still waiting" is the truth.
-        watched = all(c.name in tools and tools[c.name].watches for c in calls)
-        nudge = None if watched else turn.guard.note_text(response.text)
         to_ask = not turn.told_to_ask and ask.wants_to_ask(response.text)
         # Desktop preambles can claim success before the tool even runs. The actual
         # call and observation are the record of this step. Keep the final reply.
         desktop = all(c.name.startswith(("computer__", "browser_")) for c in calls)
         text = "" if desktop else response.text
         turn.messages.append(Message("assistant", text, tool_calls=calls))
+        # The same words step after step: a nudge, or a stop before these calls run.
+        # Not while only watching, where saying "still waiting" is the truth.
+        watched = all(c.name in tools and tools[c.name].watches for c in calls)
+        nudge = None if watched else turn.guard.note_text(response.text)
         if text.strip():
             self._event("agent.message", {"text": text.strip(), "intermediate": True})
         return Batch(calls, nudge, to_ask, triggers=["loop_nudge"] if nudge else [])
@@ -939,6 +991,7 @@ class Agent:
     ) -> tuple[str, judge.Status]:
         """Run one call, or refuse it, and read from its trace how it went."""
         run = turn.run
+        run.running = None
         turn.guard.consume_call()
         traced, outside = len(run.steps), self._session.tainted
         token = decision_image.set(step.seen)
@@ -949,6 +1002,10 @@ class Agent:
                 result = self._executor.execute(
                     call, step.tools, session=self._session, task=run, guard=turn.guard
                 )
+        except OutOfSteps as stop:
+            if stop.logged:  # refused, and the log already says so
+                turn.messages.append(Message("tool", NOT_RUN, tool_call_id=call.id))
+            raise
         finally:
             decision_image.reset(token)
             step.seen = None
@@ -1007,6 +1064,7 @@ class Agent:
                 and not discovery(called)
                 and called.risk != "read_only"
                 and not called.declared_read,
+                repeat=status == "not_run" and turn.guide.finished(call),
             )
         )
 
@@ -1090,7 +1148,7 @@ class Agent:
         if response.finish_reason != "length":
             return response
         if response.tool_calls or not response.text.strip():
-            raise RuntimeError("The model reached its output limit. Try a shorter request.")
+            raise BackendError("The model reached its output limit. Try a shorter request.")
         return replace(response, text=response.text.rstrip() + CUT_OFF)
 
     def _tell_effort(self, run: TaskRun, step: int, surface: str, effort: EffortDecision) -> None:
@@ -1200,69 +1258,48 @@ class Agent:
         if turn.may_be_continued:
             self._session.pending_question = turn.guide.pending(question, turn.selection)
         for later in calls[calls.index(call) + 1 :]:
-            turn.messages.append(
-                Message("tool", "Not run: SPA asked first.", tool_call_id=later.id)
-            )
-        turn.run.asked, turn.run.choices = True, choices
-        return Answered(question, kept=ask.written(question, choices))
+            reason = "Not run: SPA asked first."
+            self._audit.write("tool_skipped", task_id=turn.run.id, tool=later.name, reason=reason)
+            turn.messages.append(Message("tool", reason, tool_call_id=later.id))
+        turn.run.choices = choices
+        return Answered(question, asked=True)
 
-    def _finish(self, turn: TurnState, answer: str) -> None:
-        """Save the conversation with this task and its answer."""
-        # SPA's own notes, and the answers they replied to, were for this task only.
-        notes = [
-            i
-            for i, m in enumerate(turn.messages)
-            if i
-            and m.role == "user"
-            and (
-                m.content in (CANNOT_NUDGE, MARKUP_NUDGE, EMPTY_NUDGE)
-                or m.content.startswith(judge.RETRY_START)
-            )
-        ]
-        for i in reversed(notes):
-            del turn.messages[i - 1 : i + 1]
-        self._session.history = self._context.commit_turn(
-            answer, turn.summary, turn.history, turn.messages, turn.shown
-        )
-        self._on_history(list(self._session.history))
-
-    def _last_answer(self, turn: TurnState, stop: OutOfSteps) -> Answered:
-        """One last call without tools answers from what was found when work stops early."""
+    def _last_answer(self, turn: TurnState, end: TaskEnd, why: str) -> str:
+        """One last call without tools answers from what was found when a limit ends the work.
+        It has its own short time. "" when there is no answer: the closing note is one then.
+        ``why`` is for the model alone; it may hold the words of a tool."""
         run, messages = turn.run, turn.messages
-        run.doubted = True
+        run.deadline = time.monotonic() + LAST_ANSWER_SECONDS
         self._checkpoint()
-        answered = {m.tool_call_id for m in messages if m.role == "tool"}
-        for m in [m for m in messages if m.role == "assistant"]:
-            for c in m.tool_calls:
-                if c.id not in answered:
-                    messages.append(
-                        Message("tool", "Not run: SPA stopped here.", tool_call_id=c.id)
-                    )
-        self._audit.write("last_answer", task_id=run.id, reason=stop.why)
+        if turn.backend is None or not turn.base:
+            return ""  # the time was up before there was anything to ask
+        settle_calls(turn)
+        self._audit.write("last_answer", task_id=run.id, reason=end.why)
         self._set_state("thinking")
         self._event("agent.thinking", {"step": "last"})
-        note = Message("user", LAST_ANSWER.format(why=stop.why))
+        note = Message("user", LAST_ANSWER.format(why=why))
         system = self._context.system_message(turn.base, turn.summary)
-        self._context.fold_turn(system, turn.history, messages, [])
-        response = self._context.generate(
-            turn.model, system, turn.history, [*messages, note], [], turn.config
-        )
-        raw_text = "" if response.tool_calls else response.text
-        if has_tool_markup(raw_text):
+        try:
+            self._context.fold_turn(system, turn.history, messages, [])
+            response = self._context.generate(
+                turn.model, system, turn.history, [*messages, note], [], turn.config
+            )
+        except Exception as exc:  # whatever went wrong, the work so far is told
+            if self._cancel.is_set():
+                raise Cancelled from exc
+            self._audit.write("last_answer_failed", task_id=run.id, error=type(exc).__name__)
+            return ""
+        if self._cancel.is_set():
+            raise Cancelled
+        answer = "" if response.tool_calls else response.text.strip()
+        if has_tool_markup(answer):
             self._audit.write("markup_in_answer", task_id=run.id)
-            stripped = strip_tool_markup(raw_text).strip()
-            if not stripped:
-                err = stop.error if stop.error.endswith(".") else f"{stop.error}."
-                answer = f"SPA stopped before finishing: {err}"
-            else:
-                answer = f"{stripped}\n\nSPA stopped here and did not do the step above."
-        else:
-            answer = raw_text.strip()
-            if not answer:
-                raise RuntimeError(stop.error)
-        answer = judge.with_receipt_warning(run, turn.shown, answer)
-        answer = judge.with_claim_warning(run, run.discovery_request or turn.shown, answer)
-        return Answered(answer)
+            answer = strip_tool_markup(answer).strip()
+            if answer:
+                answer += "\n\nSPA stopped here and did not do the step above."
+        if answer:
+            answer = judge.with_claim_warning(run, run.discovery_request or turn.shown, answer)
+        return answer
 
     def _start_skill(self, name: str, run: TaskRun, guard: LoopGuard) -> list[Message]:
         """Load a ``/name`` skill as if the model had called ``use_skill`` itself (ADR-0032)."""

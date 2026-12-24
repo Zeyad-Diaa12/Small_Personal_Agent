@@ -93,7 +93,7 @@
  {
   "audit": "last_answer",
   "task_id": "t1",
-  "reason": "the model wrote tool calls as text instead of calling tools"
+  "reason": "The model wrote tool calls as text instead of calling them."
  },
  {
   "event": "agent.thinking",
@@ -142,7 +142,9 @@
      "lines": [
       "I could not look.",
       "",
-      "SPA stopped here and did not do the step above."
+      "SPA stopped here and did not do the step above.",
+      "",
+      "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
      ]
     }
    }
@@ -152,9 +154,10 @@
   "audit": "task_completed",
   "task_id": "t1",
   "answer": {
-   "chars": 66,
-   "hash": "ceab0182f803"
-  }
+   "chars": 182,
+   "hash": "ebfa9966a230"
+  },
+  "end": "steps"
  },
  {
   "event": "task.completed",
@@ -163,11 +166,17 @@
    "lines": [
     "I could not look.",
     "",
-    "SPA stopped here and did not do the step above."
+    "SPA stopped here and did not do the step above.",
+    "",
+    "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
    ]
   },
   "saveable": false,
-  "outcome": "unsure"
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "The model wrote tool calls as text instead of calling them."
+  }
  },
  {
   "state": "idle"
@@ -186,7 +195,9 @@
    "lines": [
     "I could not look.",
     "",
-    "SPA stopped here and did not do the step above."
+    "SPA stopped here and did not do the step above.",
+    "",
+    "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
    ]
   },
   "tainted_at_end": false,
@@ -207,7 +218,9 @@
      "lines": [
       "I could not look.",
       "",
-      "SPA stopped here and did not do the step above."
+      "SPA stopped here and did not do the step above.",
+      "",
+      "SPA stopped before finishing. The model wrote tool calls as text instead of calling them. No action was completed."
      ]
     }
    }

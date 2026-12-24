@@ -376,7 +376,11 @@
    ]
   },
   "saveable": true,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -621,7 +625,11 @@
   "task_id": "t2",
   "answer": "Four.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

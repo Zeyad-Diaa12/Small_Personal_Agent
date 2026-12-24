@@ -112,7 +112,11 @@
   "task_id": "t1",
   "answer": "Which address should it come from?",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "asked",
+  "end": {
+   "kind": "asked",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -123,9 +127,9 @@
  {
   "finished": "t1",
   "steps_taken": 1,
-  "completed": true,
+  "completed": false,
   "cancelled": false,
-  "asked": false,
+  "asked": true,
   "doubted": false,
   "answer": "Which address should it come from?",
   "tainted_at_end": true,
@@ -242,7 +246,11 @@
   "task_id": "t2",
   "answer": "I have no way to send it.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

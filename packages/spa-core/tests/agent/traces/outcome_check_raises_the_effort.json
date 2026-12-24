@@ -283,7 +283,11 @@
   "task_id": "t1",
   "answer": "There is one row.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

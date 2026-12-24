@@ -301,7 +301,7 @@ class ServiceTask:
             and not _SETUP.search(self.reply)
         ):
             return "Use an existing connection or ask. Account setup was not requested."
-        if self.completed_calls and self._key(call) in self.completed_calls:
+        if self.finished(call):
             return (
                 "This exact action already succeeded. Report its receipt instead of repeating it."
             )
@@ -346,6 +346,11 @@ class ServiceTask:
                         "Look up the original or ask the user for the exact URL."
                     )
         return ""
+
+    def finished(self, call: ToolCall) -> bool:
+        """Whether this exact action already succeeded, so a refusal to repeat it leaves
+        nothing open."""
+        return bool(self.completed_calls) and self._key(call) in self.completed_calls
 
     @staticmethod
     def _key(call: ToolCall) -> str:

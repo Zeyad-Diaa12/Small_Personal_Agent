@@ -139,3 +139,12 @@ def test_a_reflex_marks_the_file_it_read(app, monkeypatch, tmp_path: Path) -> No
     app.fast_path("do the demo", None)
     assert app.submitted == ["do the demo"]  # the copy would ask, so the model takes over
     assert not (tmp_path / "ok" / "kept" / "b.txt").exists()
+
+
+def test_a_reflex_says_how_it_ended(app, monkeypatch, tmp_path: Path) -> None:
+    read, copy = _read_then_copy(tmp_path)
+    for steps, kind in (((read,), "done"), ((read, copy), "error")):
+        _reflex(app, monkeypatch, *steps)
+        app.fast_path("do the demo", None)
+        last = app.chats._store.events(app.chats.active)[-1]
+        assert last["params"]["end"]["kind"] == kind

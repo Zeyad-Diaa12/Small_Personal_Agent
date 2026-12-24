@@ -228,7 +228,11 @@
   "task_id": "t1",
   "answer": "All good.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"

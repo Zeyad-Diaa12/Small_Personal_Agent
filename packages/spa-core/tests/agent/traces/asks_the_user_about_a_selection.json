@@ -178,7 +178,11 @@
   "task_id": "t1",
   "answer": "Which address should it come from?",
   "saveable": false,
-  "outcome": "asked"
+  "outcome": "asked",
+  "end": {
+   "kind": "asked",
+   "why": ""
+  }
  },
  {
   "state": "idle"
@@ -368,7 +372,11 @@
   "task_id": "t2",
   "answer": "I have no way to send it.",
   "saveable": false,
-  "outcome": "done"
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
  },
  {
   "state": "idle"
