@@ -13,6 +13,7 @@ from typing import Any
 import anyio
 import httpx2
 import pytest
+from mcp.shared.auth import OAuthToken
 from spa_core.app import Application
 from spa_core.config import McpServerSettings
 from spa_core.integrations import mcp_oauth
@@ -88,6 +89,51 @@ def test_a_sign_in_that_ended_before_the_call_sends_nothing(vendor: Vendor) -> N
         assert vendor.calls == 0
     finally:
         made.manager.stop()
+
+
+@pytest.mark.parametrize("auth", ["oauth", "own_app", "service"])
+def test_an_ended_sign_in_stays_ended_after_connecting_again(vendor: Vendor, auth: str) -> None:
+    """The server may still list its tools for the old token, after a restart too."""
+    vendor.registers = True
+    made = Connected(vendor, auth)
+    try:
+        made.sign_in()
+        tool = made.start()
+        vendor.on_call, vendor.reject_token = "401", True
+        with pytest.raises(SignInEnded):
+            tool.run({})
+        assert _status(made.manager, "vendor", "sign_in") == "sign_in"
+
+        made.manager.stop()
+        made.manager.start([made.server])
+
+        for _ in range(100):  # nothing may turn it into "connected" later
+            assert made.manager.status.get("vendor", {}).get("state") != "connected"
+            time.sleep(0.01)
+        assert _status(made.manager, "vendor", "sign_in") == "sign_in"
+
+        vendor.on_call, vendor.reject_token = "", False
+        # Only a new sign-in clears it: its entries replace the old ones.
+        made.manager.token_storage(made.server).sign_out()
+        made.sign_in()
+        made.manager.start([made.server])
+        assert _status(made.manager, "vendor", "connected") == "connected"
+    finally:
+        made.manager.stop()
+
+
+def test_a_late_refusal_does_not_end_a_newer_sign_in() -> None:
+    store = SecretStore()
+    storage = mcp_oauth.SecretTokenStorage(store, "s-one")
+    anyio.run(storage.set_tokens, OAuthToken(access_token="first"))  # noqa: S106
+    old = storage.saved()
+    anyio.run(storage.set_tokens, OAuthToken(access_token="second"))  # noqa: S106
+
+    storage.note_ended(old)
+    assert not storage.ended()
+
+    storage.note_ended(storage.saved())
+    assert storage.ended()
 
 
 def _keyed(vendor: Vendor) -> tuple[McpManager, McpServerSettings]:

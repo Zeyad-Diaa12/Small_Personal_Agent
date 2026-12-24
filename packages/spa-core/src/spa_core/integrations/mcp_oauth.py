@@ -178,7 +178,19 @@ class SecretTokenStorage:
         return {
             self._prefix + "tokens": tokens.model_dump_json(),
             self._prefix + "expires_at": ends,
+            self._prefix + "ended": None,
         }
+
+    def note_ended(self, tokens: str | None) -> None:
+        """Marks this sign-in as refused, unless another has replaced ``tokens``. The old
+        token may still list a server's tools, so it must not read as signed in."""
+        if tokens is not None:
+            with contextlib.suppress(SecretsUnavailable, OSError):
+                unchanged = {self._prefix + "tokens": tokens}
+                self._secrets.replace_if(unchanged, {self._prefix + "ended": "yes"})
+
+    def ended(self) -> bool:
+        return self._secrets.get(self._prefix + "ended") is not None
 
     def saved(self) -> str | None:
         """The stored tokens as they are, to tell later whether they are still the same."""
@@ -644,7 +656,11 @@ class ConnectionAuth(httpx2.Auth):
         except SignInUnreachable:
             raise
         except SignInFailed as exc:
+            storage.note_ended(before)
             raise SignInNeeded(f"{_SIGN_IN}: {exc}") from None
+        except SignInNeeded:
+            storage.note_ended(before)
+            raise
         if not saved:
             raise SignInNeeded(_SIGN_IN)
 
@@ -722,6 +738,7 @@ class ConnectionAuth(httpx2.Auth):
                 self._authorize(request)
                 response = yield request
                 if response.status_code == 401:
+                    self._storage.note_ended(self._storage.saved())
                     raise SignInNeeded(_SIGN_IN)
             if (asked := _asked_scopes(response)) is not None:
                 raise MoreScopesNeeded(more_scopes_message(asked))

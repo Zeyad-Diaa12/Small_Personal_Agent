@@ -519,6 +519,8 @@ class McpManager:
             target = StdioServerParameters(command=server.command, args=list(server.args), env=env)
         elif server.url:
             if own is None:
+                if server.auth != "none" and self.token_storage(server).ended():
+                    raise mcp_oauth.SignInNeeded("sign in again to use this server")
                 auth = self._auth(server)
             http = httpx2.AsyncClient(
                 headers=self.headers(server), auth=auth, timeout=mcp_oauth.TIMEOUT
