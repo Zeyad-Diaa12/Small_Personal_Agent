@@ -9,6 +9,7 @@
     isImportedSkill,
     isTrustedSkill,
     isUnreadableDigest,
+    sanitizeFileName,
     sanitizeSingleLine,
     skillStatusInfo,
     sortSkillFiles,
@@ -220,7 +221,7 @@
               <ul class="tags">
                 {#each sortedFiles as f (f.name)}
                   <li class:script={f.script}>
-                    <bdi dir="ltr">{sanitizeSingleLine(f.name, 160)}</bdi>{#if f.script} <small>(script)</small>{/if}
+                    <bdi dir="ltr" class="exact-fname">{sanitizeFileName(f.name)}</bdi>{#if f.script} <small>(script)</small>{/if}
                   </li>
                 {/each}
               </ul>
@@ -454,6 +455,9 @@
   }
   .meta :global(ul.tags) {
     margin: 0;
+  }
+  .exact-fname {
+    white-space: pre-wrap;
   }
   .tags li.script {
     background: var(--warn-soft);

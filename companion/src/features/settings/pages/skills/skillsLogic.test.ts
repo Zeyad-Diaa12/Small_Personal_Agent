@@ -161,8 +161,10 @@ ok(!sanitized.text.includes("\u202C"), "PDF removed");
 ok(!sanitized.text.includes("\u200B"), "ZWSP removed");
 ok(!sanitized.text.includes("\u0007"), "BEL removed");
 ok(sanitized.text.includes("[U+202E]"), "RLO shown visibly");
-ok(sanitized.text.includes("[U+202C]"), "PDF shown visibly");
-ok(sanitized.text.includes("[U+200B]"), "ZWSP shown visibly");
+ok(
+  sanitized.text.includes("[U+202C and 1 more hidden character]"),
+  "adjacent PDF+ZWSP collapsed into one mark",
+);
 ok(sanitized.text.includes("[U+0007]"), "BEL shown visibly");
 ok(sanitized.text.includes("\nSecond\tline"), "newline and tab preserved");
 eq(sanitized.hiddenCount, 4, "hidden char count");
@@ -171,6 +173,55 @@ const arabic = "ملخص ملاحظات الاجتماع اليومية";
 const arabicClean = logic.sanitizeUntrustedText(arabic);
 eq(arabicClean.text, arabic, "Arabic letters preserved untouched");
 eq(arabicClean.hiddenCount, 0, "no false positives on Arabic text");
+
+// 6b. All newly required invisible characters, tag sequences (U+E0000+), private use, lone surrogates,
+// run collapsing, emoji exceptions, and exact file names.
+const mustCatch = [
+  0x00ad, 0x034f, 0x115f, 0x1160, 0x17b4, 0x17b5,
+  0x180b, 0x180c, 0x180d, 0x180e, 0x2028, 0x2029,
+  0x2061, 0x2062, 0x2063, 0x2064, 0x206a, 0x206b,
+  0x206c, 0x206d, 0x206e, 0x206f, 0x2800, 0x3164,
+  0xffa0, 0xfff9, 0xfffa, 0xfffb, 0xe000, 0xd800,
+  0xe0000, 0xe0041, 0xe0fff,
+];
+for (const cp of mustCatch) {
+  const res = logic.sanitizeUntrustedText(`x${String.fromCodePoint(cp)}y`);
+  const hex = `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+  eq(res.hiddenCount, 1, `should flag ${hex}`);
+  eq(res.text, `x[${hex}]y`, `should render ${hex} via codePointAt`);
+}
+
+// Run collapsing: 42 tag characters -> single mark with count.
+const tagSentence = Array.from({ length: 42 }, (_, i) => String.fromCodePoint(0xe0041 + (i % 26))).join("");
+const tagResult = logic.sanitizeUntrustedText(`hi ${tagSentence}!`);
+eq(tagResult.text, "hi [U+E0041 and 41 more hidden characters]!", "collapses 42 tag chars into one mark");
+eq(tagResult.hiddenCount, 42, "counts all 42 hidden tag chars");
+
+// Run collapsing singular for 2 consecutive hidden chars.
+eq(
+  logic.sanitizeUntrustedText(`\u200B\u200C`).text,
+  "[U+200B and 1 more hidden character]",
+  "singular wording for 2 consecutive hidden chars",
+);
+
+// Emoji exceptions stay intact.
+for (const emoji of ["⚠️", "👨‍👩‍👧", "1️⃣", "❤️‍🔥"]) {
+  const r = logic.sanitizeUntrustedText(emoji);
+  eq(r.hiddenCount, 0, `emoji ${emoji} should not be flagged`);
+  eq(r.text, emoji, `emoji ${emoji} preserved verbatim`);
+}
+
+// ZWJ between letters stays visible.
+const letterZwj = logic.sanitizeUntrustedText("ب\u200Dا");
+eq(letterZwj.hiddenCount, 1, "ZWJ between letters is still shown");
+eq(letterZwj.text, "ب[U+200D]ا", "ZWJ between letters rendered as code");
+
+// Exact file names keep multiple spaces, leading/trailing spaces, and expose CR/LF/tab.
+eq(
+  logic.sanitizeFileName("  notes  file\t1\n.md  "),
+  "  notes  file[U+0009]1[U+000A].md  ",
+  "file name preserves spaces and reveals tab/newline",
+);
 
 // 7. Single-line sanitization and clipping for untrusted names/descriptions/files.
 const dirtyLine = "One\nTwo\u202E Three   Four";

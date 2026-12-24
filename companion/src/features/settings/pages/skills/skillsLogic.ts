@@ -70,10 +70,13 @@ export const SEARCH_THRESHOLD = 8;
 export const BODY_CAP = 12000;
 export const DIGEST_REFUSED_TEXT = "The skill's files changed since you looked at them. Look again.";
 
-// Control chars (except \n and \t), zero-width/BOM, and Unicode bidi marks/overrides/isolates.
-// Normal Arabic letters (U+0600-U+06FF except U+061C ALM) are preserved untouched.
-const HIDDEN_OR_BIDI_RE =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
+// All control, format (incl. soft hyphen, bidi marks, BOM, tags U+E0000-U+E0FFF),
+// line/paragraph separators, private use, lone surrogates, default-ignorable code points,
+// and Braille Pattern Blank (U+2800). Normal Arabic letters stay untouched.
+const HIDDEN_CHAR_RE =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const EXT_PICT_RE = /\p{Extended_Pictographic}/u;
+const KEYCAP_BASE_RE = /[0-9#*]/;
 
 export function isImportedSkill(skill: Pick<SkillItem, "name" | "source">, trustMarks: Record<string, string>): boolean {
   return skill.source === "imported" || Object.prototype.hasOwnProperty.call(trustMarks, skill.name);
@@ -173,19 +176,83 @@ export function uncheckedBannerText(count: number): string {
     : `${count} imported skills are not checked yet.`;
 }
 
-function hexCode(ch: string): string {
-  return `[U+${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}]`;
+function hexCode(codePoint: number): string {
+  return `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-/** Make control and bidi/direction characters visible so untrusted skill text cannot spoof layout. */
-export function sanitizeUntrustedText(raw: string): SanitizedText {
-  const normalized = (raw ?? "").replace(/\r\n?/g, "\n");
+function formatHiddenRun(firstCodePoint: number, count: number): string {
+  const first = hexCode(firstCodePoint);
+  if (count === 1) return `[${first}]`;
+  const extra = count - 1;
+  return `[${first} and ${extra} more hidden ${extra === 1 ? "character" : "characters"}]`;
+}
+
+function isHiddenCodePoint(
+  cps: readonly string[],
+  i: number,
+  showWhitespaceControls: boolean,
+): boolean {
+  const ch = cps[i];
+  const cp = ch.codePointAt(0)!;
+  if (!showWhitespaceControls && (cp === 0x0a || cp === 0x09)) return false;
+  if (!HIDDEN_CHAR_RE.test(ch)) return false;
+  // Keep emoji/keycap variation selectors (U+FE0E, U+FE0F) right after an emoji or keycap base.
+  if ((cp === 0xfe0e || cp === 0xfe0f) && i > 0) {
+    const prev = cps[i - 1];
+    if (EXT_PICT_RE.test(prev) || KEYCAP_BASE_RE.test(prev)) return false;
+  }
+  // Keep ZWJ (U+200D) between two emojis (skipping an optional variation selector before ZWJ).
+  if (cp === 0x200d && i > 0 && i + 1 < cps.length) {
+    let prevIdx = i - 1;
+    if (prevIdx > 0) {
+      const prevCp = cps[prevIdx].codePointAt(0)!;
+      if (prevCp === 0xfe0e || prevCp === 0xfe0f) prevIdx -= 1;
+    }
+    if (EXT_PICT_RE.test(cps[prevIdx]) && EXT_PICT_RE.test(cps[i + 1])) return false;
+  }
+  return true;
+}
+
+/** Make invisible, control, private-use, surrogate, and bidi/tag characters visible so untrusted
+ * skill text cannot hide instructions or spoof layout. Consecutive hidden chars collapse into one mark. */
+export function sanitizeUntrustedText(
+  raw: string,
+  options: { showWhitespaceControls?: boolean } = {},
+): SanitizedText {
+  const showWs = Boolean(options.showWhitespaceControls);
+  const input = showWs ? (raw ?? "") : (raw ?? "").replace(/\r\n?/g, "\n");
+  const cps = Array.from(input);
+  let out = "";
   let hiddenCount = 0;
-  const text = normalized.replace(HIDDEN_OR_BIDI_RE, (ch) => {
-    hiddenCount += 1;
-    return hexCode(ch);
-  });
-  return { text, hiddenCount };
+  let runStart: number | null = null;
+  let runLen = 0;
+
+  const flushRun = (): void => {
+    if (runStart !== null) {
+      out += formatHiddenRun(runStart, runLen);
+      runStart = null;
+      runLen = 0;
+    }
+  };
+
+  for (let i = 0; i < cps.length; i++) {
+    if (isHiddenCodePoint(cps, i, showWs)) {
+      hiddenCount += 1;
+      if (runStart === null) runStart = cps[i].codePointAt(0)!;
+      runLen += 1;
+    } else {
+      flushRun();
+      out += cps[i];
+    }
+  }
+  flushRun();
+  return { text: out, hiddenCount };
+}
+
+/** Show file names faithfully: reveal hidden/control characters (including CR/LF/tab) without
+ * collapsing multiple spaces, trimming edge spaces, or clipping. */
+export function sanitizeFileName(raw: string): string {
+  return sanitizeUntrustedText(raw ?? "", { showWhitespaceControls: true }).text;
 }
 
 /** Collapse an untrusted label/name/description to one plain line and optionally clip it. */

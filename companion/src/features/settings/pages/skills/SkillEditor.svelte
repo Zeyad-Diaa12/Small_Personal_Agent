@@ -1,7 +1,7 @@
 <script lang="ts">
   // SKILL.md editor with front-matter help including metadata.triggers (ADR-0032, ADR-0079).
   import Icon from "../../../../ui/Icon.svelte";
-  import { BODY_CAP, sanitizeSingleLine, sortSkillFiles } from "./skillsLogic";
+  import { BODY_CAP, sanitizeFileName, sortSkillFiles } from "./skillsLogic";
 
   let {
     editing,
@@ -61,7 +61,7 @@
       <ul class="tags">
         {#each sortedFiles as f (f.name)}
           <li class:script={f.script}>
-            <bdi dir="ltr">{sanitizeSingleLine(f.name, 160)}</bdi>{#if f.script} <small>(script)</small>{/if}
+            <bdi dir="ltr" class="exact-fname">{sanitizeFileName(f.name)}</bdi>{#if f.script} <small>(script)</small>{/if}
           </li>
         {/each}
       </ul>
@@ -108,6 +108,9 @@
   }
   .files small {
     color: var(--muted);
+  }
+  .exact-fname {
+    white-space: pre-wrap;
   }
   .tags li.script {
     background: var(--warn-soft);

@@ -10,6 +10,7 @@
     hasChangedSinceTrusted,
     isImportedSkill,
     isTrustedSkill,
+    sanitizeFileName,
     sanitizeSingleLine,
     sanitizeUntrustedText,
     sortSkillFiles,
@@ -170,7 +171,7 @@
       <ul class="file-list">
         {#each sortedFiles as f (f.name)}
           <li class:script={f.script}>
-            <span class="fname" dir="ltr"><bdi>{sanitizeSingleLine(f.name, 260)}</bdi></span>
+            <span class="fname" dir="ltr"><bdi>{sanitizeFileName(f.name)}</bdi></span>
             {#if f.script}<span class="chip warn">script</span>{/if}
           </li>
         {/each}
@@ -360,6 +361,7 @@
   .fname {
     min-width: 0;
     overflow-wrap: anywhere;
+    white-space: pre-wrap;
     unicode-bidi: isolate;
   }
   .folder-path {
