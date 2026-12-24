@@ -1,0 +1,365 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "check the table"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 53,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_invalid",
+  "tool": "lok",
+  "arguments": {},
+  "error": "Error: there is no tool named 'lok'. Available names: look."
+ },
+ {
+  "event": "tool.failed",
+  "task_id": "t1",
+  "tool": "lok",
+  "preview": "Error: there is no tool named 'lok'. Available names: look."
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "lok",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Error: there is no tool named 'lok'. Available names: look.",
+    "answers": "call_<id 1>"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 83,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_invalid",
+  "tool": "look",
+  "arguments": null,
+  "error": "Error: invalid arguments: not a JSON object."
+ },
+ {
+  "event": "tool.failed",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Error: invalid arguments: not a JSON object."
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 3
+ },
+ {
+  "audit": "effort",
+  "task_id": "t1",
+  "step": 3,
+  "rung": 1,
+  "reason": "invalid_twice",
+  "surface": "tools",
+  "budget": 512
+ },
+ {
+  "event": "agent.effort",
+  "task_id": "t1",
+  "step": 3,
+  "rung": 1,
+  "reason": "invalid_twice",
+  "surface": "tools",
+  "budget": 512
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 4,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": null,
+      "raw": "{at: table"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: invalid arguments: not a JSON object.",
+      "Avoid prior argument errors: look (Error: invalid arguments: not a JSON object.)"
+     ]
+    },
+    "answers": "call_<id 2>"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": true,
+   "reasoning_budget": 512
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 110,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "last_answer",
+  "task_id": "t1",
+  "reason": "the model wrote tool calls as text instead of calling tools"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": "last"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 5,
+  "messages": [
+   {
+    "role": "tool",
+    "text": "Error: invalid arguments: not a JSON object.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: the model wrote tool calls as text instead of calling tools. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 142,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "lok",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Error: there is no tool named 'lok'. Available names: look.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": null,
+      "raw": "{at: table"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Error: invalid arguments: not a JSON object.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I could not look."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "I could not look."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "I could not look.",
+  "saveable": false,
+  "outcome": "unsure"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 3,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": true,
+  "answer": "I could not look.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "lok",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Error: there is no tool named 'lok'. Available names: look.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": null,
+      "raw": "{at: table"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Error: invalid arguments: not a JSON object.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I could not look."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

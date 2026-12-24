@@ -1,0 +1,222 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "check the table"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 53,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "<tool_call><function=look></function></tool_call>"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: your tool call was written as text and did not run. Call the tool, or answer in plain sentences.)"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 112,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "last_answer",
+  "task_id": "t1",
+  "reason": "the model wrote tool calls as text instead of calling tools"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": "last"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 4,
+  "messages": [
+   {
+    "role": "user",
+    "text": "(SPA: the model wrote tool calls as text instead of calling tools. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 144,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "audit": "markup_in_answer",
+  "task_id": "t1"
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I could not look.",
+      "",
+      "SPA stopped here and did not do the step above."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 66,
+   "hash": "ceab0182f803"
+  }
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "I could not look.",
+    "",
+    "SPA stopped here and did not do the step above."
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 2,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": true,
+  "answer": {
+   "lines": [
+    "I could not look.",
+    "",
+    "SPA stopped here and did not do the step above."
+   ]
+  },
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "I could not look.",
+      "",
+      "SPA stopped here and did not do the step above."
+     ]
+    }
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

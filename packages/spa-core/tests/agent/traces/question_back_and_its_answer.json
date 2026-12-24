@@ -1,0 +1,243 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "Send an email to alex@example.org"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "Send an email to alex@example.org"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send an email to alex@example.org",
+      "[SPA task guidance] Goal: send an email. SPA handles approval."
+     ]
+    }
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 28,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org"
+   },
+   {
+    "role": "assistant",
+    "text": "What subject should it have?"
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "What subject should it have?"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "What subject should it have?",
+  "saveable": false,
+  "outcome": "done"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 1,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "What subject should it have?",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t2",
+  "text": "Garden news"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t2",
+  "text": "Garden news"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t2",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 1,
+  "messages": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org"
+   },
+   {
+    "role": "assistant",
+    "text": "What subject should it have?"
+   },
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Original request: Send an email to alex@example.org",
+      "Clarification: Garden news",
+      "[SPA task guidance] Goal: send an email. SPA handles approval."
+     ]
+    }
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 72,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org"
+   },
+   {
+    "role": "assistant",
+    "text": "What subject should it have?"
+   },
+   {
+    "role": "user",
+    "text": "Garden news"
+   },
+   {
+    "role": "assistant",
+    "text": "I have no way to send it."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t2",
+  "answer": "I have no way to send it."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t2",
+  "answer": "I have no way to send it.",
+  "saveable": false,
+  "outcome": "done"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t2",
+  "steps_taken": 1,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "I have no way to send it.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "Send an email to alex@example.org",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org"
+   },
+   {
+    "role": "assistant",
+    "text": "What subject should it have?"
+   },
+   {
+    "role": "user",
+    "text": "Garden news"
+   },
+   {
+    "role": "assistant",
+    "text": "I have no way to send it."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

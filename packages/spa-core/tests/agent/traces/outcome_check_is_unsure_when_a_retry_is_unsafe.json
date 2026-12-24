@@ -1,0 +1,314 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "press the button"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "press the button"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "press the button"
+   }
+  ],
+  "tools": [
+   "press"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 54,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "press",
+  "arguments": {},
+  "decision": "allow",
+  "risk": "reversible",
+  "reason": "reversible, inside allowed folders",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "press",
+  "arguments": {},
+  "risk": "reversible",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "press",
+  "arguments": {},
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "press",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Pressed.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "press",
+  "preview": "Pressed.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "press",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Pressed.",
+      "Recent actions (call status only): press ok. Verify the requested outcome."
+     ]
+    },
+    "answers": "call_<id 1>"
+   }
+  ],
+  "tools": [
+   "press"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 67,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "question": "scripted",
+  "system": "Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. Respond with only its uppercase letter, with no explanation or reasoning.",
+  "user": "{\"evidence\": {\"request\": \"press the button\", \"steps\": [{\"tool\": \"press\", \"arguments\": {}, \"ok\": true, \"status\": \"ok\", \"result\": \"Pressed.\"}], \"final_answer\": \"It is open.\"}, \"criterion\": \"Did the assistant actually complete the user's request? Judge from the tool results, not from what the final answer claims.\", \"options\": [{\"letter\": \"A\", \"description\": \"true: the tool results show the whole request was carried out correctly\"}, {\"letter\": \"B\", \"description\": \"false: something requested is missing, wrong, failed, or not shown by the tool results\"}]}",
+  "options": 2
+ },
+ {
+  "audit": "outcome_check",
+  "task_id": "t1",
+  "p_done": 0.1,
+  "threshold": 0.3,
+  "doubted": true,
+  "retried": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "press the button"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "press",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Pressed.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "It is open.",
+      "",
+      "(SPA is not sure this is finished. Please check.)"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 62,
+   "hash": "25ef443bfbf8"
+  }
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "It is open.",
+    "",
+    "(SPA is not sure this is finished. Please check.)"
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 2,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": true,
+  "answer": {
+   "lines": [
+    "It is open.",
+    "",
+    "(SPA is not sure this is finished. Please check.)"
+   ]
+  },
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "press",
+    "args_preview": "",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": true,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "press the button"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "press",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Pressed.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "It is open.",
+      "",
+      "(SPA is not sure this is finished. Please check.)"
+     ]
+    }
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

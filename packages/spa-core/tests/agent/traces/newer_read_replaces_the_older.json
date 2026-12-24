@@ -1,0 +1,444 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "read the rows"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "read the rows"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "read the rows"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 53,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "row": 1
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "row": 1
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "row": 1
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Row 1.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Row 1.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "row": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Row 1.",
+    "answers": "call_<id 1>"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 67,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "row": 2
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "row": 2
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "row": 2
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Row 2.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Row 2.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 3
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 3,
+  "messages": [
+   {
+    "role": "tool",
+    "text": "[An older read of this window; a newer one follows below.]",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "row": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Row 2.",
+    "answers": "call_<id 2>"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 99,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "read the rows"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "row": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "[An older read of this window; a newer one follows below.]",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "row": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Row 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I read both rows."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "I read both rows."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "I read both rows.",
+  "saveable": true,
+  "outcome": "done"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 3,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "I read both rows.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "look",
+    "args_preview": "row=1",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "row=2",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "read the rows"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "row": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "[An older read of this window; a newer one follows below.]",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "row": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Row 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I read both rows."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

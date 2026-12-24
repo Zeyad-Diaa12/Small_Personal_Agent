@@ -1,0 +1,518 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "sign in"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "sign in"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "sign in"
+   }
+  ],
+  "tools": [
+   "sign_in",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 84,
+  "window": 16384,
+  "point": 9011,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "sign_in",
+  "arguments": {},
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "sign_in",
+  "arguments": {},
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "sign_in",
+  "arguments": {},
+  "seen_by_the_model": null
+ },
+ {
+  "state": "waiting_for_user"
+ },
+ {
+  "audit": "waiting_for_user",
+  "reason": "Type the code yourself.",
+  "action": ""
+ },
+ {
+  "event": "task.waiting",
+  "task_id": "t1",
+  "reason": "Type the code yourself.",
+  "action": ""
+ },
+ {
+  "audit": "user_continued",
+  "by": "user"
+ },
+ {
+  "event": "task.continued",
+  "task_id": "t1"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "ran": "continued"
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "sign_in",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "The user did this step themselves and pressed Continue: Type the code yourself. Look at the result again before going on.",
+  "verified": false,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "sign_in",
+  "preview": "The user did this step themselves and pressed Continue: Type the code yourself. Look at the result again before going on.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "audit": "tool_skipped",
+  "task_id": "t1",
+  "tool": "look",
+  "reason": "Not run. Verify the affected item before continuing. Do not repeat the action."
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "sign_in",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "The user did this step themselves and pressed Continue: Type the code yourself. Look at the result again before going on.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run. Verify the affected item before continuing. Do not repeat the action.",
+    "answers": "call_<id 2>"
+   }
+  ],
+  "tools": [
+   "sign_in",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 168,
+  "window": 16384,
+  "point": 9011,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {},
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {},
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {},
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "ok",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "ok",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 3
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 5,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 3>"
+   }
+  ],
+  "tools": [
+   "sign_in",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 178,
+  "window": 16384,
+  "point": 9011,
+  "estimated": false
+ },
+ {
+  "audit": "outcome_unconfirmed",
+  "task_id": "t1",
+  "tool": "sign_in",
+  "status": "unconfirmed"
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "sign in"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "sign_in",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "The user did this step themselves and pressed Continue: Type the code yourself. Look at the result again before going on.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run. Verify the affected item before continuing. Do not repeat the action.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 3>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Signed in.",
+      "",
+      "(SPA is not sure this is finished. Please check.)"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 61,
+   "hash": "16b71193f3f9"
+  }
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "Signed in.",
+    "",
+    "(SPA is not sure this is finished. Please check.)"
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 3,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": true,
+  "answer": {
+   "lines": [
+    "Signed in.",
+    "",
+    "(SPA is not sure this is finished. Please check.)"
+   ]
+  },
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "sign_in",
+    "args_preview": "",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": false,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "sign in"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "sign_in",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "The user did this step themselves and pressed Continue: Type the code yourself. Look at the result again before going on.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Not run. Verify the affected item before continuing. Do not repeat the action.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 3>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Signed in.",
+      "",
+      "(SPA is not sure this is finished. Please check.)"
+     ]
+    }
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

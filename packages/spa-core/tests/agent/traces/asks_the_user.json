@@ -1,0 +1,601 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "Send an email to alex@example.org with the spring or autumn draft"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "Send an email to alex@example.org with the spring or autumn draft"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send an email to alex@example.org with the spring or autumn draft",
+      "[SPA task guidance] Goal: send an email. SPA handles approval."
+     ]
+    }
+   }
+  ],
+  "tools": [
+   "look",
+   "ask_user"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 207,
+  "window": 16384,
+  "point": 9052,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {},
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {},
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {},
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Two drafts.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Two drafts.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "ask_user",
+  "arguments": {
+   "question": "Which draft should I send?",
+   "choices": [
+    "spring",
+    "autumn"
+   ]
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "ask_user",
+  "arguments": {
+   "question": "Which draft should I send?",
+   "choices": [
+    "spring",
+    "autumn"
+   ]
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "ask_user",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Asked the user. Their answer comes as the next message.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "ask_user",
+  "preview": "Asked the user. Their answer comes as the next message.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org with the spring or autumn draft"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "c1",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "c2",
+      "tool": "ask_user",
+      "arguments": {
+       "question": "Which draft should I send?",
+       "choices": [
+        "spring",
+        "autumn"
+       ]
+      },
+      "raw": null
+     },
+     {
+      "id": "c3",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two drafts.",
+    "answers": "c1"
+   },
+   {
+    "role": "tool",
+    "text": "Asked the user. Their answer comes as the next message.",
+    "answers": "c2"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA asked first.",
+    "answers": "c3"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Which draft should I send?",
+      "- spring",
+      "- autumn"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "Which draft should I send?"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "Which draft should I send?",
+  "saveable": false,
+  "outcome": "asked",
+  "choices": [
+   "spring",
+   "autumn"
+  ],
+  "choices_grounded": true
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 1,
+  "completed": false,
+  "cancelled": false,
+  "asked": true,
+  "doubted": false,
+  "answer": "Which draft should I send?",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "look",
+    "args_preview": "",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "ask_user",
+    "args_preview": "question=Which draft should I send?, choices=['spring', 'autumn']",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t2",
+  "text": "use spring"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t2",
+  "text": "use spring"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t2",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 1,
+  "messages": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org with the spring or autumn draft"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "c1",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "c2",
+      "tool": "ask_user",
+      "arguments": {
+       "question": "Which draft should I send?",
+       "choices": [
+        "spring",
+        "autumn"
+       ]
+      },
+      "raw": null
+     },
+     {
+      "id": "c3",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two drafts.",
+    "answers": "c1"
+   },
+   {
+    "role": "tool",
+    "text": "Asked the user. Their answer comes as the next message.",
+    "answers": "c2"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA asked first.",
+    "answers": "c3"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Which draft should I send?",
+      "- spring",
+      "- autumn"
+     ]
+    }
+   },
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Original request: Send an email to alex@example.org with the spring or autumn draft",
+      "Clarification: use spring",
+      "[SPA task guidance] Goal: send an email. SPA handles approval."
+     ]
+    }
+   }
+  ],
+  "tools": [
+   "look",
+   "ask_user"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 348,
+  "window": 16384,
+  "point": 9052,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org with the spring or autumn draft"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "c1",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "c2",
+      "tool": "ask_user",
+      "arguments": {
+       "question": "Which draft should I send?",
+       "choices": [
+        "spring",
+        "autumn"
+       ]
+      },
+      "raw": null
+     },
+     {
+      "id": "c3",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two drafts.",
+    "answers": "c1"
+   },
+   {
+    "role": "tool",
+    "text": "Asked the user. Their answer comes as the next message.",
+    "answers": "c2"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA asked first.",
+    "answers": "c3"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Which draft should I send?",
+      "- spring",
+      "- autumn"
+     ]
+    }
+   },
+   {
+    "role": "user",
+    "text": "use spring"
+   },
+   {
+    "role": "assistant",
+    "text": "I have no way to send the spring draft."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t2",
+  "answer": "I have no way to send the spring draft."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t2",
+  "answer": "I have no way to send the spring draft.",
+  "saveable": false,
+  "outcome": "done"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t2",
+  "steps_taken": 1,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "I have no way to send the spring draft.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "Send an email to alex@example.org with the spring or autumn draft",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "Send an email to alex@example.org with the spring or autumn draft"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "c1",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     },
+     {
+      "id": "c2",
+      "tool": "ask_user",
+      "arguments": {
+       "question": "Which draft should I send?",
+       "choices": [
+        "spring",
+        "autumn"
+       ]
+      },
+      "raw": null
+     },
+     {
+      "id": "c3",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Two drafts.",
+    "answers": "c1"
+   },
+   {
+    "role": "tool",
+    "text": "Asked the user. Their answer comes as the next message.",
+    "answers": "c2"
+   },
+   {
+    "role": "tool",
+    "text": "Not run: SPA asked first.",
+    "answers": "c3"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Which draft should I send?",
+      "- spring",
+      "- autumn"
+     ]
+    }
+   },
+   {
+    "role": "user",
+    "text": "use spring"
+   },
+   {
+    "role": "assistant",
+    "text": "I have no way to send the spring draft."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

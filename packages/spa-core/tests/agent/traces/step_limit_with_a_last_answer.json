@@ -1,0 +1,446 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "look through all the pages"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "look through all the pages"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "look through all the pages"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 57,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 1
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 1
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "page": 1
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Page 1.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Page 1.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "page": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 1.",
+    "answers": "call_<id 1>"
+   }
+  ],
+  "tools": [
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 72,
+  "window": 16384,
+  "point": 8998,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 2
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 2
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "page": 2
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Page 2.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Page 2.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "audit": "last_answer",
+  "task_id": "t1",
+  "reason": "this is the step limit (2 steps) for one task"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": "last"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 4,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "page": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: this is the step limit (2 steps) for one task. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 115,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "look through all the pages"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "page": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 1.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "page": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I read two pages."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "I read two pages."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "I read two pages.",
+  "saveable": false,
+  "outcome": "unsure"
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 2,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": true,
+  "answer": "I read two pages.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "look",
+    "args_preview": "page=1",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "page=2",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "look through all the pages"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "page": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 1.",
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "page": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I read two pages."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

@@ -1,0 +1,57 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "audit": "task_failed",
+  "task_id": "t1",
+  "error": "The model is not ready yet. Check Settings > Model."
+ },
+ {
+  "event": "task.failed",
+  "task_id": "t1",
+  "error": "The model is not ready yet. Check Settings > Model."
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 0,
+  "completed": false,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]
