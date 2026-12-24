@@ -20,7 +20,7 @@ from spa_model import Image, ToolSpec
 from spa_core.config import McpServerSettings
 from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations import local_apps, private_windows, win32_ui, win32_uia
-from spa_core.integrations.cua import diffing, filling, popups, predicates, scene
+from spa_core.integrations.cua import diffing, filling, popups, predicates, scene, window_keys
 from spa_core.integrations.cua.constants import (
     APP_TOOLS,
     ARG_DOCS,
@@ -256,6 +256,7 @@ class CuaDriver:
         args = {k: v for k, v in args.items() if not k.startswith("_")}
         if remote not in WINDOW_TOOLS | APP_TOOLS:
             return args
+        named = args.get("window_id") is not None
         if remote in WINDOW_TOOLS:
             self._default_window(args)
         if remote in APP_TOOLS:
@@ -268,7 +269,9 @@ class CuaDriver:
         elif remote in ELEMENT_TOOLS and (
             "element_index" in args or "label" in args or not any(k in args for k in COORDS)
         ):
-            row = self._pick(args, remote)[0]
+            row, note = self._pick(args, remote)
+            if note == window_keys.NOTE and not named:
+                raise window_keys.unnamed(args)
         if remote not in APP_TOOLS:
             return args
         app = local_apps.target_app(args, {}, self.local_apps())
@@ -391,6 +394,7 @@ class CuaDriver:
         may_retry = not commit and not (
             remote == "type_text" and any(c in str(args.get("text", "")) for c in "\r\n")
         )
+        named = args.get("window_id") is not None
         if remote in WINDOW_TOOLS:
             self._default_window(args)
         # The driver would return only the matching rows, and SPA would forget the rest of the
@@ -414,6 +418,10 @@ class CuaDriver:
         hit: tuple[grounding.Row | None, str] = (None, "")
         if remote in ELEMENT_TOOLS:
             hit = self._resolve(args, uses_token, remote)
+        if hit[1] == window_keys.NOTE:
+            if not named:
+                raise window_keys.unnamed(args)
+            return window_keys.send(self, args, inner, driver_props)
         if remote == "run_steps":
             for _, target in step_actions(args):
                 if "element_index" in target:
@@ -1115,7 +1123,7 @@ class CuaDriver:
     def _where_to_type(self, args: dict[str, Any]) -> tuple[grounding.Row | None, str]:
         """The field for text given without one: the field used last, or the only one. With
         several to choose from the model must say; without any, only where Windows says the
-        cursor is (ADR-0069)."""
+        cursor is (ADR-0069), or into the window itself, under the rules of ``window_keys``."""
         view = self._view(args)
         window = as_int(args.get("window_id"))
         if view is None or window is None or win32_ui.waiting_over(window) is not None:
@@ -1144,12 +1152,15 @@ class CuaDriver:
             return None, ""
         cursor = win32_uia.focused(window)
         if cursor is not None and cursor.role and not cursor.password:
-            return None, ""  # Windows says the cursor is in something that takes text
-        raise ToolFailed(
-            "Nothing in this window has the cursor, so the text would go nowhere. Use fill with "
-            "the field's name, or click the place first.",
-            kind="INVALID_ARGS",
-        )
+            # Windows says the cursor is in something that takes text, or in a plain area, which
+            # is the window itself for a program that draws its own.
+            if cursor.text or cursor.role not in ("Pane", "Group"):
+                return None, ""
+            why = window_keys.refusal(window, key[0], view, str(args.get("text") or ""))
+            return None, window_keys.NOTE if why is None else ""
+        if why := window_keys.refusal(window, key[0], view, str(args.get("text") or "")):
+            raise why
+        return None, window_keys.NOTE
 
     @staticmethod
     def _erases(remote: str, args: dict[str, Any]) -> bool:

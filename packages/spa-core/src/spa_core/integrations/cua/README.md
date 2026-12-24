@@ -18,6 +18,9 @@ ADR-0069, ADR-0071):
   it instead and says which one that is, or describes it through its classic controls when UI
   Automation cannot. Another program's window is only named. One more look for what opens late,
   no loop.
+- `window_keys.py` — keys into a window that takes them but has no text field (ADR-0076). Only when
+  the call names it and it is in front with the keyboard in it, asked again right before the keys;
+  never a web page, a terminal or a window of SPA's. Keys without a visible effect are a failure.
 - `own_browser.py` — SPA's own browser as computer use sees it: the driver's answers about its window
   are hidden before SPA makes anything of them, and a picture is dropped while the browser shows one
   of the user's saved details (ADR-0077). Not knowing whose window it is counts as SPA's.

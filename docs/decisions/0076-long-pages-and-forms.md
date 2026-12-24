@@ -68,5 +68,14 @@ shows no readable controls while its own dialog is open.
 
 What the recorded runs of 0.4.0 showed when the two desktop failures were fixed:
 
+- **Two programs in one window.** Windows frames a Store app with a process of its own, and the app is another one. The
+  old check compared the two and refused every key. Only that frame's own content now counts as the same program. A part
+  of any other program that has the keyboard still stops the keys.
+- **The keys are real ones, sent once.** Posted characters do not reach such apps. The window is in front already, so
+  nothing comes forward. If SPA then sees no change, the call fails and says that the keys were sent. It never sends
+  them again by itself.
+- **The call names the window.** Without a field, nothing else says where the text belongs. The refusal gives the
+  `window_id` to use.
+- **A space or a line break** is refused while a button has the keyboard, because it would press that button.
 - **The dialog was blamed on the window behind it.** A read of the dialog named the disabled main window as the one that
   waits, so the model went back and forth. A window that takes no input no longer counts as waiting.
