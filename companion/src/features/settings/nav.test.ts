@@ -81,5 +81,9 @@ ok(searchFor("retention").includes("safety:activity"), "search finds activity fo
 ok(searchFor("agent profile").includes("desktop:browser"), "search finds browser for 'agent profile'");
 ok(searchFor("autofill").includes("desktop:browser"), "search finds browser for 'autofill'");
 ok(searchFor("own answers").includes("desktop:browser"), "search finds browser for 'own answers'");
+ok(searchFor("trust").includes("integrations:skills"), "search finds skills for 'trust'");
+ok(searchFor("imported").includes("integrations:skills"), "search finds skills for 'imported'");
+ok(searchFor("triggers").includes("integrations:skills"), "search finds skills for 'triggers'");
+ok(searchFor("allowed tools").includes("integrations:skills"), "search finds skills for 'allowed tools'");
 
 console.log("settings nav: all tests passed");
