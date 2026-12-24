@@ -378,18 +378,25 @@ def test_an_older_server_gets_each_call_once_too(vendor: Vendor, signed_in: Conn
 # ---- renewing -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("change", ["sign_out", "removal", "new_sign_in"])
+@pytest.mark.parametrize("change", ["sign_out", "removal", "new_sign_in", "new_key"])
 def test_a_renewal_that_ends_too_late_writes_nothing(
     vendor: Vendor, signed_in: Connected, change: str
 ) -> None:
     tool = signed_in.start()
     signed_in.end_soon()
 
+    def kept() -> list[str | None]:
+        return [signed_in.store.get(signed_in.prefix() + name) for name in ("tokens", "expires_at")]
+
+    before = kept()
+
     def meanwhile() -> None:
         if change == "sign_out":
             signed_in.manager.token_storage(signed_in.server).sign_out()
         elif change == "removal":
             signed_in.store.delete_prefix(f"mcp/{SERVER_ID}/")
+        elif change == "new_key":  # the tokens stay as they are; only the generation moves
+            signed_in.manager.change_poll_credentials(signed_in.server)
         else:
             signed_in.store.set(f"mcp-poll/{SERVER_ID}", "the-next-sign-in")
             signed_in.store.set(signed_in.prefix() + "tokens", "newer")
@@ -397,8 +404,11 @@ def test_a_renewal_that_ends_too_late_writes_nothing(
     vendor.on_token = meanwhile
     with pytest.raises(mcp_oauth.SignInNeeded):
         tool.run({})
-    expected = "newer" if change == "new_sign_in" else None
-    assert signed_in.store.get(signed_in.prefix() + "tokens") == expected
+    if change == "new_key":
+        assert kept() == before
+    else:
+        expected = "newer" if change == "new_sign_in" else None
+        assert signed_in.store.get(signed_in.prefix() + "tokens") == expected
     assert vendor.calls == 0
 
 
@@ -569,6 +579,25 @@ def test_a_redirect_to_another_site_is_not_followed(vendor: Vendor) -> None:
 def test_a_redirect_may_only_stay_on_the_same_site(there: str, allowed: bool) -> None:
     here = httpx2.URL("http://example.org/mcp")
     assert mcp_oauth._same_site(here, httpx2.URL(there)) is allowed
+
+
+# ---- answers that are not for this sign-in ------------------------------------------------
+
+
+@pytest.mark.parametrize("state", ["", "another"])
+def test_an_answer_to_another_sign_in_sends_nothing(vendor: Vendor, state: str) -> None:
+    vendor.state = state
+    with pytest.raises(mcp_oauth.SignInFailed, match="did not belong"):
+        Connected(vendor).sign_in()
+    assert vendor.token_requests == []
+
+
+@pytest.mark.parametrize("auth", ["own_app", "service"])
+def test_sign_in_information_for_another_address_sends_nothing(vendor: Vendor, auth: str) -> None:
+    vendor.resource = f"{vendor.base}/another"
+    with pytest.raises(mcp_oauth.SignInFailed, match="another address"):
+        Connected(vendor, auth).sign_in()
+    assert vendor.token_requests == [] and vendor.authorizations == []
 
 
 def test_an_unreachable_sign_in_server_leaves_the_connection_up(vendor: Vendor) -> None:

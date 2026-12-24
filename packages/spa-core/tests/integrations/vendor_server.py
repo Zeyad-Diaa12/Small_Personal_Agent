@@ -90,6 +90,8 @@ class Vendor:
         self.own_path = False  # resource metadata only where the 401 says
         self.resource_status = 200
         self.metadata_status = 200  # the sign-in server's own published information
+        self.resource = ""  # the address the resource metadata is for, if not this server's
+        self.state: str | None = None  # None sends the right one back, "" none at all
         self.registers = False
         self.slash = False  # /mcp answers with a redirect to /mcp/, before anything else
         self.redirect_status = 307  # for ``on_call == "redirect"``
@@ -136,7 +138,8 @@ class Vendor:
                 return Response(status_code=self.resource_status)
             if self.own_path != (request.url.path == "/sign-in-info"):
                 return Response(status_code=404)
-            return JSONResponse({"resource": self.url, "authorization_servers": self.auth_servers})
+            named = self.resource or self.url
+            return JSONResponse({"resource": named, "authorization_servers": self.auth_servers})
 
         async def metadata(_request: Request) -> Response:
             if self.metadata_status != 200:
@@ -161,7 +164,8 @@ class Vendor:
         async def authorize(request: Request) -> Response:
             query = dict(request.query_params)
             self.authorizations.append(query)
-            back = {"state": query["state"]}
+            state = query["state"] if self.state is None else self.state
+            back = {"state": state} if state else {}
             if self.refuse:
                 back["error"] = "access_denied"
             else:
