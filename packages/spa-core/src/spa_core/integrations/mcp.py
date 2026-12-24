@@ -822,7 +822,8 @@ class McpManager:
                 ) from None
         except mcp_oauth.SignInUnreachable as exc:
             raise ToolFailed(
-                f"The sign-in could not be renewed: {exc}. The server did not run the call."
+                f"The sign-in could not be renewed: {exc}. The server did not run the call.",
+                kind="EXTERNAL_RATE_OR_BLOCK",
             ) from None
         if isinstance(result, types.InputRequiredResult):
             raise ToolFailed("The server asked for more input, which SPA does not send by itself.")

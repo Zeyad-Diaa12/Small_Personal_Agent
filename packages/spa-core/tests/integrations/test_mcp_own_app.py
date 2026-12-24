@@ -607,8 +607,9 @@ def test_an_unreachable_sign_in_server_leaves_the_connection_up(vendor: Vendor) 
         tool = made.start()
         vendor.token_endpoint = "http://127.0.0.1:9/token"  # noqa: S105  nothing listens there
         made.end_soon()
-        with pytest.raises(ToolFailed, match="could not be renewed"):
+        with pytest.raises(ToolFailed, match="could not be renewed") as failed:
             tool.run({})
+        assert failed.value.kind == "EXTERNAL_RATE_OR_BLOCK"
         time.sleep(0.3)
         assert made.manager.tools == [tool]
         assert made.manager.status["vendor"]["state"] == "connected"
