@@ -114,7 +114,7 @@
 <style>
   .secret-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .secret-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .secret-head label { display: flex; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink); }
+  .secret-head label { display: flex; flex-direction: row; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink); }
   .secret-head label small { font-weight: 400; color: var(--muted); }
   .input-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .input-row input { flex: 1 1 200px; min-width: 0; }

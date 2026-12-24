@@ -299,6 +299,9 @@
             {:else}
               <button type="button" class="primary" onclick={() => onStartSignIn(server)}>Sign in</button>
             {/if}
+            {#if !lookingUp && !lookupInfo && !lookupError}
+              <button type="button" class="ghost" onclick={() => void lookUp()}>Check again</button>
+            {/if}
           </div>
           {#if activeAuth === "own_app" && signedIn}
             <small class="muted">Signing in again ends trusted for Auto, Never ask and always allow for this server.</small>
@@ -306,17 +309,19 @@
         </div>
       {/if}
 
-      <SignInServerBox
-        serverUrl={server.url ?? ""}
-        {lookingUp}
-        {lookupInfo}
-        {lookupError}
-        {canConfirm}
-        onLookUp={() => void lookUp()}
-        onCancelLookup={cancelLookup}
-        onConfirm={() => void confirmSignIn()}
-        onCancel={cancelConfirm}
-      />
+      {#if !readyToSignIn || lookingUp || lookupInfo || lookupError}
+        <SignInServerBox
+          serverUrl={server.url ?? ""}
+          {lookingUp}
+          {lookupInfo}
+          {lookupError}
+          {canConfirm}
+          onLookUp={() => void lookUp()}
+          onCancelLookup={cancelLookup}
+          onConfirm={() => void confirmSignIn()}
+          onCancel={cancelConfirm}
+        />
+      {/if}
     </div>
   {/if}
 
@@ -330,6 +335,7 @@
   .keys-head { display: flex; flex-direction: column; gap: 2px; }
   .keys-head b { font-size: 12.5px; }
   .keys-head small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .seg { align-self: flex-start; }
   .signin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .own-app-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .own-section { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 2px dashed var(--cream); min-width: 0; }

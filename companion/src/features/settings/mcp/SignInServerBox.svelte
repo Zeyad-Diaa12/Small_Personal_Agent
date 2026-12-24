@@ -39,7 +39,7 @@
 <div class="signin-server">
   <div class="ss-head">
     <b>Sign-in server</b>
-    {#if !lookingUp && !lookupInfo}
+    {#if !lookingUp && !lookupInfo && !lookupError}
       <button
         type="button"
         class="primary"
