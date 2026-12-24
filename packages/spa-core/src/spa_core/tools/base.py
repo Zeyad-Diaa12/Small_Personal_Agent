@@ -158,6 +158,16 @@ def entered_by(outcome: str | ToolFailed) -> bool:
     return bool(isinstance(outcome, (ToolText, ToolFailed)) and outcome.entered)
 
 
+@dataclass(frozen=True)
+class Given:
+    """One detail of the agent profile a call would put into a page (ADR-0077): only names."""
+
+    key: str  # what a yes to it covers for the rest of the task; "" asks every time
+    n: int
+    field: str
+    detail: str
+
+
 @dataclass
 class Tool:
     """A tool with its ``spa`` block (ADR-0011 §1)."""
@@ -245,6 +255,12 @@ class Tool:
     # What the call would finish that such an answer never covers: "send", "delete", "payment",
     # or "point" for a press SPA cannot name.
     commits: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # What of the agent profile the call would put into a page, and the values themselves in the
+    # same order (ADR-0077). Only the companion's card gets the values.
+    gives: Callable[[dict[str, Any]], tuple[Given, ...]] = field(default=lambda a: ())
+    given_values: Callable[[dict[str, Any]], tuple[str, ...]] = field(default=lambda a: ())
+    # What the log keeps of the arguments on a card, when a page wrote some of them.
+    logged: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # Internal arguments resolved once, before policy and approval.
     prepare: Callable[[dict[str, Any]], dict[str, Any]] = field(default=lambda a: a)
     # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so

@@ -1392,6 +1392,8 @@ class Agent:
         notes = {} if tool.server_identity else args
         app_name = str(notes.get("_app_name") or "")
         fields = notes.get("_fields") or []
+        values = _values_to_show(tool, args, decision)
+        logged = tool.logged(args) if tool.logged else tool.shown_args(args)
         args = tool.shown_args(args)
         cloud = bool(s.cloud.provider)
         details: dict[str, Any] = {
@@ -1429,7 +1431,9 @@ class Agent:
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled
-            pending = self._approvals.open(tool.name, args, decision, details, digest=digest)
+            pending = self._approvals.open(
+                tool.name, args, decision, details, digest=digest, values=values
+            )
             self._set_state("requesting_approval")
         self._event("approval.requested", pending.describe())
         waiting_at = time.monotonic()
@@ -1439,7 +1443,7 @@ class Agent:
         self._audit.write(
             "approval",
             tool=tool.name,
-            arguments=tool.shown_args(args),
+            arguments=logged,
             answer=pending.answer,
             scope=pending.scope,
             action_digest=digest,
@@ -1452,11 +1456,28 @@ class Agent:
         if self._cancel.is_set():
             raise Cancelled
         if pending.answer == "approve":
-            if pending.scope == "task" and self._active_run is not None:
+            if decision.gives:  # what the card showed, and never the tool as a whole (ADR-0077)
+                if self._active_run is not None:
+                    self._active_run.grants |= {g.key for g in decision.gives if g.key}
+            elif pending.scope == "task" and self._active_run is not None:
                 self._active_run.grants.add(decision.grant or tool.permission_key)
             elif pending.scope == "always":
                 self._save_always(tool.permission_key)
         return pending.answer
+
+
+def _values_to_show(
+    tool: Tool, args: dict[str, Any], decision: Decision
+) -> tuple[dict[str, Any], ...]:
+    """The saved details a card asks about, with their values (ADR-0077)."""
+    if not decision.gives:
+        return ()
+    asked = {g.n for g in decision.gives}
+    return tuple(
+        {"n": g.n, "field": g.field, "detail": g.detail, "value": value}
+        for g, value in zip(tool.gives(args), tool.given_values(args), strict=True)
+        if g.n in asked
+    )
 
 
 def _surface(calls: tuple[ToolCall, ...], tools: dict[str, Tool]) -> str:

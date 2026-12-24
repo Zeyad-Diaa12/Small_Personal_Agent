@@ -52,6 +52,9 @@ class PendingApproval:
     event: threading.Event = field(default_factory=threading.Event)
     answer: str = ""  # approve | reject
     scope: str = "once"
+    # The user's saved details this card shows (ADR-0077): only ever sent to the companion while
+    # it is open, never part of the arguments, the digest, a log or a chat.
+    values: tuple[dict[str, Any], ...] = field(default=(), repr=False)
 
     def describe(self) -> dict[str, Any]:
         """The card's content, as sent to the companion."""
@@ -64,6 +67,8 @@ class PendingApproval:
             "scopes": list(self.decision.scopes),
             **self.details,
         }
+        if self.values:
+            out["values"] = [dict(v) for v in self.values]
         if self.digest:
             out["action_digest"] = self.digest
         return out
@@ -84,9 +89,10 @@ class ApprovalBroker:
         details: dict[str, Any],
         *,
         digest: str = "",
+        values: tuple[dict[str, Any], ...] = (),
     ) -> PendingApproval:
         pending = PendingApproval(
-            uuid.uuid4().hex, tool, arguments, decision, details, digest=digest
+            uuid.uuid4().hex, tool, arguments, decision, details, digest=digest, values=values
         )
         with self._lock:
             self._pending[pending.id] = pending
@@ -95,6 +101,7 @@ class ApprovalBroker:
     def wait(self, pending: PendingApproval) -> None:
         """Block until the user answers (or the task is cancelled, which rejects)."""
         pending.event.wait()
+        pending.values = ()
         with self._lock:
             self._pending.pop(pending.id, None)
 

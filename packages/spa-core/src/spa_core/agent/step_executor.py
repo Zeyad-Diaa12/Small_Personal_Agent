@@ -475,7 +475,10 @@ class StepExecutor:
         if decision.action == "ask":
             shown = tool.shown_args(args)
             approved_digest = action_digest(tool, args, decision.risk, s.approval_mode)
-            answer = self._ask_approval(tool, args, decision)
+            try:
+                answer = self._ask_approval(tool, args, decision)
+            except ToolFailed as exc:  # what the card would show is no longer so
+                return self._refuse(call, guard, str(exc))
             if answer != "approve":
                 rejected.add(tool.permission_key)
                 if decision.grant:  # a no to working in an app is a no to all of it

@@ -61,9 +61,12 @@ def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
 
 def always_asks(tool: Tool) -> str | None:
     """Why every call of this tool asks, whatever is set for it (ADR-0073): by its nature it
-    pays or runs code. ``None`` when that depends on the call, such as a click that pays."""
+    pays, runs code or gives the user's details away. ``None`` when that depends on the call,
+    such as a click that pays."""
     if "money" in tool.side_effects:
         return "it can pay money"
+    if "profile" in tool.side_effects:
+        return "it gives your saved details to a website"
     # A predicate that reads the arguments finds nothing in an empty call, so yes means always.
     if tool.executes({}):
         return "it can run programs or code"

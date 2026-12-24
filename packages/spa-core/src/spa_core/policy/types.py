@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from spa_core.policy.grants import Grants
-from spa_core.tools.base import Tool
+from spa_core.tools.base import Given, Tool
 
 Action = Literal["allow", "ask", "deny"]
 Scope = Literal["once", "task", "always"]
@@ -31,6 +31,8 @@ class Decision:
     scopes: tuple[Scope, ...] = ()  # the grants the user may give when asked
     # What a "task" grant covers, when not the whole tool: typing into one app.
     grant: str | None = None
+    # Details of the agent profile this asks about; a yes covers the ones with a key (ADR-0077).
+    gives: tuple[Given, ...] = ()
     # A question for the user in chat before any card: the controller tells the model to ask
     # it the first time, and shows the card if the same call comes back (ADR-0027 note).
     clarify: str | None = None
