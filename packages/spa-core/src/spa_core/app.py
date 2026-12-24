@@ -123,7 +123,9 @@ class Application:
         self.skills = SkillStore(folder / "skills")
         self.skill_drafts = SkillDraftStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
-        self._skill_tools = skill_tools(self.skills, on)
+        self._skill_tools = skill_tools(
+            self.skills, on, lambda: self.settings.skills_trusted, self._tool_names
+        )
 
         self.browser = BrowserSession(
             folder / "browser",

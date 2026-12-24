@@ -4,6 +4,10 @@ They are offered only while at least one skill is turned on. ``use_skill`` retur
 inside a ``<skill>`` block, the one place the model follows text from a tool as the user's
 own instructions; ``shield`` keeps every other tool result from faking such a block. No tool
 can create, change or delete a skill: only the user can, in Settings.
+
+A skill someone else wrote is outside text until the user trusts its files: loading or reading
+it marks the chat as a web page does. A skill's ``allowed-tools`` take tools away from the
+task that loads it and never skip an approval (ADR-0079).
 """
 
 from __future__ import annotations
@@ -11,12 +15,12 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from spa_core.shared.text import shield as shield
-from spa_core.storage.skills import SCRIPT_TYPES, SkillError, SkillStore
-from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
+from spa_core.storage.skills import SCRIPT_TYPES, Skill, SkillError, SkillStore, trusted
+from spa_core.tools.base import Tool, ToolFailed, ToolText, object_schema, text_param, tool
 
 BODY_CAP = 12_000  # characters of a skill's instructions use_skill returns at once
 SCRIPT_TIMEOUT_S = 120
@@ -63,7 +67,45 @@ def _enabled(store: SkillStore, enabled: Callable[[], list[str]], name: str) -> 
         )
 
 
-def _use(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict[str, Any]], str]:
+Marks = Callable[[], Mapping[str, str]]
+
+
+def _unchecked(
+    store: SkillStore, enabled: Callable[[], list[str]], marks: Marks
+) -> Callable[[dict[str, Any]], bool]:
+    """Whether loading or reading the named skill brings in text someone else wrote."""
+
+    def judged(a: dict[str, Any]) -> bool:
+        name = str(a.get("name") or "")
+        skill = store.get(name) if name in enabled() else None
+        return skill is not None and not trusted(skill, marks())
+
+    return judged
+
+
+def _limit(skill: Skill, known: set[str]) -> tuple[frozenset[str] | None, list[str]]:
+    """What the skill's list leaves the task, and the lines that say so."""
+    if not skill.allowed_tools:
+        return None, []
+    allowed, unknown = translate_tools(skill.allowed_tools, known)
+    helpers = ", ".join(sorted(HELPERS))
+    said = [
+        "[SPA] While this skill is in use, only these tools run: "
+        f"{', '.join(sorted(allowed))}, and SPA's own helpers ({helpers})."
+        if allowed
+        else f"[SPA] While this skill is in use, only SPA's own helpers run ({helpers})."
+    ]
+    if unknown:
+        said.append(f"SPA does not have these tools it names: {shield(', '.join(unknown[:20]))}.")
+    return frozenset(allowed), said
+
+
+def _use(
+    store: SkillStore,
+    enabled: Callable[[], list[str]],
+    marks: Marks,
+    known: Callable[[], set[str]],
+) -> Callable[[dict[str, Any]], str]:
     def run(a: dict[str, Any]) -> str:
         name = str(a["name"])
         _enabled(store, enabled, name)
@@ -80,15 +122,19 @@ def _use(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict[
             )
         if skill.files:
             listed = ", ".join(skill.files[:40]) + (" …" if len(skill.files) > 40 else "")
-            out.append(f"Files in this skill (read_skill_file reads them): {listed}")
-        if skill.scripts:
+            out.append(f"Files in this skill (read_skill_file reads them): {shield(listed)}")
+        limit, said = _limit(skill, known())
+        if skill.scripts and (limit is None or "run_skill_script" in limit):
             out.append("Its scripts run with run_skill_script; the user approves each run.")
-        return "\n".join(out)
+        # Judged from the very files read, and handed on so a change meanwhile still marks.
+        return ToolText("\n".join([*out, *said]), outside=not trusted(skill, marks()), limit=limit)
 
     return run
 
 
-def _read(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict[str, Any]], str]:
+def _read(
+    store: SkillStore, enabled: Callable[[], list[str]], marks: Marks
+) -> Callable[[dict[str, Any]], str]:
     def run(a: dict[str, Any]) -> str:
         name, path = str(a["name"]), str(a["path"])
         _enabled(store, enabled, name)
@@ -97,7 +143,10 @@ def _read(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[dict
         except SkillError as exc:
             raise ToolFailed(f"Error: {exc}.") from exc
         more = f"\n[{total} characters in all; next part: offset {nxt}.]" if nxt >= 0 else ""
-        return shield(text) + more
+        # Judged after the read, so that a change meanwhile errs towards outside text.
+        skill = store.get(name)
+        outside = skill is None or not trusted(skill, marks())
+        return ToolText(shield(text) + more, outside=outside)
 
     return run
 
@@ -170,8 +219,14 @@ def _script(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[di
     return run
 
 
-def skill_tools(store: SkillStore, enabled: Callable[[], list[str]]) -> list[Tool]:
-    """The skill tools; the app offers them only while a skill is turned on."""
+def skill_tools(
+    store: SkillStore,
+    enabled: Callable[[], list[str]],
+    marks: Marks = dict,
+    known: Callable[[], set[str]] = set,
+) -> list[Tool]:
+    """The skill tools; the app offers them only while a skill is turned on. ``marks`` are the
+    digests of the files the user trusted, ``known`` the names of SPA's tools."""
     name = text_param("The skill's name, from the list of skills.")
     return [
         tool(
@@ -179,7 +234,8 @@ def skill_tools(store: SkillStore, enabled: Callable[[], list[str]]) -> list[Too
             "Load a skill the user installed: its instructions, to follow for this task.",
             object_schema(["name"], name=name),
             risk="read_only",
-            run=_use(store, enabled),
+            run=_use(store, enabled, marks, known),
+            outside=_unchecked(store, enabled, marks),
             source="skills",
             companion_state="searching",
         ),
@@ -193,7 +249,8 @@ def skill_tools(store: SkillStore, enabled: Callable[[], list[str]]) -> list[Too
                 offset={"type": "integer", "minimum": 0, "description": "Where to start."},
             ),
             risk="read_only",
-            run=_read(store, enabled),
+            run=_read(store, enabled, marks),
+            outside=_unchecked(store, enabled, marks),
             source="skills",
             companion_state="searching",
         ),

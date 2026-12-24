@@ -1276,7 +1276,12 @@ class Agent:
         if self._session.pieces:
             tools[pieces.NAME] = self._session.pieces.tool(piece)
         if any(t.deferred for t in tools.values()):
-            finder = tool_finder(tools.copy(), self._session.loaded, MAX_LOADED)
+            finder = tool_finder(
+                tools.copy(),
+                self._session.loaded,
+                MAX_LOADED,
+                may_use=lambda n: run is None or run.may_use(n),
+            )
             tools[finder.name] = finder
         # Loaded tools go last, in load order, so the prompt prefix stays cache-stable.
         specs = [t.spec for t in tools.values() if not t.deferred]

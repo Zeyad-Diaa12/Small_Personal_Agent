@@ -9,6 +9,7 @@ changes nothing about permissions: each loaded tool still goes through the polic
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
@@ -140,12 +141,19 @@ def defer_large_catalog(tools: dict[str, Tool], words: str) -> dict[str, Tool]:
     }
 
 
-def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16) -> Tool:
+def tool_finder(
+    tools: dict[str, Tool],
+    loaded: dict[str, None],
+    limit: int = 16,
+    may_use: Callable[[str], bool] = lambda name: True,
+) -> Tool:
     """The ``find_tools`` tool over the deferred ones in ``tools``. Loading adds to ``loaded``
-    (kept in load order); past ``limit`` the oldest loaded tool is dropped."""
+    (kept in load order); past ``limit`` the oldest loaded tool is dropped. It finds only what
+    ``may_use`` lets through when it is called (a skill's list, ADR-0079); its own description
+    stays as it was, so the prompt's start does not change."""
     deferred = {name: t for name, t in tools.items() if t.deferred}
 
-    def resolve(wanted: str) -> str | None:
+    def resolve(tools: dict[str, Tool], wanted: str) -> str | None:
         wanted = wanted.strip()
         if wanted in tools:
             return wanted
@@ -155,10 +163,11 @@ def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16
         return matches[0] if len(matches) == 1 else None
 
     def run(args: dict[str, Any]) -> str:
+        usable = {n: t for n, t in tools.items() if may_use(n)}
         load = [str(x) for x in args.get("load") or []]
         if load:
-            found = list(dict.fromkeys(n for w in load if (n := resolve(w))))
-            missing = [w for w in load if not resolve(w)]
+            found = list(dict.fromkeys(n for w in load if (n := resolve(usable, w))))
+            missing = [w for w in load if not resolve(usable, w)]
             for n in found:
                 if n in deferred:
                     loaded.setdefault(n, None)
@@ -170,14 +179,15 @@ def tool_finder(tools: dict[str, Tool], loaded: dict[str, None], limit: int = 16
             if missing:
                 lines.append(f"Not found: {', '.join(missing)}. Call find_tools to see the names.")
                 for wanted in missing[:4]:
-                    choices = rank(wanted, tools)[:4]
+                    choices = rank(wanted, usable)[:4]
                     if choices:
                         lines.append("Use a full name: " + ", ".join(choices))
             return "\n".join(lines)[:MAX_CATALOG_CHARS]
         query = str(args.get("query") or "")
         # A search spans inline tools too. Keep global rank order so a large
         # first service cannot push the second-best result past the cutoff.
-        matches = rank(query, tools if query.strip() else deferred)
+        searched = usable if query.strip() else {n: t for n, t in deferred.items() if n in usable}
+        matches = rank(query, searched)
         if not matches:
             return "No tools match. Try fewer words or call find_tools with no arguments."
         offset = int(args.get("offset", 0))

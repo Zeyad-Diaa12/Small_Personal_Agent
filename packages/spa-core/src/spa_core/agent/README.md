@@ -31,7 +31,9 @@ The agent controller loop (ADR-0016) and its collaborators:
   including when the model ends with a question. A generic external call may lack
   enough independent evidence for certification. Screenshot access lasts one decision.
 - `step_executor.py` — `StepExecutor` (schema validation → policy → approval → journaled run →
-  post-step verification, recovery hints, tag shielding, and audit timing).
+  post-step verification, recovery hints, tag shielding, and audit timing). It also holds a
+  loaded skill's `allowed-tools` to what runs, and marks the chat when an unchecked skill's text
+  comes in (ADR-0079).
 - `verifier.py` — deterministic post-step checks for built-in file and shell tools (ADR-0046).
 - `recovery.py` — `ErrorClassifier`, normalized `error_signature`, and past-fix advisor (ADR-0046).
 - `judge.py` — the two one-letter questions to the loaded model: which way a request probably

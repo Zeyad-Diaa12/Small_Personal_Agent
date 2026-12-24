@@ -60,6 +60,8 @@ from spa_core.tools.base import (
     entered_by,
     images_of,
     is_confirmed,
+    is_outside,
+    limit_of,
     sent_by,
     window_of,
 )
@@ -161,11 +163,14 @@ class StepExecutor:
         """Run ``call`` through validation, policy, approval, execution, and loop guards."""
         tool = tools.get(call.name)
         if tool is None:
-            choices = rank(call.name, tools)[:4]
+            choices = [n for n in rank(call.name, tools) if task is None or task.may_use(n)][:4]
             hint = " Available names: " + ", ".join(choices) + "." if choices else ""
             if "find_tools" in tools:
                 hint += " Search find_tools before switching to a different approach."
             return self._refuse(call, guard, f"Error: there is no tool named {call.name!r}." + hint)
+        # A skill's list, checked where a call runs and before any card (ADR-0079).
+        if task is not None and not task.may_use(call.name):
+            return self._refuse(call, guard, _left_out(call.name, tools, task))
         if call.arguments is None:
             msg = "Error: invalid arguments: not a JSON object."
             if task is not None:
@@ -542,7 +547,8 @@ class StepExecutor:
                 },
             )
             raise
-        if tool.untrusted or _says(lambda a: _reads_outside(tool, a, s.allowed_folders), args):
+        outside = tool.untrusted or _says(tool.outside, args)
+        if outside or _says(lambda a: _reads_outside(tool, a, s.allowed_folders), args):
             session.tainted = True
         reads, private = _says(tool.reads, args), _says(tool.private, args)
         if private or reads:
@@ -558,6 +564,7 @@ class StepExecutor:
         verified = True
         sent = ""  # what a press may have sent, as far as the adapter saw
         window, entered = 0, 0  # the app window acted in; the same one when text went into it
+        limit: frozenset[str] | None = None  # what a loaded skill leaves the task (ADR-0079)
         said = ""  # an error SPA wrote itself, which the log may keep (ADR-0073)
         kind: ErrorKind | None = None  # what SPA knows the failure to be (ADR-0075)
         # Only looking has no effect. A server's own word that a tool only looks is no proof.
@@ -601,6 +608,10 @@ class StepExecutor:
             # Read before the result can be replaced below.
             sent, window = sent_by(result), window_of(result)
             entered = window if entered_by(result) else 0
+            limit = limit_of(result)
+            # Asked again: a skill's files can change between the question and the reading.
+            if is_outside(result):
+                session.tainted = outside = True
             if (external and not is_confirmed(result)) or unchanged_click(tool.name, str(result)):
                 verified = False
             if _says(tool.private, args):  # asked again: where the call ended up (a click)
@@ -732,15 +743,17 @@ class StepExecutor:
                 skill_name = str((call.arguments or {}).get("name") or "")
                 if skill_name and skill_name not in task.skills_used:
                     task.skills_used.append(skill_name)
+                if limit is not None:
+                    task.limit_tools(skill_name, limit)
 
-        marked = tool.untrusted or tool.reads_text or tool.repeats or reads or private
+        marked = outside or tool.reads_text or tool.repeats or reads or private
         if marked:  # text from a file, a page or a person: its size stands in for it
             size = size_and_hash(str(result))
             kept = {"result_chars": size["chars"], "result_hash": size["hash"]}
             if not ok:
                 if error_category:
                     kept["error_category"] = error_category
-                if said and not tool.untrusted:
+                if said and not outside:
                     kept["error"] = said
         else:
             kept = {"result": str(result)}
@@ -830,6 +843,15 @@ class StepExecutor:
         )
         self._emit_task("tool.failed", {"tool": call.name, "preview": message})
         return message
+
+
+def _left_out(name: str, tools: dict[str, Tool], task: TaskRun) -> str:
+    """Why a skill's list keeps ``name`` from running, and what may run instead."""
+    may = ", ".join(sorted(n for n in tools if task.may_use(n))) or "none"
+    return (
+        f"Error: {name} is not on the list of the skill {', '.join(task.limited_by)}, so it "
+        f"does not run in this task. Tools you may use: {may}. Nothing ran."
+    )
 
 
 def _preview_args(arguments: dict[str, Any] | None) -> str:

@@ -19,6 +19,7 @@ from spa_core.agent.pieces import Pieces
 from spa_core.agent.report import Untracked
 from spa_core.agent.service_task import Pending
 from spa_core.policy import addresses
+from spa_core.tools.builtin.skills import HELPERS
 from spa_core.tools.changes import Journal
 
 
@@ -220,6 +221,9 @@ class TaskRun:
         self.actions: list[Action] = []
         self.running: Action | None = None
         self.skills_used: list[str] = []
+        # What the skills loaded in this task allow (ADR-0079); None while no skill has a list.
+        self.allowed_tools: set[str] | None = None
+        self.limited_by: list[str] = []
         self.applied_fixes: list[int] = []
         self.recalled_lessons: list[int] = []
         self.after_undo_or_reject: bool = False
@@ -241,6 +245,16 @@ class TaskRun:
         self.artifacts: list[str] = []
         self.schema_mistakes: dict[str, str] = {}
         self.category_failures: dict[tuple[str, str], int] = {}
+
+    def limit_tools(self, skill: str, allowed: frozenset[str]) -> None:
+        """Each skill with a list takes tools away; a second one never gives any back."""
+        kept = self.allowed_tools
+        self.allowed_tools = set(allowed) if kept is None else kept & allowed
+        self.limited_by.append(skill)
+
+    def may_use(self, tool: str) -> bool:
+        """Whether the skills loaded in this task leave ``tool``; SPA's helpers always stay."""
+        return self.allowed_tools is None or tool in HELPERS or tool in self.allowed_tools
 
     def note_artifact(self, item: str, *, limit: int = 8) -> None:
         clean = " ".join(item.split()).strip(".,;:)")[:140]

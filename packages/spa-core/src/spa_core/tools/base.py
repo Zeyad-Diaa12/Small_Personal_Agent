@@ -111,6 +111,8 @@ class ToolText(str):
     sent: str
     window: int
     entered: bool
+    outside: bool  # the text is someone else's: it marks the chat (ADR-0079)
+    limit: frozenset[str] | None  # the only tools the task may use from here on, or None
 
     def __new__(
         cls,
@@ -121,6 +123,8 @@ class ToolText(str):
         sent: str = "",
         window: int = 0,
         entered: bool = False,
+        outside: bool = False,
+        limit: frozenset[str] | None = None,
     ) -> ToolText:
         obj = super().__new__(cls, text)
         obj.images = tuple(images)
@@ -128,6 +132,8 @@ class ToolText(str):
         obj.sent = sent
         obj.window = window
         obj.entered = entered
+        obj.outside = bool(outside)
+        obj.limit = limit
         return obj
 
 
@@ -152,6 +158,14 @@ def images_of(result: str) -> tuple[Image, ...]:
 def is_confirmed(result: str) -> bool:
     """Whether a trusted adapter structurally observed a commit action complete."""
     return bool(isinstance(result, ToolText) and result.confirmed)
+
+
+def is_outside(result: str) -> bool:
+    return bool(isinstance(result, ToolText) and result.outside)
+
+
+def limit_of(result: str) -> frozenset[str] | None:
+    return result.limit if isinstance(result, ToolText) else None
 
 
 def sent_by(outcome: str | ToolFailed) -> str:
@@ -251,6 +265,9 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # The same for a tool that only sometimes does: whether this call brings in text someone
+    # else wrote, judged from its arguments, so the chat is marked before it runs (ADR-0079).
+    outside: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the result returns text read from a file on this computer (even inside an allowed
     # folder, a saved attachment or shared document can plant copy/move instructions; ADR-0057).
     reads_text: bool = False
