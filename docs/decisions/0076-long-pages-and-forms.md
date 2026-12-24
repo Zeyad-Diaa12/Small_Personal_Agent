@@ -63,3 +63,10 @@ shows no readable controls while its own dialog is open.
   defence against a site the user chose to trust.
 - **Revisit when** a page people really use has more than 2,000 controls, or if reading adds more than half a second to a step on a
   normal page.
+
+## Notes on point 8 (2026-12-24)
+
+What the recorded runs of 0.4.0 showed when the two desktop failures were fixed:
+
+- **The dialog was blamed on the window behind it.** A read of the dialog named the disabled main window as the one that
+  waits, so the model went back and forth. A window that takes no input no longer counts as waiting.

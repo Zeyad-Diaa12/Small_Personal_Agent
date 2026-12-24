@@ -17,6 +17,8 @@ from spa_core.integrations.cua.constants import (
 from spa_core.integrations.cua.schema import as_int
 from spa_core.shared import page_signals
 
+PRIVATE_OPENED = "A window opened that SPA does not read or control"
+
 
 def describe_opened_dialog(
     args: dict[str, Any], set_last: Callable[[tuple[int, int]], None]
@@ -29,7 +31,7 @@ def describe_opened_dialog(
     hwnd, title = waiting
     set_last((pid, hwnd))
     if reason := private_windows.private_reason(pid, hwnd):
-        return f"A window opened that SPA does not read or control: {reason}. Tell the user."
+        return f"{PRIVATE_OPENED}: {reason}. Tell the user."
     return (
         f"It opened the window '{title}' (window_id {hwnd}), which waits for an answer. "
         "Read it with get_window_state and answer it there."
@@ -39,17 +41,40 @@ def describe_opened_dialog(
 def describe_waiting_window(
     args: dict[str, Any], set_last: Callable[[tuple[int, int]], None]
 ) -> str:
-    """Describe an app window waiting for keyboard input when accessibility is blocked."""
+    """Describe the app window that waits for an answer when accessibility is blocked: one open
+    over the target, or the target itself when it is the dialog."""
     pid, window = as_int(args.get("pid")), as_int(args.get("window_id"))
     if pid is None:
         return "Find its window with list_windows."
-    others = [(h, t) for h, t in win32_ui.windows_of(pid) if h != window]
-    if not others:
+    waiting = _waits(pid, window)
+    if waiting is None:
         return "Its window does not answer right now. Wait a moment, then read it again."
-    hwnd, title = others[0]
+    hwnd, title = waiting
     set_last((pid, hwnd))
     if reason := private_windows.private_reason(pid, hwnd):
-        return f"A window opened that SPA does not read or control: {reason}. Tell the user."
+        return f"{PRIVATE_OPENED}: {reason}. Tell the user."
+    return describe_controls(hwnd, title)
+
+
+def _waits(pid: int, window: int | None) -> tuple[int, str] | None:
+    for popup in win32_ui.opened_over(window) if window is not None else ():
+        if popup.pid == pid:
+            return popup.hwnd, popup.title
+    # A dialog that names no owner is still in front of the window it blocks. A window that
+    # takes no input waits for nothing, least of all the one a dialog belongs to.
+    listed = [] if window and win32_ui.store_content(window) else win32_ui.windows_of(pid)
+    for hwnd, title in listed:
+        if hwnd == window:
+            break
+        if not win32_ui.is_disabled(hwnd):
+            return hwnd, title
+    if window is not None and not win32_ui.is_disabled(window) and win32_ui.controls(window):
+        return window, win32_ui.title_of(window)
+    return None
+
+
+def describe_controls(hwnd: int, title: str) -> str:
+    """A window through its classic controls, with how to answer it."""
     shown = [f"- {c.describe()}" for c in win32_ui.controls(hwnd)]
     head = (
         f"The window '{title}' (window_id {hwnd}) is open and waiting. Its controls cannot "
@@ -61,6 +86,14 @@ def describe_waiting_window(
         "that has the focus, press_key with key tab moves to the next control, return "
         "presses the default button, escape cancels. Then read the main window again."
     )
+
+
+def after_keys(hwnd: int) -> str:
+    """What the window manager knows of a window UI Automation could not read after keys."""
+    if not win32_ui.exists(hwnd):
+        return "\nThe window closed."
+    shown = "\n".join(f"- {c.describe()}" for c in win32_ui.controls(hwnd))
+    return f"\nWindows says it shows this now:\n{shown}" if shown else ""
 
 
 def format_action_head(

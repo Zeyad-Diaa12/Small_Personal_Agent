@@ -7,6 +7,9 @@ without the app's help. SPA uses this only to describe a window the task is alre
 so the model can answer the dialog with keys, and to recognise classic tab controls and list
 boxes, whose tabs and items an accessibility Select or Invoke does not choose (WinForms, Win32).
 
+It also tells which window is open over another one, which one is in front and what has the
+keyboard, before SPA sends keys to a window itself (ADR-0076).
+
 Only reads, never input; password fields never show their text. Off Windows it finds nothing.
 """
 
@@ -36,6 +39,47 @@ class Control:
             shown = f'{self.kind} "{self.text}"' if self.text else self.kind
         marks = [m for m, on in (("has the focus", self.focused), ("default", self.default)) if on]
         return shown + (f" ({', '.join(marks)})" if marks else "")
+
+
+@dataclass(frozen=True)
+class Popup:
+    """A window that is open over another one and can take an answer."""
+
+    hwnd: int
+    title: str
+    pid: int
+
+
+@dataclass(frozen=True)
+class Look:
+    """What the window manager says about a window, to tell a dialog from a hint or a menu."""
+
+    cls: str
+    title: str
+    style: int
+    ex_style: int
+    enabled: bool = True
+    empty: bool = False  # it has no size
+
+
+_CAPTION = 0x00C00000
+_TRANSPARENT, _NOACTIVATE, _DIALOG_FRAME = 0x20, 0x0800_0000, 0x1
+# Hints, menus, open drop-down lists, input helpers and shadows, by how their class begins.
+_PASSING = ("TOOLTIPS_CLASS", "#32768", "COMBOLBOX", "MSCTFIME", "SYSSHADOW")
+# The window Windows itself puts around a Store app, whose content is another process.
+STORE_FRAME, _STORE_CONTENT = "APPLICATIONFRAMEWINDOW", "WINDOWS.UI.CORE.COREWINDOW"
+
+
+def is_dialog(look: Look, *, blocks: bool = False) -> bool:
+    """Whether an owned window waits for an answer. ``blocks``: the window it belongs to is
+    disabled, so even one without a title or a frame does."""
+    cls = look.cls.upper()
+    if not look.enabled or look.empty or cls == "IME" or cls.startswith(_PASSING):
+        return False
+    if look.ex_style & (_TRANSPARENT | _NOACTIVATE):
+        return False  # a click goes through it, or it never takes the keyboard
+    framed = look.style & _CAPTION == _CAPTION or look.ex_style & _DIALOG_FRAME
+    return bool(blocks or look.title or framed)
 
 
 def _kind(cls: str, style: int) -> str | None:
@@ -88,6 +132,8 @@ if sys.platform == "win32":
     _GWL_STYLE = -16
     _ES_PASSWORD = 0x20
     _BS_DEFPUSHBUTTON = 1
+    _MENU_MODES = 0x4 | 0x8 | 0x10  # a menu, the system menu, a pop-up menu
+    _user32.GetForegroundWindow.restype = wintypes.HWND
 
     def _class(hwnd: int) -> str:
         buf = ctypes.create_unicode_buffer(256)
@@ -166,12 +212,95 @@ if sys.platform == "win32":
         it (a modal dialog), as (handle, title); None when ``hwnd`` takes input."""
         if not _user32.IsWindow(hwnd) or _user32.IsWindowEnabled(hwnd):
             return None
-        owner = wintypes.DWORD(0)
-        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        for other, title in windows_of(owner.value):
-            if other != hwnd and _user32.IsWindowEnabled(other):
+        pid = owner_of(hwnd)
+        for popup in opened_over(hwnd):
+            if popup.pid == pid:
+                return popup.hwnd, popup.title
+        if pid is None or class_of(hwnd) == STORE_FRAME:
+            return None  # one process frames every Store app: the others are not this one's
+        for other, title in windows_of(pid):
+            if other != hwnd and is_dialog(_look(other), blocks=True):
                 return other, title
         return None
+
+    def is_disabled(hwnd: int) -> bool:
+        """Whether a window takes no input, as it does while its dialog is open."""
+        return bool(_user32.IsWindow(hwnd)) and not _user32.IsWindowEnabled(hwnd)
+
+    def opened_over(hwnd: int) -> list[Popup]:
+        """The windows of any program that ``hwnd`` opened, itself or through another of them,
+        and that wait for an answer; front first."""
+        if not _user32.IsWindow(hwnd):
+            return []
+        blocks = is_disabled(hwnd)
+        popup = _user32.GetWindow(hwnd, _GW_ENABLEDPOPUP)
+        found: list[Popup] = []
+
+        def add(other: int, _: int) -> bool:
+            if other != hwnd and _user32.IsWindowVisible(other):
+                mine = other == popup or _opened_by(other, hwnd)
+                if mine and is_dialog(_look(other), blocks=blocks):
+                    found.append(Popup(int(other), _text(other), owner_of(other) or 0))
+            return True
+
+        _user32.EnumWindows(_ENUM(add), 0)
+        return found
+
+    def _opened_by(hwnd: int, wanted: int) -> bool:
+        for _ in range(8):  # a dialog's own dialog, and so on
+            hwnd = _user32.GetWindow(hwnd, _GW_OWNER)
+            if not hwnd or hwnd == wanted:
+                return bool(hwnd)
+        return False
+
+    def exists(hwnd: int) -> bool:
+        return bool(_user32.IsWindow(hwnd))
+
+    def title_of(hwnd: int) -> str:
+        return _text(hwnd)
+
+    def class_of(hwnd: int) -> str:
+        return _class(hwnd).upper()
+
+    def in_front() -> int | None:
+        """The window that gets the user's keys now."""
+        return _user32.GetForegroundWindow() or None
+
+    def keyboard_in() -> tuple[int, int] | None:
+        """(top-level window, process) of the part that has the keyboard in the window in
+        front, or None when the window manager does not say."""
+        info = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
+        if not _user32.GetGUIThreadInfo(0, ctypes.byref(info)) or not info.hwndFocus:
+            return None
+        root = _user32.GetAncestor(info.hwndFocus, _GA_ROOT)
+        return (int(root), owner_of(info.hwndFocus) or 0) if root else None
+
+    def in_menu(hwnd: int) -> bool:
+        """Whether a menu of the window is open, which would take the keys."""
+        thread = _user32.GetWindowThreadProcessId(hwnd, None)
+        info = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
+        if not thread or not _user32.GetGUIThreadInfo(thread, ctypes.byref(info)):
+            return False
+        return bool(info.flags & _MENU_MODES)
+
+    def store_content(hwnd: int) -> set[int]:
+        """The processes of the Store app a frame window shows; empty for any other window."""
+        if class_of(hwnd) != STORE_FRAME:
+            return set()
+        inside = [c for c in _children(hwnd) if class_of(c) == _STORE_CONTENT]
+        return {owner_of(c) or 0 for c in inside if _user32.GetAncestor(c, _GA_PARENT) == hwnd}
+
+    def _look(hwnd: int) -> Look:
+        rect = wintypes.RECT()
+        sized = _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        return Look(
+            _class(hwnd),
+            _text(hwnd),
+            _user32.GetWindowLongW(hwnd, _GWL_STYLE) & 0xFFFFFFFF,
+            _user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & 0xFFFFFFFF,
+            enabled=bool(_user32.IsWindowEnabled(hwnd)),
+            empty=not sized or rect.right <= rect.left or rect.bottom <= rect.top,
+        )
 
     def web_frame(hwnd: int) -> bool:
         """A Chromium app can have its renderer detached while the window is occluded."""
@@ -191,9 +320,9 @@ if sys.platform == "win32":
     _user32.GetAncestor.restype = wintypes.HWND
     _user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     _user32.GetWindow.restype = wintypes.HWND
-    _GW_OWNER = 4
+    _GW_OWNER, _GW_ENABLEDPOPUP = 4, 6
     _PER_MONITOR_V2 = ctypes.c_void_p(-4)
-    _GA_ROOT = 2
+    _GA_PARENT, _GA_ROOT = 1, 2
     _GWL_EXSTYLE = -20
     _WS_EX_TOPMOST = 0x8
     _user32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
@@ -275,3 +404,30 @@ else:
 
     def waiting_over(hwnd: int) -> tuple[int, str] | None:
         return None
+
+    def is_disabled(hwnd: int) -> bool:
+        return False
+
+    def opened_over(hwnd: int) -> list[Popup]:
+        return []
+
+    def exists(hwnd: int) -> bool:
+        return False
+
+    def title_of(hwnd: int) -> str:
+        return ""
+
+    def class_of(hwnd: int) -> str:
+        return ""
+
+    def in_front() -> int | None:
+        return None
+
+    def keyboard_in() -> tuple[int, int] | None:
+        return None
+
+    def in_menu(hwnd: int) -> bool:
+        return False
+
+    def store_content(hwnd: int) -> set[int]:
+        return set()

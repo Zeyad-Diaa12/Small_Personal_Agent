@@ -390,6 +390,20 @@ def _alike(rows: list[Row], mark: str) -> list[str]:
     return out
 
 
+def blank(nodes: list[Row]) -> bool:
+    """Whether a read shows nothing of what the window holds, only the frame around it."""
+    up = parents(nodes)
+    # Windows names the bar it puts around a Store app only by its id.
+    bars = {i for i, n in enumerate(nodes) if n.ident == "TitleBar"}
+    return not any(
+        n.role not in ("Window", *FRAME)
+        and (n.index >= 0 or (n.name and n.role in PLAIN))
+        and up[i] not in bars
+        and not _in_frame(nodes, up, i)
+        for i, n in enumerate(nodes)
+    )
+
+
 def box_candidate(n: Row) -> bool:
     """A text container may have a driver number even when it has no set_value action."""
     return (

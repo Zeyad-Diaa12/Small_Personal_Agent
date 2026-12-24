@@ -20,7 +20,7 @@ from spa_model import Image, ToolSpec
 from spa_core.config import McpServerSettings
 from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations import local_apps, private_windows, win32_ui, win32_uia
-from spa_core.integrations.cua import diffing, filling, predicates, scene
+from spa_core.integrations.cua import diffing, filling, popups, predicates, scene
 from spa_core.integrations.cua.constants import (
     APP_TOOLS,
     ARG_DOCS,
@@ -47,11 +47,13 @@ from spa_core.integrations.cua.constants import (
     POINTER_SESSION,
     POINTER_TOOLS,
     PRIVATE_ENV,
+    READ_ON,
     REPORTED,
     SCROLLED,
     SERVER,
     SHELL_WAITS,
     SPACE,
+    UNREAD,
     WEB_HOSTS,
     WHOLE_TEXT,
     WINDOW_TOOLS,
@@ -138,6 +140,10 @@ class CuaDriver:
     )
     # Windows SPA already showed a screenshot of because nothing changed there.
     _looked: set[tuple[int, int]] = field(default_factory=set, repr=False)
+    # Windows whose last read showed nothing, with what SPA said about it, and those of them
+    # another window was open over (ADR-0076).
+    blank: dict[int, str] = field(default_factory=dict, repr=False)
+    covered: set[int] = field(default_factory=set, repr=False)
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -458,13 +464,17 @@ class CuaDriver:
                 text, images, confirmed=confirmed, sent=sent, window=window, entered=entered
             )
 
+        there = remote in KEYS and win32_ui.exists(window)
         try:
             pressed = self._space(args, hit[0]) if remote == "click" and not how else None
             raw = pressed or json.loads(
                 self._in_front(inner, args, driver_props, remote, hit[0], may_retry)
             )
+            seen = popups.Seen(raw)
             if remote == "get_window_state":
-                raw = self._awake(args, raw, inner)
+                seen = popups.read(self, args, self._awake(args, raw, inner), inner)
+                raw = seen.raw
+                window = as_int(args.get("window_id")) or 0
         except Exception as exc:
             if aimed:
                 self._pointer_done(args, False)
@@ -478,6 +488,8 @@ class CuaDriver:
             how = SPACE
         elif not how and args.get("delivery_mode") == "foreground":
             how = IN_FRONT
+        if seen.whole:
+            return acted(clip(redact_text(seen.note)))
         if remote == "get_window_state":
             confirmed = False
             shot = bool(decode_images(raw.get("images")))
@@ -492,6 +504,8 @@ class CuaDriver:
                         kind="STALE_STATE",
                     )
             out = self._remember(args, structured, out, shot, query)
+            if seen.note:
+                out = f"{seen.note}\n\n{out}"
             view = self._view(args)
             if shot and (not view or view.has_password):
                 raw.pop("images", None)
@@ -502,12 +516,12 @@ class CuaDriver:
                     if shown:
                         self._looked.add(key)
                         return ToolText(clip(redact_text(out)) + LOOKED, shown)
-            if predicates.not_answering(str(raw.get("text") or ""), structured):
-                out += "\n\n" + diffing.describe_waiting_window(args, self._set_last)
         elif remote in REPORTED:
             confirmed = False
             unsure = remote == "type_text" and NOT_VERIFIED in out
             out = self._report(remote, args, hit, out, how)
+            if there and (UNREAD in out or READ_ON in out):
+                out += diffing.after_keys(window)
             if picking:
                 name, item = picking
                 current = self._view(args)
@@ -1033,6 +1047,11 @@ class CuaDriver:
         if isinstance(label, str) and label.strip():
             if not rows:
                 if view is not None:
+                    why, over = popups.why_empty(
+                        self, as_int(args.get("window_id")) or 0, as_int(args.get("pid"))
+                    )
+                    if why:
+                        raise ToolFailed(why, kind="COVERED" if over else "STALE_STATE")
                     raise ToolFailed(
                         "This window exposes no readable controls right now. Try a connected "
                         "tool, SPA's browser, or a screenshot if enabled; do not keep re-reading "
@@ -1118,6 +1137,11 @@ class CuaDriver:
                 f"{grounding.listed(usable)}.",
                 kind="INVALID_ARGS",
             )
+        if scene.blank(view.nodes) and any(
+            c.focused and c.kind == "Field" and not c.password for c in win32_ui.controls(window)
+        ):
+            # A dialog UI Automation cannot read: the window manager says where the cursor is.
+            return None, ""
         cursor = win32_uia.focused(window)
         if cursor is not None and cursor.role and not cursor.password:
             return None, ""  # Windows says the cursor is in something that takes text
@@ -1433,10 +1457,17 @@ class CuaDriver:
         key = self._button_key(args, row)
         if how == SPACE:
             self._no_space.add(key)
+        repeat = self._may_repeat(args, row, props)
+        if not repeat:  # what it opens can take a moment: one more look
+            if self.settle:
+                time.sleep(self.settle * 3)
+            opened = diffing.describe_opened_dialog(args, self._set_last)
+            if opened:
+                return out.split(grounding.NO_CHANGE, 1)[0] + opened
         if predicates.finishes(row.name):
             return out + "\nThe action may have taken effect. Do not repeat it. Check the result."
         again = "\nIf it should have done something, click it again." if how == SPACE else ""
-        if not self._may_repeat(args, row, props):
+        if not repeat:
             return out + again
         # Some effects show late: look once more before pressing a second time.
         late = self._report("click", args, (row, ""), "", how, settle=self.settle * 3)
@@ -1485,6 +1516,11 @@ class CuaDriver:
             and not predicates.finishes(row.name)
         )
 
+    def readable(self, window: int | None) -> None:
+        """A read of this window showed what it holds."""
+        self.blank.pop(window or 0, None)
+        self.covered.discard(window or 0)
+
     def _hung(
         self, remote: str, args: dict[str, Any], hit: tuple[grounding.Row | None, str]
     ) -> str:
@@ -1492,6 +1528,8 @@ class CuaDriver:
         self.snapshots.clear()
         self.views.clear()
         self._cursor.clear()
+        self.blank.clear()
+        self.covered.clear()
         self.last = None
         waiting = diffing.describe_waiting_window(args, self._set_last)
         return diffing.format_hang_report(remote, hit, waiting, restarted=back)
@@ -1628,7 +1666,7 @@ class CuaDriver:
         """Read the window again and say what is different; the new read is the one kept."""
         view = self._view(args)
         if self._read is None or view is None:
-            return "Read the window to see what changed."
+            return READ_ON
         before, behind = view.nodes, view.behind
         if settle:
             time.sleep(settle)
@@ -1639,9 +1677,11 @@ class CuaDriver:
                 raise ValueError("an empty read")
             now = self._keep(args, structured, str(raw.get("text") or ""))
         except Exception:
-            return "SPA could not read the window after this action; read it to check."
+            return UNREAD
         if now is None:
-            return "Read the window to see what changed."
+            return READ_ON
+        if scene.blank(before) and scene.blank(now.nodes):
+            return UNREAD  # it showed nothing before and after: that is not "nothing changed"
         return diffing.what_changed(before, now, behind)
 
     def _now(self, args: dict[str, Any], row: grounding.Row) -> grounding.Row:
