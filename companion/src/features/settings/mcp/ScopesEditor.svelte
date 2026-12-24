@@ -90,7 +90,8 @@
 <style>
   .scopes { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .scopes label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 700; color: var(--ink); }
-  .scopes label small { font-weight: 400; color: var(--muted); }
+  .scopes label small { font-weight: 400; color: var(--muted); font-size: 12px; line-height: 1.45; }
+  small.muted { font-size: 12px; line-height: 1.45; }
   .scopes textarea {
     width: 100%; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px;
     line-height: 1.45; resize: vertical; overflow-wrap: anywhere;

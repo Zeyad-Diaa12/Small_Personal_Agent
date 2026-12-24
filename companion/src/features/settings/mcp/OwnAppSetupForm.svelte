@@ -95,7 +95,7 @@
   );
 
   async function lookUp(): Promise<void> {
-    const token = tracker.start(entry.url);
+    const token = tracker.start();
     lookingUp = true;
     lookupInfo = null;
     lookupError = "";

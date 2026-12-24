@@ -137,10 +137,46 @@ export function filterOfferedScopes(offered: readonly string[], query: string): 
   return offered.filter((scope) => scope.toLowerCase().includes(q));
 }
 
-function sameScopeList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+export function sameScopes(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   const sa = [...new Set((a ?? []).map((s) => s.trim()).filter(Boolean))].sort();
   const sb = [...new Set((b ?? []).map((s) => s.trim()).filter(Boolean))].sort();
   return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
+}
+
+/** True when a manual URL server's saved settings match and can start a sign-in flow. */
+export function canStartSignIn(
+  server: {
+    auth?: string;
+    url?: string;
+    client_id?: string;
+    issuer?: string;
+    redirect_host?: string;
+    scopes?: string[];
+  },
+  savedServer:
+    | {
+        auth?: string;
+        url?: string;
+        client_id?: string;
+        issuer?: string;
+        redirect_host?: string;
+        scopes?: string[];
+      }
+    | undefined,
+): boolean {
+  if (!savedServer || savedServer.url !== server.url) return false;
+  if (savedServer.auth === "oauth") return server.auth === "oauth";
+  if (savedServer.auth === "own_app" || savedServer.auth === "service") {
+    if (server.auth !== savedServer.auth) return false;
+    if (!savedServer.client_id?.trim() || !savedServer.issuer?.trim()) return false;
+    return (
+      (server.client_id ?? "").trim() === savedServer.client_id.trim() &&
+      (server.issuer ?? "").trim() === savedServer.issuer.trim() &&
+      (server.redirect_host ?? "127.0.0.1") === (savedServer.redirect_host ?? "127.0.0.1") &&
+      sameScopes(server.scopes, savedServer.scopes)
+    );
+  }
+  return false;
 }
 
 /** Describe whether saving changes to an own-app or service server signs SPA out and keeps/drops its secret.
@@ -162,7 +198,7 @@ export function appSettingsChange(
   const urlChanged = savedUrl !== draftUrl;
   const clientChanged = savedClient !== draftClient;
   const issuerChanged = savedIssuer !== draftIssuer;
-  const scopesChanged = !sameScopeList(saved.scopes, draft.scopes);
+  const scopesChanged = !sameScopes(saved.scopes, draft.scopes);
   const hostChanged = (saved.redirect_host ?? "127.0.0.1") !== (draft.redirect_host ?? "127.0.0.1");
   const authChanged = saved.auth !== draft.auth;
 
@@ -245,38 +281,22 @@ export function reconcileConnectedServer(
   return { nextDraft, nextOriginal, otherDirty };
 }
 
-/** Keep every saved own-app/service field intact when updating or saving a server object. */
-export function preserveServerFields<T extends Record<string, any>>(server: T): T {
-  const out: Record<string, any> = { ...server };
-  if (typeof server.auth === "string") out.auth = server.auth;
-  if (typeof server.client_id === "string") out.client_id = server.client_id;
-  if (typeof server.issuer === "string") out.issuer = server.issuer;
-  if (Array.isArray(server.scopes)) out.scopes = [...server.scopes];
-  if (server.redirect_host === "127.0.0.1" || server.redirect_host === "localhost") {
-    out.redirect_host = server.redirect_host;
-  }
-  return out as T;
-}
-
 /** Monotonic lookup guard so a cancelled or late mcp.auth_server answer never lands in the wrong form. */
 export function createLookupTracker(): {
-  start: (url: string) => number;
+  start: () => number;
   isCurrent: (token: number) => boolean;
   cancel: () => void;
 } {
   let active = 0;
-  let cancelled = false;
   return {
-    start(_url: string): number {
-      cancelled = false;
+    start(): number {
       active += 1;
       return active;
     },
     isCurrent(token: number): boolean {
-      return !cancelled && token === active;
+      return token === active;
     },
     cancel(): void {
-      cancelled = true;
       active += 1;
     },
   };

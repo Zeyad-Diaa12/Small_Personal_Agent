@@ -2,10 +2,11 @@
   // Sign-in controls for a manual URL server (ADR-0031, ADR-0078).
   // Order for "Your own app": URL (above) -> Make an app -> Client ID & secret -> Sign-in server.
   import { onDestroy } from "svelte";
-  import { activeManualAuth, canStartSignIn, MANUAL_AUTH_OPTIONS, type ManualAuthMode } from "./authModes";
+  import { activeManualAuth, MANUAL_AUTH_OPTIONS, type ManualAuthMode } from "./authModes";
   import type { ServerPatch, SignInState } from "./mcpLogic";
   import {
     appSettingsChange,
+    canStartSignIn,
     createLookupTracker,
     friendlyAuthError,
     parseScopes,
@@ -122,7 +123,7 @@
   async function lookUp(): Promise<void> {
     const url = (server.url ?? "").trim();
     if (!url) return;
-    const token = tracker.start(url);
+    const token = tracker.start();
     lookingUp = true;
     lookupInfo = null;
     lookupError = "";
@@ -363,6 +364,7 @@
   .change-warn p { margin: 0; }
   .warn-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
   .small { font-size: 12px; }
+  small.muted { font-size: 12px; line-height: 1.45; }
   .note.err { color: var(--dest); }
 
   @container page (max-width: 600px) {

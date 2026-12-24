@@ -120,4 +120,5 @@
   .cross-site :global(svg) { margin-top: 2px; flex: none; }
   .ss-promise { margin: 0; font-size: 12.5px; font-weight: 650; color: var(--ink); line-height: 1.4; }
   .ss-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  small { font-size: 12px; line-height: 1.45; }
 </style>

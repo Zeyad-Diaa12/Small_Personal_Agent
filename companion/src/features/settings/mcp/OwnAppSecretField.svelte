@@ -130,5 +130,6 @@
     font-size: 12px; color: var(--dest-ink);
   }
   .rm-actions { display: flex; gap: 8px; }
+  small { font-size: 12px; line-height: 1.45; }
   .err { color: var(--dest); }
 </style>

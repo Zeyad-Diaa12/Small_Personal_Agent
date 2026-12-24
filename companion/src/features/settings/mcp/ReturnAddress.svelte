@@ -71,5 +71,6 @@
   .copy-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 32px !important; }
   .localhost-row { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 12px; color: var(--ink); flex-wrap: wrap; }
   .localhost-row code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--navy); }
+  small { font-size: 12px; line-height: 1.45; }
   .err { color: var(--dest); }
 </style>

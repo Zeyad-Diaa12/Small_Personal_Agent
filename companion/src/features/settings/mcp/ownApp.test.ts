@@ -16,7 +16,6 @@ const {
   isCrossSite,
   parseScopes,
   patchOneServer,
-  preserveServerFields,
   reconcileConnectedServer,
   redirectUriFor,
   siteOf,
@@ -216,42 +215,10 @@ eq(recOther.nextDraft.mcp_servers.find((r: any) => r.id === "s2")?.name, "Notes 
 eq(appSettingsChange({ ...saved, auth: "oauth" }, { ...saved, auth: "oauth", url: "https://x.example.org" }).needsWarning, false, "oauth uses normal flow");
 eq(appSettingsChange(undefined, saved).needsWarning, false, "unsaved server needs no warning");
 
-// Preserving all new server fields when saving / editing
-const preserved = preserveServerFields({
-  id: "s1",
-  name: "My App",
-  command: "",
-  args: [],
-  url: "https://mcp.example.org/mcp",
-  enabled: true,
-  trusted_for_auto: false,
-  env_keys: [],
-  header_keys: [],
-  auth: "own_app",
-  client_id: "my-client",
-  scopes: ["read:a", "write:b"],
-  issuer: "https://auth.example.net",
-  redirect_host: "localhost",
-});
-eq(preserved.auth, "own_app", "auth preserved");
-eq(preserved.client_id, "my-client", "client_id preserved");
-eq(preserved.scopes, ["read:a", "write:b"], "scopes preserved");
-eq(preserved.issuer, "https://auth.example.net", "issuer preserved");
-eq(preserved.redirect_host, "localhost", "redirect_host preserved");
-
-const roundTripped = preserveServerFields({
-  ...preserved,
-  name: "Renamed",
-});
-eq(roundTripped.client_id, "my-client", "client_id survives rename");
-eq(roundTripped.issuer, "https://auth.example.net", "issuer survives rename");
-eq(roundTripped.scopes, ["read:a", "write:b"], "scopes survive rename");
-eq(roundTripped.redirect_host, "localhost", "redirect_host survives rename");
-
 // Lookup race guard
 const tracker = createLookupTracker();
-const t1 = tracker.start("https://a.example.org/mcp");
-const t2 = tracker.start("https://b.example.org/mcp");
+const t1 = tracker.start();
+const t2 = tracker.start();
 eq(tracker.isCurrent(t1), false, "older lookup invalidated by newer one");
 eq(tracker.isCurrent(t2), true, "latest lookup is current");
 tracker.cancel();

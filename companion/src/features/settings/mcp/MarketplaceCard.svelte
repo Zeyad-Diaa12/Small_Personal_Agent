@@ -361,4 +361,5 @@
   .second-key-head { margin-top: 2px; }
   .key-connect-head label { font-size: 12px; font-weight: 700; color: var(--navy); }
   .key-connect-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  small { font-size: 12px; line-height: 1.45; }
 </style>

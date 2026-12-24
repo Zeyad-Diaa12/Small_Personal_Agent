@@ -35,7 +35,6 @@
   import {
     buildConnectParams,
     patchOneServer,
-    preserveServerFields,
     type AuthServerInfo,
     type ConnectFormInput,
   } from "../mcp/ownApp";
@@ -266,7 +265,7 @@
   function editServer(m: any, patch: ServerPatch): void {
     const idx = s.mcp_servers.findIndex((row: any) => row.id === m.id);
     if (idx >= 0) {
-      s.mcp_servers[idx] = preserveServerFields({ ...s.mcp_servers[idx], ...patch });
+      s.mcp_servers[idx] = { ...s.mcp_servers[idx], ...patch };
     }
   }
 
@@ -308,7 +307,7 @@
     if (!orig) return;
     const idx = s.mcp_servers.findIndex((row: any) => row.id === m.id);
     if (idx >= 0) {
-      s.mcp_servers[idx] = preserveServerFields(structuredClone(orig));
+      s.mcp_servers[idx] = structuredClone(orig);
     }
   }
 

@@ -24,9 +24,10 @@ const {
   toolsForServer,
   urlProblem,
 } = (await load("./mcpLogic.ts")) as typeof import("./mcpLogic");
-const { activeManualAuth, canStartSignIn, MANUAL_AUTH_OPTIONS } = (await load(
+const { activeManualAuth, MANUAL_AUTH_OPTIONS } = (await load(
   "./authModes.ts",
 )) as typeof import("./authModes");
+const { canStartSignIn } = (await load("./ownApp.ts")) as typeof import("./ownApp");
 const { authModeLabel, normalizeUrl, toolCountLabel } = (await load(
   "../mcpMarketplace.ts",
 )) as typeof import("../mcpMarketplace");
