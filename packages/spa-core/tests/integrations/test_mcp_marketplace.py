@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -20,7 +21,6 @@ import httpx2
 import pytest
 import uvicorn
 from mcp.server.mcpserver import MCPServer
-from mcp.shared.auth import OAuthMetadata
 from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import RpcError
 from spa_core.config import McpServerSettings, Settings
@@ -847,7 +847,8 @@ def test_manual_oauth_saves_credentials_together_and_keeps_custom_headers(
     assert app.secrets.get("mcp/s-manual/header/X-Test") == "test-header"
     assert (app.secrets.get("mcp-poll/s-manual") == "old-generation") == disk_error
     stored = app.secrets.names(f"mcp/s-manual/oauth/{server.identity()}/")
-    assert stored == ([] if disk_error else ["client", "expires_at", "tokens"])
+    saved = ["client", "expires_at", "resource_metadata", "tokens"]
+    assert stored == ([] if disk_error else saved)
     assert invalidated == ([] if disk_error else [server.identity()])
 
 
@@ -877,25 +878,27 @@ def test_signing_in_again_keeps_when_the_token_expires(
 
     # Two hours on, the next connection renews the token before it sends the old one.
     app.secrets.set(prefix + "expires_at", str(expiry - 7200))
-    provider = mcp_oauth.connect_auth(server.url, storage)
-    provider.context.oauth_metadata = OAuthMetadata.model_validate(
-        {
-            "issuer": fake_server.base,
-            "authorization_endpoint": f"{fake_server.base}/authorize",
-            "token_endpoint": f"{fake_server.base}/token",
-            "response_types_supported": ["code"],
-        }
-    )
+    published = {
+        "issuer": fake_server.base,
+        "authorization_endpoint": f"{fake_server.base}/authorize",
+        "token_endpoint": f"{fake_server.base}/token",
+        "response_types_supported": ["code"],
+    }
     sent: list[tuple[str, str]] = []
 
     def answer(request: httpx2.Request) -> httpx2.Response:
+        if "/.well-known/" in request.url.path:
+            if "oauth-protected-resource" in request.url.path:
+                return httpx2.Response(404)
+            return httpx2.Response(200, json=published)
         sent.append((request.url.path, request.headers.get("Authorization", "")))
         fresh = {"access_token": "fresh-access", "token_type": "Bearer", "expires_in": 3600}
         return httpx2.Response(200, json=fresh if request.url.path == "/token" else {})
 
     async def call() -> None:
         transport = httpx2.MockTransport(answer)
-        async with httpx2.AsyncClient(transport=transport, auth=provider) as client:
+        auth = mcp_oauth.connect_auth(server.url, storage, transport=transport)
+        async with httpx2.AsyncClient(transport=transport, auth=auth) as client:
             await client.get(server.url)
 
     anyio.run(call)
@@ -1104,17 +1107,20 @@ def test_failed_reconnection_preserves_credentials_and_grants(
 
     monkeypatch.setattr(app.secrets, "_save", persist)
     monkeypatch.setattr("spa_core.app.save_settings", fail_save)
+    if mode == "oauth":
+        server = replace(old, enabled=True, header_keys=[], auth="oauth")
+        prefix = f"oauth/{server.identity()}/"
+        credentials = {prefix + "tokens": "new tokens", prefix + "client": "new client"}
+    else:
+        server = replace(old, enabled=True)
+        credentials = {"header/X-Key": "replacement"}
     with pytest.raises(OSError, match="write failed"):
         app.mcp_service._commit_connected_server(
             expected=app.mcp_service._connection_state(old),
             norm_url=old.url,
-            url=old.url,
             desired_name=old.name,
-            candidate_id=old.id,
-            auth_mode=mode,
-            key_header="X-Key",
-            header_value="replacement",
-            oauth_entries={"tokens": "new tokens", "client": "new client"},
+            server=server,
+            credentials=credentials,
             cancel=threading.Event(),
         )
     assert app.settings.mcp_servers == [old]

@@ -1,4 +1,6 @@
-"""MCP lifecycle, secrets, OAuth, marketplace, and computer-use service (ADR-0026, 0031, 0068)."""
+"""MCP lifecycle, secrets, sign-ins, marketplace and computer-use service.
+
+ADR-0026, ADR-0031, ADR-0068, ADR-0078."""
 
 from __future__ import annotations
 
@@ -9,9 +11,11 @@ import time
 import uuid
 import webbrowser
 from collections.abc import Callable
+from dataclasses import asdict, replace
 from typing import Any, Protocol
 
 from spa_core.config import Settings, mcp_url_problem
+from spa_core.config.mcp import MAX_SECRET, OWN_CLIENT_AUTH
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_catalog, mcp_oauth
 from spa_core.integrations.mcp import ManagedServer, McpManager
@@ -21,6 +25,52 @@ from spa_core.storage.audit import AuditLog
 from spa_core.storage.secrets import MASK, MIN_MASKED, SecretStore
 
 _RESERVED_NAMES = frozenset({"builtin", "computer", "skills"})
+_CONNECT_MODES = ("oauth", "api_key", "none", *OWN_CLIENT_AUTH)
+_BROWSER_SIGN_IN = ("oauth", "own_app")  # who the user signs in as can change
+
+
+def end_permissions(settings: Settings, identities: set[str]) -> bool:
+    """Takes back what the user allowed for these servers: trusted for Auto and every setting
+    that lets a tool of theirs ask less. Stricter settings stay. True if anything changed."""
+    changed = False
+    for server in settings.mcp_servers:
+        if server.identity() in identities and server.trusted_for_auto:
+            server.trusted_for_auto, changed = False, True
+    prefixes = tuple(f"mcp/{identity}/" for identity in identities)
+    approvals = {
+        key: value
+        for key, value in settings.tool_approvals.items()
+        if not (key.startswith(prefixes) and value == "never")
+    }
+    risks = {
+        key: value
+        for key, value in settings.risk_overrides.items()
+        if not key.startswith(prefixes) or value in ("destructive", "unknown")
+    }
+    allowed = [key for key in settings.always_allow if not key.startswith(prefixes)]
+    if (approvals, risks, allowed) != (
+        settings.tool_approvals,
+        settings.risk_overrides,
+        settings.always_allow,
+    ):
+        settings.tool_approvals, settings.risk_overrides = approvals, risks
+        settings.always_allow, changed = allowed, True
+    return changed
+
+
+def keeps_app_secret(before: McpServerSettings | None, after: McpServerSettings | None) -> bool:
+    """The secret of the user's own app stays while the address, the client ID and the
+    sign-in server do, so it never follows to another sign-in server (ADR-0078)."""
+    if before is None or after is None:
+        return True
+    same_app = (before.url, before.client_id) == (after.url, after.client_id)
+    return same_app and before.issuer in ("", after.issuer)
+
+
+def _secret_problem(value: str) -> str | None:
+    if not value or len(value) > MAX_SECRET or any(c in value for c in "\r\n\0"):
+        return "The client secret must be one line of at most 8192 characters."
+    return None
 
 
 def _safe_server_name(name: str) -> str:
@@ -172,6 +222,7 @@ class McpService:
         out["signed_in"] = (
             self._mcp.token_storage(configured).signed_in() if configured is not None else False
         )
+        out["has_app_secret"] = configured is not None and self._has_app_secret(configured)
         out["connect_id"] = active["connect_id"] if active is not None else None
         out["tool_count"] = 0
         out["detail"] = ""
@@ -194,6 +245,9 @@ class McpService:
                 if status.get("detail"):
                     out["detail"] = self._get_secrets().mask(str(status["detail"]))[:300]
         return out
+
+    def _has_app_secret(self, server: McpServerSettings) -> bool:
+        return self._get_secrets().get(mcp_oauth.app_secret_key(server.id)) is not None
 
     def catalog(self) -> dict[str, Any]:
         """Return the bundled offline MCP catalog annotated with live connection status."""
@@ -265,29 +319,28 @@ class McpService:
             key_header = entry.key_header
             key_prefix = entry.key_prefix
         else:
+            entry = None
             url = str(params.get("url") or "").strip()
             desired_name = str(params.get("name") or "").strip() or url_host(url) or "server"
             auth_mode = str(params.get("auth_mode") or "oauth").strip()
             key_header = str(params.get("key_header") or "Authorization").strip()
             key_prefix = str(params.get("key_prefix") or "")
 
-        if auth_mode not in ("oauth", "api_key", "none"):
+        if auth_mode not in _CONNECT_MODES:
             raise ValueError(f"Unsupported connection mode '{auth_mode}'.")
         if problem := mcp_url_problem(url):
             raise ValueError(problem)
 
-        secret_raw = ""
-        header_value = ""
+        headers: dict[str, str] = {}
+        typed: list[str] = []  # what the user pasted, to keep out of error texts
         if auth_mode == "api_key":
-            secret_raw = str(params.get("secret") or "").strip()
-            if not secret_raw:
-                raise ValueError("Paste your API key or token first.")
-            if key_prefix and not secret_raw.lower().startswith(key_prefix.lower()):
-                header_value = f"{key_prefix}{secret_raw}"
-            else:
-                header_value = secret_raw
-            if problem := secret_key_problem("header", key_header, header_value):
-                raise ValueError(problem)
+            wanted = [(key_header, key_prefix, "secret")]
+            if entry is not None and entry.second_key_header:
+                wanted.append((entry.second_key_header, entry.second_key_prefix, "second_secret"))
+            for header, prefix, name in wanted:
+                value, raw = _header_value(params.get(name), header, prefix)
+                headers[header] = value
+                typed += [value, raw]
 
         norm_url = normalize_mcp_url(url)
         host = url_host(url)
@@ -301,7 +354,25 @@ class McpService:
                 candidate_id = "s-" + uuid.uuid4().hex[:12]
                 candidate_name = _unique_server_name(desired_name, self._get_settings().mcp_servers)
 
-        initial_state = "waiting" if auth_mode == "oauth" else "connecting"
+        candidate = McpServerSettings(
+            id=candidate_id,
+            name=candidate_name,
+            url=url,
+            enabled=True,
+            trusted_for_auto=False,
+            header_keys=list(headers),
+            auth=auth_mode if auth_mode != "api_key" else "none",
+        )
+        app_secret = ""
+        if auth_mode == "oauth" and existing is not None and existing.auth == "oauth":
+            candidate.scopes = list(existing.scopes)
+        elif auth_mode in OWN_CLIENT_AUTH:
+            candidate = self._with_app(candidate, params, existing, entry)
+            app_secret = self._app_secret_for(params, candidate, existing, entry)
+            typed.append(app_secret)
+
+        browser = auth_mode in _BROWSER_SIGN_IN
+        initial_state = "waiting" if browser else "connecting"
         with self._connect_lock:
             active = self._active_connects.get(norm_url)
             if active is not None:
@@ -351,20 +422,15 @@ class McpService:
 
         def run() -> None:
             _emit_progress(initial_state, server_id=existing.id if existing is not None else None)
-            extra_secrets = tuple(v for v in (header_value, secret_raw) if v)
             try:
-                staged_oauth: dict[str, str] = {}
+                credentials = {f"header/{key}": value for key, value in headers.items()}
+                server = candidate
                 final_mode = auth_mode
-                if auth_mode == "oauth":
-                    candidate = McpServerSettings(
-                        id=candidate_id,
-                        name=candidate_name,
-                        url=url,
-                        enabled=True,
-                        trusted_for_auto=False,
-                        auth="oauth",
-                    )
+                if auth_mode in ("oauth", *OWN_CLIENT_AUTH):
                     staging_store = SecretStore()
+                    if app_secret:
+                        staging_store.set(mcp_oauth.app_secret_key(candidate.id), app_secret)
+                        credentials["app/secret"] = app_secret
                     staging_storage = mcp_oauth.SecretTokenStorage(
                         staging_store, candidate.id, candidate.identity()
                     )
@@ -376,22 +442,17 @@ class McpService:
                         timeout=self._sign_in_timeout,
                         cancel=cancel,
                     )
-                    staged_oauth = _signed_in_entries(
-                        staging_store, candidate.id, candidate.identity()
-                    )
-                    if "tokens" not in staged_oauth:
-                        final_mode = "none"  # the server answered without asking for a sign-in
-                elif auth_mode == "api_key":
-                    self._mcp.verify_http(
-                        url,
-                        {key_header: header_value},
-                        timeout=min(self._sign_in_timeout, 20.0),
-                        cancel=cancel,
-                    )
+                    staged = _signed_in_entries(staging_store, candidate.id, candidate.identity())
+                    if auth_mode == "oauth" and "tokens" not in staged:
+                        # The server answered without asking for a sign-in.
+                        final_mode, server = "none", replace(candidate, auth="none", scopes=[])
+                    else:
+                        prefix = f"oauth/{candidate.identity()}/"
+                        credentials.update({prefix + name: v for name, v in staged.items()})
                 else:
                     self._mcp.verify_http(
                         url,
-                        {},
+                        headers,
                         timeout=min(self._sign_in_timeout, 20.0),
                         cancel=cancel,
                     )
@@ -399,13 +460,9 @@ class McpService:
                 final_server = self._commit_connected_server(
                     expected=expected,
                     norm_url=norm_url,
-                    url=url,
                     desired_name=desired_name,
-                    candidate_id=candidate_id,
-                    auth_mode=final_mode,
-                    key_header=key_header,
-                    header_value=header_value,
-                    oauth_entries=staged_oauth,
+                    server=server,
+                    credentials=credentials,
                     cancel=cancel,
                 )
             except mcp_oauth.SignInCancelled:
@@ -413,7 +470,7 @@ class McpService:
                 _emit_progress("cancelled", detail="Sign-in was cancelled.")
                 return
             except Exception as exc:
-                detail = _mask_extra(self._get_secrets().mask(str(exc)), extra_secrets)[:300]
+                detail = _mask_extra(self._get_secrets().mask(str(exc)), tuple(typed))[:300]
                 detail = detail or "Could not connect to this server."
                 self._audit.write(
                     "mcp_connect_failed", server=candidate_name, host=host, error=detail
@@ -438,18 +495,77 @@ class McpService:
         threading.Thread(target=run, daemon=True).start()
         return {"started": True, "connect_id": connect_id, "state": initial_state, "url": url}
 
+    def _with_app(
+        self,
+        candidate: McpServerSettings,
+        params: dict[str, Any],
+        existing: McpServerSettings | None,
+        entry: mcp_catalog.CatalogEntry | None,
+    ) -> McpServerSettings:
+        """The candidate with the user's own app: what they typed, else what this server has,
+        else what the marketplace entry says."""
+        saved = existing if existing is not None and existing.auth == candidate.auth else None
+
+        def chosen(name: str) -> Any:
+            for value in (
+                params.get(name),
+                getattr(saved, name, None),
+                getattr(entry, name, None),
+            ):
+                if value not in (None, ""):
+                    return value
+            return None
+
+        scopes = chosen("scopes")
+        scopes = [] if scopes is None else scopes
+        app = replace(
+            candidate,
+            client_id=str(chosen("client_id") or ""),
+            issuer=str(chosen("issuer") or ""),
+            redirect_host=chosen("redirect_host") or "127.0.0.1",
+            scopes=list(scopes) if isinstance(scopes, list | tuple) else [],
+        )
+        if not isinstance(scopes, list | tuple) or set(app.scopes) != {
+            str(name).strip() for name in scopes
+        }:
+            raise ValueError("Each permission is one word without spaces or quotes.")
+        if not app.client_id:
+            raise ValueError("Enter the client ID of your app first.")
+        if not app.issuer:
+            raise ValueError("Look up the server's sign-in server first.")
+        return app
+
+    def _app_secret_for(
+        self,
+        params: dict[str, Any],
+        app: McpServerSettings,
+        existing: McpServerSettings | None,
+        entry: mcp_catalog.CatalogEntry | None,
+    ) -> str:
+        """The client secret for this connection: the pasted one, or the saved one while the
+        address, client ID and sign-in server are the same."""
+        secret = str(params.get("secret") or "").strip()
+        if secret:
+            if problem := _secret_problem(secret):
+                raise ValueError(problem)
+        elif existing is not None and (
+            normalize_mcp_url(existing.url),
+            existing.client_id,
+            existing.issuer,
+        ) == (normalize_mcp_url(app.url), app.client_id, app.issuer):
+            secret = self._get_secrets().get(mcp_oauth.app_secret_key(existing.id)) or ""
+        if not secret and (app.auth == "service" or (entry is not None and entry.needs_secret)):
+            raise ValueError("Paste the client secret of your app first.")
+        return secret
+
     def _commit_connected_server(
         self,
         *,
         expected: tuple[dict[str, Any], str] | None,
         norm_url: str,
-        url: str,
         desired_name: str,
-        candidate_id: str,
-        auth_mode: str,
-        key_header: str,
-        header_value: str,
-        oauth_entries: dict[str, str],
+        server: McpServerSettings,
+        credentials: dict[str, str],
         cancel: threading.Event,
     ) -> McpServerSettings:
         """Atomically persist a verified server and its credentials into Settings + SecretStore."""
@@ -465,57 +581,29 @@ class McpService:
             servers_list: list[dict[str, Any]] = list(data.get("mcp_servers", []))
             existing_idx: int | None = None
             existing_server: McpServerSettings | None = None
-            for idx, server in enumerate(current.mcp_servers):
-                if server.url and not server.command and normalize_mcp_url(server.url) == norm_url:
+            for idx, saved in enumerate(current.mcp_servers):
+                if saved.url and not saved.command and normalize_mcp_url(saved.url) == norm_url:
                     existing_idx = idx
-                    existing_server = server
+                    existing_server = saved
                     break
 
             # A browser consent flow can outlive a manual edit, removal or sign-out.
             if self._connection_state(existing_server) != expected:
                 raise ValueError("This server changed during connection. Review it and try again.")
-            target_auth = "oauth" if auth_mode == "oauth" else "none"
+            # Only headers verified by this connection attempt are sent afterwards.
             if existing_server is not None and existing_idx is not None:
-                # Only send headers verified by this connection attempt.
-                header_keys = [key_header] if auth_mode == "api_key" else []
-                final_server = McpServerSettings(
-                    id=existing_server.id,
-                    name=existing_server.name,
-                    command="",
-                    args=[],
-                    url=url,
-                    enabled=True,
-                    trusted_for_auto=False,
-                    env_keys=[],
-                    header_keys=header_keys,
-                    auth=target_auth,
-                )
+                final_server = replace(server, name=existing_server.name)
                 servers_list[existing_idx] = _server_to_dict(final_server)
             else:
                 unique_name = _unique_server_name(desired_name, current.mcp_servers)
-                final_server = McpServerSettings(
-                    id=candidate_id,
-                    name=unique_name,
-                    command="",
-                    args=[],
-                    url=url,
-                    enabled=True,
-                    trusted_for_auto=False,
-                    env_keys=[],
-                    header_keys=[key_header] if auth_mode == "api_key" else [],
-                    auth=target_auth,
-                )
+                final_server = replace(server, name=unique_name)
                 servers_list.append(_server_to_dict(final_server))
 
             data["mcp_servers"] = servers_list
             new_settings = Settings.from_dict(data)
-
-            credentials: dict[str, str] = {}
-            if auth_mode == "oauth":
-                prefix = f"oauth/{final_server.identity()}/"
-                credentials = {prefix + name: value for name, value in oauth_entries.items()}
-            elif auth_mode == "api_key":
-                credentials[f"header/{key_header}"] = header_value
+            if existing_server is not None and final_server.auth in _BROWSER_SIGN_IN:
+                # A new sign-in may be another account: what was allowed before ends.
+                end_permissions(new_settings, {existing_server.identity(), final_server.identity()})
 
             if cancel.is_set() or self._closing.is_set():
                 raise mcp_oauth.SignInCancelled("Connection was cancelled.")
@@ -573,8 +661,47 @@ class McpService:
                 "env": [n[4:] for n in names if n.startswith("env/")],
                 "header": [n[7:] for n in names if n.startswith("header/")],
                 "signed_in": self._mcp.token_storage(s).signed_in(),
+                "has_app_secret": self._has_app_secret(s),
             }
         return out
+
+    def auth_server(self, url: str) -> dict[str, Any]:
+        """Finds the sign-in server of the server at ``url``, to set up the user's own app."""
+        url = url.strip()
+        if problem := mcp_url_problem(url):
+            raise ValueError(problem)
+        self._audit.write("mcp_auth_server_looked_up", host=url_host(url), by="user")
+        try:
+            return self._mcp.auth_server(url)
+        except mcp_oauth.SignInFailed as exc:
+            raise ValueError(str(exc)) from None
+
+    def set_app_secret(self, server_id: str, secret: str) -> None:
+        secret = secret.strip()
+        if problem := _secret_problem(secret):
+            raise ValueError(problem)
+        with self._access_lock:
+            server = self._server(server_id)
+            if server.auth not in OWN_CLIENT_AUTH:
+                raise ValueError("This server does not use your own app.")
+            secrets = self._get_secrets()
+            path = mcp_oauth.app_secret_key(server.id)
+            if secrets.get(path) != secret:
+                self._change_poll_credentials(server)
+                secrets.set(path, secret)
+        self._audit.write("mcp_app_secret_set", server=server.name, by="user")
+        if server.enabled:
+            self._trigger_start()
+
+    def delete_app_secret(self, server_id: str) -> None:
+        with self._access_lock:
+            server = self._server(server_id)
+            if self._has_app_secret(server):
+                self._change_poll_credentials(server)
+                self._get_secrets().delete(mcp_oauth.app_secret_key(server.id))
+        self._audit.write("mcp_app_secret_deleted", server=server.name, by="user")
+        if server.enabled:
+            self._trigger_start()
 
     def set_secret(self, server_id: str, kind: str, key: str, value: str) -> None:
         problem = secret_key_problem(kind, key, value)
@@ -606,13 +733,14 @@ class McpService:
             self._trigger_start()
 
     def sign_in(self, server_id: str) -> dict[str, Any]:
-        """Start OAuth sign-in in the user's browser; progress arrives via ``mcp.sign_in``."""
+        """Start a sign-in the way the server is set up; progress arrives via ``mcp.sign_in``."""
         with self._access_lock:
             server = self._server(server_id)
             expected = self._connection_state(server)
             # Bind headers to this URL before releasing the settings lock. A later
             # edit must never supply new credentials to the old destination.
             headers = self._mcp.headers(server)
+            app_secret = self._get_secrets().get(mcp_oauth.app_secret_key(server.id))
             norm_url = normalize_mcp_url(server.url) if server.url else server.id
         with self._connect_lock:
             active = self._active_connects.get(norm_url)
@@ -647,6 +775,8 @@ class McpService:
             )
             try:
                 staging_store = SecretStore()
+                if app_secret and server.auth in OWN_CLIENT_AUTH:
+                    staging_store.set(mcp_oauth.app_secret_key(server.id), app_secret)
                 staging_storage = mcp_oauth.SecretTokenStorage(
                     staging_store, server.id, server.identity()
                 )
@@ -671,6 +801,10 @@ class McpService:
                         current.id, credentials, reconnect=True, oauth_only=True
                     )
                     self._invalidate_read_grants(current.identity())
+                    if current.auth in _BROWSER_SIGN_IN and self._apply_settings is not None:
+                        updated = Settings.from_dict(self._get_settings().to_dict())
+                        if end_permissions(updated, {current.identity()}):
+                            self._apply_settings(updated)
             except mcp_oauth.SignInCancelled:
                 self._audit.write("mcp_sign_in_cancelled", server=server.name)
                 self._emit(
@@ -766,9 +900,20 @@ class McpService:
             if before is None or server.id == connected_id:
                 continue
             if before.identity() != server.identity():
-                secrets.delete_prefix(f"mcp/{server.id}/")
-                secrets.delete(f"mcp-poll/{server.id}")
-                continue
+                elsewhere = (before.command, before.args, before.url, before.auth) != (
+                    server.command,
+                    server.args,
+                    server.url,
+                    server.auth,
+                )
+                for kind in ("oauth/", "env/", "header/") if elsewhere else ("oauth/",):
+                    secrets.delete_prefix(f"mcp/{server.id}/{kind}")
+                if not keeps_app_secret(before, server):
+                    secrets.delete_prefix(f"mcp/{server.id}/app/")
+                # A new generation: nothing started under the old one may write or poll.
+                self._mcp.change_poll_credentials(server)
+                if elsewhere:
+                    continue
             if before.env_keys != server.env_keys or before.header_keys != server.header_keys:
                 self._change_poll_credentials(server)
             for kind, attr in (("env", "env_keys"), ("header", "header_keys")):
@@ -832,15 +977,15 @@ class McpService:
 
 
 def _server_to_dict(server: McpServerSettings) -> dict[str, Any]:
-    return {
-        "id": server.id,
-        "name": server.name,
-        "command": server.command,
-        "args": list(server.args),
-        "url": server.url,
-        "enabled": server.enabled,
-        "trusted_for_auto": server.trusted_for_auto,
-        "env_keys": list(server.env_keys),
-        "header_keys": list(server.header_keys),
-        "auth": server.auth,
-    }
+    return asdict(server)
+
+
+def _header_value(pasted: Any, header: str, prefix: str) -> tuple[str, str]:
+    """The header to send for a pasted API key, and the key as pasted."""
+    raw = str(pasted or "").strip()
+    if not raw:
+        raise ValueError("Paste your API key or token first.")
+    value = raw if not prefix or raw.lower().startswith(prefix.lower()) else f"{prefix}{raw}"
+    if problem := secret_key_problem("header", header, value):
+        raise ValueError(problem)
+    return value, raw

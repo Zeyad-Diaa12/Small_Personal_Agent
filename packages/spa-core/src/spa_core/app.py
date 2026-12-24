@@ -55,6 +55,7 @@ from spa_core.services import (
     ModelService,
     SkillService,
 )
+from spa_core.services.mcp_service import end_permissions, keeps_app_secret
 from spa_core.services.model_service import name_known_model
 from spa_core.services.watch_service import WatchService
 from spa_core.shared.paths import is_inside
@@ -388,18 +389,24 @@ class Application:
             old = self.settings
             name_known_model(new)
             previous = {server.id: server for server in old.mcp_servers}
+            changed: set[str] = set()
             for server in new.mcp_servers:
                 before = previous.get(server.id)
                 if before and before.identity() != server.identity():
                     server.trusted_for_auto = False
+                    changed.add(before.identity())
+            # What was allowed for a server as it was does not return if it is changed back.
+            end_permissions(new, changed)
             connected_id = None
             if mcp_credentials is not None:
                 connected_id, credentials = mcp_credentials
+                after = next((s for s in new.mcp_servers if s.id == connected_id), None)
                 self.secrets.commit_mcp(
                     connected_id,
                     credentials,
                     reconnect=connected_id in previous,
                     save_settings=lambda: save_settings(new),
+                    keep_app_secret=keeps_app_secret(previous.get(connected_id), after),
                 )
             else:
                 save_settings(new)

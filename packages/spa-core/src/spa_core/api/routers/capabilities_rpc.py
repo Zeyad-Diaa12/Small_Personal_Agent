@@ -9,12 +9,14 @@ from spa_core.api.server import EventServer
 from spa_core.config import Settings
 from spa_core.integrations import cua, cua_tools, local_apps
 from spa_core.integrations.mcp import McpManager
+from spa_core.services.mcp_service import McpService
 from spa_core.tools.registry import ToolRegistry
 
 
 class CapabilitiesApi(Protocol):
     settings: Settings
     mcp: McpManager
+    mcp_service: McpService
     tools: ToolRegistry
 
     def mcp_secrets(self) -> dict[str, Any]: ...
@@ -81,6 +83,21 @@ def register(server: EventServer, app: CapabilitiesApi) -> None:
         lambda p: checked(
             lambda: app.delete_mcp_secret(str(p["server"]), str(p["kind"]), str(p["key"]))
         ),
+    )
+    # The user's own app (ADR-0078). Nothing answers with a client secret.
+    h(
+        "mcp.auth_server",
+        lambda p: checked(lambda: app.mcp_service.auth_server(str(p.get("url") or ""))),
+    )
+    h(
+        "mcp.set_app_secret",
+        lambda p: checked(
+            lambda: app.mcp_service.set_app_secret(str(p["server_id"]), str(p["secret"]))
+        ),
+    )
+    h(
+        "mcp.delete_app_secret",
+        lambda p: checked(lambda: app.mcp_service.delete_app_secret(str(p["server_id"]))),
     )
     h("mcp.sign_in", lambda p: checked(lambda: app.mcp_sign_in(str(p["server"]))))
     h("mcp.sign_out", lambda p: checked(lambda: app.mcp_sign_out(str(p["server"]))))

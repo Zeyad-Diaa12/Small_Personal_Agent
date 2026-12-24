@@ -6,8 +6,8 @@ the policy can check.
 | File | What it does |
 |---|---|
 | `visual_marks.py` | Draws control numbers in memory on eligible browser and desktop captures with Windows GDI+. Retains the original image if annotation is unavailable (ADR-0070). |
-| `mcp.py` | `McpManager`: the user's MCP servers (programs, URLs on this computer, remote `https` URLs, with their keys and headers), plus `ManagedServer`s that SPA runs itself (ADR-0031), which can start again after a call hangs (ADR-0038) |
-| `mcp_oauth.py` | Signing in to an MCP server through the browser (OAuth), started only by the user; tokens kept in the secret store (ADR-0031, ADR-0068) |
+| `mcp.py` | `McpManager`: the user's MCP servers (programs, URLs on this computer, remote `https` URLs, with their keys and headers), plus `ManagedServer`s that SPA runs itself (ADR-0031), which can start again after a call hangs (ADR-0038). Each tool call is sent once (ADR-0078) |
+| `mcp_oauth.py` | Signing in to an MCP server: in one click, with the user's own app, or as a service account, started only by the user. Renews one at a time, sends a secret only to the saved sign-in server, and keeps tokens in the secret store (ADR-0031, ADR-0068, ADR-0078) |
 | `mcp_catalog.py`, `mcp_catalog.json` | Bundled offline curated catalog of verified remote MCP servers and opt-in official MCP Registry search with strict validation (ADR-0068) |
 | `cua/` | Computer use through cua-driver (ADR-0026): turns its tools into SPA tools, with privacy checks, element tokens and snapshots; buttons pressed with Space, classic tabs clicked in front, and a dialog that blocks the driver described from the window manager (ADR-0038) |
 | `cua_grounding.py` | What SPA knows of a window it read (ADR-0035): its rows, and finding a control by label |

@@ -162,6 +162,8 @@ class McpManager:
         }
         self._polling_operations: dict[str, McpPollingOperation] = {}
         self._poll_generations: dict[str, str] = {}
+        # One sign-in renewal at a time per server.
+        self._renewals: dict[str, anyio.Lock] = {}
         self._icons: dict[str, str | None] = {}
         self.known_catalogs: set[str] = set()
         self._reconnect_delays: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 15.0, 30.0)
@@ -274,6 +276,11 @@ class McpManager:
     def token_storage(self, server: McpServerSettings) -> mcp_oauth.SecretTokenStorage:
         return mcp_oauth.SecretTokenStorage(self.secrets, server.id, server.identity())
 
+    def _auth(self, server: McpServerSettings) -> mcp_oauth.ConnectionAuth:
+        storage = None if server.auth == "none" else self.token_storage(server)
+        lock = self._renewals.setdefault(server.id, anyio.Lock())
+        return mcp_oauth.connect_auth(server.url, storage, server, lock=lock)
+
     def sign_in(
         self,
         server: McpServerSettings,
@@ -284,7 +291,7 @@ class McpManager:
         timeout: float = mcp_oauth.SIGN_IN_TIMEOUT,
         cancel: threading.Event | None = None,
     ) -> None:
-        """One browser sign-in, which only the user starts (blocks until it ends)."""
+        """One sign-in, which only the user starts (blocks until it ends)."""
         problem = mcp_url_problem(server.url) if server.url else "this server has no URL"
         if problem:
             raise mcp_oauth.SignInFailed(problem)
@@ -299,6 +306,7 @@ class McpManager:
                     extra_headers,
                     timeout=timeout,
                     cancel=cancel,
+                    server=server,
                 )
             )
         except mcp_oauth.SignInFailed:
@@ -315,6 +323,15 @@ class McpManager:
                     "this server does not support one-click sign-in"
                     " (automatic client registration failed)"
                 ) from exc
+            raise mcp_oauth.SignInFailed(self.secrets.mask(_message(exc))[:300]) from exc
+
+    def auth_server(self, url: str) -> dict[str, Any]:
+        """Where the server at ``url`` says to sign in; nothing secret is sent."""
+        try:
+            return anyio.run(mcp_oauth.find_sign_in_server, url)
+        except mcp_oauth.SignInFailed:
+            raise
+        except Exception as exc:
             raise mcp_oauth.SignInFailed(self.secrets.mask(_message(exc))[:300]) from exc
 
     def verify_http(
@@ -483,17 +500,15 @@ class McpManager:
     ) -> bool:
         """Run one MCP client session until ``stop`` or an unexpected disconnect."""
         target: Any
+        auth: mcp_oauth.ConnectionAuth | None = None
         stack = AsyncExitStack()
         credential_generation = self.credential_generation(server)
         if server.command:
             env = own.env if own is not None else self.env(server)
             target = StdioServerParameters(command=server.command, args=list(server.args), env=env)
         elif server.url:
-            auth = (
-                mcp_oauth.connect_auth(server.url, self.token_storage(server))
-                if server.auth == "oauth"
-                else None
-            )
+            if own is None:
+                auth = self._auth(server)
             http = httpx2.AsyncClient(
                 headers=self.headers(server), auth=auth, timeout=mcp_oauth.TIMEOUT
             )
@@ -534,6 +549,9 @@ class McpManager:
                         identity,
                         session_lock if own is None else None,
                         on_drop=dropped.set if own is None else None,
+                        auth=auth,
+                        # ``changed`` is replaced after each refresh: look it up when called.
+                        on_stale=(lambda: changed.set()) if own is None else None,
                     )
                     for t in catalog
                 ]
@@ -552,6 +570,7 @@ class McpManager:
                                 contract,
                                 credential_generation,
                                 session_lock,
+                                auth,
                             )
                 self.tools = [t for t in self.tools if t.source != server.name] + selected
                 return selected
@@ -649,6 +668,7 @@ class McpManager:
         contract: McpPollingContract,
         credential_generation: str,
         session_lock: anyio.Lock,
+        auth: mcp_oauth.ConnectionAuth | None = None,
     ) -> McpPollingOperation:
         portal = self._portal
 
@@ -670,6 +690,7 @@ class McpManager:
                             self.credential_generation(server) == credential_generation
                             and authorized()
                         ),
+                        auth,
                     )
 
         return McpPollingOperation(
@@ -685,6 +706,7 @@ class McpManager:
         fixed_args: dict[str, Any],
         contract: McpPollingContract,
         authorized: Callable[[], bool],
+        auth: mcp_oauth.ConnectionAuth | None = None,
     ) -> str:
         args = fixed_args
         feed = contract.feed
@@ -696,12 +718,9 @@ class McpManager:
                 raise ToolFailed(
                     "MCP watch permission changed before its read.", kind="PERMISSION_OR_LOCKED"
                 )
-            # No SDK replays under a changed schema, additional input rounds, or extension calls.
             try:
-                result = await client.session.call_tool(
-                    contract.operation,
-                    args,
-                    read_timeout_seconds=WATCH_TIMEOUT,
+                result = await self._send_once(
+                    client, auth, contract.operation, args, read_timeout_seconds=WATCH_TIMEOUT
                 )
             except MCPError as exc:
                 if exc.code == types.HEADER_MISMATCH:
@@ -752,6 +771,53 @@ class McpManager:
             kind="PERMISSION_OR_LOCKED",
         )
 
+    async def _send_once(
+        self,
+        client: Client,
+        auth: mcp_oauth.ConnectionAuth | None,
+        name: str,
+        args: dict[str, Any],
+        *,
+        read_timeout_seconds: float | None = None,
+    ) -> types.CallToolResult:
+        """Sends one ``tools/call``, once (ADR-0078).
+
+        The sign-in is renewed before it when it ends soon. Whatever comes back, the request is
+        not sent again: not after a refused sign-in or permission, a changed tool description, a
+        redirect or a request for more input. The session is used directly because the client
+        above it repeats some of these by itself."""
+        try:
+            if auth is not None:
+                await auth.ensure_fresh()
+                auth.refused = None
+            try:
+                result = await client.session.call_tool(
+                    name,
+                    args,
+                    read_timeout_seconds=read_timeout_seconds,
+                    allow_input_required=True,
+                )
+            except Exception:
+                refused = auth.refused if auth is not None else None
+                if auth is None or refused is None:
+                    raise
+                if refused.status == 403:
+                    raise ToolFailed(
+                        mcp_oauth.more_scopes_message(refused.scopes), kind="PERMISSION_OR_LOCKED"
+                    ) from None
+                await auth.renew(refused=refused.token)  # SignInNeeded when it can't
+                raise ToolFailed(
+                    "The server did not accept the call because the sign-in had ended. "
+                    "It is renewed now, so the call may be made again."
+                ) from None
+        except mcp_oauth.SignInUnreachable as exc:
+            raise ToolFailed(
+                f"The sign-in could not be renewed: {exc}. The server did not run the call."
+            ) from None
+        if isinstance(result, types.InputRequiredResult):
+            raise ToolFailed("The server asked for more input, which SPA does not send by itself.")
+        return result
+
     def _wrap(
         self,
         server: str,
@@ -763,18 +829,31 @@ class McpManager:
         identity: str = "",
         session_lock: anyio.Lock | None = None,
         on_drop: Callable[[], None] | None = None,
+        *,
+        auth: mcp_oauth.ConnectionAuth | None = None,
+        on_stale: Callable[[], None] | None = None,
     ) -> Tool:
         remote = tool.name
         portal = self._portal
 
         async def call(args: dict[str, Any]) -> types.CallToolResult:
             try:
-                if session_lock is None:
-                    return await client.call_tool(remote, args)
-                async with session_lock:
-                    return await client.call_tool(remote, args)
+                async with session_lock or contextlib.nullcontext():
+                    return await self._send_once(client, auth, remote, args)
             except Exception as exc:
-                if on_drop is not None and _is_session_drop(exc):
+                stale = isinstance(exc, MCPError) and exc.code == types.HEADER_MISMATCH
+                if stale and on_stale is not None:
+                    on_stale()
+                    raise ToolFailed(
+                        "The server's description of this tool changed, so it did not run the "
+                        "call. It may be made again."
+                    ) from exc
+                # A call SPA itself refused says nothing about the connection.
+                if (
+                    on_drop is not None
+                    and not isinstance(exc, ToolFailed)
+                    and _is_session_drop(exc)
+                ):
                     on_drop()
                 raise
 
@@ -844,6 +923,7 @@ class McpManager:
         self._managed = {}
         self.tools = []
         self.status = {}
+        self._renewals.clear()
         self._polling_operations.clear()
         self.known_catalogs.clear()
 

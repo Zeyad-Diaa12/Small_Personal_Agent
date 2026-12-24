@@ -218,12 +218,19 @@ def test_plain_http_to_another_computer_is_refused_before_connecting() -> None:
 
 
 def test_connecting_never_opens_the_browser() -> None:
+    """A connection has nothing to open a browser with: a refused one asks for a sign-in."""
+    import httpx2
+
     storage = mcp_oauth.SecretTokenStorage(SecretStore(), "s-1")
-    provider = mcp_oauth.connect_auth("https://mcp.example.com/mcp", storage)
+    auth = mcp_oauth.connect_auth("https://mcp.example.com/mcp", storage)
+    refuse = httpx2.MockTransport(lambda request: httpx2.Response(401))
+
+    async def call() -> None:
+        async with httpx2.AsyncClient(transport=refuse, auth=auth) as client:
+            await client.get("https://mcp.example.com/mcp")
+
     with pytest.raises(mcp_oauth.SignInNeeded):
-        anyio.run(provider.context.redirect_handler, "https://a.example.com/")  # type: ignore[arg-type]
-    with pytest.raises(mcp_oauth.SignInNeeded):
-        anyio.run(provider.context.callback_handler)  # type: ignore[arg-type]
+        anyio.run(call)
 
 
 def test_a_server_that_needs_sign_in_says_so(
@@ -236,7 +243,7 @@ def test_a_server_that_needs_sign_in_says_so(
             raise mcp_oauth.SignInNeeded("sign in")
             yield request
 
-    monkeypatch.setattr(mcp_oauth, "connect_auth", lambda url, storage: Refuses())
+    monkeypatch.setattr(mcp_oauth, "connect_auth", lambda *args, **kwargs: Refuses())
     manager = McpManager(lambda m, p: None, SecretStore())
     try:
         _start(manager, McpServerSettings(name="web", url=http_server, auth="oauth"))
@@ -374,8 +381,9 @@ def test_oauth_connect_refreshes_expired_token_on_401_using_discovered_endpoint(
         return httpx2.Response(404)
 
     async def call_once() -> httpx2.Response:
-        auth = mcp_oauth.connect_auth("https://mcp.example/mcp", storage)
-        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler), auth=auth) as client:
+        transport = httpx2.MockTransport(handler)
+        auth = mcp_oauth.connect_auth("https://mcp.example/mcp", storage, transport=transport)
+        async with httpx2.AsyncClient(transport=transport, auth=auth) as client:
             return await client.get("https://mcp.example/mcp")
 
     resp = anyio.run(call_once)
@@ -425,6 +433,7 @@ def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
             nonlocal sessions_created
             sessions_created += 1
             self._gen = sessions_created
+            self.session = self
 
         async def __aenter__(self) -> FakeClient:
             return self
@@ -443,7 +452,7 @@ def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
                 ]
             )
 
-        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        async def call_tool(self, name: str, args: dict[str, Any], **kwargs: Any) -> Any:
             nonlocal fail_first_call
             if self._gen == 1 and fail_first_call:
                 fail_first_call = False

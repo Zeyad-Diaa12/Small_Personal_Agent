@@ -54,6 +54,9 @@ def _registrations(refuse: set[str], status: int = 400, secret_only: bool = Fals
     async def consent(url: str) -> None:
         raise _ReachedConsent
 
+    async def callback() -> Any:
+        raise _ReachedConsent
+
     async def run() -> None:
         storage = mcp_oauth.SecretTokenStorage(SecretStore(), "s")
         provider = mcp_oauth._Provider(
@@ -61,7 +64,7 @@ def _registrations(refuse: set[str], status: int = 400, secret_only: bool = Fals
             mcp_oauth._metadata("http://127.0.0.1:5000/callback"),
             storage,
             consent,
-            mcp_oauth._no_callback,
+            callback,
         )
         transport = httpx2.MockTransport(answer)
         async with httpx2.AsyncClient(auth=provider, transport=transport) as http:
