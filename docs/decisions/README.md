@@ -93,6 +93,9 @@ Every significant technical or design decision is recorded here as an
 | [0074](0074-memory-and-disk-budget.md) | A budget for the memory and disk SPA takes | Accepted |
 | [0075](0075-one-end-for-every-task.md) | One end for every task, typed failures and safe recovery | Accepted |
 | [0076](0076-long-pages-and-forms.md) | Reading long pages and forms | Accepted |
+| [0077](0077-agent-profile-for-websites.md) | An agent profile for websites | Accepted |
 | [0078](0078-your-own-oauth-app-and-service-accounts.md) | Your own OAuth app and service accounts | Accepted |
+| [0079](0079-choosing-and-trusting-skills.md) | Choosing and trusting skills | Accepted |
+| [0080](0080-packaging-folder.md) | A folder for the release build | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

@@ -140,8 +140,13 @@ and one end for every task that keeps its work, every action noted before it run
 their kind, and repairs by code only where nothing can happen twice (ADR-0075), and a page reader that
 looks at up to 2,000 controls and shows the 200 that matter, lists only what a person can see, checks the
 whole page for card and sign-in fields, and fills forms with an answer per field (ADR-0076),
+and an encrypted agent profile that code fills into websites after one card per site and task, whose
+values the model never sees (ADR-0077),
 and connected services through the user's own OAuth app or a service account, with the sign-in server
-fixed at setup, one local return address, and every call to a service sent once (ADR-0078).
+fixed at setup, one local return address, and every call to a service sent once (ADR-0078),
+and skills picked by code in a note on the message, imported ones counted as outside text until the user
+trusts their exact files, and `allowed-tools` that only narrows (ADR-0079),
+and the release build in `packaging/windows/` (ADR-0080).
 Still open: the final base model (Q-002);
 Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
 
