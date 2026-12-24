@@ -522,6 +522,7 @@ class Agent:
         self, run: TaskRun, turn: TurnState | None, end: TaskEnd, answer: str, error: str
     ) -> None:
         """Save the chat, then tell the companion and the log how the task ended."""
+        run.end = end.kind
         said = answer
         if turn is not None:
             try:

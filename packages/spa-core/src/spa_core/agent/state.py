@@ -234,6 +234,7 @@ class TaskRun:
         self.doubted: bool = False  # the check found the task not done
         # It ended with a question for the user, and the answers offered with it (ADR-0066).
         self.asked: bool = False
+        self.end: str = ""  # the TaskEnd kind the task ended with
         self.choices: list[str] = []
         self.answer: str = ""
         self.tainted_at_end: bool = False
