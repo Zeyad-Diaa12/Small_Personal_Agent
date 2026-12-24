@@ -12,16 +12,27 @@ from spa_core.services.mcp_service import McpService
 
 def test_everyday_services_are_listed_with_the_mode_their_vendor_supports():
     entries = load_catalog().by_id()
-    # Google and Microsoft run these servers but accept only an app the user's own project or
-    # organization registered, so a Connect button would fail.
-    for entry_id in ("gmail", "google-calendar", "google-drive", "outlook"):
+    # Google accepts only an app the user registered in their own project.
+    for entry_id in ("gmail", "google-calendar", "google-drive"):
         entry = entries[entry_id]
-        assert entry.auth_mode == "unsupported", entry_id
-        assert entry.unsupported_reason.endswith(".")
-        assert entry.host.endswith((".googleapis.com", ".cloud.microsoft"))
+        assert entry.auth_mode == "own_app", entry_id
+        assert entry.host.endswith(".googleapis.com")
+        assert all(name.startswith("https://www.googleapis.com/auth/") for name in entry.scopes)
+        assert "7 days" in entry.notes  # how long a sign-in lasts while the app is in testing
+    # Microsoft's needs an organization's approval and paid use as well.
+    assert entries["outlook"].auth_mode == "unsupported"
     # The mail services that can connect today.
     for entry_id in ("fastmail", "superhuman-mail", "zapier"):
         assert entries[entry_id].auth_mode == "oauth", entry_id
+
+
+def test_entries_for_your_own_app_say_what_to_do():
+    own = [e for e in load_catalog().entries if e.auth_mode == "own_app"]
+    assert own
+    for entry in own:
+        assert entry.setup_url.startswith("https://"), entry.id
+        assert entry.needs_secret and entry.notes.endswith("."), entry.id
+        assert not entry.unsupported_reason, entry.id
 
 
 @pytest.mark.parametrize("entry_id", ["vercel", "ramp", "gamma", "dropbox", "strava"])
@@ -35,9 +46,8 @@ def test_servers_whose_docs_limit_sign_in_to_approved_apps_offer_no_connect(entr
 def test_mail_suggestions_point_at_services_that_can_connect():
     catalog = load_catalog()
     connectable = {e.name for e in catalog.entries if e.auth_mode != "unsupported"}
-    for entry_id in ("gmail", "outlook"):
-        reason = catalog.by_id()[entry_id].unsupported_reason
-        assert "Zapier" in reason and "Superhuman Mail" in reason
+    reason = catalog.by_id()["outlook"].unsupported_reason
+    assert "Zapier" in reason and "Superhuman Mail" in reason
     assert {"Zapier", "Superhuman Mail"} <= connectable
 
 

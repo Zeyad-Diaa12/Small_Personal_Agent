@@ -394,7 +394,7 @@ def test_bundled_catalog_is_well_formed_verified_https_and_unique() -> None:
         if entry.auth_mode == "unsupported":
             assert entry.unsupported_reason
 
-    assert {"oauth", "api_key", "none", "unsupported"} <= modes_seen
+    assert {"oauth", "api_key", "none", "own_app", "unsupported"} <= modes_seen
 
 
 def test_catalog_validator_rejects_bad_entries() -> None:
@@ -997,8 +997,8 @@ def test_public_keyless_connect_and_unsupported_catalog_rejection(
     app, events, _tmp_path = app_ctx
 
     # Unsupported bundled entry is refused immediately before any network call.
-    with pytest.raises(ValueError, match=r"dynamic client registration|confidential|one-click"):
-        app.mcp_connect({"catalog_id": "slack"})
+    with pytest.raises(ValueError, match="only apps it has reviewed"):
+        app.mcp_connect({"catalog_id": "vercel"})
     assert app.settings.mcp_servers == []
 
     # Keyless public server connects atomically via catalog_id when injected.

@@ -579,10 +579,32 @@
       "category": "communication",
       "description": "Search Slack channels, threads, files, and canvases.",
       "url": "https://mcp.slack.com/mcp",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Requires a pre-registered Slack OAuth app (no public dynamic client registration yet).",
+      "auth_mode": "own_app",
+      "setup_url": "https://api.slack.com/apps?new_app=1",
+      "scopes": [
+        "search:read.public",
+        "search:read.private",
+        "search:read.im",
+        "search:read.mpim",
+        "search:read.files",
+        "search:read.users",
+        "channels:history",
+        "groups:history",
+        "im:history",
+        "mpim:history",
+        "channels:read",
+        "groups:read",
+        "im:read",
+        "mpim:read",
+        "users:read",
+        "files:read",
+        "canvases:read"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Turn on the MCP server under Agents and add the same permissions as User Token Scopes. Leave PKCE off in Slack's settings, because it can't be turned off again. An admin may have to approve the app. To let SPA write messages, add chat:write here and in Slack.",
       "source_url": "https://docs.slack.dev/ai/slack-mcp-server/",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -603,10 +625,14 @@
       "category": "work",
       "description": "Read and update Asana tasks, projects, and portfolios.",
       "url": "https://mcp.asana.com/v2/mcp",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Requires registering an app in the Asana Developer Console (no dynamic client registration yet).",
+      "auth_mode": "own_app",
+      "setup_url": "https://app.asana.com/0/my-apps",
+      "scopes": [],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Choose the app type MCP app, and allow your workspace under Manage distribution. Leave the permissions empty: Asana refuses a list.",
       "source_url": "https://developers.asana.com/docs/using-asanas-mcp-server",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -615,10 +641,14 @@
       "category": "productivity",
       "description": "Search and read files and metadata in your Box enterprise account.",
       "url": "https://mcp.box.com",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Requires a pre-registered confidential Box OAuth app (no dynamic client registration yet).",
+      "auth_mode": "own_app",
+      "setup_url": "https://app.box.com/master",
+      "scopes": [],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Only a Box admin can do this: open Integrations, then Custom Box MCP Server. The admin chooses the permissions there. Some requests cost Box AI units.",
       "source_url": "https://developer.box.com/guides/box-mcp/setup",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -627,10 +657,14 @@
       "category": "communication",
       "description": "Search and manage HubSpot CRM contacts, companies, deals, and tickets.",
       "url": "https://mcp.hubspot.com",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Requires a pre-registered HubSpot OAuth app (no dynamic client registration yet).",
+      "auth_mode": "own_app",
+      "setup_url": "https://app.hubspot.com/l/mcp-auth-apps/",
+      "scopes": [],
+      "redirect_host": "localhost",
+      "needs_secret": true,
+      "notes": "Create an MCP auth app. Leave the permissions empty: they follow the tools. HubSpot asks you to confirm in words that the app is not verified.",
       "source_url": "https://developers.hubspot.com/ai-tools/mcp",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -639,10 +673,14 @@
       "category": "developer",
       "description": "Inspect PagerDuty incidents, on-call schedules, and service alerts.",
       "url": "https://mcp.pagerduty.com/mcp",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Uses OAuth Client ID Metadata Documents without dynamic client registration (not supported by SPA yet).",
+      "auth_mode": "own_app",
+      "setup_url": "https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server",
+      "scopes": [],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Open Integrations, Developer Tools, App Registration and create an app with Scoped OAuth. You need to be a manager, global admin or account owner. Accounts in the EU use mcp.eu.pagerduty.com: add that server by hand.",
       "source_url": "https://docs.pagerduty.com/ai-automation/advance/pagerduty-mcp-server",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -881,11 +919,19 @@
       "name": "Gmail",
       "category": "communication",
       "description": "Google's server for searching, reading, drafting, and sending Gmail messages.",
-      "url": "https://gmailmcp.googleapis.com/mcp/v1",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Google accepts only an app you register in your own Google Cloud project, and SPA can't use one yet. To use Gmail today, connect Zapier or Superhuman Mail.",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+      "auth_mode": "own_app",
+      "setup_url": "https://console.cloud.google.com/auth/clients/create",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.compose",
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Create a client of the type Desktop app and tick \"Use this client for an AI-powered agent\". Turn on the Gmail API and the Gmail MCP API in the same project. Publish the app, or choose Internal: while it is in testing, Google ends the sign-in after 7 days.",
       "source_url": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -895,9 +941,9 @@
       "description": "Microsoft's Work IQ server for Outlook mail and calendar, Teams, and OneDrive.",
       "url": "https://workiq.svc.cloud.microsoft/mcp",
       "auth_mode": "unsupported",
-      "unsupported_reason": "Works only with a work or school account, an app your admin approves, and paid usage. SPA can't use such an app yet. To use Outlook today, connect Zapier or Superhuman Mail.",
+      "unsupported_reason": "Works only with a work or school account, an app your admin approves, and paid usage. To use Outlook today, connect Zapier or Superhuman Mail.",
       "source_url": "https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/claude",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -906,10 +952,19 @@
       "category": "productivity",
       "description": "Google's server for reading and managing calendar events.",
       "url": "https://calendarmcp.googleapis.com/mcp/v1",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Google accepts only an app you register in your own Google Cloud project, and SPA can't use one yet. Zapier can reach Google Calendar today.",
+      "auth_mode": "own_app",
+      "setup_url": "https://console.cloud.google.com/auth/clients/create",
+      "scopes": [
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events.freebusy",
+        "https://www.googleapis.com/auth/calendar.events.readonly",
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Create a client of the type Desktop app and tick \"Use this client for an AI-powered agent\". Turn on the Google Calendar API and the Google Calendar MCP API in the same project. Publish the app, or choose Internal: while it is in testing, Google ends the sign-in after 7 days.",
       "source_url": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -918,10 +973,17 @@
       "category": "productivity",
       "description": "Google's server for finding, reading, and creating Drive files.",
       "url": "https://drivemcp.googleapis.com/mcp/v1",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Google accepts only an app you register in your own Google Cloud project, and SPA can't use one yet.",
+      "auth_mode": "own_app",
+      "setup_url": "https://console.cloud.google.com/auth/clients/create",
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Create a client of the type Desktop app and tick \"Use this client for an AI-powered agent\". Turn on the Google Drive API and the Google Drive MCP API in the same project. Publish the app, or choose Internal: while it is in testing, Google ends the sign-in after 7 days.",
       "source_url": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -930,10 +992,19 @@
       "category": "productivity",
       "description": "Google's server for reading and editing documents.",
       "url": "https://docsmcp.googleapis.com/mcp/v1",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Google accepts only an app you register in your own Google Cloud project, and SPA can't use one yet.",
+      "auth_mode": "own_app",
+      "setup_url": "https://console.cloud.google.com/auth/clients/create",
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/documents.readonly",
+        "https://www.googleapis.com/auth/documents"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Create a client of the type Desktop app and tick \"Use this client for an AI-powered agent\". Turn on the Google Docs API and the Google Docs MCP API in the same project. Publish the app, or choose Internal: while it is in testing, Google ends the sign-in after 7 days.",
       "source_url": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -942,10 +1013,19 @@
       "category": "productivity",
       "description": "Google's server for reading and editing spreadsheets.",
       "url": "https://sheetsmcp.googleapis.com/mcp/v1",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Google accepts only an app you register in your own Google Cloud project, and SPA can't use one yet.",
+      "auth_mode": "own_app",
+      "setup_url": "https://console.cloud.google.com/auth/clients/create",
+      "scopes": [
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/spreadsheets.readonly",
+        "https://www.googleapis.com/auth/spreadsheets"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Create a client of the type Desktop app and tick \"Use this client for an AI-powered agent\". Turn on the Google Sheets API and the Google Sheets MCP API in the same project. Publish the app, or choose Internal: while it is in testing, Google ends the sign-in after 7 days.",
       "source_url": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -954,10 +1034,17 @@
       "category": "everyday",
       "description": "Google's server for reading and managing task lists.",
       "url": "https://tasksmcp.googleapis.com/mcp/v1",
-      "auth_mode": "unsupported",
-      "unsupported_reason": "Google accepts only an app you register in your own Google Cloud project, and SPA can't use one yet.",
+      "auth_mode": "own_app",
+      "setup_url": "https://console.cloud.google.com/auth/clients/create",
+      "scopes": [
+        "https://www.googleapis.com/auth/tasks.readonly",
+        "https://www.googleapis.com/auth/tasks"
+      ],
+      "redirect_host": "127.0.0.1",
+      "needs_secret": true,
+      "notes": "Create a client of the type Desktop app and tick \"Use this client for an AI-powered agent\". Turn on the Google Tasks MCP API in the same project. Publish the app, or choose Internal: while it is in testing, Google ends the sign-in after 7 days.",
       "source_url": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -979,9 +1066,9 @@
       "description": "Search Zoom meetings, recordings, and summaries.",
       "url": "https://mcp.zoom.us/mcp/zoom/streamable",
       "auth_mode": "unsupported",
-      "unsupported_reason": "Requires a registered Zoom app (no dynamic client registration yet).",
+      "unsupported_reason": "Zoom needs an app of your own, and its pages don't say which permissions the server wants. You can add it by hand with your own app.",
       "source_url": "https://developers.zoom.us/docs/mcp/zoom/",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
@@ -991,9 +1078,9 @@
       "description": "Find, review, and send Docusign agreements.",
       "url": "https://mcp.docusign.com/mcp",
       "auth_mode": "unsupported",
-      "unsupported_reason": "Requires a Docusign app of your own that Docusign has approved for live accounts.",
+      "unsupported_reason": "Works only after Docusign has approved your app for live accounts. Then you can add it by hand with your own app.",
       "source_url": "https://www.docusign.com/blog/developers/docusign-mcp-server-general-availability",
-      "verified_at": "2026-12-12",
+      "verified_at": "2026-12-24",
       "verification": "oauth_metadata_and_docs"
     },
     {
