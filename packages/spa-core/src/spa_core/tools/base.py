@@ -11,7 +11,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from spa_model import Image, ToolSpec
 
@@ -22,16 +22,62 @@ RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
 decision_image: ContextVar[Image | None] = ContextVar("decision_image")
 
 
+# The categories ``agent.recovery`` sorts failures into (ADR-0046, ADR-0075).
+ErrorKind = Literal[
+    "NEEDS_SELECTION",
+    "FORM_SCOPE",
+    "STALE_STATE",
+    "VERIFICATION_FAILED",
+    "COVERED",
+    "EXTERNAL_RATE_OR_BLOCK",
+    "INVALID_ARGS",
+    "PERMISSION_OR_LOCKED",
+    "ENVIRONMENT_MISSING",
+    "NOT_FOUND",
+    "UNKNOWN",
+]
+
+
 class ToolFailed(Exception):
-    """A tool ran but could not do what was asked; the message goes back to the model."""
+    """A tool ran but could not do what was asked; the message goes back to the model.
+
+    ``kind`` says what sort of failure SPA knows it is, and beats what the words look like.
+    ``retry="read"`` says the same read may safely run again. ``target`` is what it was about,
+    safe to show: a file name or a label, never a value, a secret or page text (ADR-0075).
+    What a connected server says never sets ``kind`` or ``retry``.
+    """
 
     sent = ""  # what a press sent from a page before the tool failed (``sent_by``)
     window = 0  # the app window the call acted in (``window_of``)
     entered = False  # text or a choice went into it before the tool failed (``entered_by``)
 
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        kind: ErrorKind | None = None,
+        retry: Literal["no", "read"] = "no",
+        target: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.kind: ErrorKind | None = kind
+        self.retry: Literal["no", "read"] = retry
+        self.target = target[:80]
+
 
 class EffectUnknown(ToolFailed):
     """The operation was dispatched, but the adapter lost confirmation."""
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        kind: ErrorKind | None = None,
+        retry: Literal["no", "read"] = "no",
+        target: str = "",
+    ) -> None:
+        # What may already have happened is never done again, whatever ``retry`` asks.
+        super().__init__(message, kind=kind, target=target)
 
 
 class NeedsUser(Exception):
@@ -257,7 +303,7 @@ def text_param(description: str) -> dict[str, str]:
 def absolute_path(value: str) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():
-        raise ToolFailed(f"Error: use an absolute path, got {value!r}.")
+        raise ToolFailed(f"Error: use an absolute path, got {value!r}.", kind="INVALID_ARGS")
     return path
 
 
@@ -288,7 +334,9 @@ def arg_paths(*keys: str) -> Callable[[dict[str, Any]], list[str]]:
 def finish_staged_file(part: Path, destination: Path, *, replace: bool) -> None:
     """Publish the staged file without granting a previously unchecked overwrite."""
     if destination.resolve() != destination:
-        raise ToolFailed("Error: the destination changed during the operation.")
+        raise ToolFailed(
+            "Error: the destination changed during the operation.", kind="VERIFICATION_FAILED"
+        )
     if replace:
         part.replace(destination)
     elif os.name == "nt":

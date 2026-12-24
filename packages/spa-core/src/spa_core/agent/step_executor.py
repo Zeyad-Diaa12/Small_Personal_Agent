@@ -36,6 +36,7 @@ from spa_core.storage.memory import Memory
 from spa_core.storage.redact import scrub, scrub_value, size_and_hash
 from spa_core.tools.base import (
     EffectUnknown,
+    ErrorKind,
     NeedsUser,
     Tool,
     ToolFailed,
@@ -478,6 +479,7 @@ class StepExecutor:
         sent = ""  # what a press may have sent, as far as the adapter saw
         window, entered = 0, 0  # the app window acted in; the same one when text went into it
         said = ""  # an error SPA wrote itself, which the log may keep (ADR-0073)
+        kind: ErrorKind | None = None  # what SPA knows the failure to be (ADR-0075)
         try:
             self._checkpoint()
             # Something the user's message did not ask for, with no card approved: the tool
@@ -529,6 +531,7 @@ class StepExecutor:
                 ok = False
                 said = f"Error: {check.detail}"
                 result = check.error_text(str(result))
+                kind = "VERIFICATION_FAILED"  # the tool's own words follow and must not decide
                 self._audit.write(
                     "step_verification_failed",
                     task_id=task_id,
@@ -543,6 +546,7 @@ class StepExecutor:
             sent, window = sent_by(exc), window_of(exc)
             entered = window if entered_by(exc) else 0
             result, ok, said = str(exc), False, str(exc)
+            kind = exc.kind
         except Exception as exc:
             if external:
                 # A connection may fail after the remote side committed.
@@ -562,12 +566,16 @@ class StepExecutor:
                 task.clear_schema_mistake(tool.name)
                 _record_artifacts(task, args, str(result))
         else:
-            prelim = classify_error(tool.name, raw_error)
+            prelim = classify_error(tool.name, raw_error, kind=kind)
             repeat_count = (
                 task.note_category_failure(tool.name, prelim.category) if task is not None else 1
             )
             classified, result, applied_fix_id = self._advisor.advise(
-                tool.name, raw_error, memory_paused=s.memory_paused, repeat_count=repeat_count
+                tool.name,
+                raw_error,
+                memory_paused=s.memory_paused,
+                repeat_count=repeat_count,
+                kind=prelim.category,
             )
             error_category = classified.category
             error_signature = classified.signature

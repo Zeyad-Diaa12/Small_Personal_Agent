@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from spa_core.tools.base import object_schema, tool
+from spa_core.agent.learning.trace import build_trace
+from spa_core.tools.base import ToolFailed, object_schema, text_param, tool
 from spa_model import ModelResponse, ToolCall
 
 CUT = ModelResponse(text="The first half of a long ans", finish_reason="length")
@@ -244,3 +245,37 @@ def test_saying_the_same_while_waiting_is_not_called_repeating(harness) -> None:
     h.agent.submit("watch it")
     h.wait_for("task.completed")
     assert results == ["same"] * 5
+
+
+def test_a_step_keeps_the_kind_its_tool_gave(harness) -> None:
+    def busy(_args):
+        raise ToolFailed("Error: the request timed out.", kind="NOT_FOUND", target="report")
+
+    look = tool("look_up", "Look.", object_schema([]), risk="read_only", run=busy)
+    h = harness(
+        [ModelResponse.of_call("look_up", {}), ModelResponse.of_text("Not there.")], extra=[look]
+    )
+    h.agent.submit("find the report")
+    h.wait_for("task.completed")
+    step = h.agent._last_run.steps[-1]
+    assert not step.ok and step.error_category == "NOT_FOUND"
+    assert step.error_signature.startswith("look_up:NOT_FOUND:")
+    assert build_trace(h.agent._last_run).steps[-1].error_category == "NOT_FOUND"
+
+
+def test_a_failed_check_is_a_verification_failure_whatever_was_printed(harness, tmp_path):
+    path = tmp_path / "ok" / "note.txt"
+    fake = tool(
+        "write_file",
+        "Write.",
+        object_schema(["path"], path=text_param("Path.")),
+        risk="read_only",
+        run=lambda _a: "Saved.\n[stopped after 5 seconds]",
+    )
+    h = harness(
+        [ModelResponse.of_call("write_file", {"path": str(path)}), ModelResponse.of_text("No.")],
+        extra=[fake],
+    )
+    h.agent.submit("save a note")
+    h.wait_for("task.completed")
+    assert h.agent._last_run.steps[-1].error_category == "VERIFICATION_FAILED"
