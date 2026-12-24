@@ -605,7 +605,7 @@ def _one(
                 "a radio button cannot be turned off directly; pick another choice in the group.",
                 kind="INVALID_ARGS",
             )
-        if el.role in ("checkbox", "radio") and bool(
+        if el.role in TICKED and bool(
             target.evaluate(reader.CAN_CLICK_VIA_LABEL, timeout=CHECK_MS)
         ):
             target.evaluate("e => e.click()", timeout=TIMEOUT_MS)

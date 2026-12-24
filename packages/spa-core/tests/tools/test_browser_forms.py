@@ -49,35 +49,40 @@ def _serve_pages(pages: dict[str, str]) -> Iterator[str]:
 
 
 @pytest.fixture(scope="module")
-def browser_session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[BrowserSession]:
-    s = BrowserSession(tmp_path_factory.mktemp("profile"), headless=True)
+def browser_kit(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[BrowserSession, dict[str, Any]]]:
+    folder = tmp_path_factory.mktemp("profile")
+    s = BrowserSession(folder / "profile", headless=True)
+    tools = {t.name: t for t in browser_tools(s, list, lambda: [str(folder)])}
     try:
-        yield s
+        yield s, tools
     finally:
         s.close()
 
 
 @pytest.fixture
 def kit(
-    browser_session: BrowserSession, tmp_path: Path
+    browser_kit: tuple[BrowserSession, dict[str, Any]],
 ) -> Iterator[tuple[BrowserSession, dict[str, Any]]]:
+    s, tools = browser_kit
+
     def fresh(ctx: BrowserContext) -> None:
         page = ctx.new_page()
-        browser_session.select(page)
+        s.select(page)
 
-    browser_session.call(fresh)
-    tools = {t.name: t for t in browser_tools(browser_session, list, lambda: [str(tmp_path)])}
+    s.call(fresh)
     try:
-        yield browser_session, tools
+        yield s, tools
     finally:
 
         def close_page(ctx: BrowserContext) -> None:
             if len(ctx.pages) > 1:
-                p = browser_session.page()
+                p = s.page()
                 p.close()
-                browser_session.select(ctx.pages[-1])
+                s.select(ctx.pages[-1])
 
-        browser_session.call(close_page)
+        s.call(close_page)
 
 
 def _n(result: str, name: str) -> int:
@@ -492,7 +497,7 @@ def test_fill_stops_when_a_field_replaces_the_next_field(
     <script>
       document.getElementById("mode").addEventListener("input", () => {
         const wrap = document.getElementById("second-wrap");
-        wrap.innerHTML = 'Detail <input id="detail-new" data-replaced="1">';
+        wrap.innerHTML = 'Detail <select id="detail-new"><option>other</option></select>';
       });
     </script>"""
     s, tools = kit
