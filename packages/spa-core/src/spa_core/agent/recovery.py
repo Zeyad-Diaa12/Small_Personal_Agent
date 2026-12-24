@@ -309,7 +309,12 @@ class RecoveryAdvisor:
             extra.append(f"[Strategy escalation: {escalation}]")
         episode_id: int | None = None
         if not memory_paused:
-            past = self._memory.episodes.find_fix(tool_name, classified.signature, error_text)
+            episodes = self._memory.episodes
+            past = episodes.find_fix(tool_name, classified.signature)
+            if past is None:
+                # A fix saved before this failure named its kind is filed under what its words give.
+                by_words = classify_error(tool_name, error_text).signature
+                past = episodes.find_fix(tool_name, by_words, error_text)
             if past is not None:
                 episode_id = int(past["id"])
                 lesson = shield(str(past["lesson"]))

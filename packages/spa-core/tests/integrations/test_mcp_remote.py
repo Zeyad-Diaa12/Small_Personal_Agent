@@ -17,7 +17,7 @@ from spa_core.agent.recovery import classify_error
 from spa_core.config import McpServerSettings, Settings, mcp_url_problem
 from spa_core.config.settings import secret_key_problem
 from spa_core.integrations import mcp_oauth
-from spa_core.integrations.mcp import McpManager
+from spa_core.integrations.mcp import McpManager, McpPollingContract
 from spa_core.storage.secrets import MASK, NoSecretStore, SecretStore, SecretsUnavailable
 from spa_core.tools.base import ToolFailed
 
@@ -146,6 +146,14 @@ def test_what_a_server_says_never_gives_its_failure_a_kind_or_a_retry() -> None:
         assert said.category == "EXTERNAL_RATE_OR_BLOCK"
     finally:
         manager.stop()
+
+
+def test_spas_own_refusal_of_a_connector_read_names_its_kind() -> None:
+    manager = McpManager(lambda m, p: None, SecretStore())
+    contract = McpPollingContract("example", "list_items", "hash", "account")
+    with pytest.raises(ToolFailed) as refused:  # refused before the client is used
+        anyio.run(manager._poll_pages, None, {}, contract, lambda: False)  # type: ignore[arg-type]
+    assert refused.value.kind == "PERMISSION_OR_LOCKED"
 
 
 def test_a_server_without_variables_gets_only_the_safe_environment(

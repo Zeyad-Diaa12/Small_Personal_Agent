@@ -372,6 +372,28 @@ def test_a_fix_saved_from_the_words_is_still_found_by_kind(tmp_path: Path) -> No
         mem.close()
 
 
+def test_a_fix_saved_before_the_failure_had_a_kind_is_still_found(tmp_path: Path) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    try:
+        # Its signature token is a common word, so full-text search cannot find the fix.
+        text = "Error: this widget offers nothing usable."
+        words = classify_error("do_step", text)
+        assert words.category == "UNKNOWN"
+        saved = mem.episodes.save_error_fix(
+            tool="do_step",
+            error_signature=words.signature,
+            task_summary="an earlier run",
+            lesson="Open another view first.",
+        )
+        found, message, used = RecoveryAdvisor(mem).advise(
+            "do_step", text, memory_paused=False, kind="ENVIRONMENT_MISSING"
+        )
+        assert used == saved and "Open another view first." in message
+        assert found.signature.startswith("do_step:ENVIRONMENT_MISSING:")
+    finally:
+        mem.close()
+
+
 def test_advice_uses_the_kind_it_is_given(tmp_path: Path) -> None:
     mem = Memory(tmp_path / "memory.db")
     try:

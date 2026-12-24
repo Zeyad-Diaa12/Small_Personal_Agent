@@ -163,7 +163,7 @@ def watch_tools(
         try:
             service().remove(args["_id"], expected_version=args["_version"])
         except ValueError as exc:  # no longer what the card showed
-            raise ToolFailed(str(exc), kind="STALE_STATE") from exc
+            raise ToolFailed(str(exc), kind="VERIFICATION_FAILED") from exc
         return f"Removed {args['watch']} ({args['details']})"
 
     return [tool(

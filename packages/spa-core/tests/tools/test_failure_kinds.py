@@ -73,8 +73,10 @@ def test_commands_skills_and_memory_say_what_they_refused(tmp_path: Path) -> Non
     assert _said(skills["use_skill"].run, {"name": "report"}).kind == "NOT_FOUND"
     memory = Memory(tmp_path / "memory.db")
     try:
-        forget = _named(memory_tools(memory, lambda m, p: None))["forget"].run
-        assert _said(forget, {"id": 999}).kind == "NOT_FOUND"
+        kept = _named(memory_tools(memory, lambda m, p: None))
+        assert _said(kept["forget"].run, {"id": 999}).kind == "NOT_FOUND"
+        # A refused secret is not an argument to correct, so it gets no kind.
+        assert _said(kept["remember"].run, {"text": "my password is hunter2"}).kind is None
     finally:
         memory.close()
 
@@ -92,7 +94,7 @@ def test_watches_say_whether_the_call_the_name_or_the_card_was_wrong() -> None:
     assert _said(watches["propose_watch"].run, {}).kind == "INVALID_ARGS"
     assert _said(watches["remove_watch"].prepare, {"watch": "news"}).kind == "NOT_FOUND"
     stale = {"_id": "1", "_version": 1, "watch": "news", "details": ""}
-    assert _said(watches["remove_watch"].run, stale).kind == "STALE_STATE"
+    assert _said(watches["remove_watch"].run, stale).kind == "VERIFICATION_FAILED"
 
 
 def test_a_search_that_is_checked_for_a_person_is_not_tried_again(
