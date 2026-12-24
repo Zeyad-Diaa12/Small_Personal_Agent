@@ -18,6 +18,8 @@
   import {
     applyConnectReply,
     applySignInEvent,
+    createCoalescedLoader,
+    createDebouncedAction,
     entryConnectId,
     findServerRowForEvent,
     needsRemoteConfirm,
@@ -115,7 +117,7 @@
   }
 
   let catalogRequest = 0;
-  async function loadCatalog(): Promise<void> {
+  const loadCatalog = createCoalescedLoader(async () => {
     const request = ++catalogRequest;
     try {
       const res = await core.request<MarketplaceCatalogResponse>("mcp.catalog");
@@ -129,19 +131,62 @@
     } finally {
       if (request === catalogRequest) catalogLoaded = true;
     }
-  }
+  });
 
-  async function loadSecrets(): Promise<void> {
+  const loadSecrets = createCoalescedLoader(async () => {
     secrets = await core.request("mcp.secrets").catch(() => ({}));
-  }
+  });
 
-  async function refreshState(): Promise<void> {
+  const refreshState = createCoalescedLoader(async () => {
     store.coreState = await core.request("state.get").catch(() => store.coreState);
+  });
+
+  const loadTools = createCoalescedLoader(async () => {
+    await store.loadTools().catch(() => {});
+  });
+
+  // Coalesce bursts of core events into one refresh so we stay well below the core rate limit.
+  const pendingRefresh = {
+    state: false,
+    tools: false,
+    catalog: false,
+    secrets: false,
+    settings: false,
+    syncServerId: "" as string,
+  };
+  const eventRefresh = createDebouncedAction(() => {
+    const wants = { ...pendingRefresh };
+    pendingRefresh.state = false;
+    pendingRefresh.tools = false;
+    pendingRefresh.catalog = false;
+    pendingRefresh.secrets = false;
+    pendingRefresh.settings = false;
+    pendingRefresh.syncServerId = "";
+    const tasks: Promise<unknown>[] = [];
+    if (wants.syncServerId) {
+      tasks.push(store.syncSavedServer(wants.syncServerId, normalizeUrl));
+    } else if (wants.settings) {
+      tasks.push(store.refresh());
+    }
+    if (wants.state) tasks.push(refreshState());
+    if (wants.secrets) tasks.push(loadSecrets());
+    if (wants.tools) tasks.push(loadTools());
+    if (wants.catalog) tasks.push(loadCatalog());
+    void Promise.all(tasks);
+  }, 350);
+
+  function scheduleRefresh(opts: Partial<typeof pendingRefresh>): void {
+    if (opts.state) pendingRefresh.state = true;
+    if (opts.tools) pendingRefresh.tools = true;
+    if (opts.catalog) pendingRefresh.catalog = true;
+    if (opts.secrets) pendingRefresh.secrets = true;
+    if (opts.settings) pendingRefresh.settings = true;
+    if (opts.syncServerId) pendingRefresh.syncServerId = opts.syncServerId;
+    eventRefresh.schedule();
   }
 
   async function refreshConnections(): Promise<void> {
-    await Promise.all([store.refresh(), refreshState(), loadSecrets(), store.loadTools().catch(() => {})]);
-    await loadCatalog();
+    await Promise.all([store.refresh(), refreshState(), loadSecrets(), loadTools(), loadCatalog()]);
   }
 
   async function lookUpAuthServer(url: string): Promise<AuthServerInfo> {
@@ -460,8 +505,8 @@
   onMount(() => {
     void loadCatalog();
     void loadSecrets();
-    void store.loadTools().catch(() => {});
-    return core.onEvent((method, p: any) => {
+    if (!store.tools?.length) void loadTools();
+    const stop = core.onEvent((method, p: any) => {
       if (method === "mcp.connect" && p?.url) {
         const norm = normalizeUrl(String(p.url));
         const rowId = findServerRowForEvent(s.mcp_servers, signIn, p, normalizeUrl);
@@ -482,17 +527,14 @@
               delete expanded[rowId];
               expanded[p.server_id] = true;
             }
-            void store
-              .syncSavedServer(String(p.server_id), normalizeUrl)
-              .then(() => Promise.all([refreshState(), loadSecrets(), store.loadTools().catch(() => {})]))
-              .then(() => loadCatalog());
+            scheduleRefresh({ syncServerId: String(p.server_id), state: true, secrets: true, tools: true, catalog: true });
           } else {
-            void refreshConnections();
+            scheduleRefresh({ settings: true, state: true, secrets: true, tools: true, catalog: true });
           }
           store.flash(`Connected ${p.name || p.host || "server"}`);
         } else if (p.state === "cancelled") {
           delete liveConnect[norm];
-          void loadCatalog();
+          scheduleRefresh({ catalog: true });
         } else {
           liveConnect[norm] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
         }
@@ -512,21 +554,23 @@
           else liveConnect[normalizeUrl(srv.url)] = { state: String(p.state), detail: p.detail, connect_id: p.connect_id };
         }
         if (p.state === "done") {
-          void loadSecrets();
-          void loadCatalog();
+          scheduleRefresh({ secrets: true, catalog: true });
         }
       }
       if (method === "settings.changed") {
-        void loadSecrets();
-        void loadCatalog();
+        scheduleRefresh({ secrets: true, catalog: true });
       }
       if (method === "mcp.connected" || method === "mcp.error" || method === "mcp.tools_changed") {
-        void Promise.all([refreshState(), store.loadTools().catch(() => {})]).then(() => loadCatalog());
+        scheduleRefresh({ state: true, tools: true, catalog: true });
       }
       if (method === "mcp.icon") {
-        void refreshState();
+        scheduleRefresh({ state: true });
       }
     });
+    return () => {
+      eventRefresh.cancel();
+      stop();
+    };
   });
 </script>
 

@@ -340,3 +340,55 @@ export function applyConnectReply(
     [rowId]: { state: initialState, ...(connectId ? { connect_id: connectId } : {}) },
   };
 }
+
+/** Share one in-flight run across concurrent callers; extra wishes cause at most one trailing run.
+ * Errors never block later calls. */
+export function createCoalescedLoader(run: () => Promise<void>): () => Promise<void> {
+  let active: Promise<void> | null = null;
+  let again = false;
+
+  const pump = async (): Promise<void> => {
+    do {
+      again = false;
+      try {
+        await run();
+      } catch {
+        // Keep the loader usable after a failure; callers handle errors inside `run`.
+      }
+    } while (again);
+  };
+
+  return () => {
+    if (active) {
+      again = true;
+      return active;
+    }
+    active = pump().finally(() => {
+      active = null;
+    });
+    return active;
+  };
+}
+
+/** Collapse bursts of events into one trailing callback. */
+export function createDebouncedAction(
+  run: () => void,
+  delayMs: number,
+): { schedule: () => void; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    schedule(): void {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        run();
+      }, delayMs);
+    },
+    cancel(): void {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    },
+  };
+}

@@ -15,6 +15,8 @@ const {
   needsRemoteConfirm,
   applyConnectReply,
   applySignInEvent,
+  createCoalescedLoader,
+  createDebouncedAction,
   remoteHostOf,
   serverMode,
   serverStatus,
@@ -302,5 +304,45 @@ let raceStates: Record<string, { state: string; detail?: string; connect_id?: st
 raceStates = applySignInEvent(raceStates, "row-draft-1", { state: "failed", detail: "port busy", connect_id: "cid-99" });
 raceStates = applyConnectReply(raceStates, "row-draft-1", "waiting", "cid-99");
 eq(raceStates["row-draft-1"], { state: "failed", detail: "port busy", connect_id: "cid-99" }, "late RPC reply does not overwrite failed");
+
+// Coalesced loader: many concurrent calls collapse into at most 2 runs; last wish never lost; errors never block
+let runs = 0;
+let releaseFirst!: () => void;
+let firstStarted!: () => void;
+const waitFirst = new Promise<void>((r) => (firstStarted = r));
+const coalesced = createCoalescedLoader(async () => {
+  runs += 1;
+  if (runs === 1) {
+    firstStarted();
+    await new Promise<void>((r) => (releaseFirst = r));
+  }
+  if (runs === 2) {
+    throw new Error("boom");
+  }
+});
+const p1 = coalesced();
+await waitFirst;
+const p2 = coalesced();
+const p3 = coalesced();
+const p4 = coalesced();
+releaseFirst();
+await Promise.allSettled([p1, p2, p3, p4]);
+eq(runs, 2, "4 concurrent wishes run at most 2 times (in-flight + 1 trailing)");
+// Error on run 2 must not block run 3
+await coalesced();
+eq(runs, 3, "loader keeps working after an error");
+
+// Debounced action collapses bursts into one call
+let fired = 0;
+const debounced = createDebouncedAction(() => {
+  fired += 1;
+}, 30);
+for (let i = 0; i < 10; i++) debounced.schedule();
+await new Promise((r) => setTimeout(r, 80));
+eq(fired, 1, "10 rapid events trigger 1 refresh");
+debounced.schedule();
+debounced.cancel();
+await new Promise((r) => setTimeout(r, 60));
+eq(fired, 1, "cancel prevents pending refresh");
 
 console.log("mcpLogic: all tests passed");
