@@ -598,21 +598,25 @@ class BrowserRunner:
         page.on("dialog", self._dialog)
         page.on("download", self._download)
 
+    def _hidden(self, text: str, page: Page | None) -> str:
+        """``text`` of a page that may not be the one SPA works on: another tab, or one behind."""
+        urls = (page.url, *(f.url for f in page.frames)) if page else ()
+        return self.veil.hide(text, *urls)
+
     def _dialog(self, dialog: Dialog) -> None:
         task = self.session.task_running
+        said = self._hidden(dialog.message, dialog.page)
         if dialog.type == "alert" or self.accept_next_dialog:
             self.accept_next_dialog = False
             dialog.accept()
             if task:
-                self.notes.append(
-                    f'The page showed a {dialog.type}: "{dialog.message}". SPA accepted it.'
-                )
+                self.notes.append(f'The page showed a {dialog.type}: "{said}". SPA accepted it.')
         else:
             dialog.dismiss()
             if task:
                 self.last_dismissed = dialog.message
                 self.notes.append(
-                    f'The page asked: "{dialog.message}". SPA dismissed it. If the request '
+                    f'The page asked: "{said}". SPA dismissed it. If the request '
                     "needs it, click again with accept_dialog true."
                 )
 
@@ -620,14 +624,14 @@ class BrowserRunner:
         by = "spa" if self.session.task_running else "user"
         folder = self.downloads()
         name = Path(download.suggested_filename).name or "download"
-        shown = self.veil.hide(name, *self.addresses())  # for the log; the file keeps its name
+        shown = self._hidden(name, download.page)  # what is said; the file keeps its name
         entry = {"by": by, "site": host_of(download.url), "file": shown}
         allowed = [Path(f) for f in self.allowed_folders()]
         if by == "spa" and not any(is_inside(normalize(str(folder)), f) for f in allowed):
             download.cancel()
             self.on_download({**entry, "saved": False})
             self.notes.append(
-                f"The page started a download of {name}. SPA stopped it: the Downloads folder "
+                f"The page started a download of {shown}. SPA stopped it: the Downloads folder "
                 "is not an allowed folder. Use download_file with the link."
             )
             return
@@ -636,7 +640,7 @@ class BrowserRunner:
         while target.exists():
             target, i = folder / f"{stem} ({i}){suffix}", i + 1
         download.save_as(target)
-        saved = self.veil.hide(target.name, *self.addresses())
+        saved = self._hidden(target.name, download.page)
         self.on_download({**entry, "file": saved, "saved": True})
         if by == "spa":
-            self.notes.append(f"The page downloaded {target}.")
+            self.notes.append(f"The page downloaded {folder / saved}.")

@@ -75,6 +75,24 @@ def test_a_profile_never_prints_its_values(store: WebProfileStore) -> None:
     assert "Doe" not in repr(saved) and "Medium" not in repr(saved)
 
 
+def test_a_file_in_use_for_a_moment_is_saved_all_the_same(
+    store: WebProfileStore, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.save({"city": "Riverton"}, {})
+    real, tries = Path.replace, []
+
+    def replace(self: Path, target: Path) -> Path:
+        tries.append(target)
+        if len(tries) < 3:
+            raise PermissionError(13, "in use")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    monkeypatch.setattr("spa_core.config.store.time.sleep", lambda _: None)
+    store.save({"city": "Lakeside"}, {})
+    assert len(tries) == 3 and path.exists() and store.get().details == {"city": "Lakeside"}
+
+
 def test_details_are_the_ones_the_page_shows() -> None:
     assert len(DETAILS) == len(set(DETAILS)) == 15 and MAX_ANSWERS == 20
     assert WebProfile({}, {}, "x").details == {}

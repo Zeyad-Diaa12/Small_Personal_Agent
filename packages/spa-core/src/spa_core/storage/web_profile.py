@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from spa_core.config import replace_file
 from spa_core.shared.labels import clean, plain, squash, words_of
 from spa_core.storage.secrets import protect, unprotect
 
@@ -144,7 +145,7 @@ class WebProfileStore:
                 part.write(blob)
                 part.flush()
                 os.fsync(part.fileno())
-            self._part.replace(self._path)
+            replace_file(self._part, self._path)
         finally:
             self._part.unlink(missing_ok=True)
 

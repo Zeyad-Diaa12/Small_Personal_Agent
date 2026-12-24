@@ -608,6 +608,61 @@ def test_a_button_is_still_judged_by_what_the_page_calls_it(desk: Desk) -> None:
     assert "Filled" in desk.do("browser_fill", fields={"Reason": "Moving"})
 
 
+@pytest.fixture
+def behind(desk: Desk) -> Iterator[Desk]:
+    """A page that got the user's postcode, and a page of another site opened after it."""
+    desk.open(
+        "<label>Postcode <input id=p></label><a id=a href='data:text/plain,hi'>Get</a>"
+        "<script>name = 'first'</script>"
+    )
+    desk.do("browser_fill_profile")
+    desk.js("document.title = 'Near ' + p.value; history.replaceState(0, '', '?near=' + p.value)")
+    desk.site.pages["/news"] = "<title>News</title><p>Today</p>"
+    elsewhere = desk.site.url.replace("127.0.0.1", "localhost") + "/news"
+    desk.do("browser_open", url=elsewhere, new_tab=True)
+    yield desk
+    _in_first(desk, "name = ''; location = 'about:blank'")
+
+
+def _in_first(desk: Desk, script: str) -> None:
+    def run(ctx: Any) -> None:
+        next(p for p in ctx.pages if p.evaluate("name") == "first").evaluate(script)
+
+    desk.session.call(run)
+
+
+def test_the_list_of_tabs_hides_each_with_its_own_address(behind: Desk) -> None:
+    out = behind.do("browser_tabs", action="list")
+    assert "Near (your postcode)" in out and "near=(your postcode)" in out and "News" in out
+    behind.quiet()
+
+
+def test_a_dialog_of_a_page_behind_says_no_value(behind: Desk) -> None:
+    behind.session.task_running = True
+    _in_first(behind, "setTimeout(() => confirm('Send it to ' + p.value + '?'), 50)")
+    assert "Send it to (your postcode)?" in behind.do("browser_wait", seconds=1)
+    behind.quiet()
+
+
+def test_a_download_of_a_page_behind_says_no_value(behind: Desk) -> None:
+    behind.session.task_running = True
+    _in_first(behind, "a.download = `Shops near ${p.value}.txt`; setTimeout(() => a.click(), 50)")
+    out = behind.do("browser_wait", seconds=1.5)
+    assert behind.downloads and "Shops near (your postcode)" in out
+    behind.quiet()
+
+
+@pytest.mark.parametrize(
+    "name", ["(your email)", "(your%20email)", "(your+email)", "%28Your%20email%29"]
+)
+def test_an_address_with_a_name_in_place_of_a_detail_is_not_opened(desk: Desk, name: str) -> None:
+    desk.open("<p>Hello</p>")
+    with pytest.raises(ToolFailed, match="link or button") as failed:
+        desk.do("browser_open", url=f"{desk.site.url}/copied?mail={name}")
+    assert failed.value.kind == "INVALID_ARGS"
+    assert not any("/copied" in asked for asked in desk.site.asked)
+
+
 def test_a_download_named_after_the_user_is_logged_without_the_name(desk: Desk) -> None:
     name = quote(SAVED["email"])
     page = desk.open(f'<a href="data:text/plain,hi" download="{name.replace("%40", "@")}">Get</a>')

@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote_plus, urljoin, urlparse
 
 from playwright.sync_api import BrowserContext, Error, Page
 
@@ -58,6 +58,12 @@ def navigation_tools(
         if urlparse(url).scheme not in ("http", "https"):
             raise ToolFailed(
                 "Error: SPA's browser opens http and https addresses only.", kind="INVALID_ARGS"
+            )
+        if b.veil.names_in(url, unquote_plus(url)):
+            raise ToolFailed(
+                "Error: this address has a name in place of one of the user's details, so it "
+                "leads nowhere. Use the link or button on the page instead.",
+                kind="INVALID_ARGS",
             )
         return url
 
@@ -145,7 +151,11 @@ def navigation_tools(
         action = str(a.get("action", "list"))
         if action == "list":
             listed = b.session.tabs()
-            tabs = (f"[tab {i}] {title} - {redact(url)}" for i, title, url in listed)
+            # Each with its own address: a plain word is hidden only on the site that got it.
+            tabs = (
+                f"[tab {i}] {b.veil.whole(title, url)} - {b.veil.hide(redact(url), url)}"
+                for i, title, url in listed
+            )
             return shield("\n".join(tabs)) or "No tabs."
 
         def act(page: Page) -> str | None:
