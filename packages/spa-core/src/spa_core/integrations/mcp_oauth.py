@@ -186,8 +186,9 @@ class SecretTokenStorage:
         token may still list a server's tools, so it must not read as signed in."""
         if tokens is not None:
             with contextlib.suppress(SecretsUnavailable, OSError):
-                unchanged = {self._prefix + "tokens": tokens}
-                self._secrets.replace_if(unchanged, {self._prefix + "ended": "yes"})
+                self._secrets.replace_if(
+                    {self._prefix + "tokens": tokens}, {self._prefix + "ended": "yes"}
+                )
 
     def ended(self) -> bool:
         return self._secrets.get(self._prefix + "ended") is not None
