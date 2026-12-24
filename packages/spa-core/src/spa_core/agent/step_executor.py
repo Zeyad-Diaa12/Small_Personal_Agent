@@ -10,6 +10,7 @@ Every tool call goes through one unbypassable sequence:
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from collections.abc import Callable
@@ -22,7 +23,13 @@ from spa_model import ToolCall
 from spa_core.agent.approvals import action_digest
 from spa_core.agent.ending import NOT_RUN
 from spa_core.agent.guards import CircuitBreaker, LoopGuard
-from spa_core.agent.recovery import RecoveryAdvisor, classify_error, is_outage
+from spa_core.agent.recovery import (
+    RecoveryAdvisor,
+    classify_error,
+    is_outage,
+    may_read_again,
+    tried_twice,
+)
 from spa_core.agent.service_task import discovery
 from spa_core.agent.state import (
     Action,
@@ -59,6 +66,7 @@ from spa_core.tools.base import (
 from spa_core.tools.changes import recording
 
 TARGET_CHARS = 60
+READ_AGAIN_S = 1.0  # the short wait before a failed read is tried once more (ADR-0075)
 
 
 def shielded(result: str) -> str:
@@ -312,8 +320,9 @@ class StepExecutor:
             return duplicate
 
         traced = len(task.steps) if task else 0
+        tries: list[bool] = []  # one entry once the tool ran a second time
         result = self._checked(
-            call, tool, args, s, breaker_key, session=session, task=task, guard=guard
+            call, tool, args, s, breaker_key, session=session, task=task, guard=guard, tries=tries
         )
         last_step = task.steps[-1] if task is not None and len(task.steps) > traced else None
         succeeded = last_step is not None and last_step.ok
@@ -325,7 +334,44 @@ class StepExecutor:
         if succeeded and not observation:
             guard.after_change(selection)
         guard.record_call_result(call, result, observation=observation)
-        return result
+        return tried_twice(result, succeeded) if tries else result
+
+    def _run_tool(
+        self,
+        tool: Tool,
+        args: dict[str, Any],
+        s: Settings,
+        task: TaskRun | None,
+        tries: list[bool],
+    ) -> str:
+        """``tool.run``, and once more after a short wait when a read of SPA's own failed in a way
+        that is safe to repeat (ADR-0075). The call keeps its approval and its arguments; the
+        second try is a step of the task. Stop or the time limit ends it with the first failure."""
+        again = copy.deepcopy(args)
+        try:
+            return tool.run(args)
+        except ToolFailed as first:
+            no_step_left = task is not None and task.info["steps"] >= s.max_steps
+            if no_step_left or not may_read_again(tool, first):
+                raise
+            try:
+                self._checkpoint()
+                self._say_again(tool, task)
+                time.sleep(READ_AGAIN_S)
+                self._checkpoint()
+            except (Cancelled, OutOfTime):
+                raise first from None  # the step is settled; the next check ends the task
+            tries.append(True)
+            return tool.run(again)
+
+    def _say_again(self, tool: Tool, task: TaskRun | None) -> None:
+        """Count, log and show the second try."""
+        if task is not None:
+            task.info["steps"] += 1
+        task_id = task.id if task is not None else None
+        self._audit.write("repair", task_id=task_id, repair="read_again", tool=tool.name)
+        said = f"Trying again: {tool.name} did not work the first time."
+        self._emit_task("agent.message", {"text": said, "intermediate": True})
 
     def _checked(
         self,
@@ -338,6 +384,7 @@ class StepExecutor:
         session: SessionState,
         task: TaskRun | None,
         guard: LoopGuard,
+        tries: list[bool],
     ) -> str:
         """The policy check, approval card if needed, and guarded execution."""
         task_id = task.id if task is not None else None
@@ -535,9 +582,9 @@ class StepExecutor:
                     result = instead
                 elif task is not None:
                     with recording(task.journal):  # file changes, for Undo task (ADR-0045)
-                        result = tool.run(args)
+                        result = self._run_tool(tool, args, s, task, tries)
                 else:
-                    result = tool.run(args)
+                    result = self._run_tool(tool, args, s, None, tries)
             except NeedsUser as need:
                 result = self._wait_for_user(need)
                 verified = False  # Continue is not evidence that the intended action succeeded.

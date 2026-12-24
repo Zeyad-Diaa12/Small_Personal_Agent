@@ -13,7 +13,13 @@ from dataclasses import dataclass
 
 from spa_core.shared.text import shield
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import ErrorKind
+from spa_core.tools.base import (
+    EffectUnknown,
+    ErrorKind,
+    Tool,
+    ToolFailed,
+    ToolText,
+)
 
 _RULES: tuple[tuple[ErrorKind, re.Pattern[str], str], ...] = (
     (
@@ -245,6 +251,36 @@ def is_outage(category: str, error_text: str) -> bool:
         return False
     return category == "EXTERNAL_RATE_OR_BLOCK" or error_text.startswith(
         ("Error: Connection", "Error: Timeout")
+    )
+
+
+# ---- a second try (ADR-0075) -------------------------------------------------------------------
+TRIED_TWICE = "[SPA tried this twice.]"
+
+
+def may_read_again(tool: Tool, failure: ToolFailed) -> bool:
+    """Only a read that SPA's own tool marked as safe to repeat. What may have happened is never
+    done again, and a connected server's word never leads to a repeat."""
+    return (
+        failure.retry == "read"
+        and not isinstance(failure, EffectUnknown)
+        and not tool.server_identity
+    )
+
+
+def tried_twice(result: str, ok: bool) -> str:
+    """``result`` saying that SPA ran the read twice: first on a success, so that cutting a long
+    text keeps it, and last on a failure, whose first line the loop guards tell apart."""
+    text = f"{TRIED_TWICE}\n{result}" if ok else f"{result}\n{TRIED_TWICE}"
+    if not isinstance(result, ToolText):
+        return text
+    return ToolText(
+        text,
+        result.images,
+        confirmed=result.confirmed,
+        sent=result.sent,
+        window=result.window,
+        entered=result.entered,
     )
 
 

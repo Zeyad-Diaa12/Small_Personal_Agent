@@ -734,7 +734,8 @@ class Agent:
     def _run_steps(self, turn: TurnState) -> Answered:
         """Steps until one of them ends the task; ``OutOfSteps`` when the work stops early."""
         most = turn.settings.max_steps
-        for number in range(1, most + 1):
+        # The count is the task's own, since a repair takes a step too (ADR-0075).
+        while (number := turn.run.info["steps"] + 1) <= most:
             step = self.prepare_step(turn, number)
             reply = self.ask_model(turn, step)
             if isinstance(reply, NextStep):
@@ -808,7 +809,7 @@ class Agent:
         turn.ladder.spend(step.think_tokens)
         self._checkpoint()
         if (
-            step.number < turn.settings.max_steps
+            run.info["steps"] < turn.settings.max_steps
             and not run.rejected
             and not any(t.commit or t.may_have_sent for t in run.steps)
         ):
@@ -886,7 +887,7 @@ class Agent:
             turn.nudged = True
             self._audit.write("cannot_nudge", task_id=run.id)
             return CANNOT_NUDGE
-        if self._has_room(turn, step):
+        if self._has_room(turn):
             hook = judge.finish_hook(
                 run, turn.done, tuple(step.tools), turn.request, answer, turn.fired_hooks
             )
@@ -898,9 +899,9 @@ class Agent:
         return ""
 
     @staticmethod
-    def _has_room(turn: TurnState, step: ModelStep) -> bool:
+    def _has_room(turn: TurnState) -> bool:
         """Whether the task may still take a step and call a tool after this one."""
-        return step.number < turn.settings.max_steps and turn.guard.calls_left > 0
+        return turn.run.info["steps"] < turn.settings.max_steps and turn.guard.calls_left > 0
 
     def run_calls(
         self, turn: TurnState, step: ModelStep, response: ModelResponse
@@ -1195,7 +1196,7 @@ class Agent:
             error_ev = judge.unresolved_error_chance(turn.model, said, done, changes, answer)
             self._checkpoint()
         run.doubted = judge.evidence_doubted(chance, threshold, error_evidence=error_ev)
-        room = not turn.retried and self._has_room(turn, step)
+        room = not turn.retried and self._has_room(turn)
         retry = run.doubted and room and judge.may_retry(run, self._session.tainted)
         audit_extra = {"p_error_evidence": round(error_ev, 3)} if error_ev is not None else {}
         self._audit.write(
