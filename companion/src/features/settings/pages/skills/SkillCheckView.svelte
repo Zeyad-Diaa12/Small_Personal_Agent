@@ -88,11 +88,7 @@
       <div class="chips">
         <span class="chip" class:dark={imported}>{imported ? "imported" : "yours"}</span>
         {#if imported}
-          {#if error && refusedCount > 0}
-    <p class="note err action-err" role="alert">{error}</p>
-  {/if}
-
-  {#if changedSince}
+          {#if changedSince}
             <span class="chip warn">Changed since you trusted it</span>
           {:else if trusted}
             <span class="chip ok">Trusted</span>
