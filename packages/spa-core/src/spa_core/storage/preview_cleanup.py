@@ -86,7 +86,7 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
                 # SPA's own browser profiles, one per browser the user may choose (ADR-0042):
                 # the user's sign-ins and cookies.
                 names = (
-                    "config.json", "secrets.bin", "skills",
+                    "config.json", "secrets.bin", "web_profile.bin", "web_profile.tmp", "skills",
                     "browser", "browser-chrome", "browser-brave",
                 )  # fmt: skip
                 files += [folder / name for name in names]

@@ -64,6 +64,7 @@ from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_sto
 from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
 from spa_core.storage.watches import WatchStore, canonical_hash
+from spa_core.storage.web_profile import open_web_profile
 from spa_core.tools import builtin_tools
 from spa_core.tools.base import Tool, ToolFailed
 from spa_core.tools.builtin.browser import browser_tools
@@ -90,6 +91,7 @@ class Application:
         self.server.on_auth_failure = lambda r: self.audit.write("auth_failed", reason=r)
         self.secrets = self._open_secrets(folder)
         self.audit.mask = self.secrets.mask
+        self.web_profile = open_web_profile(folder)
 
         self.downloads = Downloads()
         self.cloud = CloudModels(self.secrets, self.audit)

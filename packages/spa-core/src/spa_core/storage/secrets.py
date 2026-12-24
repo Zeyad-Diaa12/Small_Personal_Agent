@@ -173,12 +173,12 @@ class DpapiSecretStore(SecretStore):
         super().__init__()
         self._path = path
         if path.exists():
-            data = json.loads(_unprotect(path.read_bytes()).decode("utf-8"))
+            data = json.loads(unprotect(path.read_bytes()).decode("utf-8"))
             self._values = {str(k): str(v) for k, v in data.items()}
 
     def _save(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        blob = _protect(json.dumps(self._values).encode("utf-8"))
+        blob = protect(json.dumps(self._values).encode("utf-8"))
         tmp = self._path.with_suffix(".tmp")
         tmp.write_bytes(blob)
         replace_file(tmp, self._path)
@@ -199,6 +199,8 @@ def open_secret_store(folder: Path) -> SecretStore:
     return DpapiSecretStore(folder / "secrets.bin") if sys.platform == "win32" else NoSecretStore()
 
 
+ENTROPY = b"SPA secrets v1"
+
 if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
@@ -208,14 +210,13 @@ if sys.platform == "win32":
 
     _crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _ENTROPY = b"SPA secrets v1"
     _UI_FORBIDDEN = 0x1
 
-    def _call(fn: str, data: bytes) -> bytes:
+    def _call(fn: str, data: bytes, extra: bytes) -> bytes:
         source = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)),
                                               ctypes.POINTER(ctypes.c_char)))  # fmt: skip
-        entropy = _Blob(len(_ENTROPY), ctypes.cast(ctypes.create_string_buffer(_ENTROPY),
-                                                   ctypes.POINTER(ctypes.c_char)))  # fmt: skip
+        entropy = _Blob(len(extra), ctypes.cast(ctypes.create_string_buffer(extra),
+                                                ctypes.POINTER(ctypes.c_char)))  # fmt: skip
         out = _Blob()
         args = (ctypes.byref(source), None, ctypes.byref(entropy), None, None, _UI_FORBIDDEN)
         ok = getattr(_crypt32, fn)(*args, ctypes.byref(out))
@@ -226,16 +227,18 @@ if sys.platform == "win32":
         finally:
             _kernel32.LocalFree(out.pbData)
 
-    def _protect(data: bytes) -> bytes:
-        return _call("CryptProtectData", data)
+    def protect(data: bytes, entropy: bytes = ENTROPY) -> bytes:
+        """``data`` encrypted for the current Windows user. A file of its own ``entropy`` can't
+        be opened as another one of SPA's files."""
+        return _call("CryptProtectData", data, entropy)
 
-    def _unprotect(data: bytes) -> bytes:
-        return _call("CryptUnprotectData", data)
+    def unprotect(data: bytes, entropy: bytes = ENTROPY) -> bytes:
+        return _call("CryptUnprotectData", data, entropy)
 
 else:
 
-    def _protect(data: bytes) -> bytes:
+    def protect(data: bytes, entropy: bytes = ENTROPY) -> bytes:
         raise SecretsUnavailable("no secret store on this system")
 
-    def _unprotect(data: bytes) -> bytes:
+    def unprotect(data: bytes, entropy: bytes = ENTROPY) -> bytes:
         raise SecretsUnavailable("no secret store on this system")

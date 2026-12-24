@@ -9,4 +9,5 @@ for recall, ADR-0034, the file changes of their tasks for Undo task, ADR-0045, a
 running task until its end is saved, ADR-0075), all local (ADR-0018), and the secrets the user gives MCP servers
 (`secrets.py`): keys, headers, sign-in tokens and the client secret of the user's own app,
 encrypted for the Windows user and never shown again (ADR-0031, ADR-0078), and the user's skills (`skills.py`): folders with a `SKILL.md`, changed
-only from Settings (ADR-0032).
+only from Settings (ADR-0032). The agent profile (`web_profile.py`, ADR-0077) has an encrypted file
+of its own: the details SPA fills into websites, which only the user changes and no tool reads.
