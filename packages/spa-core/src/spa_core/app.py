@@ -349,6 +349,8 @@ class Application:
             mcp_access_lock=self.settings_lock,
             mcp_reconnect=self.mcp_service.reconnect_for_poll,
             mcp_catalog_known=lambda identity: identity in self.mcp.known_catalogs,
+            mcp_signed_out=lambda name: self.mcp.status.get(name, {}).get("state") == "sign_in",
+            mcp_credentials=lambda server: self.mcp.credential_generation(server),
             mask=lambda text: self.secrets.mask(text),
             profile_values=self._profile_values,
             on_item=lambda watch, item: self.proactive.act(watch, item),

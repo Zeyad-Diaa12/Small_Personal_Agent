@@ -3,23 +3,30 @@ service in a typed error, is sent at most once, and the task ends with its work 
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import anyio
 import httpx2
 import pytest
+from spa_core.app import Application
 from spa_core.config import McpServerSettings
 from spa_core.integrations import mcp_oauth
-from spa_core.integrations.mcp import McpManager
+from spa_core.integrations.mcp import McpManager, McpPollingContract
+from spa_core.integrations.win32_system import PowerStatus
 from spa_core.storage.secrets import SecretStore
+from spa_core.storage.watches import canonical_hash
 from spa_core.tools.base import SignInEnded
 from spa_model import ModelResponse, ToolCall
 
 from .test_mcp_own_app import SERVER_ID, Connected
-from .vendor_server import Vendor
+from .vendor_server import Vendor, browse
 
+NOW = datetime(2026, 12, 12, 12, tzinfo=UTC)
 KEY = "Bearer sample-key"
 
 
@@ -182,3 +189,128 @@ def test_a_task_ends_when_the_sign_in_cannot_be_renewed(vendor: Vendor, harness:
         assert "task.completed" not in h.methods() and vendor.calls == 1
     finally:
         made.manager.stop()
+
+
+# ---- a watch -----------------------------------------------------------------------------
+@pytest.fixture
+def watching(
+    vendor: Vendor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Application]:
+    vendor.registers = True
+    data = tmp_path / "app-data"
+    monkeypatch.setenv("SPA_DATA_DIR", str(data))
+    app = Application(data)
+    app.settings.proactivity_level = "suggest"
+    app.settings.quiet_hours_enabled = False
+    app.settings.mcp_servers = [
+        McpServerSettings(id=SERVER_ID, name="vendor", url=vendor.url, auth="oauth")
+    ]
+    monkeypatch.setattr(app.watches, "_power", PowerStatus)
+    monkeypatch.setattr(app.watches, "_focus_busy", lambda: "")
+    monkeypatch.setattr(app, "_start_mcp", lambda: None)
+    try:
+        app.mcp.sign_in(app.settings.mcp_servers[0], browse, timeout=10)
+        app.mcp.start(app.settings.mcp_servers)
+        yield app
+    finally:
+        app.mcp.stop()
+        app.watches.stop()
+        app.watch_store.close()
+        app.memory.close()
+
+
+def _watch(app: Application) -> dict[str, Any]:
+    """A watch that may read the service's feed, approved as the user would."""
+    [tool] = app.mcp.tools
+    contract = McpPollingContract(
+        tool.server_identity,
+        tool.remote_name,
+        canonical_hash(tool.spec.input_schema),
+        "Sample account",
+    )
+    app.mcp._polling_contracts[(tool.server_identity, tool.remote_name)] = contract
+    app.mcp.start(app.settings.mcp_servers)
+    [tool] = app.mcp.tools
+    return app.server._handlers["watches.create"](
+        {
+            "kind": "mcp",
+            "target": {"tool": tool.permission_key, "arguments": {"text": "news"}},
+            "grant_mcp_read": True,
+        }
+    )["watch"]
+
+
+def _runs(app: Application, count: int, start: int = 1) -> None:
+    for hour in range(start, start + count):
+        app.watches.tick(NOW + timedelta(hours=hour))
+
+
+def _sign_in_notices(app: Application) -> list[dict[str, Any]]:
+    return [
+        item
+        for item in app.watches.inbox()["items"]
+        if item["evidence"].get("outcome") == "sign_in"
+    ]
+
+
+def test_watches_that_meet_an_ended_sign_in_leave_one_notice(
+    vendor: Vendor, watching: Application
+) -> None:
+    app = watching
+    first = _watch(app)
+    second = _watch(app)
+    app.watches.tick(NOW)  # the baseline
+    assert _sign_in_notices(app) == []
+    vendor.tokens.clear()
+    vendor.reject_token = True
+
+    _runs(app, 3)
+
+    [notice] = _sign_in_notices(app)
+    assert notice["title"] == "vendor needs you to sign in again"
+    assert notice["evidence"]["reconnect"] == {"server_id": SERVER_ID, "name": "vendor"}
+    assert first["name"] in notice["summary"] or second["name"] in notice["summary"]
+    assert "sample" not in json.dumps(notice)
+    assert app.watch_store.list_read_grants(), "the watches keep their reviewed access"
+    audit = [e for e in app.audit.tail() if e["kind"] == "watch_tick_failed"]
+    assert audit == [], "the run ends on its own, not in the worker's catch-all"
+
+
+def test_a_watch_whose_service_was_already_signed_out_says_so_once(
+    vendor: Vendor, watching: Application
+) -> None:
+    """The connection was closed first (by a task, or at start): the watch finds no tool."""
+    app = watching
+    _watch(app)
+    app.watches.tick(NOW)
+    vendor.tokens.clear()
+    vendor.reject_token = True
+    app.mcp.stop()
+    app.mcp.start(app.settings.mcp_servers)
+    assert _status(app.mcp, "vendor", "sign_in") == "sign_in"
+
+    _runs(app, 3)
+
+    assert len(_sign_in_notices(app)) == 1
+
+
+def test_a_watch_of_a_refused_key_says_to_check_it(vendor: Vendor, watching: Application) -> None:
+    app = watching
+    app.mcp.stop()
+    vendor.tokens.add(KEY.removeprefix("Bearer "))
+    server = McpServerSettings(
+        id="s-keyed", name="keyed", url=vendor.url, header_keys=["Authorization"]
+    )
+    app.secrets.set("mcp/s-keyed/header/Authorization", KEY)
+    app.settings.mcp_servers = [server]
+    app.mcp.start(app.settings.mcp_servers)
+    _watch(app)
+    app.watches.tick(NOW)
+    vendor.on_call = "401"
+
+    _runs(app, 3)
+
+    [notice] = _sign_in_notices(app)
+    assert notice["title"] == "keyed did not accept its key"
+    assert notice["evidence"]["key"] is True
+    assert "sample" not in json.dumps(notice)

@@ -33,7 +33,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from spa_core.agent.proactive import first_file_evidence, validate_routine
-from spa_core.config import Settings
+from spa_core.config import McpServerSettings, Settings
 from spa_core.integrations.mcp import McpPollingOperation, display_tool_name
 from spa_core.integrations.win32_system import (
     FocusState,
@@ -77,7 +77,7 @@ from spa_core.storage.watches import (
     WatchStore,
     canonical_hash,
 )
-from spa_core.tools.base import Tool, ToolFailed
+from spa_core.tools.base import SignInEnded, Tool, ToolFailed
 
 LEVELS = ("off", "notice", "suggest", "act")
 KINDS = ("time", "folder", "page", "mcp", "spa")
@@ -201,6 +201,8 @@ class WatchService:
         mcp_access_lock: Any = None,
         mcp_reconnect: Callable[[], None] = lambda: None,
         mcp_catalog_known: Callable[[str], bool] = lambda identity: False,
+        mcp_signed_out: Callable[[str], bool] = lambda name: False,
+        mcp_credentials: Callable[[McpServerSettings], str] = lambda server: "",
         mask: Callable[[str], str] = lambda text: text,
         profile_values: Callable[[], tuple[str, ...]] = tuple,
         power: Callable[[], PowerStatus] = power_status,
@@ -233,6 +235,8 @@ class WatchService:
         self._mcp_tools = mcp_tools
         self._mcp_reconnect = mcp_reconnect
         self._mcp_catalog_known = mcp_catalog_known
+        self._mcp_signed_out = mcp_signed_out
+        self._mcp_credentials = mcp_credentials
         self._mcp_access_lock = mcp_access_lock or threading.RLock()
         self._clock = clock
         self._tick_s = max(0.05, tick_s)
@@ -751,16 +755,21 @@ class WatchService:
         except TargetRefused as exc:
             self._hold(watch, "target_not_allowed", self._mask(str(exc)))
             return None
-        except McpUnavailable:
+        except McpUnavailable as exc:
             errors = int(state.get("error_count") or 0) + 1
             retry_s = min(self._interval(watch, power), 15 * (2 ** min(errors - 1, 6)))
+            tried: WatchStatePatch = {
+                "last_checked_at": _iso(now),
+                "next_check_at": _iso(now + timedelta(seconds=retry_s)),
+                "error_count": errors,
+            }
+            if need := self._sign_in_needed(watch, exc.__cause__):
+                with self._publish:
+                    if publishable():
+                        self._say_sign_in(watch, state, tried, now, *need)
+                return None  # connecting again would not help: only the user can
             self._store.update_state(
-                watch_id,
-                expected_revision=watch["revision"],
-                require_active=True,
-                last_checked_at=_iso(now),
-                next_check_at=_iso(now + timedelta(seconds=retry_s)),
-                error_count=errors,
+                watch_id, expected_revision=watch["revision"], require_active=True, **tried
             )
             if errors >= 3:
                 self._mcp_reconnect()
@@ -867,6 +876,68 @@ class WatchService:
         if pause_reason:
             self._emit_status(watch_id, "paused", pause_reason)
         return row, interrupt
+
+    def _sign_in_needed(
+        self, watch: dict[str, Any], cause: BaseException | None
+    ) -> tuple[McpServerSettings, bool] | None:
+        """The service a failed read waits on, when only the user can let SPA back in, and
+        whether it takes a key."""
+        servers = self._settings().mcp_servers
+        if isinstance(cause, SignInEnded):
+            found = next((s for s in servers if s.id == cause.server_id), None)
+            return None if found is None else (found, cause.key)
+        # The connection was closed before this read, so there is no tool to ask.
+        identity = next(
+            (
+                grant["server_identity"]
+                for grant in self._store.list_read_grants()
+                if grant["watch_id"] == watch["id"]
+            ),
+            None,
+        )
+        for server in servers:
+            if server.enabled and server.identity() == identity:
+                return (server, False) if self._mcp_signed_out(server.name) else None
+        return None
+
+    def _say_sign_in(
+        self,
+        watch: dict[str, Any],
+        state: dict[str, Any],
+        tried: WatchStatePatch,
+        now: datetime,
+        server: McpServerSettings,
+        key: bool,
+    ) -> None:
+        """One notice for a service that needs the user, however many watches and runs meet it,
+        until its sign-in or key is changed."""
+        name = str(clip_strings(server.name, 60))
+        item: NewItem = {
+            "fingerprint": canonical_hash("sign-in", server.id, self._mcp_credentials(server)),
+            "title": f"{name} did not accept its key"
+            if key
+            else f"{name} needs you to sign in again",
+            "summary": f"The watch “{watch['name']}” could not read it. "
+            + ("Check the key, " if key else "Sign in again, ")
+            + "then check the watch.",
+            "source_label": name,
+            "evidence": {
+                "outcome": "sign_in",
+                "reconnect": {"server_id": server.id, "name": name},
+                "key": key,
+            },
+        }
+        row = self._store.commit_check(
+            watch["id"],
+            watch["revision"],
+            # What the watch last saw stays: a notice about the sign-in is not a change.
+            state={**tried, "last_fingerprint": state.get("last_fingerprint")},
+            item=item,
+            once=True,
+        )
+        if row is not None:
+            self._audit.write("watch_notice", watch_id=watch["id"], item_id=row["id"])
+            self._present(watch, row, False, now)
 
     @staticmethod
     def _act_triggers(reading: Reading) -> list[tuple[str, dict[str, Any]]]:
