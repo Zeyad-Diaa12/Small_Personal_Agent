@@ -52,6 +52,7 @@ def _held(path: Path) -> Iterator[None]:
     """Another program has the file open and shares it with nobody."""
     import ctypes
 
+    assert sys.platform == "win32"  # the type checker runs on Linux too (CI)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.restype = ctypes.c_void_p
     handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0, None)

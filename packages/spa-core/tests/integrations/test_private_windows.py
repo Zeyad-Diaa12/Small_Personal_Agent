@@ -107,6 +107,7 @@ def test_a_process_alone_is_refused_when_one_of_its_windows_is_off_limits(
 def test_a_popup_belongs_to_the_window_that_opened_it(monkeypatch: pytest.MonkeyPatch) -> None:
     import ctypes
 
+    assert sys.platform == "win32"  # the type checker runs on Linux too (CI)
     monkeypatch.undo()  # the real windows, never shown
     user32 = ctypes.WinDLL("user32")
     user32.CreateWindowExW.restype = ctypes.c_void_p
