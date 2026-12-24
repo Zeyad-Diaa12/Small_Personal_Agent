@@ -19,7 +19,6 @@ from typing import Any
 
 from spa_model import (
     GenerationConfig,
-    Image,
     Message,
     ModelBackend,
     ModelResponse,
@@ -77,7 +76,6 @@ from spa_core.agent.state import (
 from spa_core.agent.state import (
     OutOfSteps,
     SessionState,
-    StepTrace,
     TaskRun,
 )
 from spa_core.agent.state import (
@@ -85,6 +83,7 @@ from spa_core.agent.state import (
 )
 from spa_core.agent.step_executor import StepExecutor
 from spa_core.agent.tool_finder import defer_large_catalog, tool_finder
+from spa_core.agent.turn import Answered, Batch, ModelStep, NextStep, TurnState
 from spa_core.config import Settings
 from spa_core.policy import READ_GRANT, Decision
 from spa_core.shared.intents import says_cannot
@@ -543,7 +542,18 @@ class Agent:
             raise RuntimeError("SPA reached the task time limit.")
 
     def _loop(self, run: TaskRun, text: str, attached: Attached | None = None) -> str:
-        attached = attached or Attached()
+        turn = self._open_turn(run, text, attached or Attached())
+        self._set_up(turn)
+        try:
+            ended = self._run_steps(turn)
+        except OutOfSteps as stop:
+            ended = self._last_answer(turn, stop)
+        self._finish(turn, ended.kept or ended.answer)
+        return ended.answer
+
+    def _open_turn(self, run: TaskRun, text: str, attached: Attached) -> TurnState:
+        """The task's shared state, from the open chat and the user's message. No model is needed
+        yet: the turn can already be saved with an answer."""
         pending_question = self._session.pending_question
         self._session.pending_question = None
         if (
@@ -553,454 +563,509 @@ class Agent:
             or not pending_question.continues(text)
         ):
             pending_question = None
-        active_selection = attached.selection or (
-            pending_question.selection if pending_question else None
-        )
+        selection = attached.selection or (pending_question.selection if pending_question else None)
         request = pending_question.request if pending_question else text
         if pending_question:
             run.discovery_request = request
         guide = (
             ServiceTask("", "", False, False)
             if run.initiator == "watch"
-            else ServiceTask(request, text, active_selection is not None, False)
+            else ServiceTask(request, text, selection is not None, False)
         )
         s = self._settings()
-        backend = self._backend()
-        if backend is None:
-            raise RuntimeError("The model is not ready yet. Check Settings > Model.")
-        config = GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None)
-        profile = self._memory.profile()
-        defaults = self._memory.defaults()
-        notes = self._notes(text)
-        can_see = image_ready(backend, s.model.sees_images())
-        base = system_prompt(
-            s if can_see else replace(s, model=replace(s.model, vision={})),
+        summary, history = compaction.split_summary(list(self._session.history))
+        return TurnState(
+            run=run,
+            text=text,
+            attached=attached,
+            settings=s,
+            config=GenerationConfig(max_tokens=s.model.max_tokens, temperature=0.2, seed=None),
+            guard=LoopGuard(s.max_steps),
+            guide=guide,
+            request=request,
+            selection=selection,
+            shown=text,
+            summary=summary,
+            history=history,
+            messages=[Message("user", text)],
+            asked_back=pending_question is not None,
+        )
+
+    def _set_up(self, turn: TurnState) -> None:
+        """Look the model up and put together what its first request holds."""
+        s = turn.settings
+        turn.backend = self._backend()
+        backend = turn.model
+        turn.profile = self._memory.profile()
+        turn.defaults = self._memory.defaults()
+        turn.notes = self._notes(turn.text)
+        turn.can_see = image_ready(backend, s.model.sees_images())
+        turn.base = system_prompt(
+            s if turn.can_see else replace(s, model=replace(s.model, vision={})),
             self._skills.catalog() if self._skills else None,
-            profile,
-            defaults,
+            turn.profile,
+            turn.defaults,
         )
         if s.computer_use or s.browser_use:
-            base += (
+            turn.base += (
                 "\nImage input enabled. Use only an image attached to this step."
-                if can_see
+                if turn.can_see
                 else "\nText-only session. Use numbered controls. Do not guess points."
             )
-        summary, history = compaction.split_summary(list(self._session.history))
-        instruction = text
         # Text bigger than one piece is kept aside and read on with read_more (ADR-0037).
-        fixed = len(base) + self._tool_room(summary, history)
-        piece = pieces.piece_size(
+        fixed = len(turn.base) + self._tool_room(turn.summary, turn.history)
+        turn.piece = pieces.piece_size(
             self._context.budget.chars(s.model.context, s.model.max_tokens) - fixed
         )
-        shown = self._session.pieces.shorten(text, piece, with_end=True)
-        # What was attached is named in the message, and so in the saved chat (ADR-0049).
-        live = {t.name: t for t in self._tools() if t.server_identity}
-        if run.initiator != "watch":
-            guide.bind(live)
-        if active_selection is not None:
-            self._session.tainted = True
-            self._session.private = True
-            if not guide.selected:
-                active_selection = None
-                attached = replace(attached, selection=None)
-        note = attached.note()
-        shown = shown + note if shown else note.lstrip("\n")
-        # The raw selection stays out of the saved user message (ADR-0059).
-        said = shown
-        if pending_question:
-            said = f"Original request: {request}\nClarification: {shown}"
-        if active_selection is not None:
-            # Cut to one piece, never kept aside for read_more: what that reads comes back as a
-            # tool result, which events, the audit log and the saved chat keep.
-            selection = active_selection
-            if len(selection.text) > piece:
-                selection = replace(selection, text=selection.text[:piece], cut=True)
-            said = f"{said}\n\n{selection.block()}"
-        # Which way the request probably goes, when the user turned that on (ADR-0054).
-        has_mcp = bool(live)
-        prefer_services = guide.prefer(live)
-        way = (
-            "connected"
-            if prefer_services
-            else (judge.route(backend, request, has_mcp=has_mcp) if s.routing else None)
-        )
-        if way:
-            self._audit.write("route", task_id=run.id, route=way)
-        lessons = self._lessons(text)
-        run.recalled_lessons = [int(ep["id"]) for ep in lessons if ep.get("id") is not None]
-        first = (
-            with_lessons(with_notes(said, notes), lessons)
-            + reply_language(text)
-            + ("" if prefer_services else default_note(text, defaults))
-            + (judge.hint(way) if way else "")
-        )
-        turn: list[Message] = [Message("user", first, images=attached.images)]
-        guard = LoopGuard(s.max_steps)
-        started = self._skills.started(text) if self._skills else None
+        first = self._first_message(turn)
+        turn.messages[0] = Message("user", first, images=turn.attached.images)
+        started = self._skills.started(turn.text) if self._skills else None
         if started:
-            turn += self._start_skill(started, run, guard)
-        latest: dict[str, str] = {}
-        recalled = False
-        nudged = False
-        fired_hooks: set[str] = set()
-        done: list[judge.Step] = []  # the task's tool calls, for the check at the end
-        retried = False
-        told_to_ask = False
-        emptied = False
-        ladder = EffortLadder(
+            turn.messages += self._start_skill(started, turn.run, turn.guard)
+        turn.ladder = EffortLadder(
             s.effort_mode,
             self._effort_profile(),
             supports_thinking=getattr(backend, "supports_thinking", False) is True,
             allow_step_up=self._step_up is not None,
         )
-        stepped_up: str | None = None
-        surface = "tools"
-        invalid_in_row = 0
-        try:
-            for step in range(1, s.max_steps + 1):
-                self._checkpoint()
-                run.info["steps"] = step
-                tools, specs = self._available_tools(summary, history, piece)
-                specs = guide.focus(tools, specs)
-                self._set_state("thinking")
-                self._event("agent.thinking", {"step": step})
-                summary = self._context.compact(
-                    backend, base, summary, history, turn, specs, list(self._session.skills_used)
-                )
-                if summary and not recalled:
-                    recalled = True
-                    hits = self._context.find_recall(instruction, history)
-                    found = recall.pick(hits, recall.AUTO_COUNT, recall.AUTO_CHARS)
-                    if found:
-                        self._context.emit_recalled(found, "auto", instruction)
-                        turn[0] = replace(
-                            turn[0], content=recall.with_recall(turn[0].content, found)
-                        )
-                system = self._context.system_message(base, summary)
-                self._context.fold_turn(system, history, turn, specs)
-                effort = ladder.decide(surface)
-                if effort.step_up and self._step_up is not None and stepped_up != effort.step_up:
-                    stepped_up = effort.step_up
-                    upgraded = self._step_up(effort.step_up)
-                    if upgraded is not None:
-                        backend = upgraded
-                        can_see = image_ready(backend, s.model.sees_images())
-                asked = self._context.think_room(effort.apply(config), system, history, turn, specs)
-                if effort.thinking and not asked.thinking:
-                    # Too little room left: say so, never show thinking that did not happen.
-                    effort = EffortDecision(reason=effort.reason, dropped="no_room")
-                self._tell_effort(run, step, surface, effort)
-                if not can_see or not self._settings().model.sees_images():
-                    self._context.expire_screenshot(turn)
-                response = self._reply(
-                    run,
-                    backend,
-                    system,
-                    history,
-                    turn,
-                    specs,
-                    asked,
-                    ladder,
-                    progress=judge.progress(done, run) + guide.note(tools),
-                )
-                seen = self._context.expire_screenshot(turn)
-                think_tokens = response.usage.reasoning_tokens
-                ladder.spend(think_tokens)
-                self._checkpoint()
-                if (
-                    step < s.max_steps
-                    and not run.rejected
-                    and not any(t.commit or t.may_have_sent for t in run.steps)
-                ):
-                    correction = guide.correction(response, tools, s.approval_mode == "auto")
-                    if correction:
-                        self._audit.write("clarification_avoided", task_id=run.id)
-                        # Do not add invented choices or an uncalled tool to the transcript.
-                        turn += [
-                            Message("assistant", "(Reconsidering.)"),
-                            Message("user", f"{judge.RETRY_START} {correction}"),
-                        ]
-                        continue
-                if not response.tool_calls:
-                    answer = response.text.strip()
-                    if specs and has_tool_markup(answer):
-                        invalid_in_row += 1
-                        if invalid_in_row >= 2:
-                            raise OutOfSteps(
-                                "the model wrote tool calls as text instead of calling tools",
-                                "Stopped because the model wrote tool calls as text instead of "
-                                "calling them.",
-                            )
-                        turn += [Message("assistant", answer), Message("user", MARKUP_NUDGE)]
-                        continue
-                    if not answer:
-                        # Once per task: a small model sometimes stops mid-task with nothing.
-                        if emptied:
-                            raise RuntimeError("The model returned no answer. Try again.")
-                        emptied = True
-                        self._audit.write("empty_reply", task_id=run.id)
-                        turn += [Message("assistant", "(no reply)"), Message("user", EMPTY_NUDGE)]
-                        continue
-                    # Not when it asks the user something back ("which file do you mean?").
-                    asks = answer.endswith(("?", "؟"))
-                    if tools and not nudged and len(turn) == 1 and not asks and says_cannot(answer):
-                        nudged = True
-                        self._audit.write("cannot_nudge", task_id=run.id)
-                        turn += [Message("assistant", answer), Message("user", CANNOT_NUDGE)]
-                        continue
-                    if step < s.max_steps and guard.calls_left > 0:
-                        hook = judge.finish_hook(
-                            run, done, tuple(tools), request, answer, fired_hooks
-                        )
-                        if hook is not None:
-                            hook_name, hook_note = hook
-                            fired_hooks.add(hook_name)
-                            self._audit.write(hook_name, task_id=run.id)
-                            turn += [Message("assistant", answer), Message("user", hook_note)]
-                            continue
-                    threshold = judge.doubt_below(backend) if s.outcome_check else None
-                    # A message with no text has no request to judge the work against.
-                    if (
-                        threshold is not None
-                        and done
-                        and text
-                        and (not judge.asks_user(answer) or judge.unresolved(done))
-                    ):
-                        room = not retried and step < s.max_steps and guard.calls_left > 0
-                        verdict = self._check(run, backend, done, answer, threshold, room)
-                        if verdict == "retry":
-                            retried = True
-                            ladder.note("outcome_retry")
-                            self._event(
-                                "agent.message",
-                                {"text": judge.checking(text), "intermediate": True},
-                            )
-                            note = judge.retry_note(text)
-                            turn += [Message("assistant", answer), Message("user", note)]
-                            continue
-                        if verdict == "unsure":
-                            answer += judge.unsure(text)
-                    if pending := judge.unresolved(done):
-                        run.doubted = True
-                        if pending.status == "unconfirmed" and not answer.endswith(
-                            judge.unsure(text)
-                        ):
-                            answer += judge.unsure(text)
-                        self._audit.write(
-                            "outcome_unconfirmed",
-                            task_id=run.id,
-                            tool=pending.tool,
-                            status=pending.status,
-                        )
-                    answer = judge.with_receipt_warning(run, text, answer)
-                    answer = judge.with_claim_warning(run, request, answer)
-                    if (
-                        (active_selection is not None or guide.action or guide.matches)
-                        and not any(s.mutation for s in done)
-                        and judge.asks_user(answer)
-                        and not run.rejected
-                    ):
-                        self._session.pending_question = guide.pending(answer, active_selection)
-                    return self._finish(answer, summary, history, turn, shown)
-                response = replace(
-                    response,
-                    tool_calls=tuple(
-                        guide.prepare(c, tools.get(c.name)) for c in response.tool_calls
-                    ),
-                )
-                if any(c.name == ask.NAME for c in response.tool_calls):
-                    # Only sources available before this question can justify an answer.
-                    # Do not echo the model's preamble or raw, unchecked arguments.
-                    words = [
-                        *self._session.said,
-                        profile.get("about", ""),
-                        *(n["text"] for n in notes),
-                    ]
-                    values = [*profile.values(), *(d["app"] or d["url"] for d in defaults)]
-                    for action in done:
-                        if action.tool == "find_app" and action.status == "ok":
-                            values.extend(listed_apps(action.result))
-                    response = replace(
-                        response,
-                        text="",
-                        tool_calls=tuple(
-                            ask.grounded(c, words=words, values=values) if c.name == ask.NAME else c
-                            for c in response.tool_calls
-                        ),
-                    )
-                calls = tuple(
-                    c
-                    if c.id
-                    else ToolCall(
-                        c.name, c.arguments, c.raw_arguments, f"call_{uuid.uuid4().hex[:8]}"
-                    )
-                    for c in response.tool_calls
-                )
-                # The same words step after step: a nudge, or a stop before these calls run.
-                # Not while only watching, where saying "still waiting" is the truth.
-                watched = all(c.name in tools and tools[c.name].watches for c in calls)
-                nudge = None if watched else guard.note_text(response.text)
-                to_ask = not told_to_ask and ask.wants_to_ask(response.text)
-                # Desktop preambles can claim success before the tool even runs. The actual
-                # call and observation are the record of this step. Keep the final reply.
-                if all(c.name.startswith(("computer__", "browser_")) for c in calls):
-                    response = replace(response, text="")
-                triggers: list[str] = ["loop_nudge"] if nudge else []
-                traces: list[StepTrace] = []
-                turn.append(Message("assistant", response.text, tool_calls=calls))
-                if response.text.strip():
-                    self._event(
-                        "agent.message", {"text": response.text.strip(), "intermediate": True}
-                    )
-                shots: list[tuple[str, Image]] = []
-                pause_batch = ""
-                for call in calls:
-                    self._checkpoint()
-                    if pause_batch:
-                        # Later calls were planned without the failure or the approval result.
-                        # Respond to each tool id for chat protocol consistency, but do no work.
-                        reason = f"Not run. {pause_batch}"
-                        self._audit.write(
-                            "tool_skipped", task_id=run.id, tool=call.name, reason=reason
-                        )
-                        turn.append(Message("tool", reason, tool_call_id=call.id))
-                        done.append(judge.Step(call.name, call.arguments, reason, "skipped"))
-                        continue
-                    guard.consume_call()
-                    traced, outside = len(run.steps), self._session.tainted
-                    token = decision_image.set(seen)
-                    try:
-                        if reason := guide.block(call, tools):
-                            result = self._executor.refuse_plan(call, guard, reason)
-                        else:
-                            result = self._executor.execute(
-                                call, tools, session=self._session, task=run, guard=guard
-                            )
-                    finally:
-                        decision_image.reset(token)
-                        seen = None
-                    status: judge.Status = "not_run"
-                    if len(run.steps) > traced:
-                        trace = run.steps[-1]
-                        if trace.uncertain_effect:
-                            status = "unconfirmed"
-                        elif not trace.ok:
-                            status = "failed"
-                        else:
-                            status = "ok" if trace.verified else "unconfirmed"
-                        if effort.thinking:
-                            trace.rung, trace.effort_reason = effort.rung, effort.reason
-                        trace.think_tokens, think_tokens = think_tokens, 0
-                        traces.append(trace)
-                        if not trace.verified:
-                            triggers.append("verify_failed")
-                        elif not trace.ok:
-                            triggers.append("recovery_error")
-                    invalid_in_row = invalid_in_row + 1 if result.startswith(INVALID_CALL) else 0
-                    if invalid_in_row >= 2:
-                        triggers.append("invalid_twice")
-                    if self._session.tainted and not outside:
-                        triggers.append("read_others_text")
-                    step_ok = status == "ok"
-                    if status == "unconfirmed":
-                        pause_batch = (
-                            "Verify the affected item before continuing. Do not repeat the action."
-                        )
-                    elif not step_ok:
-                        pause_batch = f"Replan after the failed {call.name} call."
-                    called = tools.get(call.name)
-                    if called and step_ok:
-                        guide.observe(called, str(result))
-                        if run.steps[-1].commit and called.server_identity:
-                            guide.note_execution(call)
-                        if is_lookup(called):
-                            pause_batch = (
-                                "Inspect the available tools and connections before acting."
-                            )
-                    done.append(
-                        judge.Step(
-                            call.name,
-                            call.arguments,
-                            str(result),
-                            status,
-                            mutation=called is not None
-                            and not discovery(called)
-                            and called.risk != "read_only"
-                            and not called.declared_read,
-                        )
-                    )
-                    if guard.note_step_outcome(result, ok=step_ok):
-                        turn.append(Message("tool", str(result), tool_call_id=call.id))
-                        raise OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
-                    try:
-                        watching = called is not None and called.watches
-                        read_only = called is not None and called.risk == "read_only"
-                        nudge = guard.note_result(result, watching, read_only=read_only) or nudge
-                        if nudge:
-                            triggers.append("loop_nudge")
-                    except OutOfSteps:
-                        turn.append(Message("tool", str(result), tool_call_id=call.id))
-                        raise
-                    if call.name == ask.NAME and step_ok:
-                        turn.append(Message("tool", str(result), tool_call_id=call.id))
-                        if (
-                            (active_selection is not None or guide.action or guide.matches)
-                            and not any(s.mutation for s in done)
-                            and not run.rejected
-                        ):
-                            question, _ = ask.asked(call.arguments or {})
-                            self._session.pending_question = guide.pending(
-                                question, active_selection
-                            )
-                        return self._asked(run, call, calls, summary, history, turn, shown)
-                    if call.name == "use_skill" and step_ok:
-                        self._session.skills_used[str((call.arguments or {}).get("name"))] = None
-                    images = images_of(result)
-                    body = str(result) if not images or can_see else f"{result}\n{NO_VISION}"
-                    if not images and call.name not in ("use_skill", pieces.NAME):
-                        body = self._session.pieces.shorten(body, piece)
-                    if nudge:
-                        body, nudge = f"{body}\n\n[{nudge}]", None
-                    if to_ask:
-                        body, to_ask, told_to_ask = f"{body}\n\n[{ask.TO_ASK}]", False, True
-                    turn.append(Message("tool", body, tool_call_id=call.id))
-                    self._context.supersede(turn, latest, tools.get(call.name), call, body)
-                    if images and can_see and self._settings().model.sees_images():
-                        shots += [(call.name, im) for im in images]
-                        pause_batch = "Inspect the new image before choosing the next action."
-                if shots:
-                    self._context.show_screenshot(turn, shots)
-                surface = _surface(calls, tools)
-                if triggers:
-                    ladder.note(triggers[0])
-                elif traces and len(traces) == len(calls) and all(t.ok for t in traces):
-                    ladder.succeeded()
-            raise OutOfSteps(
-                f"this is the step limit ({s.max_steps} steps) for one task",
-                f"Stopped after {s.max_steps} steps without finishing (step budget).",
-            )
-        except OutOfSteps as stop:
-            return self._last_answer(
-                run, backend, config, base, summary, history, turn, shown, stop
-            )
 
-    def _reply(
-        self,
-        run: TaskRun,
-        backend: ModelBackend,
-        system: Message,
-        history: list[Message],
-        turn: list[Message],
-        specs: list[ToolSpec],
-        config: GenerationConfig,
-        ladder: EffortLadder | None = None,
-        progress: str = "",
+    def _first_message(self, turn: TurnState) -> str:
+        """The user's message as the model gets it, with what helps for this task only. What the
+        chat keeps of it is ``turn.shown``."""
+        run, guide, text = turn.run, turn.guide, turn.text
+        shown = self._session.pieces.shorten(text, turn.piece, with_end=True)
+        # What was attached is named in the message, and so in the saved chat (ADR-0049).
+        live = {t.name: t for t in self._tools() if t.server_identity}
+        if run.initiator != "watch":
+            guide.bind(live)
+        if turn.selection is not None:
+            self._session.tainted = True
+            self._session.private = True
+            if not guide.selected:
+                turn.selection = None
+                turn.attached = replace(turn.attached, selection=None)
+        note = turn.attached.note()
+        turn.shown = shown + note if shown else note.lstrip("\n")
+        # The raw selection stays out of the saved user message (ADR-0059).
+        said = turn.shown
+        if turn.asked_back:
+            said = f"Original request: {turn.request}\nClarification: {turn.shown}"
+        if turn.selection is not None:
+            # Cut to one piece, never kept aside for read_more: what that reads comes back as a
+            # tool result, which events, the audit log and the saved chat keep.
+            selection = turn.selection
+            if len(selection.text) > turn.piece:
+                selection = replace(selection, text=selection.text[: turn.piece], cut=True)
+            said = f"{said}\n\n{selection.block()}"
+        # Which way the request probably goes, when the user turned that on (ADR-0054).
+        prefer_services = guide.prefer(live)
+        way = (
+            "connected"
+            if prefer_services
+            else (
+                judge.route(turn.model, turn.request, has_mcp=bool(live))
+                if turn.settings.routing
+                else None
+            )
+        )
+        if way:
+            self._audit.write("route", task_id=run.id, route=way)
+        lessons = self._lessons(text)
+        run.recalled_lessons = [int(ep["id"]) for ep in lessons if ep.get("id") is not None]
+        return (
+            with_lessons(with_notes(said, turn.notes), lessons)
+            + reply_language(text)
+            + ("" if prefer_services else default_note(text, turn.defaults))
+            + (judge.hint(way) if way else "")
+        )
+
+    def _run_steps(self, turn: TurnState) -> Answered:
+        """Steps until one of them ends the task; ``OutOfSteps`` when the work stops early."""
+        most = turn.settings.max_steps
+        for number in range(1, most + 1):
+            step = self.prepare_step(turn, number)
+            reply = self.ask_model(turn, step)
+            if isinstance(reply, NextStep):
+                continue
+            after = (
+                self.run_calls(turn, step, reply)
+                if reply.tool_calls
+                else self.check_answer(turn, step, reply)
+            )
+            if isinstance(after, Answered):
+                return after
+        raise OutOfSteps(
+            f"this is the step limit ({most} steps) for one task",
+            f"Stopped after {most} steps without finishing (step budget).",
+        )
+
+    # ---- one step -------------------------------------------------------------------------
+    def prepare_step(self, turn: TurnState, number: int) -> ModelStep:
+        """Everything the next request needs: tools, a conversation that fits, the effort."""
+        self._checkpoint()
+        turn.run.info["steps"] = number
+        tools, specs = self._available_tools(turn.summary, turn.history, turn.piece)
+        specs = turn.guide.focus(tools, specs)
+        self._set_state("thinking")
+        self._event("agent.thinking", {"step": number})
+        turn.summary = self._context.compact(
+            turn.model,
+            turn.base,
+            turn.summary,
+            turn.history,
+            turn.messages,
+            specs,
+            list(self._session.skills_used),
+        )
+        if turn.summary and not turn.recalled:
+            turn.recalled = True
+            hits = self._context.find_recall(turn.text, turn.history)
+            found = recall.pick(hits, recall.AUTO_COUNT, recall.AUTO_CHARS)
+            if found:
+                self._context.emit_recalled(found, "auto", turn.text)
+                turn.messages[0] = replace(
+                    turn.messages[0], content=recall.with_recall(turn.messages[0].content, found)
+                )
+        system = self._context.system_message(turn.base, turn.summary)
+        self._context.fold_turn(system, turn.history, turn.messages, specs)
+        effort = turn.ladder.decide(turn.surface)
+        if effort.step_up and self._step_up is not None and turn.stepped_up != effort.step_up:
+            turn.stepped_up = effort.step_up
+            upgraded = self._step_up(effort.step_up)
+            if upgraded is not None:
+                turn.backend = upgraded
+                turn.can_see = image_ready(upgraded, turn.settings.model.sees_images())
+        config = self._context.think_room(
+            effort.apply(turn.config), system, turn.history, turn.messages, specs
+        )
+        if effort.thinking and not config.thinking:
+            # Too little room left: say so, never show thinking that did not happen.
+            effort = EffortDecision(reason=effort.reason, dropped="no_room")
+        self._tell_effort(turn.run, number, turn.surface, effort)
+        if not turn.can_see or not self._settings().model.sees_images():
+            self._context.expire_screenshot(turn.messages)
+        return ModelStep(number, tools, specs, system, effort, config)
+
+    def ask_model(self, turn: TurnState, step: ModelStep) -> ModelResponse | NextStep:
+        """The model's reply, or ``NextStep`` when it asked something the task already answers."""
+        run = turn.run
+        progress = judge.progress(turn.done, run) + turn.guide.note(step.tools)
+        response = self._reply(turn, step, progress)
+        step.seen = self._context.expire_screenshot(turn.messages)
+        step.think_tokens = response.usage.reasoning_tokens
+        turn.ladder.spend(step.think_tokens)
+        self._checkpoint()
+        if (
+            step.number < turn.settings.max_steps
+            and not run.rejected
+            and not any(t.commit or t.may_have_sent for t in run.steps)
+        ):
+            correction = turn.guide.correction(
+                response, step.tools, turn.settings.approval_mode == "auto"
+            )
+            if correction:
+                self._audit.write("clarification_avoided", task_id=run.id)
+                # Do not add invented choices or an uncalled tool to the transcript.
+                turn.messages += [
+                    Message("assistant", "(Reconsidering.)"),
+                    Message("user", f"{judge.RETRY_START} {correction}"),
+                ]
+                return NextStep()
+        return response
+
+    def check_answer(
+        self, turn: TurnState, step: ModelStep, response: ModelResponse
+    ) -> NextStep | Answered:
+        """A reply without tool calls: send the model back to work, or end with its answer."""
+        run, text = turn.run, turn.text
+        answer = response.text.strip()
+        note = self._send_back(turn, step, answer)
+        if note:
+            turn.messages += [Message("assistant", answer or "(no reply)"), Message("user", note)]
+            return NextStep()
+        verdict = self._check(turn, step, answer)
+        if verdict == "retry":
+            turn.retried = True
+            turn.ladder.note("outcome_retry")
+            self._event("agent.message", {"text": judge.checking(text), "intermediate": True})
+            note = judge.retry_note(text)
+            turn.messages += [Message("assistant", answer), Message("user", note)]
+            return NextStep()
+        if verdict == "unsure":
+            answer += judge.unsure(text)
+        if pending := judge.unresolved(turn.done):
+            run.doubted = True
+            if pending.status == "unconfirmed" and not answer.endswith(judge.unsure(text)):
+                answer += judge.unsure(text)
+            self._audit.write(
+                "outcome_unconfirmed", task_id=run.id, tool=pending.tool, status=pending.status
+            )
+        answer = judge.with_receipt_warning(run, text, answer)
+        answer = judge.with_claim_warning(run, turn.request, answer)
+        if turn.may_be_continued and judge.asks_user(answer):
+            self._session.pending_question = turn.guide.pending(answer, turn.selection)
+        return Answered(answer)
+
+    def _send_back(self, turn: TurnState, step: ModelStep, answer: str) -> str:
+        """The note that sends the model on when its answer can't be the end yet, else ""."""
+        run = turn.run
+        if step.specs and has_tool_markup(answer):
+            turn.invalid_in_row += 1
+            if turn.invalid_in_row >= 2:
+                raise OutOfSteps(
+                    "the model wrote tool calls as text instead of calling tools",
+                    "Stopped because the model wrote tool calls as text instead of calling them.",
+                )
+            return MARKUP_NUDGE
+        if not answer:
+            # Once per task: a small model sometimes stops mid-task with nothing.
+            if turn.emptied:
+                raise RuntimeError("The model returned no answer. Try again.")
+            turn.emptied = True
+            self._audit.write("empty_reply", task_id=run.id)
+            return EMPTY_NUDGE
+        # Not when it asks the user something back ("which file do you mean?").
+        asks = answer.endswith(("?", "؟"))
+        first = not turn.nudged and len(turn.messages) == 1
+        if step.tools and first and not asks and says_cannot(answer):
+            turn.nudged = True
+            self._audit.write("cannot_nudge", task_id=run.id)
+            return CANNOT_NUDGE
+        if self._has_room(turn, step):
+            hook = judge.finish_hook(
+                run, turn.done, tuple(step.tools), turn.request, answer, turn.fired_hooks
+            )
+            if hook is not None:
+                hook_name, hook_note = hook
+                turn.fired_hooks.add(hook_name)
+                self._audit.write(hook_name, task_id=run.id)
+                return hook_note
+        return ""
+
+    @staticmethod
+    def _has_room(turn: TurnState, step: ModelStep) -> bool:
+        """Whether the task may still take a step and call a tool after this one."""
+        return step.number < turn.settings.max_steps and turn.guard.calls_left > 0
+
+    def run_calls(
+        self, turn: TurnState, step: ModelStep, response: ModelResponse
+    ) -> NextStep | Answered:
+        """Run the calls of one reply in order, until one fails or needs a look first."""
+        batch = self._open_batch(turn, step, self._checked_calls(turn, step, response))
+        for call in batch.calls:
+            self._checkpoint()
+            if batch.pause:
+                self._skip_call(turn, call, batch.pause)
+                continue
+            result, status = self._run_call(turn, step, batch, call)
+            self._weigh_result(turn, step, batch, call, result, status)
+            self._stop_if_stuck(turn, step, batch, call, result, status)
+            if call.name == ask.NAME and status == "ok":
+                return self._asked(turn, call, batch.calls, result)
+            if call.name == "use_skill" and status == "ok":
+                self._session.skills_used[str((call.arguments or {}).get("name"))] = None
+            self._add_result(turn, step, batch, call, result)
+        if batch.shots:
+            self._context.show_screenshot(turn.messages, batch.shots)
+        turn.surface = _surface(batch.calls, step.tools)
+        if batch.triggers:
+            turn.ladder.note(batch.triggers[0])
+        elif (
+            batch.traces
+            and len(batch.traces) == len(batch.calls)
+            and all(t.ok for t in batch.traces)
+        ):
+            turn.ladder.succeeded()
+        return NextStep()
+
+    def _checked_calls(
+        self, turn: TurnState, step: ModelStep, response: ModelResponse
     ) -> ModelResponse:
+        """The reply with calls that are ready to run: each with an id, and a question for the
+        user with only the choices SPA can back."""
+        calls = [turn.guide.prepare(c, step.tools.get(c.name)) for c in response.tool_calls]
+        if any(c.name == ask.NAME for c in calls):
+            # Only sources available before this question can justify an answer.
+            # Do not echo the model's preamble or raw, unchecked arguments.
+            words = [
+                *self._session.said,
+                turn.profile.get("about", ""),
+                *(n["text"] for n in turn.notes),
+            ]
+            values = [*turn.profile.values(), *(d["app"] or d["url"] for d in turn.defaults)]
+            for action in turn.done:
+                if action.tool == "find_app" and action.status == "ok":
+                    values.extend(listed_apps(action.result))
+            calls = [
+                ask.grounded(c, words=words, values=values) if c.name == ask.NAME else c
+                for c in calls
+            ]
+            response = replace(response, text="")
+        named = tuple(
+            c
+            if c.id
+            else ToolCall(c.name, c.arguments, c.raw_arguments, f"call_{uuid.uuid4().hex[:8]}")
+            for c in calls
+        )
+        return replace(response, tool_calls=named)
+
+    def _open_batch(self, turn: TurnState, step: ModelStep, response: ModelResponse) -> Batch:
+        """Add the reply to the conversation and look at what it says next to its calls."""
+        calls, tools = response.tool_calls, step.tools
+        # The same words step after step: a nudge, or a stop before these calls run.
+        # Not while only watching, where saying "still waiting" is the truth.
+        watched = all(c.name in tools and tools[c.name].watches for c in calls)
+        nudge = None if watched else turn.guard.note_text(response.text)
+        to_ask = not turn.told_to_ask and ask.wants_to_ask(response.text)
+        # Desktop preambles can claim success before the tool even runs. The actual
+        # call and observation are the record of this step. Keep the final reply.
+        desktop = all(c.name.startswith(("computer__", "browser_")) for c in calls)
+        text = "" if desktop else response.text
+        turn.messages.append(Message("assistant", text, tool_calls=calls))
+        if text.strip():
+            self._event("agent.message", {"text": text.strip(), "intermediate": True})
+        return Batch(calls, nudge, to_ask, triggers=["loop_nudge"] if nudge else [])
+
+    def _skip_call(self, turn: TurnState, call: ToolCall, pause: str) -> None:
+        """Answer a call that was planned without the failure or the approval result before it.
+        The chat protocol needs a result for each tool id, but nothing is done."""
+        reason = f"Not run. {pause}"
+        self._audit.write("tool_skipped", task_id=turn.run.id, tool=call.name, reason=reason)
+        turn.messages.append(Message("tool", reason, tool_call_id=call.id))
+        turn.done.append(judge.Step(call.name, call.arguments, reason, "skipped"))
+
+    def _run_call(
+        self, turn: TurnState, step: ModelStep, batch: Batch, call: ToolCall
+    ) -> tuple[str, judge.Status]:
+        """Run one call, or refuse it, and read from its trace how it went."""
+        run = turn.run
+        turn.guard.consume_call()
+        traced, outside = len(run.steps), self._session.tainted
+        token = decision_image.set(step.seen)
+        try:
+            if reason := turn.guide.block(call, step.tools):
+                result = self._executor.refuse_plan(call, turn.guard, reason)
+            else:
+                result = self._executor.execute(
+                    call, step.tools, session=self._session, task=run, guard=turn.guard
+                )
+        finally:
+            decision_image.reset(token)
+            step.seen = None
+        status: judge.Status = "not_run"
+        if len(run.steps) > traced:
+            trace = run.steps[-1]
+            if trace.uncertain_effect:
+                status = "unconfirmed"
+            elif not trace.ok:
+                status = "failed"
+            else:
+                status = "ok" if trace.verified else "unconfirmed"
+            if step.effort.thinking:
+                trace.rung, trace.effort_reason = step.effort.rung, step.effort.reason
+            trace.think_tokens, step.think_tokens = step.think_tokens, 0
+            batch.traces.append(trace)
+            if not trace.verified:
+                batch.triggers.append("verify_failed")
+            elif not trace.ok:
+                batch.triggers.append("recovery_error")
+        turn.invalid_in_row = turn.invalid_in_row + 1 if result.startswith(INVALID_CALL) else 0
+        if turn.invalid_in_row >= 2:
+            batch.triggers.append("invalid_twice")
+        if self._session.tainted and not outside:
+            batch.triggers.append("read_others_text")
+        return result, status
+
+    def _weigh_result(
+        self,
+        turn: TurnState,
+        step: ModelStep,
+        batch: Batch,
+        call: ToolCall,
+        result: str,
+        status: judge.Status,
+    ) -> None:
+        """What a result means for the calls after it and for the check at the end."""
+        if status == "unconfirmed":
+            batch.pause = "Verify the affected item before continuing. Do not repeat the action."
+        elif status != "ok":
+            batch.pause = f"Replan after the failed {call.name} call."
+        called = step.tools.get(call.name)
+        if called and status == "ok":
+            turn.guide.observe(called, str(result))
+            if turn.run.steps[-1].commit and called.server_identity:
+                turn.guide.note_execution(call)
+            if is_lookup(called):
+                batch.pause = "Inspect the available tools and connections before acting."
+        turn.done.append(
+            judge.Step(
+                call.name,
+                call.arguments,
+                str(result),
+                status,
+                mutation=called is not None
+                and not discovery(called)
+                and called.risk != "read_only"
+                and not called.declared_read,
+            )
+        )
+
+    def _stop_if_stuck(
+        self,
+        turn: TurnState,
+        step: ModelStep,
+        batch: Batch,
+        call: ToolCall,
+        result: str,
+        status: judge.Status,
+    ) -> None:
+        """Nudge a model that gets nowhere, and stop the work when that goes on. The last result
+        still joins the conversation, for the answer that follows."""
+        called = step.tools.get(call.name)
+        try:
+            if turn.guard.note_step_outcome(result, ok=status == "ok"):
+                raise OutOfSteps(f"{FAILS_IN_A_ROW} steps in a row failed")
+            watching = called is not None and called.watches
+            read_only = called is not None and called.risk == "read_only"
+            nudge = turn.guard.note_result(result, watching, read_only=read_only)
+        except OutOfSteps:
+            turn.messages.append(Message("tool", str(result), tool_call_id=call.id))
+            raise
+        batch.nudge = nudge or batch.nudge
+        if batch.nudge:
+            batch.triggers.append("loop_nudge")
+
+    def _add_result(
+        self, turn: TurnState, step: ModelStep, batch: Batch, call: ToolCall, result: str
+    ) -> None:
+        """Put a result into the conversation, cut to one piece and with SPA's notes on it."""
+        images = images_of(result)
+        body = str(result) if not images or turn.can_see else f"{result}\n{NO_VISION}"
+        if not images and call.name not in ("use_skill", pieces.NAME):
+            body = self._session.pieces.shorten(body, turn.piece)
+        if batch.nudge:
+            body, batch.nudge = f"{body}\n\n[{batch.nudge}]", None
+        if batch.to_ask:
+            body, batch.to_ask, turn.told_to_ask = f"{body}\n\n[{ask.TO_ASK}]", False, True
+        turn.messages.append(Message("tool", body, tool_call_id=call.id))
+        self._context.supersede(turn.messages, turn.latest, step.tools.get(call.name), call, body)
+        if images and turn.can_see and self._settings().model.sees_images():
+            batch.shots += [(call.name, im) for im in images]
+            batch.pause = "Inspect the new image before choosing the next action."
+
+    def _reply(self, turn: TurnState, step: ModelStep, progress: str) -> ModelResponse:
         """One model reply. One cut off at the length limit is asked for again with twice the
         room. An answer still cut off is kept and says so; a cut-off tool call is never run.
         A reply that thought until the limit is first asked for again without thinking
         (ADR-0056)."""
-        response = self._context.generate(backend, system, history, turn, specs, config, progress)
+        run, ladder, config = turn.run, turn.ladder, step.config
+
+        def ask_for(config: GenerationConfig) -> ModelResponse:
+            return self._context.generate(
+                turn.model, step.system, turn.history, turn.messages, step.specs, config, progress
+            )
+
+        response = ask_for(config)
         empty_thinking = (
             bool(config.thinking) and not response.tool_calls and not response.text.strip()
         )
@@ -1008,28 +1073,20 @@ class Agent:
             return response
         self._checkpoint()
         if config.thinking:
-            if ladder is not None and response.usage.reasoning_tokens:
+            if response.usage.reasoning_tokens:
                 ladder.spend(response.usage.reasoning_tokens)
             why = "cutoff" if response.finish_reason == "length" else "empty"
-            payload = {
-                "step": run.info["steps"],
-                "reason": ladder.reason if ladder is not None else "",
-                "why": why,
-            }
+            payload = {"step": run.info["steps"], "reason": ladder.reason, "why": why}
             self._audit.write("effort_dropped", task_id=run.id, **payload)
             self._event("agent.effort_dropped", payload)
-            if ladder is not None:
-                ladder.cut_off()
+            ladder.cut_off()
             config = replace(config, thinking=False, reasoning_budget=None)
-            response = self._context.generate(
-                backend, system, history, turn, specs, config, progress
-            )
+            response = ask_for(config)
             if response.finish_reason != "length":
                 return response
             self._checkpoint()
         self._audit.write("reply_cut_off", task_id=run.id)
-        roomier = replace(config, max_tokens=config.max_tokens * 2)
-        response = self._context.generate(backend, system, history, turn, specs, roomier, progress)
+        response = ask_for(replace(config, max_tokens=config.max_tokens * 2))
         if response.finish_reason != "length":
             return response
         if response.tool_calls or not response.text.strip():
@@ -1055,19 +1112,18 @@ class Agent:
             self._audit.write("effort_dropped", task_id=run.id, **payload)
             self._event("agent.effort_dropped", payload)
 
-    def _check(
-        self,
-        run: TaskRun,
-        backend: ModelBackend,
-        done: list[judge.Step],
-        answer: str,
-        threshold: float,
-        room: bool,
-    ) -> str | None:
+    def _check(self, turn: TurnState, step: ModelStep, answer: str) -> str | None:
         """Ask the model whether the task worked (ADR-0054): "retry" when it did not and doing
         it again is safe, "unsure" when it did not, None to answer as it is."""
+        run, done, said = turn.run, turn.done, self._session.said
+        threshold = judge.doubt_below(turn.model) if turn.settings.outcome_check else None
+        # A message with no text has no request to judge the work against.
+        if threshold is None or not done or not turn.text:
+            return None
+        if judge.asks_user(answer) and not judge.unresolved(done):
+            return None
         changes = [c.summary() for c in run.journal.changes]
-        chance = judge.chance_done(backend, self._session.said, done, changes, answer)
+        chance = judge.chance_done(turn.model, said, done, changes, answer)
         self._checkpoint()
         if chance is None:
             return None
@@ -1075,11 +1131,10 @@ class Agent:
         if threshold <= chance < judge.GRAY_ZONE_CEIL:
             # Gray-zone outcome (ADR-0072): ask a narrow observational evidence question
             # and reduce in code instead of trusting a low-confidence verdict alone.
-            error_ev = judge.unresolved_error_chance(
-                backend, self._session.said, done, changes, answer
-            )
+            error_ev = judge.unresolved_error_chance(turn.model, said, done, changes, answer)
             self._checkpoint()
         run.doubted = judge.evidence_doubted(chance, threshold, error_evidence=error_ev)
+        room = not turn.retried and self._has_room(turn, step)
         retry = run.doubted and room and judge.may_retry(run, self._session.tainted)
         audit_extra = {"p_error_evidence": round(error_ev, 3)} if error_ev is not None else {}
         self._audit.write(
@@ -1136,36 +1191,27 @@ class Agent:
         return tools, specs
 
     def _asked(
-        self,
-        run: TaskRun,
-        call: ToolCall,
-        calls: tuple[ToolCall, ...],
-        summary: str,
-        history: list[Message],
-        turn: list[Message],
-        shown: str,
-    ) -> str:
+        self, turn: TurnState, call: ToolCall, calls: tuple[ToolCall, ...], result: str
+    ) -> Answered:
         """End the task with the model's question for the user (ADR-0066). Calls it made after
         the question are not run: the answer may change them."""
-        for later in calls[calls.index(call) + 1 :]:
-            turn.append(Message("tool", "Not run: SPA asked first.", tool_call_id=later.id))
+        turn.messages.append(Message("tool", str(result), tool_call_id=call.id))
         question, choices = ask.asked(call.arguments or {})
-        run.asked, run.choices = True, choices
-        self._finish(ask.written(question, choices), summary, history, turn, shown)
-        return question
+        if turn.may_be_continued:
+            self._session.pending_question = turn.guide.pending(question, turn.selection)
+        for later in calls[calls.index(call) + 1 :]:
+            turn.messages.append(
+                Message("tool", "Not run: SPA asked first.", tool_call_id=later.id)
+            )
+        turn.run.asked, turn.run.choices = True, choices
+        return Answered(question, kept=ask.written(question, choices))
 
-    def _finish(
-        self,
-        answer: str,
-        summary: str,
-        history: list[Message],
-        turn: list[Message],
-        shown: str,
-    ) -> str:
+    def _finish(self, turn: TurnState, answer: str) -> None:
+        """Save the conversation with this task and its answer."""
         # SPA's own notes, and the answers they replied to, were for this task only.
         notes = [
             i
-            for i, m in enumerate(turn)
+            for i, m in enumerate(turn.messages)
             if i
             and m.role == "user"
             and (
@@ -1174,38 +1220,33 @@ class Agent:
             )
         ]
         for i in reversed(notes):
-            del turn[i - 1 : i + 1]
-        self._session.history = self._context.commit_turn(answer, summary, history, turn, shown)
+            del turn.messages[i - 1 : i + 1]
+        self._session.history = self._context.commit_turn(
+            answer, turn.summary, turn.history, turn.messages, turn.shown
+        )
         self._on_history(list(self._session.history))
-        return answer
 
-    def _last_answer(
-        self,
-        run: TaskRun,
-        backend: ModelBackend,
-        config: GenerationConfig,
-        base: str,
-        summary: str,
-        history: list[Message],
-        turn: list[Message],
-        shown: str,
-        stop: OutOfSteps,
-    ) -> str:
+    def _last_answer(self, turn: TurnState, stop: OutOfSteps) -> Answered:
         """One last call without tools answers from what was found when work stops early."""
+        run, messages = turn.run, turn.messages
         run.doubted = True
         self._checkpoint()
-        answered = {m.tool_call_id for m in turn if m.role == "tool"}
-        for m in [m for m in turn if m.role == "assistant"]:
+        answered = {m.tool_call_id for m in messages if m.role == "tool"}
+        for m in [m for m in messages if m.role == "assistant"]:
             for c in m.tool_calls:
                 if c.id not in answered:
-                    turn.append(Message("tool", "Not run: SPA stopped here.", tool_call_id=c.id))
+                    messages.append(
+                        Message("tool", "Not run: SPA stopped here.", tool_call_id=c.id)
+                    )
         self._audit.write("last_answer", task_id=run.id, reason=stop.why)
         self._set_state("thinking")
         self._event("agent.thinking", {"step": "last"})
         note = Message("user", LAST_ANSWER.format(why=stop.why))
-        system = self._context.system_message(base, summary)
-        self._context.fold_turn(system, history, turn, [])
-        response = self._context.generate(backend, system, history, [*turn, note], [], config)
+        system = self._context.system_message(turn.base, turn.summary)
+        self._context.fold_turn(system, turn.history, messages, [])
+        response = self._context.generate(
+            turn.model, system, turn.history, [*messages, note], [], turn.config
+        )
         raw_text = "" if response.tool_calls else response.text
         if has_tool_markup(raw_text):
             self._audit.write("markup_in_answer", task_id=run.id)
@@ -1219,9 +1260,9 @@ class Agent:
             answer = raw_text.strip()
             if not answer:
                 raise RuntimeError(stop.error)
-        answer = judge.with_receipt_warning(run, shown, answer)
-        answer = judge.with_claim_warning(run, run.discovery_request or shown, answer)
-        return self._finish(answer, summary, history, turn, shown)
+        answer = judge.with_receipt_warning(run, turn.shown, answer)
+        answer = judge.with_claim_warning(run, run.discovery_request or turn.shown, answer)
+        return Answered(answer)
 
     def _start_skill(self, name: str, run: TaskRun, guard: LoopGuard) -> list[Message]:
         """Load a ``/name`` skill as if the model had called ``use_skill`` itself (ADR-0032)."""
