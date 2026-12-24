@@ -102,7 +102,7 @@ def test_runs_of_different_files_are_not_put_together(tmp_path: Path) -> None:
 
 def test_a_task_in_which_the_skill_changed_teaches_nothing(tmp_path: Path) -> None:
     desk = Desk(tmp_path)
-    for digest in ("second", "third", "fourth"):
+    for digest in ("second", "first", "second"):  # the same two each time
         desk.task(change=digest)
     assert desk.compiler.list() == []
 

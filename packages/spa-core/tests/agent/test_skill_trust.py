@@ -442,8 +442,9 @@ def test_a_result_that_is_reworded_keeps_its_mark_and_its_list() -> None:
 
 
 def test_running_its_own_python_leaves_a_trusted_skill_trusted(
-    world: World, tmp_path: Path
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     source = tmp_path / "source" / "sums"
     (source / "scripts").mkdir(parents=True)
     for rel, text in {
