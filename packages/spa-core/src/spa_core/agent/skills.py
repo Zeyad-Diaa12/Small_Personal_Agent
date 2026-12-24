@@ -1,5 +1,6 @@
-"""What the agent knows about the user's skills (ADR-0032): the list in the system prompt, and
-``/skill-name`` typed by the user (the controller then loads that skill with use_skill).
+"""What the agent knows about the user's skills (ADR-0032): the list in the system prompt, the
+note about the skills a message seems to be about, and ``/skill-name`` typed by the user (the
+controller then loads that skill with use_skill).
 
 The list holds each turned-on skill's name and a clipped description. It sits at the end of
 the system prompt, where a change (the user turning a skill on or off) costs little: the server
@@ -10,8 +11,9 @@ only the name until the user trusts its files (ADR-0079).
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 
+from spa_core.agent.skill_match import suggest
 from spa_core.shared.text import shield
 from spa_core.storage.skills import Skill, SkillStore, trusted
 
@@ -20,6 +22,8 @@ DESCRIPTION_CHARS = 200
 CATALOG_CHARS = 6000  # about 1,500 tokens
 _COMMAND = re.compile(r"/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+|$)")
 UNCHECKED = "(imported, not checked yet)"
+# Starts the lines added to a user's message; what reads the chat can tell them from the user's.
+NOTE_START = "\n\n(SPA: a skill may fit this request"
 
 
 def described(skill: Skill, marks: Mapping[str, str]) -> str:
@@ -60,12 +64,29 @@ class SkillBook:
         self._enabled = enabled
         self._marks = marks
 
-    def listing(self) -> tuple[list[tuple[str, str]], int]:
+    def turned_on(self) -> list[Skill]:
+        on = set(self._enabled())
+        return [s for s in self._store.list() if s.name in on]
+
+    def listing(self, skills: list[Skill] | None = None) -> tuple[list[tuple[str, str]], int]:
         """The list for the system prompt, and how many turned-on skills it leaves out."""
-        return listed_skills(self._store.list(), set(self._enabled()), self._marks())
+        found = self.turned_on() if skills is None else skills
+        return listed_skills(found, set(self._enabled()), self._marks())
 
     def catalog(self) -> list[tuple[str, str]]:
         return self.listing()[0]
+
+    def note(self, text: str, loaded: Collection[str], skills: list[Skill]) -> str:
+        """The lines a message gets about the ``skills`` it seems to be about, or ``""``."""
+        if text.lstrip().startswith("/"):  # the user named what they want
+            return ""
+        marks = self._marks()
+        rows = "".join(
+            f"\n- {s.name}: {described(s, marks)}"
+            for s in suggest(text, skills)
+            if s.name not in loaded
+        )
+        return f"{NOTE_START}; load it with use_skill if it does.{rows})" if rows else ""
 
     def started(self, text: str) -> str | None:
         """The turned-on skill a message starts with as ``/name``, or None."""

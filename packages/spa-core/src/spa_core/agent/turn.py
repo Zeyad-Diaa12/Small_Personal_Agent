@@ -69,6 +69,7 @@ class TurnState:
     history: list[Message]
     messages: list[Message]
     asked_back: bool = False  # the message answers a question from the task before
+    skill_note: str = ""  # the skills the message seems to be about; kept with it (ADR-0079)
     closed: str | None = None  # what the task ended with, once it has (ADR-0075)
 
     # Known once the model was looked up.

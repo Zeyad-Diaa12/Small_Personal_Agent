@@ -231,7 +231,11 @@ def close_task(turn: TurnState, end: TaskEnd, answer: str = "") -> str:
     run.tainted_at_end = session.tainted
     kept = "\n\n".join(filter(None, (ask.written(answer, run.choices), note)))
     session.history = ContextPipeline.commit_turn(
-        kept, turn.summary, turn.history, _without_nudges(turn.messages), turn.shown
+        kept,
+        turn.summary,
+        turn.history,
+        _without_nudges(turn.messages),
+        turn.shown + turn.skill_note,
     )
     turn.save(list(session.history))
     return said

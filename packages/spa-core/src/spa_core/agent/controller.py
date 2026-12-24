@@ -649,11 +649,14 @@ class Agent:
         turn.defaults = self._memory.defaults()
         turn.notes = self._notes(turn.text)
         turn.can_see = image_ready(backend, s.model.sees_images())
+        skills = self._skills.turned_on() if self._skills else []
+        listed, left_out = self._skills.listing(skills) if self._skills else (None, 0)
         turn.base = system_prompt(
             s if turn.can_see else replace(s, model=replace(s.model, vision={})),
-            self._skills.catalog() if self._skills else None,
+            listed,
             turn.profile,
             turn.defaults,
+            skills_left_out=left_out,
         )
         if s.computer_use or s.browser_use:
             turn.base += (
@@ -666,6 +669,9 @@ class Agent:
         turn.piece = pieces.piece_size(
             self._context.budget.chars(s.model.context, s.model.max_tokens) - fixed
         )
+        # Code picks the skills: a small model often reads none of a long list (ADR-0079).
+        if self._skills and any(t.name == "use_skill" for t in self._tools()):
+            turn.skill_note = self._skills.note(turn.text, self._session.skills_used, skills)
         first = self._first_message(turn)
         turn.messages[0] = Message("user", first, images=turn.attached.images)
         started = self._skills.started(turn.text) if self._skills else None
@@ -702,6 +708,7 @@ class Agent:
         said = turn.shown
         if turn.asked_back:
             said = f"Original request: {turn.request}\nClarification: {turn.shown}"
+        said += turn.skill_note
         if turn.selection is not None:
             # Cut to one piece, never kept aside for read_more: what that reads comes back as a
             # tool result, which events, the audit log and the saved chat keep.

@@ -18,6 +18,7 @@ from spa_core.agent.context import EARLIER
 from spa_core.agent.pieces import Pieces
 from spa_core.agent.report import Untracked
 from spa_core.agent.service_task import Pending
+from spa_core.agent.skills import NOTE_START
 from spa_core.policy import addresses
 from spa_core.tools.builtin.skills import HELPERS
 from spa_core.tools.changes import Journal
@@ -100,7 +101,8 @@ class Action:
 
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
     """What a saved chat shows as really seen, and what the model made up. Seen: the user's
-    messages (without the lines of folded steps, which quote calls) and what tools returned.
+    messages (without the lines of folded steps, which quote calls, and SPA's note about skills)
+    and what tools returned.
     Never the model's own words."""
     seen: set[str] = set()
     guessed: set[str] = set()
@@ -109,7 +111,7 @@ def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
         for c in m.tool_calls or ():
             put_in[c.id] = addresses.in_text(json.dumps(c.arguments, ensure_ascii=False))
         if m.role == "user":
-            seen |= addresses.in_text(m.content.split(EARLIER)[0])
+            seen |= addresses.in_text(m.content.split(EARLIER)[0].split(NOTE_START)[0])
         elif m.role == "tool":
             guessed |= put_in.get(m.tool_call_id, set()) - seen
             seen |= addresses.in_text(m.content) - guessed
