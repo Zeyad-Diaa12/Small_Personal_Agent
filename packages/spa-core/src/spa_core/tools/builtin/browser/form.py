@@ -58,11 +58,20 @@ VALIDATION_STATE = """e => {
     const reason = (errMsg || vMsg || desc || siblingErr || '').slice(0, 160);
     return { invalid, reason };
 }"""
+# Buttons that wait for this choice. None while another field is still open: they may wait for that.
 _DISABLED_ACTIONS = """input => {
     const scope = input.closest('form,dialog,[role=form],[role=dialog],fieldset,section')
         || input.closest('label')?.parentElement || input.parentElement;
     if (!scope) return [];
     const owned = '[role=form],form,dialog,[role=dialog],fieldset,section';
+    const fields = Array.from(scope.querySelectorAll(
+        'input:not([type=hidden],[type=submit],[type=button],[type=reset],[type=image]),select,textarea'))
+        .filter(f => f !== input && f.closest(owned) === input.closest(owned) &&
+            f.form === input.form && f.getClientRects().length);
+    const open = f => f.disabled || f.readOnly ? false : f.type === 'checkbox' ? !f.checked :
+        f.type !== 'radio' ? !f.value :
+        !fields.some(o => o.type === 'radio' && o.name === f.name && o.checked);
+    if (fields.some(open)) return [];
     return Array.from(scope.querySelectorAll('button:disabled,input[type=submit]:disabled,' +
         '[role=button][aria-disabled=true]'))
         .filter(button => button.closest(owned) === input.closest(owned) &&

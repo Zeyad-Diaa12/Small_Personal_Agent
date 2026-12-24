@@ -1118,6 +1118,34 @@ def test_ordinary_exact_choice_is_accepted_without_hidden_input(
 
 
 @pytest.mark.browser
+def test_choice_is_accepted_while_send_waits_for_another_field(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    html = """<!doctype html><meta charset="utf-8"><title>Waiting</title>
+    <form>
+      <label>City <input id="city"></label><div id="list"></div>
+      <label>Name <input id="name"></label>
+      <button id="send" type="button" disabled>Send</button>
+    </form>
+    <script>
+      let chosen = "";
+      const check = () => { send.disabled = !(chosen && document.getElementById("name").value); };
+      city.oninput = () => {
+        chosen = "";
+        list.innerHTML = '<ul role="listbox"><li role="option">Oslo</li></ul>';
+        list.querySelector("li").onclick = () => { chosen = "Oslo"; list.innerHTML = ""; check(); };
+      };
+      document.getElementById("name").oninput = check;
+    </script>"""
+    session, tools = kit
+    for url in _serve_pages({"/waiting.html": html}):
+        tools["browser_open"].run({"url": f"{url}/waiting.html"})
+        out = tools["browser_fill"].run({"fields": {"City": "Oslo", "Name": "Alex"}})
+        assert "chose 'Oslo'" in out
+        assert session.call(lambda ctx: session.page().evaluate("send.disabled")) is False
+
+
+@pytest.mark.browser
 def test_later_field_emptying_earlier_field_is_refused(
     kit: tuple[BrowserSession, dict[str, Any]],
 ) -> None:
