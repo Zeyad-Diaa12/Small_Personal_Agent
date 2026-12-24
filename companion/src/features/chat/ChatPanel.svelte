@@ -211,7 +211,7 @@
     {:else if showHistory}
       <ChatHistory onback={() => { showHistory = false; composer?.focus(); }} />
     {:else}
-      <MessageList onsuggest={(s) => composer?.send(s)} />
+      <MessageList onsuggest={(s) => composer?.send(s)} onrewrite={async (s) => (await composer?.draft(s)) ?? false} />
       {#if core.chatId}
         {#key core.chatId}
           <AutomationReview chatId={core.chatId}

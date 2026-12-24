@@ -151,7 +151,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
       break;
     case "mcp.error":
-      add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail });
+      add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail, ...(p.sign_in ? { signIn: String(p.sign_in) } : {}) });
       break;
   }
 }

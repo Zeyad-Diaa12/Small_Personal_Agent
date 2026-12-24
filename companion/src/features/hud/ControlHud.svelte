@@ -7,6 +7,7 @@
   import Icon from "../../ui/Icon.svelte";
   import ApprovalCard from "../chat/ApprovalCard.svelte";
   import { cutShort } from "../chat/format";
+  import { lookUpService, type SignInLook } from "../chat/signInAgain";
   import WaitingCard from "../chat/WaitingCard.svelte";
   import { parseQuickReminder, safeReminderTitle } from "./quickReminder";
   import ResourceStrip from "./ResourceStrip.svelte";
@@ -252,6 +253,8 @@
     return parts.length ? `Open Inbox (${parts.join(", ")})` : "Open Inbox";
   });
 
+  // A task that stopped for a service's sign-in says only that (ADR-0078 §6).
+  const signInNeeded = $derived(core.lastEnd?.kind === "auth_expired" ? (core.lastEnd.reconnect ?? null) : null);
   const hasScrollContent = $derived(
     undoOpen ||
       core.approvals.length > 0 ||
@@ -259,6 +262,7 @@
       core.busy ||
       core.stopped ||
       Boolean(core.lastOutcome) ||
+      Boolean(signInNeeded) ||
       Boolean(remindPrompt),
   );
 
@@ -285,6 +289,22 @@
   // SPA's question to the user, the last thing it said (ADR-0066).
   const question = $derived([...core.chat].reverse().find((c) => c.kind === "agent" && c.outcome === "asked"));
   const wasCutShort = $derived(cutShort({ end: core.lastEnd ?? undefined }));
+  // Signing in elsewhere must not leave the HUD asking for it: follow the service's real state.
+  let serviceLook = $state<SignInLook>("sign_in");
+  $effect(() => {
+    const service = signInNeeded;
+    serviceLook = "sign_in";
+    if (!service) return;
+    const read = () =>
+      void lookUpService((method) => core.request(method), service)
+        .then((look) => (serviceLook = look))
+        .catch(() => {});
+    read();
+    return core.onEvent((method, p) => {
+      if (method === "mcp.sign_in" && p?.server_id === service.server_id && p.state === "done") serviceLook = "signed_in";
+      else if (method === "settings.changed" || method === "mcp.connected" || method === "mcp.tools_changed") read();
+    });
+  });
 
   async function send(): Promise<void> {
     const t = text.trim();
@@ -372,6 +392,18 @@
           <WaitingCard reason={core.waiting} action={core.waitingAction} />
         {:else if core.busy || core.stopped}
           <TaskStepsCard />
+        {:else if signInNeeded}
+          <div class="outcome" class:unsure={serviceLook !== "signed_in"} role="status">
+            <Icon name={serviceLook === "signed_in" ? "check" : "warn"} size={12} />
+            <span>
+              {#if serviceLook === "signed_in"}Signed in to <bdi>{signInNeeded.name}</bdi>. Send your message again to go on.
+              {:else if serviceLook === "key"}Check the key for <bdi>{signInNeeded.name}</bdi> to go on.
+              {:else if serviceLook === "gone"}This connection to <bdi>{signInNeeded.name}</bdi> was removed from SPA.
+              {:else if serviceLook === "off"}<bdi>{signInNeeded.name}</bdi> is turned off in Settings.
+              {:else}Sign in to <bdi>{signInNeeded.name}</bdi> again to go on.{/if}
+            </span>
+            <button type="button" class="ghost sm" onclick={() => onexpand({ tab: "chat" })}>View in chat</button>
+          </div>
         {:else if core.lastOutcome === "asked" && question}
           <div class="outcome ask" role="status">
             <span>{question.text}</span>

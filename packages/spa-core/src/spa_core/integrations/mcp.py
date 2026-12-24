@@ -420,7 +420,9 @@ class McpManager:
         detail = "sign in from this page to use this server"
         self.status[server.name] = {"state": "sign_in", "tools": 0, "detail": detail}
         self._on_event("mcp.tools_changed", {"server": server.name, "tools": []})
-        self._on_event("mcp.error", {"server": server.name, "detail": detail})
+        # ``sign_in`` lets the chat tell this from a failure its task card does not explain.
+        event = {"server": server.name, "detail": detail, "sign_in": server.id}
+        self._on_event("mcp.error", event)
 
     async def _serve(
         self,

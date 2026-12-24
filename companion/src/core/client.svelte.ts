@@ -507,8 +507,9 @@ class CoreClient {
         this.#workPhase = null;
         this.#toolState = null;
         this.#toolName = null;
+        this.lastEnd = ending(p).end ?? null;
         this.#errorActive = true;
-        this.#errorLabel = "That didn't work";
+        this.#errorLabel = this.lastEnd?.kind === "auth_expired" ? "Sign-in needed" : "That didn't work";
         this.#transientOutcome = "failed";
         this.status = "";
         this.#after(2400);

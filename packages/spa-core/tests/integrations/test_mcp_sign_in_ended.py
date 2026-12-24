@@ -58,6 +58,8 @@ def _status(manager: McpManager, name: str, wanted: str) -> str:
 def test_a_sign_in_that_cannot_be_renewed_names_the_server(vendor: Vendor, auth: str) -> None:
     vendor.registers = True  # one-click sign-in registers itself
     made = Connected(vendor, auth)
+    events: list[tuple[str, dict[str, Any]]] = []
+    made.manager = McpManager(lambda method, params: events.append((method, params)), made.store)
     try:
         made.sign_in()
         tool = made.start()
@@ -67,7 +69,9 @@ def test_a_sign_in_that_cannot_be_renewed_names_the_server(vendor: Vendor, auth:
         error = ended.value
         assert (error.server_id, error.name, error.key) == (SERVER_ID, "vendor", False)
         assert vendor.calls == 1
-        assert _status(made.manager, "vendor", "sign_in") == "sign_in"  # as before
+        assert _status(made.manager, "vendor", "sign_in") == "sign_in"
+        said = [p for m, p in events if m == "mcp.error"]
+        assert [e["sign_in"] for e in said] == [SERVER_ID]
     finally:
         made.manager.stop()
 

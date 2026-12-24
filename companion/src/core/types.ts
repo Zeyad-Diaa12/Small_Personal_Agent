@@ -451,6 +451,8 @@ export interface ChatItem {
   suggestion?: LearningSuggestion;
   draft?: SkillDraft;
   resolved?: "approved" | "dismissed";
+  /** The id of the service whose "failed" line says its sign-in ended (ADR-0078 §6). */
+  signIn?: string;
   /** What the user attached to their message (ADR-0049, ADR-0059): names only, never image bytes. */
   attachments?: AttachmentInfo[];
   time: number;

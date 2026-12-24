@@ -11,12 +11,17 @@
   import RichText from "../../ui/RichText.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
   import LearningCard from "./LearningCard.svelte";
+  import SignInCard from "./SignInCard.svelte";
+  import { requestBefore, withoutSignInRepeats } from "./signInAgain";
   import WaitingCard from "./WaitingCard.svelte";
   import { SUGGESTIONS, cutShort, groupChatRows, speakerLabel, when } from "./format";
   import TaskReport from "./TaskReport.svelte";
   import ToolSteps from "./ToolSteps.svelte";
 
-  let { onsuggest }: { onsuggest: (text: string) => void } = $props();
+  let {
+    onsuggest,
+    onrewrite,
+  }: { onsuggest: (text: string) => void; onrewrite: (text: string) => Promise<boolean> } = $props();
 
   let log: HTMLDivElement | undefined = $state();
   let awayFromBottom = $state(false);
@@ -55,7 +60,7 @@
 
   // Consecutive turn work (thinking notes, tool calls, commands, recalls) is grouped into
   // one collapsible dropdown above the final answer.
-  const rows = $derived(groupChatRows(core.chat));
+  const rows = $derived(groupChatRows(withoutSignInRepeats(core.chat)));
 
   // Manual "Save as skill" trigger on completed multi-step tasks (ADR-0048).
   let savingSkill = $state<Record<string, "working" | "done" | string>>({});
@@ -210,6 +215,9 @@
           <p class="mnote">{savingSkill[item.task_id]}</p>
         {/if}
       </div>
+    {:else if row.item.kind === "error" && row.item.end?.reconnect}
+      <SignInCard reconnect={row.item.end.reconnect} why={row.item.end.why}
+        message={requestBefore(core.chat, row.item)} {onrewrite} />
     {:else if row.item.kind === "error"}
       <div class="msg error" role="alert">
         <b>{row.item.text}</b>
