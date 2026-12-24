@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -447,6 +448,17 @@ def test_a_server_that_is_alive_is_not_started_again(program: Callable[..., Prog
     assert p.starts == 1 and p.server.status["state"] == "ready" and not rows(p.h, "repair")
 
 
+def until_listening(port: int) -> None:
+    end = time.monotonic() + 15
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            return
+        except OSError:
+            assert time.monotonic() < end, "the test's server never listened"
+            time.sleep(0.02)
+
+
 def test_a_server_spa_does_not_manage_is_never_started(
     program: Callable[..., Program],
 ) -> None:
@@ -456,6 +468,7 @@ def test_a_server_spa_does_not_manage_is_never_started(
         [PYTHON, str(FAKE), str(port), str(p.plan)]
     )
     try:
+        until_listening(port)  # SPA looks only once for a server it did not start
         p.server.start(ModelSettings(alias="fake", external_url=f"http://127.0.0.1:{port}/v1"))
         p.wait("ready")
         (event, payload), _ = task(p.h)
