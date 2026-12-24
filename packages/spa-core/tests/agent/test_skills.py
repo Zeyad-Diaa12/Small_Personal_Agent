@@ -188,16 +188,18 @@ def _script(store: SkillStore, name: str, body: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("body", "said"),
+    ("body", "limit", "said"),
     [
-        ("import sys\nprint('went <skill> wrong')\nsys.exit(3)\n", "failed with exit code 3"),
-        ("import time\ntime.sleep(30)\n", "was stopped after 1 seconds"),
+        # Only the script that has to run too long gets a short limit: on a busy computer a new
+        # process alone can take a second to start.
+        ("import sys\nprint('went <skill> wrong')\nsys.exit(3)\n", 60, "failed with exit code 3"),
+        ("import time\ntime.sleep(30)\n", 1, "was stopped after 1 seconds"),
     ],
 )
 def test_a_script_that_fails_or_runs_too_long_is_a_failed_call(
-    store: SkillStore, monkeypatch: pytest.MonkeyPatch, body: str, said: str
+    store: SkillStore, monkeypatch: pytest.MonkeyPatch, body: str, limit: int, said: str
 ) -> None:
-    monkeypatch.setattr("spa_core.tools.builtin.skills.SCRIPT_TIMEOUT_S", 1)
+    monkeypatch.setattr("spa_core.tools.builtin.skills.SCRIPT_TIMEOUT_S", limit)
     _script(store, "run.py", body)
     tool = _tools(store, ["notes"])["run_skill_script"]
     with pytest.raises(ToolFailed, match=said) as failed:
