@@ -1,7 +1,7 @@
 // Types and pure helpers for the MCP Marketplace UI (ADR-0068).
 // All catalog and registry text is strictly treated as untrusted plain data.
 
-export type MarketplaceAuthMode = "oauth" | "api_key" | "none" | "unsupported";
+export type MarketplaceAuthMode = "oauth" | "api_key" | "none" | "own_app" | "unsupported";
 
 export type MarketplaceState =
   | "available"
@@ -36,6 +36,15 @@ export interface MarketplaceEntry {
   key_prefix?: string;
   key_label?: string;
   key_url?: string;
+  second_key_header?: string;
+  second_key_prefix?: string;
+  second_key_label?: string;
+  setup_url?: string;
+  scopes?: string[];
+  redirect_host?: "127.0.0.1" | "localhost";
+  needs_secret?: boolean;
+  notes?: string;
+  has_app_secret?: boolean;
   unsupported_reason?: string;
   // Live state populated by spa-core
   server_id: string | null;
@@ -55,9 +64,20 @@ export interface MarketplaceCatalogResponse {
 
 /** Bind even an unsent key to this exact destination and header, including the path and query. */
 export function credentialTarget(
-  entry: Pick<MarketplaceEntry, "source" | "id" | "url" | "key_header" | "key_prefix">,
+  entry: Pick<
+    MarketplaceEntry,
+    "source" | "id" | "url" | "key_header" | "key_prefix" | "second_key_header" | "second_key_prefix"
+  >,
 ): string {
-  return JSON.stringify([entry.source, entry.id, entry.url, entry.key_header, entry.key_prefix]);
+  return JSON.stringify([
+    entry.source,
+    entry.id,
+    entry.url,
+    entry.key_header,
+    entry.key_prefix,
+    entry.second_key_header,
+    entry.second_key_prefix,
+  ]);
 }
 
 export interface RegistrySearchResponse {
@@ -117,6 +137,8 @@ export function authModeLabel(mode: MarketplaceAuthMode): string {
   switch (mode) {
     case "oauth":
       return "One-click sign-in";
+    case "own_app":
+      return "Your own app";
     case "api_key":
       return "Needs a key";
     case "none":

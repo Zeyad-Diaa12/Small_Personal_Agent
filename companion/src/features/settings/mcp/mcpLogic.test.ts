@@ -129,12 +129,13 @@ const entries = [
   { ...baseEntry, id: "a", name: "Calendar", description: "Sync notes and events", auth_mode: "oauth" as const },
   { ...baseEntry, id: "b", name: "Notes App", description: "Manage items", auth_mode: "api_key" as const },
   { ...baseEntry, id: "c", name: "Legacy Notes", description: "Old", auth_mode: "unsupported" as const },
+  { ...baseEntry, id: "d", name: "Mail App", category: "communication", description: "Read mail", url: "https://mail.example.org/mcp", host: "mail.example.org", auth_mode: "own_app" as const },
 ];
 const filteredNotes = filterCatalog(entries, "notes", "all", authModeLabel);
 eq(filteredNotes.map((e) => e.id), ["b", "c", "a"], "name matches sort before description matches");
-eq(splitCatalogForDisplay(entries, "").shown.map((e) => e.id), ["a", "b"], "browse hides unsupported");
+eq(splitCatalogForDisplay(entries, "").shown.map((e) => e.id), ["a", "b", "d"], "browse shows own_app and hides unsupported");
 eq(splitCatalogForDisplay(entries, "").unsupported.map((e) => e.id), ["c"], "browse groups unsupported");
-eq(splitCatalogForDisplay(entries, "notes").shown.map((e) => e.id), ["a", "b", "c"], "search shows all");
+eq(splitCatalogForDisplay(entries, "notes").shown.map((e) => e.id), ["a", "b", "c", "d"], "search shows all");
 eq(splitCatalogForDisplay(entries, "notes").unsupported.length, 0, "search clears unsupported bucket");
 
 // Live entry state / tools / detail / connect id
@@ -204,8 +205,15 @@ eq(toolParams(s1Tools[0]), [
 ], "toolParams reads types and required");
 
 // Manual auth mode descriptors
-eq(MANUAL_AUTH_OPTIONS.map((o) => o.id), ["none", "oauth"], "manual auth options");
+eq(MANUAL_AUTH_OPTIONS.map((o) => o.id), ["none", "oauth", "own_app", "service"], "manual auth options");
+eq(
+  MANUAL_AUTH_OPTIONS.find((o) => o.id === "service")?.description,
+  "For company servers without a person who signs in.",
+  "service account explanation",
+);
 eq(activeManualAuth("oauth"), "oauth", "oauth stays oauth");
+eq(activeManualAuth("own_app"), "own_app", "own_app stays own_app");
+eq(activeManualAuth("service"), "service", "service stays service");
 eq(activeManualAuth("none"), "none", "none stays none");
 eq(activeManualAuth(undefined), "none", "undefined maps to none");
 eq(canStartSignIn({ auth: "oauth", url: "https://a.example.org/mcp" }, undefined), false, "unsaved cannot sign in");
@@ -225,5 +233,18 @@ eq(
   true,
   "saved matching oauth can sign in",
 );
+const ownSaved = {
+  auth: "own_app",
+  url: "https://a.example.org/mcp",
+  client_id: "cid-1",
+  issuer: "https://auth.example.org",
+  redirect_host: "127.0.0.1",
+  scopes: ["read:a"],
+};
+eq(canStartSignIn(ownSaved, ownSaved), true, "saved matching own_app can sign in");
+eq(canStartSignIn({ ...ownSaved, client_id: "cid-2" }, ownSaved), false, "changed client_id must save first");
+eq(canStartSignIn({ ...ownSaved, scopes: ["read:a", "write:a"] }, ownSaved), false, "changed scopes must save first");
+eq(canStartSignIn({ ...ownSaved, issuer: "https://other.example.org" }, ownSaved), false, "changed issuer must save first");
+eq(canStartSignIn({ ...ownSaved, client_id: "" }, { ...ownSaved, client_id: "" }), false, "empty client_id cannot sign in");
 
 console.log("mcpLogic: all tests passed");

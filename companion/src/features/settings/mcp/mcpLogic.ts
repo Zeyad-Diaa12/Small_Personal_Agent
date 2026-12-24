@@ -4,9 +4,18 @@
 import type { MarketplaceAuthMode, MarketplaceEntry } from "../mcpMarketplace";
 
 export type ServerMode = "program" | "url";
-export type ServerPatch = Partial<{ name: string; command: string; args: string[]; url: string }>;
+export type ServerPatch = Partial<{
+  name: string;
+  command: string;
+  args: string[];
+  url: string;
+  client_id: string;
+  issuer: string;
+  scopes: string[];
+  redirect_host: "127.0.0.1" | "localhost";
+}>;
 export type SecretKind = "env" | "header";
-export type SecretInfo = { env: string[]; header: string[]; signed_in: boolean };
+export type SecretInfo = { env: string[]; header: string[]; signed_in: boolean; has_app_secret?: boolean };
 export type LiveConnect = { state: string; detail?: string; connect_id?: string };
 export type SignInState = { state: string; detail?: string; connect_id?: string };
 export type StatusChip = { label: string; tone: string };
