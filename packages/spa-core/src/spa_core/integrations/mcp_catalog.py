@@ -19,7 +19,12 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
 
-from spa_core.config.mcp import mcp_url_problem
+from spa_core.config.mcp import (
+    MAX_SCOPES,
+    REDIRECT_HOSTS,
+    SCOPE_NAME,
+    mcp_url_problem,
+)
 from spa_core.shared.urls import is_loopback_url, url_host
 
 CATALOG_PATH = Path(__file__).with_name("mcp_catalog.json")
@@ -33,7 +38,12 @@ MAX_URL_LEN = 256
 MAX_NAME_LEN = 80
 MAX_DESC_LEN = 240
 
-AUTH_MODES = ("oauth", "api_key", "none", "unsupported")
+AUTH_MODES = ("oauth", "api_key", "none", "own_app", "unsupported")
+# Fields an entry may carry only in one mode.
+_MODE_FIELDS = {
+    "own_app": ("setup_url", "scopes", "redirect_host", "needs_secret", "notes"),
+    "api_key": ("second_key_header", "second_key_label", "second_key_prefix"),
+}
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HEADER_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -117,6 +127,16 @@ class CatalogEntry:
     unsupported_reason: str = ""
     unverified: bool = False
     source: str = "bundled"
+    # "own_app": where the user makes the app, and what it needs.
+    setup_url: str = ""
+    scopes: tuple[str, ...] = ()
+    redirect_host: str = "127.0.0.1"
+    needs_secret: bool = False
+    notes: str = ""
+    # "api_key": a second header some services want with the first.
+    second_key_header: str = ""
+    second_key_prefix: str = ""
+    second_key_label: str = ""
 
     @property
     def host(self) -> str:
@@ -146,6 +166,16 @@ class CatalogEntry:
             out["key_prefix"] = self.key_prefix
             out["key_label"] = self.key_label
             out["key_url"] = self.key_url
+            if self.second_key_header:
+                out["second_key_header"] = self.second_key_header
+                out["second_key_prefix"] = self.second_key_prefix
+                out["second_key_label"] = self.second_key_label
+        if self.auth_mode == "own_app":
+            out["setup_url"] = self.setup_url
+            out["scopes"] = list(self.scopes)
+            out["redirect_host"] = self.redirect_host
+            out["needs_secret"] = self.needs_secret
+            out["notes"] = self.notes
         if self.auth_mode == "unsupported":
             out["unsupported_reason"] = self.unsupported_reason
         return out
@@ -161,6 +191,55 @@ class BundledCatalog:
 
     def by_normalized_url(self) -> dict[str, CatalogEntry]:
         return {entry.normalized_url: entry for entry in self.entries}
+
+
+def _short_text(eid: str, raw: dict[str, Any], name: str, limit: int) -> str:
+    value = raw.get(name, "")
+    if not isinstance(value, str) or len(value) > limit or "\0" in value:
+        raise ValueError(f"Catalog entry {eid} has invalid {name}")
+    return value.strip()
+
+
+def _mode_fields(eid: str, auth_mode: str, raw: dict[str, Any], key_header: str) -> dict[str, Any]:
+    """The checked fields only an "own_app" or a two-key entry has."""
+    if auth_mode == "own_app":
+        setup_url = _short_text(eid, raw, "setup_url", MAX_URL_LEN)
+        if problem := remote_https_problem(setup_url):
+            raise ValueError(f"Catalog entry {eid} has invalid setup_url: {problem}")
+        scopes = raw.get("scopes", [])
+        if (
+            not isinstance(scopes, list)
+            or len(scopes) > MAX_SCOPES
+            or not all(isinstance(s, str) and SCOPE_NAME.fullmatch(s) for s in scopes)
+            or len(set(scopes)) != len(scopes)
+        ):
+            raise ValueError(f"Catalog entry {eid} has invalid scopes")
+        redirect_host = raw.get("redirect_host", "127.0.0.1")
+        needs_secret = raw.get("needs_secret", False)
+        if redirect_host not in REDIRECT_HOSTS or not isinstance(needs_secret, bool):
+            raise ValueError(f"Catalog entry {eid} has invalid redirect_host or needs_secret")
+        return {
+            "setup_url": setup_url,
+            "scopes": tuple(scopes),
+            "redirect_host": redirect_host,
+            "needs_secret": needs_secret,
+            "notes": _short_text(eid, raw, "notes", 500),
+        }
+    if auth_mode != "api_key" or not any(name in raw for name in _MODE_FIELDS["api_key"]):
+        return {}
+    header = _short_text(eid, raw, "second_key_header", 64)
+    label = _short_text(eid, raw, "second_key_label", 100)
+    prefix = raw.get("second_key_prefix", "")
+    if (
+        not _HEADER_RE.fullmatch(header)
+        or header.lower() == key_header.lower()
+        or not label
+        or not isinstance(prefix, str)
+        or len(prefix) > 32
+        or any(c in prefix for c in "\r\n\0")
+    ):
+        raise ValueError(f"Catalog entry {eid} has an invalid second key header")
+    return {"second_key_header": header, "second_key_label": label, "second_key_prefix": prefix}
 
 
 def validate_catalog_data(data: Any) -> BundledCatalog:
@@ -234,6 +313,11 @@ def validate_catalog_data(data: Any) -> BundledCatalog:
         key_url = _clean_text(raw.get("key_url"), MAX_URL_LEN)
         unsupported_reason = _clean_text(raw.get("unsupported_reason"), MAX_DESC_LEN)
 
+        for mode, fields in _MODE_FIELDS.items():
+            if auth_mode != mode and any(name in raw for name in fields):
+                raise ValueError(f"Catalog entry {eid} has fields only {mode} entries take")
+        extra = _mode_fields(eid, auth_mode, raw, key_header)
+
         if auth_mode == "api_key":
             if not _HEADER_RE.fullmatch(key_header):
                 raise ValueError(f"Catalog entry {eid} has invalid key_header {key_header!r}")
@@ -245,6 +329,8 @@ def validate_catalog_data(data: Any) -> BundledCatalog:
                 raise ValueError(f"Catalog entry {eid} has invalid key_prefix")
         elif auth_mode == "unsupported" and not unsupported_reason:
             raise ValueError(f"Catalog entry {eid} is missing unsupported_reason")
+        elif auth_mode == "own_app" and key_header:
+            raise ValueError(f"Catalog entry {eid} has a key_header, which own_app never sends")
 
         entries.append(
             CatalogEntry(
@@ -262,6 +348,7 @@ def validate_catalog_data(data: Any) -> BundledCatalog:
                 key_label=key_label,
                 key_url=key_url,
                 unsupported_reason=unsupported_reason,
+                **extra,
                 unverified=False,
                 source="bundled",
             )
