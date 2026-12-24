@@ -57,6 +57,7 @@ from spa_core.integrations.cua.constants import (
     WINDOW_TOOLS,
     CuaUnavailable,
 )
+from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.integrations.cua.schema import (
     as_int,
     clip,
@@ -114,6 +115,8 @@ class CuaDriver:
     on_hang: Callable[[], bool] | None = None
     # SPA's own pointer (ADR-0071): where SPA is about to act, then whether it worked.
     pointer: Callable[[dict[str, Any]], None] | None = None
+    # SPA's own browser: what its window shows of the user's saved details (ADR-0077).
+    browser: OwnBrowser | None = None
     _read: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
     _press: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
     _front: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
@@ -171,7 +174,7 @@ class CuaDriver:
         schema = tool.spec.input_schema
         driver_props = set(schema.get("properties") or {})
         uses_token = "element_token" in driver_props
-        inner = tool.run
+        inner = self.browser.raw(remote, tool.run) if self.browser else tool.run
         if remote == "get_window_state":
             self._read = inner
             self._read_props = driver_props
@@ -187,6 +190,7 @@ class CuaDriver:
         def run(args: dict[str, Any]) -> str:
             return self._dispatch(remote, args, offer, driver_props, uses_token, inner)
 
+        covered = self.browser.tool(remote, run, lambda: self.last) if self.browser else run
         keep = model_args(remote, offer, driver_props)
         spec_schema = slim_schema(schema, keep)
         name = tool.name
@@ -218,7 +222,7 @@ class CuaDriver:
             tool,
             spec=ToolSpec(name, offer.description, spec_schema),
             risk=offer.risk,
-            run=run,
+            run=covered,
             prepare=lambda a: self.plan(remote, a),
             app=lambda a: a.get("_app"),
             commits=lambda a: a.get("_commit"),

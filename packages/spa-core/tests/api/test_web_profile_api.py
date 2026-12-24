@@ -134,5 +134,7 @@ def test_the_browser_offers_the_details_while_there_are_some(app: Any) -> None:
     assert "browser_fill_profile" not in names()
     app.settings.browser_use = True
     assert {"browser_fill_profile", "browser_fill"} <= names()
+    # Computer use hides what this browser shows, so both know the same details.
+    assert app.mcp_service._own_browser._veil.hide(f"Hi {EMAIL}") == "Hi (your email)"
     _call(app, "web_profile.clear")
     assert "browser_fill_profile" not in names() and "browser_fill" in names()

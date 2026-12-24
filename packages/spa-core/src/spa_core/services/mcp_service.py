@@ -18,6 +18,7 @@ from spa_core.config import Settings, mcp_url_problem
 from spa_core.config.mcp import MAX_SECRET, OWN_CLIENT_AUTH
 from spa_core.config.settings import McpServerSettings, secret_key_problem
 from spa_core.integrations import cua, mcp_catalog, mcp_oauth
+from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.integrations.mcp import ManagedServer, McpManager
 from spa_core.integrations.mcp_catalog import BundledCatalog, normalize_mcp_url
 from spa_core.shared.urls import url_host
@@ -137,7 +138,9 @@ class McpService:
         search_registry_fn: Callable[[str], list[dict[str, Any]]] = mcp_catalog.search_registry,
         open_browser: Callable[[str], Any] | None = None,
         sign_in_timeout: float = mcp_oauth.SIGN_IN_TIMEOUT,
+        own_browser: OwnBrowser | None = None,
     ) -> None:
+        self._own_browser = own_browser
         self._mcp = mcp
         self._get_secrets = get_secrets
         self._get_settings = get_settings
@@ -942,6 +945,7 @@ class McpService:
                     if self._get_settings().computer_pointer
                     else None
                 ),
+                browser=self._own_browser,
             )
             driver.ensure_private()
         except (cua.CuaUnavailable, OSError, subprocess.SubprocessError) as exc:

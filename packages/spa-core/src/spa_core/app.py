@@ -36,9 +36,11 @@ from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.integrations.browser import installed
+from spa_core.integrations.browser.pictures import browser_shows
 from spa_core.integrations.browser.session import BrowserSession
 from spa_core.integrations.browser.veil import Veil
 from spa_core.integrations.cua.constants import SERVER as CUA_SERVER
+from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
 from spa_core.policy import Decision, Grants, decide, prepare_checked
@@ -127,12 +129,14 @@ class Application:
             on_user_site=self._add_user_site,
             launches=lambda: installed.launches(self.settings.browser, folder),
         )
+        # One for the whole app: what the browser tools filled in, computer use hides too.
+        veil = Veil(self.web_profile.get)
         self._browser_tools = browser_tools_now(
             self.browser,
             lambda: list(self.settings.user_sites),
             lambda: list(self.settings.allowed_folders),
             self.web_profile,
-            veil=Veil(self.web_profile.get),
+            veil=veil,
             on_fill=lambda entry: self.audit.write("profile_filled", **entry),
             vision=lambda: self.settings.for_agent().model.sees_images(),
             on_download=lambda entry: self.audit.write("browser_download", **entry),
@@ -264,6 +268,9 @@ class Application:
             invalidate_read_tools=lambda keys: self.watches.invalidate_mcp_tools(keys),
             reconcile_read_grant_schemas=lambda: self.watches.reconcile_mcp_schemas(),
             access_lock=self.settings_lock,
+            own_browser=OwnBrowser(
+                veil, self.browser, shows=lambda: browser_shows(veil, self.browser)
+            ),
         )
         self.skill_service = SkillService(
             self.skills,
