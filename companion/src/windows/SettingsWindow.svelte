@@ -6,6 +6,7 @@
   import { core } from "../core/client.svelte";
   import Sprite from "../features/character/Sprite.svelte";
   import "../features/settings/form.css";
+  import { createDebouncedAction } from "../features/settings/mcp/mcpLogic";
   import {
     SEARCH_INDEX,
     SECTION_MAP,
@@ -215,13 +216,28 @@
     // Which global keys really work, from Rust; kept current by `shortcut-status`.
     void shortcutStatus().then((s) => shortcuts.setStatus(s)).catch(() => {});
     const offStatus = watchShortcutStatus();
+    let wantRefresh = false;
+    let wantTools = false;
+    const flushEvents = createDebouncedAction(() => {
+      const doRefresh = wantRefresh;
+      const doTools = wantTools;
+      wantRefresh = false;
+      wantTools = false;
+      if (doRefresh) void store.refresh();
+      if (doTools) void store.loadTools().catch(() => {});
+    }, 450);
     const off = core.onEvent((m) => {
-      if (m === "settings.changed") void store.refresh();
-      if (m === "mcp.connected" || m === "mcp.tools_changed" || m === "mcp.error" || m === "settings.changed") {
-        void store.loadTools().catch(() => {});
+      if (m === "settings.changed") {
+        wantRefresh = true;
+        wantTools = true;
+        flushEvents.schedule();
+      } else if (m === "mcp.connected" || m === "mcp.tools_changed" || m === "mcp.error") {
+        wantTools = true;
+        flushEvents.schedule();
       }
     });
     return () => {
+      flushEvents.cancel();
       removeEventListener("focus", onFocus);
       removeEventListener("keydown", onKeyDown);
       offStatus();

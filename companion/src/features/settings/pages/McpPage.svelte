@@ -170,7 +170,7 @@
     }
     if (wants.state) tasks.push(refreshState());
     if (wants.secrets) tasks.push(loadSecrets());
-    if (wants.tools) tasks.push(loadTools());
+    if (wants.tools) tasks.push(store.loadTools().catch(() => {}));
     if (wants.catalog) tasks.push(loadCatalog());
     void Promise.all(tasks);
   }, 350);

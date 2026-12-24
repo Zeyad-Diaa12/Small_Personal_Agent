@@ -3,6 +3,7 @@
 
 import { core } from "../../core/client.svelte";
 import { look } from "../character/look.svelte";
+import { createCoalescedLoader } from "./mcp/mcpLogic";
 import { reconcileConnectedServer } from "./mcp/ownApp";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -37,6 +38,7 @@ export class SettingsStore {
   loading = $state(false);
   conflict = $state(false);
   #revision = "";
+  #lastSyncAt = 0;
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   saving = $state(false);
 
@@ -67,7 +69,9 @@ export class SettingsStore {
     look.set(snap.settings.companion?.appearance);
   }
 
-  async refresh(): Promise<void> {
+  #refreshCoalesced = createCoalescedLoader(async () => {
+    // Skip a redundant snapshot right after syncSavedServer already adopted the latest revision.
+    if (Date.now() - this.#lastSyncAt < 600) return;
     try {
       const snap = await core.request("settings.snapshot");
       if (this.saving) return;
@@ -79,10 +83,22 @@ export class SettingsStore {
     } catch (e) {
       this.loadError = String((e as Error).message);
     }
+  });
+
+  #loadToolsCoalesced = createCoalescedLoader(async () => {
+    this.tools = (await core.request("tools.list")).tools;
+    this.#lastToolsAt = Date.now();
+  });
+
+  #lastToolsAt = 0;
+
+  async refresh(): Promise<void> {
+    await this.#refreshCoalesced();
   }
 
-  async loadTools(): Promise<void> {
-    this.tools = (await core.request("tools.list")).tools;
+  async loadTools(force = false): Promise<void> {
+    if (!force && Date.now() - this.#lastToolsAt < 600) return;
+    await this.#loadToolsCoalesced();
   }
 
   /** Instantly apply a partial settings update via `settings.patch` without deadlocking
@@ -170,6 +186,7 @@ export class SettingsStore {
       const rec = reconcileConnectedServer(this.s, base, serverId, saved, normUrl);
       this.s = rec.nextDraft;
       this.original = JSON.stringify(rec.nextOriginal);
+      this.#lastSyncAt = Date.now();
       if (!rec.otherDirty) {
         this.#revision = snap.revision;
         this.conflict = false;
