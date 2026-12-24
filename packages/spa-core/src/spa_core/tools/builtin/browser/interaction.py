@@ -58,12 +58,12 @@ COVERED = (
 
 
 @contextlib.contextmanager
-def covered(b: BrowserRunner, target: Locator) -> Iterator[None]:
+def covered(b: BrowserRunner, target: Locator, target_name: str = "") -> Iterator[None]:
     """A click or fill that waited out ``ACT_TIMEOUT_MS`` says what blocks it."""
     try:
         yield
     except PageTimeout as exc:
-        raise b.blocked(target, COVERED) from exc
+        raise b.blocked(target, COVERED, target_name=target_name) from exc
 
 
 _FIELD_ROLES = frozenset({"textbox", "combobox", "searchbox", "spinbutton"})
@@ -88,7 +88,7 @@ def _browser_commit_outcome(
     same_name = (
         [
             e
-            for e in after.elements
+            for e in after.all_elements
             if e.role == el.role and e.name and e.name.casefold() == el.name.casefold()
         ]
         if el is not None and el.name
@@ -98,7 +98,7 @@ def _browser_commit_outcome(
     button_enabled = not same_n.off if same_n is not None else any(not e.off for e in same_name)
     button_disabled_now = button_present and not button_enabled and (el is None or not el.off)
 
-    before_filled = [e for e in before.elements if e.role in _FIELD_ROLES and e.value.strip()]
+    before_filled = [e for e in before.all_elements if e.role in _FIELD_ROLES and e.value.strip()]
     still_filled = False
     for f in before_filled:
         cur = after.element(f.n)
@@ -107,7 +107,7 @@ def _browser_commit_outcome(
             break
         if f.name and any(
             e.role in _FIELD_ROLES and e.name.casefold() == f.name.casefold() and e.value.strip()
-            for e in after.elements
+            for e in after.all_elements
         ):
             still_filled = True
             break
@@ -144,7 +144,9 @@ def _finish_browser_commit(
     if verdict == "rejected":
         raise ToolFailed(
             f"The action did not complete: {detail}. Fix the issue on the page before trying "
-            f"again, or tell the user.\n{out}"
+            f"again, or tell the user.\n{out}",
+            kind="VERIFICATION_FAILED",
+            target=el.name if el is not None else "",
         )
     if verdict == "confirmed":
         return ToolText(f"{out}\nConfirmed: {detail}.", confirmed=True)
@@ -197,15 +199,17 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             if target.is_disabled():
                 raise ToolFailed(
                     "Error: it is disabled, so nothing was pressed. The page wants something else "
-                    "first, such as a field that is still empty."
+                    "first, such as a field that is still empty.",
+                    kind="VERIFICATION_FAILED",
+                    target=el.name,
                 )
             b.pressing(page)
             if not target.evaluate(IS_DOWNLOAD_LINK):
-                with covered(b, target):
+                with covered(b, target, el.name):
                     target.click(timeout=ACT_TIMEOUT_MS)
                 return
             download = page.expect_download(timeout=DOWNLOAD_WAIT_MS)
-            with contextlib.suppress(PageTimeout), download, covered(b, target):
+            with contextlib.suppress(PageTimeout), download, covered(b, target, el.name):
                 target.click(timeout=ACT_TIMEOUT_MS)
 
         out = b.run(press)
@@ -224,17 +228,59 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             now = str(target.evaluate(reader.FIELD_KIND) or "")
             if now in ("password", "card", "signin"):
                 raise b.left_to_user(int(a["n"]), now)
-            with covered(b, target):
-                target.fill(text, timeout=ACT_TIMEOUT_MS)
-            if form._flat(str(target.evaluate(form.HELD) or "")) != form._flat(text):
-                raise ToolFailed("The field did not keep the requested text. Nothing submitted.")
+            input_type = el.input_type or str(
+                target.evaluate("e => e.tagName === 'INPUT' ? (e.type || '').toLowerCase() : ''")
+                or ""
+            )
+            is_aria = bool(target.evaluate(form.IS_ARIA_COMBO))
+            check_lists = (
+                bool(text.strip())
+                and el.role != "spinbutton"
+                and input_type not in form.NO_LIST_TYPES
+                and target.evaluate("e => e.tagName !== 'TEXTAREA'")
+            )
+            before_handle = form.snapshot_lists(target) if check_lists else None
+            offer_handle = None
+            items: list[dict[str, Any]] = []
+            listed = ""
+            try:
+                with covered(b, target, el.name):
+                    target.fill(text, timeout=ACT_TIMEOUT_MS)
+                if not form.values_match(input_type, str(target.evaluate(form.HELD) or ""), text):
+                    raise ToolFailed(
+                        "The field did not keep the requested text. Nothing submitted.",
+                        kind="VERIFICATION_FAILED",
+                        target=el.name,
+                    )
+                if check_lists:
+                    items, offer_handle, _, _ = form.find_offers(
+                        b, page, target, before_handle, is_aria=is_aria, wait_for_plain=True
+                    )
+                    if items:
+                        listed = form.offer_choices(b, page, items, offer_handle)
+            finally:
+                if before_handle is not None:
+                    before_handle.dispose()
+                if offer_handle is not None:
+                    offer_handle.dispose()
+
+            if items:
+                tail = " Enter was not pressed." if a.get("submit") else ""
+                note = (
+                    "A suggestion list opened and nothing is chosen yet; this field does not "
+                    f"count until you click an option:\n{listed}{tail}"
+                )
+                if a.get("submit") and a.get("_commit"):
+                    raise ToolFailed(note, kind="NEEDS_SELECTION", target=el.name)
+                return note
+
             others = target.evaluate(OTHER_FIELDS, not a.get("submit"))
             if not a.get("submit"):
                 return MORE_FIELDS.format(names=", ".join(others[:8])) if len(others) > 1 else None
             if others:  # a model sent a message with only its subject filled in (2026-12-12)
                 note = NOT_ENTERED.format(names=", ".join(others[:8]))
                 if a.get("_commit"):
-                    raise ToolFailed(note)
+                    raise ToolFailed(note, kind="FORM_SCOPE", target=el.name)
                 return note
             b.pressing(page)
             target.press("Enter")
@@ -247,13 +293,17 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
 
     def fill(a: dict[str, Any]) -> str:
         texts = form.wanted(a)
-        for label in texts:  # a password or a card: nothing at all is typed
-            b.guard({"n": form.resolve(b, label).n})
+        if b.current is None:
+            raise ToolFailed("Error: read the page first (browser_read).", kind="STALE_STATE")
+        for label in texts:  # a password, card, sign-in or CAPTCHA: nothing at all is typed
+            el, _, _, _ = form._lookup(b.current, label)
+            if el is not None and el.kind in ("password", "card", "signin", "captcha"):
+                b.guard({"n": el.n})
         return b.run(lambda page: form.fill(b, page, texts))
 
     @b.telling_sent
     def select(a: dict[str, Any]) -> str:
-        b.guard(a)
+        el = b.guard(a)
         option = str(a.get("option", ""))
 
         def act(page: Page) -> None:
@@ -265,7 +315,11 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                 option,
             )
             if len(matches) != 1:
-                raise ToolFailed("Choose one unambiguous option from the current list.")
+                raise ToolFailed(
+                    "Choose one unambiguous option from the current list.",
+                    kind="NEEDS_SELECTION",
+                    target=el.name,
+                )
             expected = matches[0]
             b.pressing(page)  # a list may post its form at once
             target.select_option(**expected, timeout=ACT_TIMEOUT_MS)
@@ -275,7 +329,11 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                     e.selectedOptions[0].label === wanted.label""",
                 expected,
             ):
-                raise EffectUnknown("Could not confirm the selection. Check the list again.")
+                raise EffectUnknown(
+                    "Could not confirm the selection. Check the list again.",
+                    kind="VERIFICATION_FAILED",
+                    target=el.name,
+                )
 
         return b.run(act)
 
@@ -283,7 +341,11 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         b.guard(a)
         path = str(a.get("path", ""))
         if not Path(path).is_file():
-            raise ToolFailed(f"Error: no file at {path}.")
+            raise ToolFailed(
+                f"Error: no file at {path}.",
+                kind="NOT_FOUND",
+                target=Path(path).name,
+            )
         return b.run(lambda page: b.locate_target(page, a).set_input_files(path))
 
     return [

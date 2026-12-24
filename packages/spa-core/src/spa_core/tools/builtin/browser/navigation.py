@@ -33,7 +33,9 @@ def navigation_tools(
     def _url(a: dict[str, Any]) -> str:
         url = str(a.get("url", "")).strip()
         if urlparse(url).scheme not in ("http", "https"):
-            raise ToolFailed("Error: SPA's browser opens http and https addresses only.")
+            raise ToolFailed(
+                "Error: SPA's browser opens http and https addresses only.", kind="INVALID_ARGS"
+            )
         return url
 
     def open_url(a: dict[str, Any]) -> str:
@@ -45,7 +47,7 @@ def navigation_tools(
                 b.session.select(page)
             page.goto(url, wait_until="domcontentloaded")
 
-        out = b.run(act, diff=False)
+        out = b.run(act, diff=False, retry_read_after_act=True)
         name = b.session.name or "browser"
         return f"In SPA's own {name} window, not the user's everyday browser.\n{out}"
 
@@ -73,7 +75,9 @@ def navigation_tools(
 
     def read(a: dict[str, Any]) -> str:
         query = a.get("query") or None
-        out = b.run(lambda page: None, diff=False, query=str(query) if query else None)
+        out = b.run(
+            lambda page: None, diff=False, query=str(query) if query else None, retry_read=True
+        )
         explicit = a.get("include_screenshot") is True
         if query and b.current:
             found = reader.only(b.current, str(query))
@@ -122,14 +126,14 @@ def navigation_tools(
                 return "Opened a new tab."
             i = a.get("tab")
             if not isinstance(i, int) or not 0 <= i < len(pages):
-                raise ToolFailed(f"Error: there is no tab {i}. Use action list.")
+                raise ToolFailed(f"Error: there is no tab {i}. Use action list.", kind="NOT_FOUND")
             if action == "switch":
                 b.session.select(pages[i])
                 return f"Switched to tab {i}."
             if action == "close":
                 pages[i].close()
                 return f"Closed tab {i}."
-            raise ToolFailed("Error: action is list, switch, close or new.")
+            raise ToolFailed("Error: action is list, switch, close or new.", kind="INVALID_ARGS")
 
         return b.run(act, diff=action != "switch")
 

@@ -1,0 +1,748 @@
+"""Per-field browser_fill, date/number parsing, suggestion lists, ErrorKind, vision (ADR-0076)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from typing import Any
+
+import pytest
+from playwright.sync_api import Error as PlaywrightError
+from spa_core.integrations.browser import reader
+from spa_core.integrations.browser.session import BrowserSession
+from spa_core.tools.base import EffectUnknown, ToolFailed, images_of
+from spa_core.tools.builtin.browser import browser_tools
+
+
+def _serve_pages(pages: dict[str, str]) -> Iterator[str]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            body = pages.get(path)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            data = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        yield f"http://{host}:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.fixture
+def kit(tmp_path: Path) -> Iterator[tuple[BrowserSession, dict[str, Any]]]:
+    s = BrowserSession(tmp_path / "profile", headless=True)
+    tools = {t.name: t for t in browser_tools(s, list, lambda: [str(tmp_path)])}
+    try:
+        yield s, tools
+    finally:
+        s.close()
+
+
+def _n(result: str, name: str) -> int:
+    for line in result.splitlines():
+        if f'"{name}"' in line and line.lstrip().startswith(("[", "added: [", "changed: [")):
+            return int(line.split("[", 1)[1].split("]", 1)[0])
+    raise AssertionError(f"{name} not in:\n{result}")
+
+
+@pytest.mark.browser
+def test_fill_answers_per_field_for_four_outcomes(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    html = """<!doctype html><meta charset="utf-8"><title>Four fields</title>
+    <form novalidate>
+      <label>Full name <input id="name"></label>
+      <label>City <input id="city" value="Oslo"></label>
+      <label>Email <input id="email" type="email"></label>
+      <label>Postal code <input id="zip"></label>
+      <label>Country <input id="country"></label>
+      <label>Company <input id="company"></label>
+      <label>Notes <input id="notes"></label>
+    </form>
+    <script>
+      window.cityInputs = 0;
+      document.getElementById("city").addEventListener("input", () => window.cityInputs++);
+      document.getElementById("email").addEventListener("input", (e) => {
+        e.target.setCustomValidity(e.target.value.includes("@") ? "" : "Needs an @ sign");
+      });
+    </script>"""
+    s, tools = kit
+    for url in _serve_pages({"/four.html": html}):
+        tools["browser_open"].run({"url": f"{url}/four.html"})
+        with pytest.raises(ToolFailed) as failed:
+            tools["browser_fill"].run(
+                {
+                    "fields": {
+                        "Full name": "Alex Doe",
+                        "City": "Oslo",
+                        "Email": "not-an-email",
+                        "Postal": "12345",
+                    }
+                }
+            )
+        said = str(failed.value)
+        assert "not-an-email" not in failed.value.target
+        assert "Alex Doe" not in failed.value.target
+        assert failed.value.kind is not None
+
+        head_lines = said.split("Already filled in and checked", 1)[0].splitlines()
+        lines = [ln for ln in head_lines if ln.startswith("- ")]
+        assert len(lines) == 4, said
+        assert "Full name" in lines[0] and "filled" in lines[0].lower() and "Alex Doe" in lines[0]
+        assert "City" in lines[1] and "already right" in lines[1].lower()
+        assert (
+            "Email" in lines[2] and "refused" in lines[2].lower() and "Needs an @ sign" in lines[2]
+        )
+        assert (
+            "Postal" in lines[3] and "not found" in lines[3].lower() and "Postal code" in lines[3]
+        )
+        assert "do not repeat" in said.lower()
+        assert "Full name" in said.split("repeat", 1)[1]
+        assert "City" in said.split("repeat", 1)[1]
+        city_events = s.call(lambda ctx: s.page().evaluate("window.cityInputs"))
+        assert city_events == 0
+
+
+@pytest.mark.browser
+def test_dates_times_numbers_and_reformatted_phone(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    html = """<!doctype html><html lang="en-US"><meta charset="utf-8"><title>Types</title>
+    <form>
+      <label>Start date <input id="date" type="date"></label>
+      <label>Start time <input id="time" type="time"></label>
+      <label>Amount <input id="amount" type="number" step="0.01"></label>
+      <label>Phone <input id="phone" type="tel"></label>
+    </form>
+    <script>
+      const phone = document.getElementById("phone");
+      phone.addEventListener("input", () => {
+        const d = phone.value.replace(/\\D/g, "").slice(0, 10);
+        if (d.length === 10) {
+          phone.value = `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+        }
+      });
+    </script></html>"""
+    s, tools = kit
+    fill = tools["browser_fill"]
+    for url in _serve_pages({"/types.html": html}):
+        tools["browser_open"].run({"url": f"{url}/types.html"})
+
+        # ISO date, unambiguous day-first, month name
+        for spelling in ("2026-05-14", "14/05/2026", "May 14, 2026"):
+            out = fill.run({"fields": {"Start date": spelling}})
+            assert "2026-05-14" in out
+            date_val = s.call(
+                lambda ctx: s.page().evaluate("document.getElementById('date').value")
+            )
+            assert date_val == "2026-05-14"
+
+        # Ambiguous date refused even though html lang="en-US"
+        for bad in ("03/04/2026", "03/04"):
+            with pytest.raises(ToolFailed) as failed:
+                fill.run({"fields": {"Start date": bad}})
+            said = str(failed.value)
+            assert "refused" in said.lower() and "YYYY-MM-DD" in said
+            assert failed.value.kind == "INVALID_ARGS"
+            assert failed.value.target == "Start date"
+
+        # Time spelling
+        out = fill.run({"fields": {"Start time": "2:30 pm"}})
+        assert "14:30" in out
+        time_val = s.call(lambda ctx: s.page().evaluate("document.getElementById('time').value"))
+        assert time_val == "14:30"
+
+        # Number with thousands comma
+        out = fill.run({"fields": {"Amount": "1,234.50"}})
+        assert "1234.5" in out
+        val = s.call(lambda ctx: s.page().evaluate("document.getElementById('amount').value"))
+        assert float(val) == 1234.5
+
+        # Ambiguous decimal comma refused
+        with pytest.raises(ToolFailed) as bad_num:
+            fill.run({"fields": {"Amount": "12,50"}})
+        assert "refused" in str(bad_num.value).lower()
+        assert bad_num.value.kind == "INVALID_ARGS"
+
+        # Phone reformatted by JS mask: compared meaningfully and reports what it holds
+        out = fill.run({"fields": {"Phone": "5551234567"}})
+        assert "(555) 123-4567" in out
+        assert "filled" in out.lower()
+
+
+def _suggestion_pages() -> dict[str, str]:
+    aria = """<!doctype html><meta charset="utf-8"><title>ARIA suggest</title>
+    <form method="post" action="/done">
+      <label>Station
+        <input id="station" role="combobox" aria-controls="slist" aria-expanded="false">
+      </label>
+      <input type="hidden" id="station_id" value="">
+      <div id="slist" role="listbox" hidden></div>
+      <button type="submit">Save</button>
+    </form>
+    <script>
+      const items = [
+        ["north-harbor", "North Harbor Depot"],
+        ["north-harbor-east", "North Harbor East Depot"],
+        ["west-park", "West Park Station"],
+      ];
+      const inp = document.getElementById("station");
+      const hid = document.getElementById("station_id");
+      const list = document.getElementById("slist");
+      inp.oninput = () => {
+        hid.value = "";
+        const q = inp.value.trim().toLowerCase();
+        const hits = q ? items.filter(([, n]) => n.toLowerCase().includes(q)) : [];
+        list.replaceChildren();
+        for (const [id, name] of hits) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("role", "option");
+          b.textContent = name;
+          b.onclick = () => {
+            inp.value = name;
+            hid.value = id;
+            list.hidden = true;
+            inp.setAttribute("aria-expanded", "false");
+          };
+          list.append(b);
+        }
+        list.hidden = hits.length === 0;
+        inp.setAttribute("aria-expanded", String(hits.length > 0));
+      };
+    </script>"""
+
+    no_aria = """<!doctype html><meta charset="utf-8"><title>Plain suggest</title>
+    <style>
+      .menu { list-style: none; padding: 0; margin: 0; border: 1px solid #888; }
+      .menu li { padding: 4px 8px; cursor: pointer; }
+    </style>
+    <form>
+      <div class="field">
+        <label>City <input id="city" type="text"></label>
+        <ul id="cities" class="menu" hidden></ul>
+      </div>
+      <input type="hidden" id="city_id" value="">
+      <button id="save" type="button" disabled>Save</button>
+    </form>
+    <script>
+      const items = ["Oslo", "Osaka", "Bergen"];
+      const inp = document.getElementById("city");
+      const list = document.getElementById("cities");
+      const hid = document.getElementById("city_id");
+      const save = document.getElementById("save");
+      inp.oninput = () => {
+        hid.value = "";
+        save.disabled = true;
+        const q = inp.value.trim().toLowerCase();
+        const hits = q ? items.filter((n) => n.toLowerCase().includes(q)) : [];
+        list.replaceChildren();
+        for (const name of hits) {
+          const li = document.createElement("li");
+          li.textContent = name;
+          li.onclick = () => {
+            inp.value = name;
+            hid.value = name.toLowerCase();
+            list.hidden = true;
+            save.disabled = false;
+          };
+          list.append(li);
+        }
+        list.hidden = hits.length === 0;
+      };
+    </script>"""
+
+    late = """<!doctype html><meta charset="utf-8"><title>Late suggest</title>
+    <style>.menu li { cursor: pointer; padding: 4px; }</style>
+    <form>
+      <label>Branch <input id="branch" type="text"></label>
+      <ul id="branches" class="menu" hidden></ul>
+      <button id="go" type="button" disabled>Go</button>
+    </form>
+    <script>
+      const items = ["Cedar Street", "Pine Avenue"];
+      const inp = document.getElementById("branch");
+      const list = document.getElementById("branches");
+      const go = document.getElementById("go");
+      let timer;
+      inp.oninput = () => {
+        clearTimeout(timer);
+        go.disabled = true;
+        list.replaceChildren();
+        list.hidden = true;
+        const q = inp.value.trim().toLowerCase();
+        if (!q) return;
+        timer = setTimeout(() => {
+          for (const name of items.filter((n) => n.toLowerCase().includes(q))) {
+            const li = document.createElement("li");
+            li.textContent = name;
+            li.onclick = () => {
+              inp.value = name;
+              list.hidden = true;
+              go.disabled = false;
+            };
+            list.append(li);
+          }
+          list.hidden = list.children.length === 0;
+        }, 550);
+      };
+    </script>"""
+
+    beside = """<!doctype html><meta charset="utf-8"><title>Two lists</title>
+    <style>.menu li { cursor: pointer; padding: 4px; }</style>
+    <div id="left">
+      <label>From
+        <input id="from" role="combobox" aria-controls="from-list" aria-expanded="true" value="Rom">
+      </label>
+      <div id="from-list" role="listbox">
+        <div role="option" onclick="document.getElementById('from').value='Rome'">Rome</div>
+      </div>
+    </div>
+    <div id="right">
+      <label>To <input id="to" type="text"></label>
+      <ul id="to-list" class="menu" hidden></ul>
+      <button id="book" type="button" disabled>Book</button>
+    </div>
+    <script>
+      const to = document.getElementById("to");
+      const list = document.getElementById("to-list");
+      const book = document.getElementById("book");
+      to.oninput = () => {
+        book.disabled = true;
+        list.replaceChildren();
+        const q = to.value.trim().toLowerCase();
+        const hits = q ? ["Oslo", "Rome"].filter((n) => n.toLowerCase().includes(q)) : [];
+        for (const name of hits) {
+          const li = document.createElement("li");
+          li.textContent = name;
+          li.onclick = () => {
+            to.value = name;
+            list.hidden = true;
+            book.disabled = false;
+          };
+          list.append(li);
+        }
+        list.hidden = hits.length === 0;
+      };
+    </script>"""
+
+    return {
+        "/aria.html": aria,
+        "/no_aria.html": no_aria,
+        "/late.html": late,
+        "/beside.html": beside,
+    }
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("path", "field", "query", "expected", "hidden_check"),
+    [
+        (
+            "/aria.html",
+            "Station",
+            "North Harbor East Depot",
+            "north-harbor-east",
+            "document.getElementById('station_id').value",
+        ),
+        (
+            "/aria.html",
+            "Station",
+            "West Park",
+            "west-park",
+            "document.getElementById('station_id').value",
+        ),
+        (
+            "/no_aria.html",
+            "City",
+            "Bergen",
+            "bergen",
+            "document.getElementById('city_id').value",
+        ),
+        (
+            "/no_aria.html",
+            "City",
+            "Berg",
+            "bergen",
+            "document.getElementById('city_id').value",
+        ),
+        ("/late.html", "Branch", "Cedar", False, "document.getElementById('go').disabled"),
+        ("/beside.html", "To", "Rome", False, "document.getElementById('book').disabled"),
+    ],
+)
+def test_suggestion_lists_fill_chooses_exact_or_single(
+    kit: tuple[BrowserSession, dict[str, Any]],
+    path: str,
+    field: str,
+    query: str,
+    expected: Any,
+    hidden_check: str,
+) -> None:
+    s, tools = kit
+    for url in _serve_pages(_suggestion_pages()):
+        tools["browser_open"].run({"url": f"{url}{path}"})
+        out = tools["browser_fill"].run({"fields": {field: query}})
+        assert "chose" in out.lower() or "filled" in out.lower(), out
+        actual = s.call(lambda ctx: s.page().evaluate(hidden_check))
+        assert actual == expected
+        if path == "/beside.html":
+            from_val = s.call(
+                lambda ctx: s.page().evaluate("document.getElementById('from').value")
+            )
+            assert from_val == "Rom"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("path", "field", "query", "expect_options"),
+    [
+        (
+            "/aria.html",
+            "Station",
+            "North Harbor",
+            ("North Harbor Depot", "North Harbor East Depot"),
+        ),
+        ("/no_aria.html", "City", "Os", ("Oslo", "Osaka")),
+        ("/late.html", "Branch", "Cedar", ("Cedar Street",)),
+        ("/beside.html", "To", "Oslo", ("Oslo",)),
+    ],
+)
+def test_suggestion_lists_two_near_matches_and_browser_type_warns(
+    kit: tuple[BrowserSession, dict[str, Any]],
+    path: str,
+    field: str,
+    query: str,
+    expect_options: tuple[str, ...],
+) -> None:
+    _, tools = kit
+    for url in _serve_pages(_suggestion_pages()):
+        page = tools["browser_open"].run({"url": f"{url}{path}"})
+        if len(expect_options) > 1:
+            with pytest.raises(ToolFailed) as failed:
+                tools["browser_fill"].run({"fields": {field: query}})
+            said = str(failed.value)
+            assert failed.value.kind == "NEEDS_SELECTION"
+            assert "does not count" in said.lower()
+            for opt in expect_options:
+                assert opt in said and "[" in said
+
+        # browser_type must report opened suggestions and never press Enter into them
+        page = tools["browser_open"].run({"url": f"{url}{path}"})
+        out = tools["browser_type"].run({"n": _n(page, field), "text": query, "submit": True})
+        assert "not chosen" in out.lower() or "nothing is chosen" in out.lower(), out
+        assert "does not count" in out.lower(), out
+        for opt in expect_options:
+            assert opt in out
+        if path == "/beside.html":
+            assert "Rome" not in out.split("Elements:", 1)[0]
+
+
+@pytest.mark.browser
+def test_fill_stops_when_a_field_replaces_the_next_field(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    html = """<!doctype html><meta charset="utf-8"><title>Replace</title>
+    <form>
+      <label>Mode <input id="mode"></label>
+      <label id="second-wrap">Detail <input id="detail"></label>
+      <label>Note <input id="note"></label>
+    </form>
+    <script>
+      document.getElementById("mode").addEventListener("input", () => {
+        const wrap = document.getElementById("second-wrap");
+        wrap.innerHTML = 'Detail <input id="detail-new" data-replaced="1">';
+      });
+    </script>"""
+    s, tools = kit
+    for url in _serve_pages({"/replace.html": html}):
+        tools["browser_open"].run({"url": f"{url}/replace.html"})
+        with pytest.raises(ToolFailed) as failed:
+            tools["browser_fill"].run(
+                {"fields": {"Mode": "express", "Detail": "hello", "Note": "x"}}
+            )
+        said = str(failed.value)
+        detail_val = s.call(
+            lambda ctx: s.page().evaluate("document.getElementById('detail-new')?.value || ''")
+        )
+        assert "hello" not in detail_val
+        low = said.lower()
+        assert "not found" in low or "not tried" in low or "replaced" in low
+
+
+@pytest.mark.browser
+def test_fill_stops_when_a_field_changes_document(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    page1 = """<!doctype html><meta charset="utf-8"><title>Step 1</title>
+    <label>Code <input id="code"></label>
+    <label>Name <input id="name"></label>
+    <script>
+      document.getElementById("code").addEventListener("input", () => {
+        location.href = "/step2.html";
+      });
+    </script>"""
+    page2 = """<!doctype html><meta charset="utf-8"><title>Step 2</title>
+    <label>Name <input id="other"></label>"""
+    s, tools = kit
+    for url in _serve_pages({"/step1.html": page1, "/step2.html": page2}):
+        tools["browser_open"].run({"url": f"{url}/step1.html"})
+        with pytest.raises(ToolFailed) as failed:
+            tools["browser_fill"].run({"fields": {"Code": "go", "Name": "Alex Doe"}})
+        said = str(failed.value)
+        assert "Not tried yet" in said and "Name" in said
+        assert failed.value.kind == "STALE_STATE"
+        other_val = s.call(
+            lambda ctx: s.page().evaluate("document.getElementById('other')?.value || ''")
+        )
+        assert other_val == ""
+
+
+def test_browser_retry_read_only_for_read_and_open_reading(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    s = BrowserSession(tmp_path / "unused")
+    tools = {t.name: t for t in browser_tools(s, list, list)}
+
+    def timeout_call(fn: Any, timeout: float = 120.0) -> Any:
+        raise TimeoutError("slow")
+
+    monkeypatch.setattr(s, "call", timeout_call)
+    with pytest.raises(ToolFailed) as read_err:
+        tools["browser_read"].run({})
+    assert read_err.value.retry == "read"
+    assert read_err.value.kind == "EXTERNAL_RATE_OR_BLOCK"
+    assert not isinstance(read_err.value, EffectUnknown)
+
+    with pytest.raises(ToolFailed) as open_err:
+        tools["browser_open"].run({"url": "http://127.0.0.1:1/"})
+    assert open_err.value.retry == "no"
+
+    with pytest.raises(ToolFailed) as bad_url:
+        tools["browser_open"].run({"url": "ftp://example.org/a"})
+    assert bad_url.value.kind == "INVALID_ARGS"
+    assert bad_url.value.retry == "no"
+
+
+@pytest.mark.browser
+def test_browser_open_retries_only_when_its_own_reading_fails(
+    kit: tuple[BrowserSession, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, tools = kit
+    html = "<!doctype html><title>Hi</title><button>Ok</button>"
+    for url in _serve_pages({"/hi.html": html}):
+
+        def broken_read(*args: Any, **kwargs: Any) -> Any:
+            raise PlaywrightError(
+                "Execution context was destroyed, most likely because of a navigation."
+            )
+
+        monkeypatch.setattr(reader, "read", broken_read)
+        with pytest.raises(ToolFailed) as failed:
+            tools["browser_open"].run({"url": f"{url}/hi.html"})
+        assert failed.value.retry == "read"
+        assert failed.value.kind == "STALE_STATE"
+
+
+@pytest.mark.browser
+def test_resolve_and_vision_use_all_elements_past_200(tmp_path: Path) -> None:
+    buttons = "".join(f"<button>Btn {i}</button>" for i in range(250))
+    html = f"""<!doctype html><meta charset="utf-8"><title>Long</title>
+    {buttons}
+    <form>
+      <label>Late field <input id="late"></label>
+    </form>"""
+    s = BrowserSession(tmp_path / "profile", headless=True)
+    tools = {
+        t.name: t for t in browser_tools(s, list, lambda: [str(tmp_path)], vision=lambda: True)
+    }
+    try:
+        for url in _serve_pages({"/long.html": html}):
+            tools["browser_open"].run({"url": f"{url}/long.html"})
+            # Resolving a field past the first 200 works without a query read first.
+            out = tools["browser_fill"].run({"fields": {"Late field": "Hello"}})
+            assert "filled" in out.lower() and "Hello" in out
+
+        # A hidden signin field does not block screenshots (must use all_elements, not view.kinds).
+        hidden_signin = """<!doctype html><meta charset="utf-8"><title>Public</title>
+        <button>Browse</button>
+        <input type="text" autocomplete="username" style="display:none">"""
+        for url in _serve_pages({"/public.html": hidden_signin}):
+            tools["browser_open"].run({"url": f"{url}/public.html"})
+            read = tools["browser_read"].run({"include_screenshot": True})
+            assert len(images_of(read)) == 1
+
+        # A password inside an open shadow root blocks screenshots in vision._BOXES.
+        shadow_pw = """<!doctype html><meta charset="utf-8"><title>Shadow</title>
+        <button>Show</button><div id="host"></div>
+        <script>
+          const root = document.getElementById("host").attachShadow({ mode: "open" });
+          root.innerHTML = '<input type="password">';
+        </script>"""
+        for url in _serve_pages({"/shadow.html": shadow_pw}):
+            tools["browser_open"].run({"url": f"{url}/shadow.html"})
+            read = tools["browser_read"].run({"include_screenshot": True})
+            assert len(images_of(read)) == 0
+    finally:
+        s.close()
+
+
+@pytest.mark.browser
+def test_checkbox_and_file_inside_hidden_box_with_visible_label(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    html = """<!doctype html><meta charset="utf-8"><title>Hidden controls</title>
+    <div style="display:none">
+      <input id="agree" type="checkbox">
+      <input id="receipt" type="file">
+      <input id="hidden-both" type="checkbox">
+      <label for="hidden-both">Secret toggle</label>
+    </div>
+    <label for="agree">Agree to terms</label>
+    <label for="receipt">Attach receipt</label>"""
+    s, tools = kit
+    for url in _serve_pages({"/hidden-ctl.html": html}):
+        page = tools["browser_open"].run({"url": f"{url}/hidden-ctl.html"})
+        assert '"Agree to terms"' in page
+        assert '"Attach receipt"' in page
+        assert '"Secret toggle"' not in page
+        out = tools["browser_fill"].run({"fields": {"Agree to terms": "yes"}})
+        assert "filled" in out.lower()
+        checked = s.call(lambda ctx: s.page().evaluate("document.getElementById('agree').checked"))
+        assert checked is True
+
+
+@pytest.mark.browser
+def test_ordinary_layouts_portal_scroller_switches_link_labels_and_static_bullets(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    # 1. Modal dialog with a portal dropdown appended to document.body.
+    portal_html = """<!doctype html><meta charset="utf-8"><title>Portal</title>
+    <style>
+      #dlg {
+        position: fixed; top: 40px; left: 40px; width: 320px; padding: 16px;
+        background: #fff; border: 1px solid #444;
+      }
+      #portal { position: fixed; background: #fff; border: 1px solid #888; z-index: 9999; }
+      #portal div { padding: 4px 8px; cursor: pointer; }
+    </style>
+    <div id="dlg" role="dialog" aria-label="Edit item">
+      <label>Tag <input id="tag" type="text"></label>
+      <button id="ok" type="button" disabled>OK</button>
+    </div>
+    <script>
+      const inp = document.getElementById("tag");
+      const ok = document.getElementById("ok");
+      let portal = null;
+      inp.oninput = () => {
+        ok.disabled = true;
+        if (portal) portal.remove();
+        const q = inp.value.trim().toLowerCase();
+        const hits = q
+          ? ["Alpha", "Alpine", "Beta"].filter((x) => x.toLowerCase().includes(q))
+          : [];
+        if (!hits.length) return;
+        const r = inp.getBoundingClientRect();
+        portal = document.createElement("div");
+        portal.id = "portal";
+        portal.style.left = r.left + "px";
+        portal.style.top = (r.bottom + 2) + "px";
+        portal.style.width = r.width + "px";
+        for (const h of hits) {
+          const item = document.createElement("div");
+          item.textContent = h;
+          item.onclick = () => {
+            inp.value = h;
+            portal.remove();
+            portal = null;
+            ok.disabled = false;
+          };
+          portal.append(item);
+        }
+        document.body.append(portal);
+      };
+    </script>"""
+
+    # 2. Scrolling box, button switch, label-drawn switch, label with link, static bullets.
+    layout_html = """<!doctype html><meta charset="utf-8"><title>Layouts</title>
+    <style>
+      #box { overflow-y: auto; max-height: 160px; border: 1px solid #ccc; padding: 8px; }
+      .spacer { height: 260px; }
+      .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+    </style>
+    <div id="box">
+      <ul class="help"><li>First tip</li><li>Second tip</li></ul>
+      <label>Quick note <input id="note" type="text"></label>
+      <div class="spacer"></div>
+      <label>Deep field <input id="deep" type="text"></label>
+    </div>
+    <button id="sw1" type="button" role="switch" aria-checked="false"
+            aria-label="Email alerts">Off</button>
+    <input id="sw2" class="sr" type="checkbox" role="switch">
+    <label for="sw2">Compact view</label>
+    <label><input id="tos" type="checkbox"> I accept the <a href="/terms.html">terms</a></label>
+    <script>
+      window.sw1Clicks = 0;
+      const sw1 = document.getElementById("sw1");
+      sw1.onclick = () => {
+        window.sw1Clicks++;
+        const next = sw1.getAttribute("aria-checked") !== "true";
+        sw1.setAttribute("aria-checked", String(next));
+        sw1.textContent = next ? "On" : "Off";
+      };
+    </script>"""
+    terms_html = "<!doctype html><title>Terms</title><p>Terms page.</p>"
+
+    s, tools = kit
+    pages = {"/portal.html": portal_html, "/layout.html": layout_html, "/terms.html": terms_html}
+    for url in _serve_pages(pages):
+        tools["browser_open"].run({"url": f"{url}/portal.html"})
+        with pytest.raises(ToolFailed) as failed:
+            tools["browser_fill"].run({"fields": {"Tag": "Alp"}})
+        assert failed.value.kind == "NEEDS_SELECTION"
+        assert "Alpha" in str(failed.value) and "Alpine" in str(failed.value)
+        assert "does not count" in str(failed.value).lower()
+        out = tools["browser_fill"].run({"fields": {"Tag": "Beta"}})
+        assert "chose 'Beta'" in out
+        ok_off = s.call(lambda ctx: s.page().evaluate("document.getElementById('ok').disabled"))
+        assert ok_off is False
+
+        page = tools["browser_open"].run({"url": f"{url}/layout.html"})
+        assert '"terms"' in page and '"I accept the terms"' in page
+        # Static bullet list inside the single-input wrapper must not trigger suggestion warning.
+        typed = tools["browser_type"].run({"n": _n(page, "Quick note"), "text": "hello"})
+        assert "suggestion list" not in typed.lower()
+        out = tools["browser_fill"].run(
+            {
+                "fields": {
+                    "Deep field": "below fold",
+                    "Email alerts": "yes",
+                    "Compact view": "yes",
+                    "I accept the terms": "yes",
+                }
+            }
+        )
+        assert "4 of 4" in out
+        assert s.call(lambda ctx: s.page().url).endswith("/layout.html")
+        # Re-filling Email alerts = "yes" is already right and does not click again.
+        again = tools["browser_fill"].run({"fields": {"Email alerts": "yes"}})
+        assert "already right" in again.lower()
+        assert s.call(lambda ctx: s.page().evaluate("window.sw1Clicks")) == 1

@@ -17,18 +17,26 @@ if TYPE_CHECKING:
 # No injected overlays. The page cannot observe SPA's marks or receive image data.
 # Refuse frames and private fields even when the accessibility reader was truncated.
 _BOXES = """() => {
-    if (document.querySelector('iframe,frame,input[type=password],[autocomplete^="cc-"],'
-        + '[autocomplete*=password],[autocomplete="one-time-code"]')) return null;
+    const privateSel = 'iframe,frame,input[type=password],[autocomplete*="cc-"],'
+        + '[autocomplete*=password],[autocomplete="one-time-code"]';
     const boxes = {};
-    for (const e of document.querySelectorAll('[data-spa-n]')) {
-        const r = e.getBoundingClientRect();
-        if (r.width && r.height && r.bottom > 0 && r.right > 0 &&
-            r.left < innerWidth && r.top < innerHeight) {
-            const id = e.getAttribute('data-spa-n');
-            if (Object.hasOwn(boxes, id)) return null;
-            boxes[id] = [Math.round(r.left), Math.round(r.top)];
+    const walk = (root) => {
+        if (root.querySelector(privateSel)) return false;
+        for (const e of root.querySelectorAll('[data-spa-n]')) {
+            const r = e.getBoundingClientRect();
+            if (r.width && r.height && r.bottom > 0 && r.right > 0 &&
+                r.left < innerWidth && r.top < innerHeight) {
+                const id = e.getAttribute('data-spa-n');
+                if (Object.hasOwn(boxes, id)) return false;
+                boxes[id] = [Math.round(r.left), Math.round(r.top)];
+            }
         }
-    }
+        for (const e of root.querySelectorAll('*')) {
+            if (e.shadowRoot && !walk(e.shadowRoot)) return false;
+        }
+        return true;
+    };
+    if (!walk(document)) return null;
     return {boxes, epoch: window.__spaEpoch, scrollX, scrollY,
             width: innerWidth, height: innerHeight};
 }"""
@@ -42,7 +50,7 @@ def visual_read(b: BrowserRunner, text: str, refs: list[int] | None = None) -> s
         or b.page_private({})
         or view.frame_urls
         or b.pays_page()
-        or any(e.kind for e in view.elements)
+        or any(e.kind for e in view.all_elements)
     ):
         return text
 

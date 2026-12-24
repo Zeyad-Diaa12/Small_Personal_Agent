@@ -608,11 +608,35 @@
       }
     }
   }
+  function scanHiddenLabelControls(root) {
+    if (incomplete || !root) return;
+    const found = root.querySelectorAll(
+      'input[type="checkbox"], input[type="radio"], input[type="file"]'
+    );
+    for (let i = 0; i < found.length; i++) {
+      if (incomplete) return;
+      const el = found[i];
+      if (seenEls.has(el) || el.inert || !el.labels || !el.labels.length) continue;
+      for (let j = 0; j < el.labels.length; j++) {
+        const label = el.labels[j];
+        if (personCanSee(label)) {
+          addCandidate(el, "input", label.getBoundingClientRect(), false, activeForm !== null && el.form === activeForm);
+          break;
+        }
+      }
+    }
+    const all = root.querySelectorAll("*");
+    for (let i = 0; i < all.length; i++) {
+      if (incomplete) return;
+      if (all[i].shadowRoot) scanHiddenLabelControls(all[i].shadowRoot);
+    }
+  }
   if (rootBody) {
     let startState = baseState();
     if (rootDe) startState = step(startState, rootDe, getComputedStyle(rootDe));
     startState = step(startState, rootBody, getComputedStyle(rootBody));
     walk(rootBody, startState, false, false);
+    scanHiddenLabelControls(rootBody);
   }
 
   const words = query ? query.toLowerCase().trim().split(/\s+/).filter(Boolean) : [];

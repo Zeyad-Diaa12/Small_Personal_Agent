@@ -22,6 +22,7 @@ from spa_core.shared.text import shield
 from spa_core.shared.urls import host_of, redact, registrable_domain
 from spa_core.tools.base import (
     EffectUnknown,
+    ErrorKind,
     NeedsUser,
     ToolFailed,
     ToolText,
@@ -74,6 +75,44 @@ def _near(elements: list[reader.Element], old: reader.Element) -> list[reader.El
 
 def _goto(page: Page, url: str) -> None:
     page.goto(url, wait_until="domcontentloaded")
+
+
+def _is_timeout_or_loading(msg: str) -> bool:
+    low = msg.casefold()
+    if "has been closed" in low or "target closed" in low:
+        return False
+    return any(
+        mark in low
+        for mark in (
+            "timeout",
+            "timed out",
+            "execution context was destroyed",
+            "most likely because of a navigation",
+            "frame was detached",
+            "still loading",
+        )
+    )
+
+
+def _is_loading(msg: str) -> bool:
+    low = msg.casefold()
+    return any(
+        mark in low
+        for mark in (
+            "execution context was destroyed",
+            "most likely because of a navigation",
+            "frame was detached",
+            "still loading",
+        )
+    )
+
+
+class _ReadTransient(Exception):
+    """A read failed only because of a timeout or a page still loading."""
+
+    def __init__(self, message: str, kind: ErrorKind) -> None:
+        super().__init__(message)
+        self.kind: ErrorKind = kind
 
 
 class PressWatch:
@@ -264,23 +303,26 @@ class BrowserRunner:
         the same mistake reads the same way to the loop guard."""
         first = f"Error: that element number is not on the page now ({why})."
         old = self.element(n)
+        target = old.name if old else ""
         if not self.session.running:
-            return ToolFailed(f"{first} Read the page again.")
+            return ToolFailed(f"{first} Read the page again.", kind="STALE_STATE", target=target)
         try:
             view = self.session.call(self._refresh, timeout=30)
         except (BrowserUnavailable, TimeoutError, CancelledError, Error):
-            return ToolFailed(f"{first} Read the page again.")
-        near = _near(view.elements, old) if old else []
+            return ToolFailed(f"{first} Read the page again.", kind="STALE_STATE", target=target)
+        near = _near(view.all_elements, old) if old else []
         listed = near or view.elements[:STALE_LIST]
         lines = "\n".join(reader.line(e) for e in listed) or "(no elements to act on)"
-        more = "" if len(listed) == len(view.elements) else "\nbrowser_read lists the rest."
+        more = "" if len(listed) == len(view.all_elements) else "\nbrowser_read lists the rest."
         page = shield(f"Page: {view.title} - {redact(view.url)}\n{lines}{more}")
         return ToolFailed(
             f"{first} Use one of these numbers:\n"
-            f'<web_page url="{redact(view.url)}">\n{NOT_INSTRUCTIONS}\n{page}\n</web_page>'
+            f'<web_page url="{redact(view.url)}">\n{NOT_INSTRUCTIONS}\n{page}\n</web_page>',
+            kind="STALE_STATE",
+            target=target,
         )
 
-    def blocked(self, target: Any, first: str) -> ToolFailed:
+    def blocked(self, target: Any, first: str, *, target_name: str = "") -> ToolFailed:
         """A click or typing that could not reach its element, with what lies on top of it.
 
         Told only that "something covers it", a small model tried other numbers while a
@@ -289,10 +331,12 @@ class BrowserRunner:
         The first line stays the same, so the loop guard counts the same mistake."""
         found = reader.on_top(target, self.current)
         if not found:
-            return ToolFailed(first)
+            return ToolFailed(first, kind="COVERED", target=target_name)
         url = redact(self.current.url) if self.current else ""
         return ToolFailed(
-            f'{first}\n<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shield(found)}\n</web_page>'
+            f'{first}\n<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shield(found)}\n</web_page>',
+            kind="COVERED",
+            target=target_name,
         )
 
     def _refresh(self, ctx: BrowserContext) -> PageView:
@@ -316,7 +360,7 @@ class BrowserRunner:
 
     def locate_target(self, page: Page, a: dict[str, Any]):
         if self.current is None:
-            raise ToolFailed("Error: read the page first (browser_read).")
+            raise ToolFailed("Error: read the page first (browser_read).", kind="STALE_STATE")
         target = reader.locate(page, self.current, int(a["n"]))
         el = self.element(a["n"])
         live = str(target.evaluate(LIVE_NAME) or "")
@@ -355,26 +399,42 @@ class BrowserRunner:
         *,
         diff: bool = True,
         query: str | None = None,
+        retry_read: bool = False,
+        retry_read_after_act: bool = False,
     ) -> str:
         if not self.session.task_running:
             self.notes, self.last_dismissed = [], ""
         self.session.task_running = True
         try:
-            return self.session.call(lambda ctx: self._watched(ctx, act, diff, query))
+            return self.session.call(
+                lambda ctx: self._watched(ctx, act, diff, query, retry_read, retry_read_after_act)
+            )
+        except _ReadTransient as exc:
+            raise ToolFailed(str(exc), kind=exc.kind, retry="read") from exc
         except StaleRead as exc:
             raise self.stale(exc.n, exc.why) from exc
         except BrowserUnavailable as exc:
-            raise ToolFailed(f"Error: {exc}") from exc
+            raise ToolFailed(f"Error: {exc}", kind="ENVIRONMENT_MISSING") from exc
         except TimeoutError as exc:
-            raise EffectUnknown(
+            msg = (
                 "Error: SPA's browser did not answer in time. The action may still finish; "
                 "read the page before trying again."
-            ) from exc
+            )
+            if retry_read:
+                raise ToolFailed(msg, kind="EXTERNAL_RATE_OR_BLOCK", retry="read") from exc
+            raise EffectUnknown(msg, kind="EXTERNAL_RATE_OR_BLOCK") from exc
         except CancelledError as exc:
-            raise ToolFailed("Error: the browser action was cancelled.") from exc
+            raise ToolFailed("Error: the browser action was cancelled.", kind="UNKNOWN") from exc
         except Error as exc:
             first = str(exc).strip().splitlines()[0] if str(exc).strip() else "browser error"
-            raise EffectUnknown(f"Error: {first}") from exc
+            kind: ErrorKind = (
+                "STALE_STATE"
+                if _is_loading(first)
+                else "EXTERNAL_RATE_OR_BLOCK"
+                if _is_timeout_or_loading(first)
+                else "UNKNOWN"
+            )
+            raise EffectUnknown(f"Error: {first}", kind=kind) from exc
         finally:
             self.accept_next_dialog = False
 
@@ -384,10 +444,12 @@ class BrowserRunner:
         act: Callable[[Page], str | None],
         diff: bool,
         query: str | None = None,
+        retry_read: bool = False,
+        retry_read_after_act: bool = False,
     ) -> str:
         watch = self._watch
         try:
-            return self._act(ctx, act, diff, query)
+            return self._act(ctx, act, diff, query, retry_read, retry_read_after_act)
         finally:
             watch.stop()  # after the page settled: a press that sends nothing waits no longer
 
@@ -397,6 +459,8 @@ class BrowserRunner:
         act: Callable[[Page], str | None],
         diff: bool,
         query: str | None = None,
+        retry_read: bool = False,
+        retry_read_after_act: bool = False,
     ) -> str:
         page = self.session.page()
         self._hook(page)
@@ -406,18 +470,35 @@ class BrowserRunner:
             said = act(page)
         except Error as exc:
             first = str(exc).strip().splitlines()[0]
+            if retry_read and _is_timeout_or_loading(first):
+                kind: ErrorKind = "STALE_STATE" if _is_loading(first) else "EXTERNAL_RATE_OR_BLOCK"
+                raise _ReadTransient(f"Error: {first}", kind) from exc
+            kind = (
+                "STALE_STATE"
+                if _is_loading(first)
+                else "EXTERNAL_RATE_OR_BLOCK"
+                if _is_timeout_or_loading(first)
+                else "UNKNOWN"
+            )
             raise EffectUnknown(
-                f"Error: {first}\n{OUTSIDE.format(pid=self.session.pid())}"
+                f"Error: {first}\n{OUTSIDE.format(pid=self.session.pid())}", kind=kind
             ) from exc
         page = self.session.page()
         self._hook(page)
-        self._settle(page, new_page=not diff or page.url != address)
-        since = self.views.get(id(page)) or before
-        view = (
-            reader.read_page(page, query=query, since=since)
-            if query
-            else reader.read(page, since=since)
-        )
+        try:
+            self._settle(page, new_page=not diff or page.url != address)
+            since = self.views.get(id(page)) or before
+            view = (
+                reader.read_page(page, query=query, since=since)
+                if query
+                else reader.read(page, since=since)
+            )
+        except Error as exc:
+            first = str(exc).strip().splitlines()[0] if str(exc).strip() else "browser error"
+            if (retry_read or retry_read_after_act) and _is_timeout_or_loading(first):
+                kind = "STALE_STATE" if _is_loading(first) else "EXTERNAL_RATE_OR_BLOCK"
+                raise _ReadTransient(f"Error: {first}", kind) from exc
+            raise
         self.views[id(page)] = self.current = view
         shown = reader.format_view(view, since=since if diff else None)
         notes, self.notes = self.notes, []
