@@ -794,6 +794,12 @@ class McpService:
                     current = self._server(server.id)
                     if self._connection_state(current) != expected:
                         raise mcp_oauth.SignInFailed("Server settings changed while signing in.")
+                    # A new sign-in may be another account: what was allowed ends before it
+                    # is saved, so the two are never side by side.
+                    if current.auth in _BROWSER_SIGN_IN and self._apply_settings is not None:
+                        updated = Settings.from_dict(self._get_settings().to_dict())
+                        if end_permissions(updated, {current.identity()}):
+                            self._apply_settings(updated)
                     prefix = f"oauth/{current.identity()}/"
                     staged = _signed_in_entries(staging_store, current.id, current.identity())
                     credentials = {prefix + name: value for name, value in staged.items()}
@@ -801,10 +807,6 @@ class McpService:
                         current.id, credentials, reconnect=True, oauth_only=True
                     )
                     self._invalidate_read_grants(current.identity())
-                    if current.auth in _BROWSER_SIGN_IN and self._apply_settings is not None:
-                        updated = Settings.from_dict(self._get_settings().to_dict())
-                        if end_permissions(updated, {current.identity()}):
-                            self._apply_settings(updated)
             except mcp_oauth.SignInCancelled:
                 self._audit.write("mcp_sign_in_cancelled", server=server.name)
                 self._emit(

@@ -263,6 +263,29 @@ def test_a_new_sign_in_may_be_another_account(vendor: Vendor, spa: Spa, how: str
     assert approvals == {"mcp/other/send": "never", f"mcp/{spa.server.identity()}/read": "ask"}
 
 
+def test_a_sign_in_whose_permissions_cannot_be_taken_back_is_not_kept(
+    vendor: Vendor, spa: Spa, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spa.connect(vendor)
+    spa.allow()
+    before = spa.app.secrets.names(f"mcp/{spa.server.id}/oauth/")
+    tokens = f"mcp/{spa.server.id}/oauth/{spa.server.identity()}/tokens"
+    signed_in = spa.app.secrets.get(tokens)
+    allowed = spa.allowed()
+
+    def fail(_settings: Settings) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("spa_core.app.save_settings", fail)
+    start = len(spa.events)
+    spa.app.mcp_sign_in(spa.server.id)
+    assert spa.ended("mcp.sign_in", start)["state"] == "failed"
+    # A new sign-in may be another account, so it never sits beside the old permissions.
+    assert spa.app.secrets.get(tokens) == signed_in
+    assert spa.app.secrets.names(f"mcp/{spa.server.id}/oauth/") == before
+    assert spa.allowed() == allowed
+
+
 def test_setting_and_deleting_the_app_secret(vendor: Vendor, spa: Spa) -> None:
     spa.connect(vendor, secret="")
     assert spa.secret() is None
