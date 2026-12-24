@@ -266,35 +266,11 @@ def _has_iban(text: str) -> bool:
 
 
 # ---- labels ----------------------------------------------------------------------------------
-_SECRET_WORDS = frozenset(
-    [
-        "pin",
-        "pins",
-        "code",
-        "codes",
-        "cvv",
-        "cvv2",
-        "cvc",
-        "cvc2",
-        "csc",
-        "iban",
-        "otp",
-        "pwd",
-        "card",
-        "cards",
-        "رمز",
-        "رمزي",
-        "رموز",
-        "كود",
-        "كودي",
-        "سري",
-        "سريه",
-        "بطاقه",
-        "بطاقتي",
-        "بطاقات",
-        "ايبان",
-    ]
-)
+_SECRET_WORDS = frozenset({
+    "pin", "pins", "code", "codes", "cvv", "cvv2", "cvc", "cvc2", "csc", "iban", "otp", "pwd",
+    "card", "cards", "رمز", "رمزي", "رموز", "كود", "كودي", "سري", "سريه", "بطاقه", "بطاقتي",
+    "بطاقات", "ايبان",
+})  # fmt: skip
 _SECRET_PARTS = (
     "password", "passcode", "passphrase", "bankaccount", "accountnumber", "routingnumber",
     "secretkey", "privatekey", "apikey", "seedphrase", "recoveryphrase", "creditcard", "debitcard",

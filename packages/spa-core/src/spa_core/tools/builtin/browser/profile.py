@@ -69,84 +69,20 @@ _LABELS = {
     "الموقع الالكتروني, موقعك الالكتروني, موقع الويب",
 }
 LABELS = {squash(label): d for d, labels in _LABELS.items() for label in labels.split(",")}
-_NO_MEANING = frozenset(
-    [
-        "required",
-        "optional",
-        "your",
-        "please",
-        "enter",
-        "مطلوب",
-        "مطلوبه",
-        "اختياري",
-        "الزامي",
-        "اجباري",
-        "ادخل",
-    ]
-)
+_NO_MEANING = frozenset({
+    "required", "optional", "your", "please", "enter", "مطلوب", "مطلوبه", "اختياري", "الزامي",
+    "اجباري", "ادخل",
+})  # fmt: skip
 # A field for somebody else, or for signing in, whatever the page declares about it.
-_NOT_THE_USERS = frozenset(
-    [
-        "friend",
-        "friends",
-        "emergency",
-        "recipient",
-        "recipients",
-        "guest",
-        "guests",
-        "spouse",
-        "partner",
-        "husband",
-        "wife",
-        "child",
-        "children",
-        "parent",
-        "parents",
-        "mother",
-        "father",
-        "guardian",
-        "referral",
-        "referrer",
-        "referee",
-        "reference",
-        "gift",
-        "colleague",
-        "manager",
-        "supervisor",
-        "username",
-        "login",
-        "userid",
-        "صديق",
-        "صديقك",
-        "صديقتك",
-        "صديقي",
-        "طوارئ",
-        "الطوارئ",
-        "المستلم",
-        "مستلم",
-        "المرسل",
-        "ضيف",
-        "الضيف",
-        "زوج",
-        "زوجه",
-        "زوجك",
-        "زوجتك",
-        "الام",
-        "الاب",
-        "والد",
-        "والدك",
-        "والدتك",
-        "الوالد",
-        "الوالده",
-        "طفل",
-        "طفلك",
-        "ابنك",
-        "ابنتك",
-        "مدير",
-        "مديرك",
-        "المستخدم",
-    ]
-)
+_NOT_THE_USERS = frozenset({
+    "friend", "friends", "emergency", "recipient", "recipients", "guest", "guests", "spouse",
+    "partner", "husband", "wife", "child", "children", "parent", "parents", "mother", "father",
+    "guardian", "referral", "referrer", "referee", "reference", "gift", "colleague", "manager",
+    "supervisor", "username", "login", "userid", "صديق", "صديقك", "صديقتك", "صديقي", "طوارئ",
+    "الطوارئ", "المستلم", "مستلم", "المرسل", "ضيف", "الضيف", "زوج", "زوجه", "زوجك", "زوجتك",
+    "الام", "الاب", "والد", "والدك", "والدتك", "الوالد", "الوالده", "طفل", "طفلك", "ابنك", "ابنتك",
+    "مدير", "مديرك", "المستخدم",
+})  # fmt: skip
 _SIGN_IN = frozenset(map(squash, ("sign in", "log in", "log on", "تسجيل الدخول", "دخول")))
 _SAMPLE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")  # "name@example.com" shown as a hint
 
