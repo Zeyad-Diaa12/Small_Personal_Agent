@@ -126,7 +126,7 @@
   );
 </script>
 
-<li class="server" class:open>
+<li class="server" class:open data-anchor={`server-${server.id}`}>
   <div class="server-row">
     <McpServerIcon
       name={server.name || "New server"}
@@ -160,6 +160,7 @@
     <button
       type="button"
       class="ghost edit"
+      data-focus
       aria-expanded={open}
       aria-controls={`mcp-settings-${server.id}`}
       aria-label={`Settings of ${server.name || "new server"}`}

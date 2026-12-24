@@ -141,9 +141,10 @@
     }
     selected = true;
     search = "";
+    const anchor = explicitAnchor ?? resolved.anchor;
+    store.anchor = anchor ?? null;
     await tick();
     body?.scrollTo({ top: 0 });
-    const anchor = explicitAnchor ?? resolved.anchor;
     if (anchor) void showAnchor(anchor);
   }
 
@@ -177,7 +178,8 @@
     await new Promise((r) => requestAnimationFrame(r));
     const row = body?.querySelector<HTMLElement>(`[data-anchor="${CSS.escape(anchor)}"]`);
     if (!row) return;
-    row.scrollIntoView({ block: "center" });
+    // A row taller than the page starts at its top, so its name stays in view.
+    row.scrollIntoView({ block: row.offsetHeight > (body?.clientHeight ?? 0) ? "start" : "center" });
     row.querySelector<HTMLElement>("[data-focus]")?.focus({ preventScroll: true });
     row.classList.remove("anchor-flash");
     void row.offsetWidth;

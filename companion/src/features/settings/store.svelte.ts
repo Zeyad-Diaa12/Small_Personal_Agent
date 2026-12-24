@@ -40,6 +40,8 @@ export class SettingsStore {
   #revision = "";
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   saving = $state(false);
+  /** The row a link asked for, for a page that has to open something to show it. */
+  anchor = $state<string | null>(null);
 
   dirty = $derived(this.s !== null && JSON.stringify(this.s) !== this.original);
 

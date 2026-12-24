@@ -106,6 +106,21 @@
     }
   }
 
+  // A link from the chat names a server by its id: open it, even past the first few.
+  $effect(() => {
+    const id = store.anchor?.startsWith("server-") ? store.anchor.slice("server-".length) : "";
+    if (!id) return;
+    store.anchor = null;
+    showAllServers = true;
+    expanded[id] = true;
+    void tick().then(() => {
+      // The row may not have existed yet when the window looked for it.
+      const row = document.querySelector<HTMLElement>(`[data-anchor="server-${CSS.escape(id)}"]`);
+      row?.scrollIntoView({ block: "start" }); // an open server is tall
+      row?.querySelector<HTMLElement>("[data-focus]")?.focus({ preventScroll: true });
+    });
+  });
+
   async function inspectEntryTools(entry: MarketplaceEntry): Promise<void> {
     if (!entry.server_id) return;
     const idx = s.mcp_servers.findIndex((m: any) => m.id === entry.server_id);
