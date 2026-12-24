@@ -252,6 +252,7 @@ go deeper.
 | [`companion/`](companion/) | The desktop companion, its pixel art and the art generator |
 | [`eval/`](eval/) | The evaluation harness, suites and safety gates |
 | [`experiments/`](experiments/) | Self-contained, reproducible experiments |
+| [`packaging/`](packaging/) | The scripts that build the release installers |
 | [`docs/`](docs/) | [Vision](docs/vision.md), [roadmap](docs/roadmap.md), [architecture](docs/architecture.md), [decisions](docs/decisions/), [research](docs/research/) |
 | [`AGENTS.md`](AGENTS.md) | Rules for contributors and AI coding agents |
 
