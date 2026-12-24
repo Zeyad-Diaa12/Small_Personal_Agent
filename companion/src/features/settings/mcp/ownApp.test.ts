@@ -9,6 +9,7 @@ const {
   appSettingsChange,
   buildConnectParams,
   createLookupTracker,
+  credentialPromise,
   filterOfferedScopes,
   friendlyAuthError,
   initialOwnAppDraft,
@@ -362,5 +363,37 @@ eq(
   "invalid_scope explained in plain words",
 );
 eq(friendlyAuthError(""), "Could not complete sign-in. Please try again.", "empty error gets fallback");
+eq(
+  friendlyAuthError("this server publishes no sign-in information SPA can use"),
+  "This server publishes no sign-in information SPA can use",
+  "capitalizes plain-word core error",
+);
+eq(
+  friendlyAuthError("auth.example.org refused the request"),
+  "auth.example.org refused the request",
+  "does not capitalize hostnames",
+);
+eq(
+  friendlyAuthError("invalid_request missing code"),
+  "invalid_request missing code",
+  "does not capitalize snake_case codes",
+);
+eq(
+  friendlyAuthError("https://auth.example.org refused"),
+  "https://auth.example.org refused",
+  "does not capitalize urls",
+);
+
+// Credential destination promise when token host differs from issuer host
+eq(
+  credentialPromise("https://auth.example.org", "auth.example.org"),
+  "SPA sends your client ID and secret only to this address.",
+  "same token host uses 'this address'",
+);
+eq(
+  credentialPromise("https://login.example.net/oauth2", "tokens.example.net"),
+  "SPA sends your client ID and secret only to tokens.example.net.",
+  "different token host names token_host directly",
+);
 
 console.log("ownApp: all tests passed");

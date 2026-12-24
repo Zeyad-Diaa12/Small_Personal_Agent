@@ -2,7 +2,7 @@
   // Sign-in server lookup and confirmation box shown before sending any client credentials (ADR-0078).
   import Icon from "../../../ui/Icon.svelte";
   import { hostOf } from "./mcpLogic";
-  import { friendlyAuthError, isCrossSite, type AuthServerInfo } from "./ownApp";
+  import { credentialPromise, friendlyAuthError, isCrossSite, type AuthServerInfo } from "./ownApp";
 
   let {
     serverUrl,
@@ -30,10 +30,8 @@
 
   const serverHost = $derived(hostOf(serverUrl));
   const issuerHost = $derived(lookupInfo ? hostOf(lookupInfo.issuer) : "");
-  const differentTokenHost = $derived(
-    Boolean(lookupInfo && lookupInfo.token_host && issuerHost && lookupInfo.token_host.toLowerCase() !== issuerHost),
-  );
   const crossSite = $derived(Boolean(lookupInfo && isCrossSite(serverUrl, lookupInfo.issuer)));
+  const promise = $derived(lookupInfo ? credentialPromise(lookupInfo.issuer, lookupInfo.token_host) : "");
 </script>
 
 <div class="signin-server">
@@ -68,9 +66,6 @@
       <div class="issuer-box">
         <span class="issuer-lbl">Address found</span>
         <strong class="issuer-addr mono">{lookupInfo.issuer}</strong>
-        {#if differentTokenHost}
-          <span class="token-host">Token host: <code class="mono">{lookupInfo.token_host}</code></span>
-        {/if}
       </div>
 
       {#if crossSite}
@@ -80,7 +75,7 @@
         </p>
       {/if}
 
-      <p class="ss-promise">SPA sends your client ID and secret only to this address.</p>
+      <p class="ss-promise">{promise}</p>
 
       <div class="ss-actions">
         <button type="button" class="ghost" onclick={onCancel}>Cancel</button>
@@ -118,8 +113,6 @@
     font-size: 14.5px !important; font-weight: 700; color: var(--navy) !important;
     line-height: 1.35; overflow-wrap: anywhere;
   }
-  .token-host { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  .token-host code { font-size: 12px; color: var(--navy); }
   .cross-site {
     display: flex; align-items: flex-start; gap: 6px; margin: 0;
     font-size: 12px; line-height: 1.45; color: var(--muted);

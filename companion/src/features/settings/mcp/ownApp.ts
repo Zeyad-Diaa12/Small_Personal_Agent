@@ -343,6 +343,16 @@ export function buildConnectParams(
   return params;
 }
 
+/** Tell the user the exact host SPA sends their client ID and secret to. */
+export function credentialPromise(issuerUrl: string, tokenHost: string | undefined): string {
+  const issuerHost = hostFromUrl(issuerUrl);
+  const cleanToken = (tokenHost ?? "").trim().toLowerCase();
+  if (cleanToken && issuerHost && cleanToken !== issuerHost) {
+    return `SPA sends your client ID and secret only to ${tokenHost!.trim()}.`;
+  }
+  return "SPA sends your client ID and secret only to this address.";
+}
+
 /** Keep plain core messages readable and translate common OAuth failure codes into plain words. */
 export function friendlyAuthError(raw: string): string {
   const text = raw.trim();
@@ -359,6 +369,10 @@ export function friendlyAuthError(raw: string): string {
   }
   if (lower.includes("invalid_grant") || lower.includes("expired_token")) {
     return "Your sign-in has ended or was refused. Sign in again to continue.";
+  }
+  // Capitalize a leading plain lowercase English word, never a hostname, URL, or code name.
+  if (/^[a-z]+(?:\s|$)/.test(text)) {
+    return text[0].toUpperCase() + text.slice(1);
   }
   return text;
 }
