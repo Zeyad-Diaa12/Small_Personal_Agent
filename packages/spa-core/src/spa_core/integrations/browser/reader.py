@@ -114,7 +114,7 @@ def _rank_key(meta: dict[str, Any], frame_index: int) -> tuple[int, int, int, in
     )
 
 
-def _read_page(page: Page, query: str | None = None, since: PageView | None = None) -> PageView:
+def read_page(page: Page, query: str | None = None, since: PageView | None = None) -> PageView:
     """Read the page into a full PageView, passing ``query`` into reader.js so matches are
     ranked into ``elements`` with full details while ``all_elements`` holds every scanned item."""
     start = since.next_n if since else 1
@@ -195,7 +195,7 @@ def _read_page(page: Page, query: str | None = None, since: PageView | None = No
 def read(page: Page, query: str | None = None, since: PageView | None = None) -> PageView:
     """Read the page: its elements, numbered, and its visible text. ``since`` is the previous
     read of this tab, so new elements get numbers never used before."""
-    view = _read_page(page, query=query, since=since)
+    view = read_page(page, query=query, since=since)
     return only(view, query) if query else view
 
 
@@ -245,9 +245,9 @@ def _from_snapshot(page: Page, start: int) -> PageView:
 _PASSWORD_NAME = re.compile(r"pass(word|code)|\bpin\b|كلمة (المرور|السر)", re.IGNORECASE)
 FIELD_KIND = (
     "e => e.type === 'password' ? 'password' "
-    ": /^cc-/.test(e.getAttribute('autocomplete') || '') ? 'card' "
-    ": /\\b(username|webauthn|one-time-code)\\b/.test(e.getAttribute('autocomplete') || '') "
-    "? 'signin' : ''"
+    ": /\\bcc-/.test((e.getAttribute('autocomplete') || '').toLowerCase()) ? 'card' "
+    ": /\\b(username|webauthn|one-time-code)\\b/"
+    ".test((e.getAttribute('autocomplete') || '').toLowerCase()) ? 'signin' : ''"
 )
 
 
@@ -278,7 +278,9 @@ def only(view: PageView, query: str) -> PageView:
             some_match.append((hits, e))
     some_match.sort(key=lambda pair: -pair[0])
     matched = all_match + [e for _, e in some_match]
-    lines = [line for line in view.text.splitlines() if any(w in line.casefold() for w in words)]
+    raw_lines = view.text.splitlines()
+    all_lines = [line for line in raw_lines if all(w in line.casefold() for w in words)]
+    lines = all_lines or [line for line in raw_lines if any(w in line.casefold() for w in words)]
     return PageView(
         epoch=view.epoch,
         url=view.url,
@@ -459,11 +461,21 @@ def format_view(view: PageView, since: PageView | None = None) -> str:
         out.append(f"The address is now {redact(view.url)}")
     if view.title != since.title:
         out.append(f'The title is now "{view.title}"')
-    old = {e.n: e for e in since.elements}
-    new = {e.n: e for e in view.elements}
-    out += [f"added: {line(e)}" for n, e in new.items() if n not in old]
-    out += [f"gone: {line(e)}" for n, e in old.items() if n not in new]
-    out += [f"changed: {line(e)}" for n, e in new.items() if n in old and old[n] != e]
+    old_shown = {e.n: e for e in since.elements}
+    new_shown = {e.n: e for e in view.elements}
+    old_all = {e.n for e in (since.all_elements or since.elements)}
+    new_all = {e.n for e in (view.all_elements or view.elements)}
+    out += [f"added: {line(e)}" for n, e in new_shown.items() if n not in old_all]
+    out += [f"gone: {line(e)}" for n, e in old_shown.items() if n not in new_all]
+    out += [
+        f"changed: {line(e)}" for n, e in new_shown.items() if n in old_shown and old_shown[n] != e
+    ]
+    now_listed = [
+        f"now listed: {line(e)}"
+        for n, e in new_shown.items()
+        if n not in old_shown and n in old_all
+    ]
+    out += now_listed
     if view.text != since.text and view.url == since.url:
         added = [line for line in view.text.splitlines() if line not in since.text]
         if added:
@@ -472,4 +484,11 @@ def format_view(view: PageView, since: PageView | None = None) -> str:
         return f"{head}\n{NO_CHANGE_MARK} on the page."
     if view.url != since.url:  # a new page: list it in full
         return format_view(view)
+    count_changed = (
+        view.total_controls != since.total_controls or view.incomplete != since.incomplete
+    )
+    if now_listed or count_changed:
+        note = _count_note(view)
+        if note:
+            out.insert(0, note)
     return head + "\n" + "\n".join(out)

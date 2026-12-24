@@ -414,7 +414,7 @@ class BrowserRunner:
         self._settle(page, new_page=not diff or page.url != address)
         since = self.views.get(id(page)) or before
         view = (
-            reader._read_page(page, query=query, since=since)
+            reader.read_page(page, query=query, since=since)
             if query
             else reader.read(page, since=since)
         )

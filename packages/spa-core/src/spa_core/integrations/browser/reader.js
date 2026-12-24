@@ -21,11 +21,11 @@
 //   USE OR OTHER DEALINGS IN THE SOFTWARE.
 //
 // SPA's changes: no highlighting or timing; one frame per run (Playwright runs it in every
-// frame); open shadow roots walked; single-pass style reads with inherited hidden/transparent/
-// aria-hidden state; up to `max` (2,000) candidates ranked so the best `shownMax` (200) are shown
-// with full details; an unlimited light safety pass for password, card, signin and captcha;
-// numbers kept on elements in a data-spa-n attribute ("<epoch>:<n>"), never reused across
-// documents or duplicates.
+// frame); open shadow roots walked; single-pass style reads using shared visibility helpers
+// (step / seenAs / personCanSee); up to `max` (2,000) candidates ranked so the best `shownMax`
+// (200) are shown with full details; an unlimited light safety pass sharing kindOf for field
+// kinds (password, card, signin, captcha); numbers kept on elements in a data-spa-n attribute
+// ("<epoch>:<n>"), never reused across documents or duplicates.
 ({ start, max, shownMax = 200, query = "" }) => {
   const ATTR = "data-spa-n";
   if (!window.__spaEpoch) window.__spaEpoch = Math.random().toString(36).slice(2, 10);
@@ -42,134 +42,17 @@
     "button", "link", "menuitem", "menuitemradio", "menuitemcheckbox", "radio", "checkbox", "tab",
     "switch", "slider", "spinbutton", "combobox", "searchbox", "textbox", "option",
   ]);
+  const fieldRoles = new Set(["textbox", "searchbox", "combobox", "checkbox"]);
+  const beyondBlockedRoles = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
   // Children of these are part of their name, not elements of their own.
   const whole = new Set(["a", "button", "summary", "option", "label", "select"]);
 
   // <personCanSee>
-  function personCanSee(el) {
-    if (!el || el.nodeType !== 1) return false;
-    const isLabelDrawn = (node) =>
-      node.tagName.toLowerCase() === "input" &&
-      (node.type === "checkbox" || node.type === "radio" || node.type === "file");
+  const isLabelDrawn = (node) =>
+    node.tagName.toLowerCase() === "input" &&
+    (node.type === "checkbox" || node.type === "radio" || node.type === "file");
 
-    const clipCollapses = (st, rect) => {
-      const clip = st.clip;
-      if (clip && clip !== "auto" && clip !== "none") {
-        const m = clip.match(
-          /^rect\(\s*([-\d.]+)px\s*,?\s*([-\d.]+)px\s*,?\s*([-\d.]+)px\s*,?\s*([-\d.]+)px\s*\)$/
-        );
-        if (m) {
-          const top = parseFloat(m[1]), right = parseFloat(m[2]);
-          const bottom = parseFloat(m[3]), left = parseFloat(m[4]);
-          if (right <= left || bottom <= top) return true;
-          if (right - left <= 1 && bottom - top <= 1) return true;
-        }
-      }
-      const cp = st.clipPath;
-      if (cp && cp !== "none") {
-        const inset = cp.match(/^inset\(([^)]+)\)$/);
-        if (inset) {
-          const parts = inset[1].split(/\s+round\s+/)[0].trim().split(/\s+/);
-          const toRatio = (tok, size) => {
-            if (!tok || tok === "0") return 0;
-            if (tok.endsWith("%")) return parseFloat(tok) / 100;
-            if (tok.endsWith("px") && size > 0) return parseFloat(tok) / size;
-            return 0;
-          };
-          const t = parts[0], r = parts[1] ?? t, b = parts[2] ?? t, l = parts[3] ?? r;
-          const v = toRatio(t, rect.height) + toRatio(b, rect.height);
-          const h = toRatio(l, rect.width) + toRatio(r, rect.width);
-          if (v >= 1 || h >= 1) return true;
-        } else if (/^circle\(\s*0(?:px|%)?\b/.test(cp)) {
-          return true;
-        } else if (/^ellipse\(\s*0(?:px|%)?\b/.test(cp) || /^ellipse\([^,]+,\s*0(?:px|%)?\b/.test(cp)) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    const getRootInfo = () => {
-      const de = document.documentElement;
-      const body = document.body;
-      const ds = de ? getComputedStyle(de) : null;
-      const bs = body ? getComputedStyle(body) : null;
-      const pick = (prop) => {
-        const dv = ds ? ds[prop] : "";
-        if (dv && dv !== "visible") return dv;
-        return bs ? bs[prop] : "visible";
-      };
-      const ox = pick("overflowX");
-      const oy = pick("overflowY");
-      return {
-        oxClip: ox === "hidden" || ox === "clip",
-        oyClip: oy === "hidden" || oy === "clip",
-        width: innerWidth,
-        height: innerHeight,
-        isRtl: (ds ? ds.direction : "") === "rtl",
-      };
-    };
-
-    const parentOf = (node) =>
-      node.parentElement || (node.parentNode && node.parentNode.nodeType === 11 ? node.parentNode.host : null);
-
-    const rawVisible = (node) => {
-      if (!node || node.nodeType !== 1) return false;
-      const st = getComputedStyle(node);
-      if (st.display === "none" || st.visibility === "hidden" || st.visibility === "collapse") return false;
-      if (parseFloat(st.opacity) === 0) return false;
-      if (node.getAttribute("aria-hidden") === "true") return false;
-      const rect = node.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      if (clipCollapses(st, rect)) return false;
-      const oxSelf = st.overflowX === "hidden" || st.overflowX === "clip";
-      const oySelf = st.overflowY === "hidden" || st.overflowY === "clip";
-      if (rect.width <= 1 && rect.height <= 1 && (oxSelf || oySelf)) return false;
-
-      const root = getRootInfo();
-      if (st.position === "fixed") {
-        if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= innerWidth || rect.top >= innerHeight) {
-          return false;
-        }
-      } else {
-        if (!root.isRtl && rect.right + scrollX <= 0) return false;
-        if (rect.bottom + scrollY <= 0) return false;
-        if (root.oxClip && rect.left + scrollX >= root.width) return false;
-        if (root.oyClip && rect.top + scrollY >= root.height) return false;
-      }
-
-      const de = document.documentElement;
-      const body = document.body;
-      for (let anc = parentOf(node); anc; anc = parentOf(anc)) {
-        if (anc.getAttribute("aria-hidden") === "true") return false;
-        const as = getComputedStyle(anc);
-        if (as.display === "none" || parseFloat(as.opacity) === 0) return false;
-        if (anc === de || anc === body) continue;
-        const ar = anc.getBoundingClientRect();
-        if (clipCollapses(as, ar)) return false;
-        const ox = as.overflowX === "hidden" || as.overflowX === "clip";
-        const oy = as.overflowY === "hidden" || as.overflowY === "clip";
-        if (ox && (ar.width <= 1 || rect.right <= ar.left || rect.left >= ar.right)) return false;
-        if (oy && (ar.height <= 1 || rect.bottom <= ar.top || rect.top >= ar.bottom)) return false;
-      }
-      return true;
-    };
-
-    if (rawVisible(el)) return true;
-    if (isLabelDrawn(el) && el.labels && el.labels.length) {
-      for (const label of el.labels) {
-        if (rawVisible(label)) return true;
-      }
-    }
-    return false;
-  }
-  // </personCanSee>
-
-  const isLabelDrawnInput = (el) =>
-    el.tagName.toLowerCase() === "input" &&
-    (el.type === "checkbox" || el.type === "radio" || el.type === "file");
-
-  const clipCollapsesFast = (st, rect) => {
+  const clipCollapses = (st, rect) => {
     const clip = st.clip;
     if (clip && clip !== "auto" && clip !== "none") {
       const m = clip.match(
@@ -204,52 +87,234 @@
     return false;
   };
 
-  const de = document.documentElement;
-  const body = document.body;
-  const ds = de ? getComputedStyle(de) : null;
-  const bs = body ? getComputedStyle(body) : null;
-  const pickRootOverflow = (prop) => {
-    const dv = ds ? ds[prop] : "";
-    if (dv && dv !== "visible") return dv;
-    return bs ? bs[prop] : "visible";
-  };
-  const rootOX = pickRootOverflow("overflowX");
-  const rootOY = pickRootOverflow("overflowY");
-  const rootInfo = {
-    oxClip: rootOX === "hidden" || rootOX === "clip",
-    oyClip: rootOY === "hidden" || rootOY === "clip",
-    width: innerWidth,
-    height: innerHeight,
-    isRtl: (ds ? ds.direction : "") === "rtl",
+  const movesContents = (st) => {
+    if (st.transform && st.transform !== "none") return true;
+    if (st.translate && st.translate !== "none") return true;
+    if (st.rotate && st.rotate !== "none") return true;
+    if (st.scale && st.scale !== "none") return true;
+    if (st.perspective && st.perspective !== "none") return true;
+    if (st.filter && st.filter !== "none") return true;
+    if (st.backdropFilter && st.backdropFilter !== "none") return true;
+    const wc = st.willChange || "";
+    if (wc && /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/.test(wc)) {
+      return true;
+    }
+    const ct = st.contain || "";
+    return !!(ct && /\b(paint|layout|strict|content)\b/.test(ct));
   };
 
-  function visibleFast(st, rect, ariaHidden, dispNone, transparent, clipAncs) {
-    if (ariaHidden || dispNone || transparent) return false;
-    if (st.visibility === "hidden" || st.visibility === "collapse") return false;
-    if (rect.width <= 0 || rect.height <= 0) return false;
-    if (clipCollapsesFast(st, rect)) return false;
+  const baseState = () => {
+    const de = document.documentElement;
+    const body = document.body;
+    const ds = de ? getComputedStyle(de) : null;
+    const bs = body ? getComputedStyle(body) : null;
+    const ox = ds && ds.overflowX && ds.overflowX !== "visible"
+      ? ds.overflowX
+      : (bs ? bs.overflowX : "visible");
+    const empty = [];
+    return {
+      de,
+      body,
+      oxClip: ox === "hidden" || ox === "clip",
+      width: innerWidth,
+      height: innerHeight,
+      isRtl: (ds ? ds.direction : "") === "rtl",
+      ariaHidden: false,
+      dispNone: false,
+      transparent: false,
+      clipped: false,
+      flow: empty,
+      abs: empty,
+      fixed: empty,
+      viewportFixed: false,
+      absViewportFixed: false,
+      fixedMoved: false,
+    };
+  };
+
+  const step = (state, el, st) => {
+    const ariaHidden = state.ariaHidden || el.getAttribute("aria-hidden") === "true";
+    const dispNone = state.dispNone || st.display === "none";
+    const transparent = state.transparent || parseFloat(st.opacity) === 0;
+    let clipped = state.clipped;
+    if (!clipped && !dispNone && ((st.clip && st.clip !== "auto" && st.clip !== "none") ||
+        (st.clipPath && st.clipPath !== "none"))) {
+      clipped = clipCollapses(st, el.getBoundingClientRect());
+    }
+
+    let flow = state.flow;
+    let abs = state.abs;
+    let fixed = state.fixed;
+    let viewportFixed = state.viewportFixed;
+    let absViewportFixed = state.absViewportFixed;
+    let fixedMoved = state.fixedMoved;
+
+    const pos = st.position;
+    if (pos === "fixed" && !state.fixedMoved) {
+      flow = state.fixed;
+      viewportFixed = true;
+    } else if (pos === "absolute") {
+      flow = state.abs;
+      viewportFixed = state.absViewportFixed;
+    }
+
+    const disp = st.display;
+    if (el !== state.de && el !== state.body && !dispNone && disp !== "inline" && disp !== "contents") {
+      const oxVal = st.overflowX || "visible";
+      const oyVal = st.overflowY || "visible";
+      if (oxVal !== "visible" || oyVal !== "visible") {
+        const r = el.getBoundingClientRect();
+        const entry = {
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          w: r.width,
+          h: r.height,
+          ox: oxVal !== "visible",
+          oy: oyVal !== "visible",
+          sx: oxVal === "auto" || oxVal === "scroll",
+          sy: oyVal === "auto" || oyVal === "scroll",
+          scrollLeft: el.scrollLeft,
+          scrollTop: el.scrollTop,
+          isRtl: st.direction === "rtl",
+          revX: st.flexDirection === "row-reverse",
+          revY: st.flexDirection === "column-reverse",
+        };
+        flow = flow.length ? flow.concat(entry) : [entry];
+      }
+    }
+
+    const moves = movesContents(st);
+    if (moves) {
+      abs = flow;
+      absViewportFixed = viewportFixed;
+      fixed = flow;
+      fixedMoved = true;
+    } else if (pos !== "static") {
+      abs = flow;
+      absViewportFixed = viewportFixed;
+    }
+
+    return {
+      de: state.de,
+      body: state.body,
+      oxClip: state.oxClip,
+      width: state.width,
+      height: state.height,
+      isRtl: state.isRtl,
+      ariaHidden,
+      dispNone,
+      transparent,
+      clipped,
+      flow,
+      abs,
+      fixed,
+      viewportFixed,
+      absViewportFixed,
+      fixedMoved,
+    };
+  };
+
+  const seenAs = (state, el, st, rect) => {
+    if (state.ariaHidden || el.getAttribute("aria-hidden") === "true") return "hidden";
+    if (state.dispNone || st.display === "none") return "hidden";
+    if (st.visibility === "hidden" || st.visibility === "collapse") return "hidden";
+    if (state.transparent || state.clipped) return "hidden";
+    if (rect.width <= 0 || rect.height <= 0) return "hidden";
+    if (clipCollapses(st, rect)) return "hidden";
     const oxSelf = st.overflowX === "hidden" || st.overflowX === "clip";
     const oySelf = st.overflowY === "hidden" || st.overflowY === "clip";
-    if (rect.width <= 1 && rect.height <= 1 && (oxSelf || oySelf)) return false;
-    if (st.position === "fixed") {
-      if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= innerWidth || rect.top >= innerHeight) {
-        return false;
+    if (rect.width <= 1 && rect.height <= 1 && (oxSelf || oySelf)) return "hidden";
+
+    const pos = st.position;
+    let list = state.flow;
+    let vpFixed = state.viewportFixed;
+    if (pos === "fixed") {
+      list = state.fixed;
+      vpFixed = !state.fixedMoved;
+    } else if (pos === "absolute") {
+      list = state.abs;
+      vpFixed = state.absViewportFixed;
+    }
+
+    let wLeft = rect.left, wTop = rect.top, wRight = rect.right, wBottom = rect.bottom;
+    let beyond = false;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if ((e.ox && e.w <= 1) || (e.oy && e.h <= 1)) return "hidden";
+      if (e.sx) {
+        if (!e.isRtl && !e.revX && wRight - e.left + e.scrollLeft <= 0) return "hidden";
+        wLeft = e.left;
+        wRight = e.right;
+      } else if (e.ox && (wRight <= e.left || wLeft >= e.right)) {
+        beyond = true;
       }
+      if (e.sy) {
+        if (!e.revY && wBottom - e.top + e.scrollTop <= 0) return "hidden";
+        wTop = e.top;
+        wBottom = e.bottom;
+      } else if (e.oy && (wBottom <= e.top || wTop >= e.bottom)) {
+        beyond = true;
+      }
+    }
+
+    if (vpFixed) {
+      if (wRight <= 0 || wBottom <= 0) return "hidden";
+      if (wLeft >= state.width || wTop >= state.height) beyond = true;
     } else {
-      if (!rootInfo.isRtl && rect.right + scrollX <= 0) return false;
-      if (rect.bottom + scrollY <= 0) return false;
-      if (rootInfo.oxClip && rect.left + scrollX >= rootInfo.width) return false;
-      if (rootInfo.oyClip && rect.top + scrollY >= rootInfo.height) return false;
-    }
-    if (clipAncs) {
-      for (let i = 0; i < clipAncs.length; i++) {
-        const a = clipAncs[i];
-        if (a.ox && (a.w <= 1 || rect.right <= a.left || rect.left >= a.right)) return false;
-        if (a.oy && (a.h <= 1 || rect.bottom <= a.top || rect.top >= a.bottom)) return false;
+      if (state.isRtl) {
+        if (wLeft + scrollX >= state.width) return "hidden";
+      } else if (wRight + scrollX <= 0) {
+        return "hidden";
+      }
+      if (wBottom + scrollY <= 0) return "hidden";
+      if (state.oxClip && (state.isRtl ? wRight + scrollX <= 0 : wLeft + scrollX >= state.width)) {
+        beyond = true;
       }
     }
-    return true;
+
+    if (beyond) return "beyond";
+    if (parseFloat(st.opacity) === 0) return "drawn";
+    return "seen";
+  };
+
+  function personCanSee(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const parentOf = (node) =>
+      node.parentElement || (node.parentNode && node.parentNode.nodeType === 11 ? node.parentNode.host : null);
+    const isSeen = (node) => {
+      if (!node || node.nodeType !== 1) return false;
+      const chain = [];
+      for (let anc = parentOf(node); anc; anc = parentOf(anc)) chain.push(anc);
+      let state = baseState();
+      for (let i = chain.length - 1; i >= 0; i--) {
+        state = step(state, chain[i], getComputedStyle(chain[i]));
+      }
+      return seenAs(state, node, getComputedStyle(node), node.getBoundingClientRect()) === "seen";
+    };
+    if (isSeen(el)) return true;
+    if (isLabelDrawn(el) && el.labels && el.labels.length) {
+      for (const label of el.labels) {
+        if (isSeen(label)) return true;
+      }
+    }
+    return false;
   }
+  // </personCanSee>
+
+  const drawnAllowed = (el, tag) =>
+    tag === "select" || isLabelDrawn(el);
+
+  const beyondBlocked = (el, tag) => {
+    if (tag === "select" || tag === "textarea") return true;
+    if (tag === "input") {
+      return !["button", "submit", "reset", "image", "checkbox", "radio"].includes(el.type);
+    }
+    if (el.isContentEditable) return true;
+    const role = el.getAttribute("role");
+    return !!(role && beyondBlockedRoles.has(role));
+  };
 
   function isDialogEl(el, tag) {
     if (tag === "dialog") return !!el.open;
@@ -355,10 +420,19 @@
     return tag === "button" || tag === "option" ? tag : "clickable";
   }
 
-  function kindOf(el) {
+  function isFieldEl(el, tag) {
+    if (tag === "input" || tag === "select" || tag === "textarea") return true;
+    if (el.isContentEditable) return true;
+    const role = el.getAttribute("role");
+    return !!(role && fieldRoles.has(role));
+  }
+
+  // One rule shared by element details and the unlimited safety pass.
+  function kindOf(el, tag = el.tagName.toLowerCase()) {
+    if (!isFieldEl(el, tag)) return "";
+    if (tag === "input" && el.type === "password") return "password";
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-    if (el.tagName.toLowerCase() === "input" && el.type === "password") return "password";
-    if (/cc-(number|csc|exp)/.test(ac)) return "card";
+    if (/\bcc-/.test(ac)) return "card";
     // The first steps of a sign-in: the account name, a passkey or a one-time code (ADR-0050).
     if (/\b(username|webauthn|one-time-code)\b/.test(ac)) return "signin";
     const cls = typeof el.className === "string" ? el.className : "";
@@ -441,29 +515,22 @@
       const el = kids[i];
       const tag = el.tagName.toLowerCase();
       if (deny.has(tag) || tag === "iframe" || tag === "frame") continue;
-      if (tag === "input" && el.type === "password") kinds.add("password");
-      const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-      if (ac) {
-        if (/\bcc-/.test(ac)) kinds.add("card");
-        if (/\b(username|webauthn|one-time-code)\b/.test(ac)) kinds.add("signin");
-      }
-      if (!kinds.has("captcha")) {
-        const cls = typeof el.className === "string" ? el.className : "";
-        const marks = (el.id + " " + cls + " " + (el.getAttribute("name") || "")).toLowerCase();
-        if (/captcha/.test(marks)) kinds.add("captcha");
-      }
+      const k = kindOf(el, tag);
+      if (k) kinds.add(k);
       if (el.shadowRoot) scanKinds(el.shadowRoot);
       scanKinds(el);
     }
   }
-  if (body) scanKinds(body);
+  const rootBody = document.body;
+  const rootDe = document.documentElement;
+  if (rootBody) scanKinds(rootBody);
 
   let active = document.activeElement;
   while (active && active.shadowRoot && active.shadowRoot.activeElement) {
     active = active.shadowRoot.activeElement;
   }
   const activeForm =
-    active && active !== body && active !== de
+    active && active !== rootBody && active !== rootDe
       ? active.form || (active.closest && active.closest('form, [role="form"]'))
       : null;
 
@@ -491,7 +558,7 @@
     });
   }
 
-  function walk(root, ariaHidden, dispNone, transparent, inDialog, inActiveForm, clipAncs) {
+  function walk(root, state, inDialog, inActiveForm) {
     if (incomplete || !root) return;
     const kids = root.children;
     for (let i = 0; i < kids.length; i++) {
@@ -501,66 +568,52 @@
       if (deny.has(tag) || tag === "iframe" || tag === "frame") continue;
 
       const st = getComputedStyle(el);
-      const isLabelDrawn = isLabelDrawnInput(el);
-      const elDispNone = dispNone || st.display === "none";
-      if (st.display === "none" && !el.shadowRoot && !isLabelDrawn) continue;
+      const labelDrawn = isLabelDrawn(el);
+      if (st.display === "none" && !el.shadowRoot && !labelDrawn) continue;
 
-      const elAria = ariaHidden || el.getAttribute("aria-hidden") === "true";
-      const elTrans = transparent || parseFloat(st.opacity) === 0;
       const elDialog = inDialog || isDialogEl(el, tag);
       const elActiveForm = inActiveForm || (activeForm !== null && el === activeForm);
 
-      // Custom checkbox, radio or file input drawn by its visible label.
-      if (tag === "label" && el.control && isLabelDrawnInput(el.control) && !seenEls.has(el.control)) {
-        const lRect = el.getBoundingClientRect();
-        if (visibleFast(st, lRect, elAria, elDispNone, elTrans, clipAncs)) {
-          const ctrl = el.control;
-          if (!ctrl.inert) {
-            addCandidate(ctrl, "input", lRect, elDialog, elActiveForm);
-          }
-          continue;
-        }
-      }
-
       if (interactive(el, tag, st)) {
         const rect = el.getBoundingClientRect();
-        let vis = visibleFast(st, rect, elAria, elDispNone, elTrans, clipAncs);
+        const status = seenAs(state, el, st, rect);
+        let listIt = false;
         let rankRect = rect;
-        if (!vis && isLabelDrawn && el.labels && el.labels.length) {
+        if (status === "seen") {
+          listIt = true;
+        } else if (status === "drawn") {
+          listIt = drawnAllowed(el, tag);
+        } else if (status === "beyond") {
+          listIt = !beyondBlocked(el, tag);
+        }
+        if (!listIt && status !== "drawn" && labelDrawn && el.labels && el.labels.length) {
           for (const label of el.labels) {
             if (personCanSee(label)) {
-              vis = true;
+              listIt = true;
               rankRect = label.getBoundingClientRect();
               break;
             }
           }
         }
-        if (vis) {
+        if (listIt) {
           addCandidate(el, tag, rankRect, elDialog, elActiveForm);
           if (whole.has(tag)) continue;
         }
       }
 
-      let nextClipAncs = clipAncs;
-      if (el !== de && el !== body && !dispNone && st.display !== "none" && st.display !== "contents") {
-        const ox = st.overflowX === "hidden" || st.overflowX === "clip";
-        const oy = st.overflowY === "hidden" || st.overflowY === "clip";
-        if (ox || oy) {
-          const r = el.getBoundingClientRect();
-          const entry = { left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height, ox, oy };
-          nextClipAncs = clipAncs ? clipAncs.concat(entry) : [entry];
-        }
-      }
-
-      if (el.shadowRoot) {
-        walk(el.shadowRoot, elAria, elDispNone, elTrans, elDialog, elActiveForm, nextClipAncs);
-      }
-      if (st.display !== "none") {
-        walk(el, elAria, elDispNone, elTrans, elDialog, elActiveForm, nextClipAncs);
+      if (el.shadowRoot || st.display !== "none") {
+        const nextState = step(state, el, st);
+        if (el.shadowRoot) walk(el.shadowRoot, nextState, elDialog, elActiveForm);
+        if (st.display !== "none") walk(el, nextState, elDialog, elActiveForm);
       }
     }
   }
-  if (body) walk(body, false, false, false, false, false, null);
+  if (rootBody) {
+    let startState = baseState();
+    if (rootDe) startState = step(startState, rootDe, getComputedStyle(rootDe));
+    startState = step(startState, rootBody, getComputedStyle(rootBody));
+    walk(rootBody, startState, false, false);
+  }
 
   const words = query ? query.toLowerCase().trim().split(/\s+/).filter(Boolean) : [];
   for (let i = 0; i < candidates.length; i++) {
@@ -572,7 +625,7 @@
     }
     const role = roleOf(c.el);
     const cname = nameOf(c.el, false);
-    const kind = kindOf(c.el);
+    const kind = kindOf(c.el, c.tag);
     const val = valueOf(c.el, kind);
     const crow = ["link", "button", "checkbox", "radio"].includes(role) ? near(c.el, cname, false) : "";
     const hay = [
@@ -628,7 +681,7 @@
     const el = c.el;
     const isChosen = chosenSet.has(i) || c.matchTier < 2;
     const role = roleOf(el);
-    const kind = kindOf(el);
+    const kind = kindOf(el, c.tag);
     const name = nameOf(el, isChosen);
     const match = [el.getAttribute("name"), el.id, el.getAttribute("placeholder")]
       .filter(Boolean)
@@ -670,7 +723,7 @@
     epoch,
     elements: out,
     next,
-    text: body ? body.innerText : "",
+    text: rootBody ? rootBody.innerText : "",
     title: document.title,
     payment: kinds.has("card"),
     kinds: Array.from(kinds),
