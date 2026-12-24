@@ -21,6 +21,8 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
+from spa_core.config import replace_file
+
 MASK = "•••"
 MIN_MASKED = 4  # shorter values would hide ordinary words in error texts
 _BASIC = re.compile(r"Basic ([A-Za-z0-9+/]{8,}={0,2})")  # a client ID and secret in a header
@@ -179,7 +181,7 @@ class DpapiSecretStore(SecretStore):
         blob = _protect(json.dumps(self._values).encode("utf-8"))
         tmp = self._path.with_suffix(".tmp")
         tmp.write_bytes(blob)
-        tmp.replace(self._path)
+        replace_file(tmp, self._path)
 
 
 class NoSecretStore(SecretStore):

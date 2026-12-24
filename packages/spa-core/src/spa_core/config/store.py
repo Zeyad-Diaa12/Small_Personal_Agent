@@ -6,10 +6,13 @@ import json
 import os
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
 from spa_core.config.settings import Settings
+
+_REPLACE_WAITS = (0.02, 0.05, 0.1, 0.2, 0.4)  # seconds between tries
 
 
 def data_dir() -> Path:
@@ -48,6 +51,19 @@ def load_settings() -> Settings:
         return settings
 
 
+def replace_file(new: Path, path: Path) -> None:
+    """Put ``new`` where ``path`` is. Windows refuses while another program has ``path`` open, as
+    a virus scanner or a backup does for a moment, so a refusal is tried again for under a
+    second before it counts."""
+    for wait in _REPLACE_WAITS:
+        try:
+            new.replace(path)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    new.replace(path)
+
+
 def save_settings(settings: Settings) -> None:
     path = settings_path()
     with tempfile.NamedTemporaryFile(
@@ -67,7 +83,7 @@ def save_settings(settings: Settings) -> None:
             tmp.unlink(missing_ok=True)
             raise
     try:
-        tmp.replace(path)
+        replace_file(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 
