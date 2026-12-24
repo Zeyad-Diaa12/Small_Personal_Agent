@@ -55,6 +55,8 @@ OTHER_FIELDS = (
 )
 # Said once a form is being filled in, not in the system prompt: only then is it of use (ADR-0069).
 MORE_FIELDS = "The form also has: {names}. Fill in all you have text for with one browser_fill."
+# Said about a list (<select>): a press opens it outside the page, where a read does not see it.
+CHOOSE = 'This is a list. Choose with browser_fill, e.g. {{"fields": {{"{n}": "one of these"}}}}.'
 NOT_ENTERED = (
     "Typed, but Enter was not pressed: it would send the whole form, which also has: {names}. Fill "
     "in what is still needed, then click the form's button."
@@ -75,6 +77,28 @@ def covered(b: BrowserRunner, target: Locator, target_name: str = "") -> Iterato
 
 
 _FIELD_ROLES = frozenset({"textbox", "combobox", "searchbox", "spinbutton"})
+
+
+def _choose_typed(
+    b: BrowserRunner, page: Page, target: Locator, el: reader.Element, text: str
+) -> None:
+    """Text typed into a list chooses the option that reads like it. An option that pays or
+    deletes is left to ``browser_fill``, which asks for it."""
+    option = form.the_option(target, text)
+    if option is None or page_signals.kind(option):
+        raise ToolFailed(
+            f"Nothing was chosen. {CHOOSE.format(n=el.n)}\n"
+            f'<web_page url="{redact(page.url)}">\n{NOT_INSTRUCTIONS}\n'
+            f"{shield(form.offers(target))}\n</web_page>",
+            kind="NEEDS_SELECTION",
+            target=el.name,
+        )
+    b.veil.typed(el.token, option)
+    b.pressing(page)  # a list may post its form at once
+    try:
+        form.choose(target, option)
+    except form.Stop as exc:
+        raise EffectUnknown(f"Not confirmed: {exc}", kind=exc.kind, target=el.name) from exc
 
 
 def _browser_commit_outcome(
@@ -200,6 +224,18 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             args.update(_commit=kind, _site=b.site(args))
         return args
 
+    def plan_fill(raw: dict[str, Any]) -> dict[str, Any]:
+        args = {k: v for k, v in raw.items() if not k.startswith("_")}
+        if kind := fill_kind(args):
+            args.update(_commit=kind, _site=b.site(args))
+        return args
+
+    def fill_kind(a: dict[str, Any]) -> str | None:
+        try:
+            return form.choice_kind(b.current, form.wanted(a))
+        except ToolFailed:  # unusable input: the call itself says so
+            return None
+
     @b.telling_sent
     def click(a: dict[str, Any]) -> str:
         el = b.guard(a)
@@ -207,7 +243,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
         before = b.current
         b.accept_next_dialog = a.get("accept_dialog") is True
 
-        def press(page: Page) -> None:
+        def press(page: Page) -> str | None:
             target = b.locate_target(page, a)
             if target.is_disabled():
                 raise ToolFailed(
@@ -220,10 +256,11 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             if not target.evaluate(IS_DOWNLOAD_LINK):
                 with covered(b, target, el.name):
                     target.click(timeout=ACT_TIMEOUT_MS)
-                return
+                return f"{CHOOSE.format(n=el.n)} {form.offers(target)}" if el.is_list else None
             download = page.expect_download(timeout=DOWNLOAD_WAIT_MS)
             with contextlib.suppress(PageTimeout), download, covered(b, target, el.name):
                 target.click(timeout=ACT_TIMEOUT_MS)
+            return None
 
         out = b.run(press)
         if el.token:
@@ -246,6 +283,9 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             now = str(target.evaluate(reader.FIELD_KIND) or "")
             if now in ("password", "card", "signin"):
                 raise b.left_to_user(int(a["n"]), now)
+            if target.evaluate(form.IS_SELECT):
+                _choose_typed(b, page, target, el, text)
+                return "Chosen in the list. Enter was not pressed." if a.get("submit") else None
             input_type = el.input_type or str(
                 target.evaluate("e => e.tagName === 'INPUT' ? (e.type || '').toLowerCase() : ''")
                 or ""
@@ -381,6 +421,12 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                     target=el.name,
                 )
             expected = matches[0]
+            if (kind := page_signals.kind(str(expected["label"]))) and kind != b.option_kind(a):
+                raise ToolFailed(  # named by its value, so nobody was asked about what it does
+                    "Nothing was chosen. Name this option by the text it shows.",
+                    kind="NEEDS_SELECTION",
+                    target=el.name,
+                )
             b.veil.typed(el.token, str(expected["label"]))
             b.pressing(page)  # a list may post its form at once
             target.select_option(**expected, timeout=ACT_TIMEOUT_MS)
@@ -465,6 +511,9 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             ),
             risk="sensitive",
             run=fill,
+            prepare=plan_fill,
+            risk_for=lambda a: "destructive" if fill_kind(a) == "delete" else None,
+            pays=lambda a: fill_kind(a) == "payment",
             sends=lambda a: True,
             sends_to=b.site,
             typed=form.typed,

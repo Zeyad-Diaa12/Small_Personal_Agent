@@ -91,3 +91,15 @@ Added 2026-12-25, from a run with the real model that saved a file under a doubl
 - **A field is shown with what it holds now.** For classic fields SPA showed the text the field was created with, so the model
   could not see the doubled name. SPA now asks the field. If the program does not answer within 0.2 seconds, SPA shows the old
   text and asks no further fields of that window. A password field still never shows its text.
+
+## Notes on points 5 and 6: lists (2026-12-25)
+
+The runs with the real model showed that a page's lists (`<select>`) worked with only one of the tools that can reach them:
+
+- **Typing into a list chooses the option** that reads like the text. Before, it failed with a hint about another window, and
+  the model gave up. If no single option fits, the answer names up to 20 options and the call that chooses one.
+- **Pressing a list says what it offers.** The browser draws an open list outside the page, where SPA does not see it.
+- **A choice that deletes or pays asks,** also through `browser_fill`, as it did through `browser_select`: a list may act as
+  soon as something is chosen. Typing never chooses such an option, and an option can't be named by its hidden value.
+- **A list is not named by its options.** One option with a word like "Delete" made SPA refuse the whole list.
+- **The hint about another window** now appears only when the page does not answer. Only then can such a window be the cause.

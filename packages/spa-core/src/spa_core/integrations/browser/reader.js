@@ -728,6 +728,7 @@
       invalid,
       error: isChosen ? errorOf(el, invalid) : "",
       input_type: c.tag === "input" ? (el.type || "").toLowerCase() : "",
+      is_list: c.tag === "select",
       _rank: {
         tier: c.matchTier,
         hits: c.matchHits,

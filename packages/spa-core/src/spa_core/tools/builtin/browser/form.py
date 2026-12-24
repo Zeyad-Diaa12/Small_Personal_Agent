@@ -16,6 +16,7 @@ from playwright.sync_api import TimeoutError as PageTimeout
 
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.reader import Element, PageView, StaleRead
+from spa_core.shared import page_signals as danger
 from spa_core.shared.text import shield
 from spa_core.shared.urls import host_of, redact
 from spa_core.tools.base import ErrorKind, NeedsUser, ToolFailed
@@ -31,6 +32,7 @@ CHECK_MS = 2_000
 BLUR_WAIT_MS = 150
 HELD = "e => e.value ?? e.innerText ?? ''"
 IS_SELECT = "e => e.tagName === 'SELECT'"
+MAX_OFFERED = 20  # options of a list named in one message
 IS_CHECKED = "e => e.tagName === 'INPUT' ? !!e.checked : e.getAttribute('aria-checked') === 'true'"
 VALIDATION_STATE = """e => {
     const text = n => (n.textContent || '').replace(/\\s+/g, ' ').trim();
@@ -159,6 +161,19 @@ def matching_fields(view: PageView, label: str) -> list[Element]:
     if not named and clean.isdecimal():
         named = [e for e in fields if e.n == int(clean)]
     return named
+
+
+def choice_kind(view: PageView | None, texts: dict[str, str]) -> str | None:
+    """Whether an option this call would choose in a list pays or deletes: a list may act as soon
+    as something is chosen, so it counts like pressing a button of that name."""
+    if view is None:
+        return None
+    kinds = {
+        danger.kind(text)
+        for label, text in texts.items()
+        if any(el.is_list for el in matching_fields(view, label))
+    }
+    return "payment" if "payment" in kinds else "delete" if "delete" in kinds else None
 
 
 def _is_by_number(view: PageView, label: str) -> bool:
@@ -473,6 +488,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
     results: list[FieldResult] = []
     records: list[CheckRecord] = []
     keys = list(texts)
+    asked = choice_kind(before_view, texts)
     b.last_unconfirmed_list = None
 
     for idx, label in enumerate(keys):
@@ -527,6 +543,8 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                     )
                 )
                 continue
+            if danger.kind(text) and not asked and target.evaluate(IS_SELECT, timeout=CHECK_MS):
+                raise Stop("it became a list; read the page again first.", kind="STALE_STATE")
             b.veil.typed(el.token, text)
             status, detail, rec = fill_one(
                 b, page, label, by_number, el, target, text, len(results)
@@ -827,25 +845,45 @@ def _select(
     text: str,
     result_index: int,
 ) -> tuple[str, str, CheckRecord]:
-    offered = [str(t).strip() for t in target.locator("option").all_inner_texts()]
-    same = [t for t in offered if form_values.flat(t) == form_values.flat(text)]
-    if len(same) != 1:
-        raise Stop(
-            f"it does not offer {text!r}. It offers: {', '.join(offered[:20])}",
-            kind="NEEDS_SELECTION",
-        )
+    option = the_option(target, text)
+    if option is None:
+        raise Stop(f"it does not offer {text!r}. {offers(target)}", kind="NEEDS_SELECTION")
+    rec = CheckRecord(result_index, label, by_number, el, option, "", False, "select")
+    if not choose(target, option):
+        return "already right", f"already holds {option!r}", rec
+    return "filled", f"now holds {option!r}", rec
+
+
+def _options(target: Locator) -> list[str]:
+    return [str(t).strip() for t in target.locator("option").all_inner_texts()]
+
+
+def offers(target: Locator) -> str:
+    """What a list has to choose from, in one sentence."""
+    options = [t for t in _options(target) if t]
+    more = len(options) - MAX_OFFERED
+    tail = f" and {more} more" if more > 0 else ""
+    return f"It offers: {', '.join(options[:MAX_OFFERED])}{tail}"
+
+
+def the_option(target: Locator, text: str) -> str | None:
+    """The one option of a list that reads ``text``, as the page writes it."""
+    same = [t for t in _options(target) if form_values.flat(t) == form_values.flat(text)]
+    return same[0] if len(same) == 1 else None
+
+
+def choose(target: Locator, option: str) -> bool:
+    """Choose ``option`` in a list and check that it stayed. False when it was chosen already."""
     current = str(target.evaluate("e => e.selectedOptions[0]?.label || ''", timeout=CHECK_MS) or "")
-    if form_values.flat(current) == form_values.flat(same[0]):
-        rec = CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
-        return "already right", f"already holds {same[0]!r}", rec
-    target.select_option(label=same[0], timeout=TIMEOUT_MS)
-    if target.evaluate("e => e.selectedOptions[0]?.label", timeout=CHECK_MS) != same[0]:
+    if form_values.flat(current) == form_values.flat(option):
+        return False
+    target.select_option(label=option, timeout=TIMEOUT_MS)
+    if target.evaluate("e => e.selectedOptions[0]?.label", timeout=CHECK_MS) != option:
         raise Stop(
             "the selected option did not stick. Check the field before continuing.",
             kind="VERIFICATION_FAILED",
         )
-    rec = CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
-    return "filled", f"now holds {same[0]!r}", rec
+    return True
 
 
 def _pick_from_items(

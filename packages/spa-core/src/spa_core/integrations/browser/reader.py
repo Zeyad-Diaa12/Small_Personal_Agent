@@ -100,6 +100,7 @@ class Element:
     invalid: bool = False
     error: str = ""  # the page's own message for this field, at most 160 characters
     input_type: str = ""  # "date", "number", "email", ...
+    is_list: bool = False  # a <select>: it takes one of its options, never typed text
     # What the page says, when this one is shown with the user's details hidden (ADR-0077).
     raw: Element | None = field(default=None, compare=False, repr=False)
 

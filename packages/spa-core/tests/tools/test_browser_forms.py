@@ -1353,3 +1353,122 @@ def test_ordinary_layouts_portal_scroller_switches_link_labels_and_static_bullet
         again = tools["browser_fill"].run({"fields": {"Email alerts": "yes"}})
         assert "already right" in again.lower()
         assert s.call(lambda ctx: s.page().evaluate("window.sw1Clicks")) == 1
+
+
+LISTS = """<!doctype html><meta charset="utf-8"><title>Lists</title>
+<form><label>Day <input id="day"></label>
+<label>Size <select id="size"><option value="">Choose a size</option>
+<option value="s">Small</option><option value="l">Large (up to 40)</option></select></label></form>
+<label>Do <select id="do" onchange="document.title = this.value"><option value="">Choose</option>
+<option value="1">Archive</option><option value="2">Delete selected</option>
+<option value="3">Pay now</option></select></label>"""
+
+
+def _held(s: BrowserSession, field: str) -> str:
+    return s.call(lambda ctx: s.page().evaluate(f"document.getElementById('{field}').value"))
+
+
+@pytest.mark.browser
+def test_typing_into_a_list_chooses_its_option(kit: tuple[BrowserSession, dict[str, Any]]) -> None:
+    """A model typed an option's text into a list, was told that this needs a window outside the
+    page, and gave up (real run, 2026-12-25)."""
+    s, tools = kit
+    for url in _serve_pages({"/lists.html": LISTS}):
+        page = tools["browser_open"].run({"url": f"{url}/lists.html"})
+        size = _n(page, "Size")
+        out = tools["browser_type"].run({"n": size, "text": "large (up to 40)", "submit": True})
+        assert _held(s, "size") == "l" and "Enter was not pressed" in out
+        with pytest.raises(ToolFailed) as failed:
+            tools["browser_type"].run({"n": size, "text": "Medium"})
+        said = str(failed.value)
+        assert failed.value.kind == "NEEDS_SELECTION" and _held(s, "size") == "l"
+        assert f'"{size}"' in said and "browser_fill" in said and "Small, Large (up to 40)" in said
+        assert "outside the page" not in said and said.count("</web_page>") == 1
+
+
+@pytest.mark.browser
+def test_pressing_a_list_says_what_it_offers(kit: tuple[BrowserSession, dict[str, Any]]) -> None:
+    _, tools = kit
+    for url in _serve_pages({"/lists.html": LISTS}):
+        page = tools["browser_open"].run({"url": f"{url}/lists.html"})
+        out = tools["browser_click"].run({"n": _n(page, "Size")})
+        assert "Small, Large (up to 40)" in out and "browser_fill" in out
+
+
+@pytest.mark.browser
+def test_a_list_choice_that_deletes_or_pays_counts_in_every_tool(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    """A list may act as soon as something is chosen in it."""
+    s, tools = kit
+    fill, typing, pick = (tools[f"browser_{t}"] for t in ("fill", "type", "select"))
+    for url in _serve_pages({"/lists.html": LISTS}):
+        page = tools["browser_open"].run({"url": f"{url}/lists.html"})
+        do = _n(page, "Do")
+        for name in ("Do", str(do)):
+            delete = {"fields": {"Size": "Small", name: "delete selected"}}
+            assert fill.risk_for(delete) == "destructive" and not fill.pays(delete)
+            assert fill.prepare(delete)["_commit"] == "delete"
+            assert fill.pays({"fields": {name: "Pay now"}})
+        for plain in ({"Do": "Archive"}, {"Day": "Delete selected"}, {"Nothing": "Pay now"}):
+            asks = {"fields": plain}
+            assert fill.risk_for(asks) is None and not fill.pays(asks)
+            assert "_commit" not in fill.prepare(asks)
+        assert fill.risk_for({}) is None and not fill.pays({})
+        # The two tools that nobody was asked about do not choose it.
+        for tool, args in (
+            (typing, {"n": do, "text": "Delete selected"}),
+            (pick, {"n": do, "option": "2"}),
+        ):
+            assert tool.risk_for(args) is None
+            with pytest.raises(ToolFailed, match="Nothing was chosen"):
+                tool.run(args)
+            assert _held(s, "do") == ""
+        # A harmless choice in such a list works from each of them.
+        for tool, args in (
+            (typing, {"n": do, "text": "Archive"}),
+            (pick, {"n": do, "option": "Archive"}),
+            (fill, {"fields": {"Do": "Archive"}}),
+        ):
+            s.call(lambda ctx: s.page().evaluate("document.getElementById('do').value = ''"))
+            tool.run(args)
+            assert _held(s, "do") == "1"
+        fill.run(delete)
+        assert _held(s, "do") == "2"
+
+
+@pytest.mark.browser
+def test_a_field_that_became_a_list_is_not_chosen_from_unasked(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    html = """<!doctype html><title>Swap</title><label id="box">Do <input id="do"></label>"""
+    s, tools = kit
+    for url in _serve_pages({"/swap.html": html}):
+        tools["browser_open"].run({"url": f"{url}/swap.html"})
+        call = {"fields": {"Do": "Delete all"}}
+        assert tools["browser_fill"].risk_for(call) is None
+        s.call(
+            lambda ctx: s.page().evaluate(
+                """() => { const old = document.getElementById('do');
+                const now = document.createElement('select'); now.id = 'do';
+                for (const a of old.attributes) now.setAttribute(a.name, a.value);
+                now.innerHTML = '<option value="">Choose</option><option>Delete all</option>';
+                old.replaceWith(now); }"""
+            )
+        )
+        with pytest.raises(ToolFailed, match="it became a list"):
+            tools["browser_fill"].run(call)
+        assert _held(s, "do") == ""
+
+
+@pytest.mark.browser
+def test_only_a_page_that_does_not_answer_points_at_another_window(
+    kit: tuple[BrowserSession, dict[str, Any]],
+) -> None:
+    _, tools = kit
+    for url in _serve_pages({"/b.html": "<!doctype html><title>B</title><button>Go</button>"}):
+        page = tools["browser_open"].run({"url": f"{url}/b.html"})
+        with pytest.raises(EffectUnknown) as failed:
+            tools["browser_type"].run({"n": _n(page, "Go"), "text": "hello"})
+        assert "not an <input>" in str(failed.value)
+        assert "outside the page" not in str(failed.value)
