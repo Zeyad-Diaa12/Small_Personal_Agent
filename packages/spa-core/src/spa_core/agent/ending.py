@@ -21,6 +21,7 @@ from spa_core.agent.state import Action, Cancelled, OutOfSteps
 from spa_core.agent.state import OutOfTime as OutOfTime
 from spa_core.agent.turn import TurnState
 from spa_core.storage.redact import scrub
+from spa_core.tools.base import SignInEnded
 from spa_core.tools.builtin import ask
 
 EndKind = Literal["done", "asked", "steps", "time", "model", "stopped", "auth_expired", "error"]
@@ -54,6 +55,7 @@ class TaskEnd:
     kind: EndKind
     why: str = ""
     reconnect: dict[str, str] | None = None  # {"server_id", "name"} for auth_expired
+    why_ar: str = ""  # the reason in Arabic, where it says more than the kind does
 
     def to_event(self) -> dict[str, Any]:
         event: dict[str, Any] = {"kind": self.kind, "why": self.why}
@@ -72,6 +74,10 @@ def end_of(exc: BaseException) -> TaskEnd:
         return OUT_OF_TIME
     if isinstance(exc, OutOfSteps):
         return TaskEnd("steps", _sentence(exc.plain.removeprefix("Stopped: ")))
+    if isinstance(exc, SignInEnded):
+        arabic = _KEY_AR if exc.key else _SIGN_IN_AR
+        who = {"server_id": exc.server_id, "name": exc.name}
+        return TaskEnd("auth_expired", str(exc), who, arabic.format(name=exc.name))
     if isinstance(exc, BackendError):
         return TaskEnd("model", _model_trouble(error_text(exc)))
     return TaskEnd("error", f"Something went wrong inside SPA ({type(exc).__name__}).")
@@ -127,6 +133,8 @@ _WHY_AR: dict[EndKind, str] = {
     "auth_expired": "انتهت صلاحية تسجيل الدخول.",
     "error": "حدث خطأ داخل SPA.",
 }
+_SIGN_IN_AR = "انتهت صلاحية تسجيل الدخول إلى {name}."
+_KEY_AR = "لم تقبل خدمة {name} مفتاحها."
 
 
 def closing_note(end: TaskEnd, actions: Sequence[Action], request: str, warned: str = "") -> str:
@@ -138,7 +146,7 @@ def closing_note(end: TaskEnd, actions: Sequence[Action], request: str, warned: 
     if end.kind in ("done", "asked"):
         open_ = [a for a in actions if _uncertain(a) and a.tool not in warned]
         return _listed(open_, words) if open_ else ""
-    why = _WHY_AR[end.kind] if language == "ar" else end.why
+    why = end.why_ar or _WHY_AR[end.kind] if language == "ar" else end.why
     return f"{words['stopped'].format(why=why)} {_listed(actions, words)}"
 
 

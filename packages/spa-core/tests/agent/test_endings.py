@@ -23,7 +23,7 @@ from spa_core.config import McpServerSettings
 from spa_core.runtime.cloud import BACK_HOME, PLAN_ERRORS
 from spa_core.shared.intents import only_offers_more
 from spa_core.storage.chats import ChatStore
-from spa_core.tools.base import EffectUnknown, NeedsUser, Tool, ToolText, tool
+from spa_core.tools.base import EffectUnknown, NeedsUser, SignInEnded, Tool, ToolText, tool
 from spa_core.tools.builtin import ask
 from spa_model import BackendError, BackendInfo, Message, ModelResponse, ScriptedBackend, ToolCall
 
@@ -826,3 +826,96 @@ def test_the_judge_is_not_asked_about_a_stopped_task(desk: Desk, monkeypatch: An
     desk.replies(lambda: desk.agent.cancel() or say("x"))
     desk.run("check the table")
     assert not asked
+
+
+# ---- a connected service's sign-in ends --------------------------------------------------------
+def _signed_out(name: str = "Hub", *, key: bool = False) -> Callable[[dict[str, Any]], str]:
+    def work(args: dict[str, Any]) -> str:
+        raise SignInEnded("hub", name, key=key)
+
+    return work
+
+
+def _mail(desk: Desk, sent: list[str]) -> Tool:
+    def mail(args: dict[str, Any]) -> str:
+        sent.append(args["text"])
+        return ToolText("sent", confirmed=True)
+
+    desk.settings.tool_approvals = {"mail": "never"}
+    return desk.tool("mail", mail, risk="sensitive", side_effects=("external",))
+
+
+def test_an_ended_sign_in_ends_the_task_and_the_model_gets_no_further_turn(desk: Desk) -> None:
+    desk.offer(desk.server_tool("send", _signed_out()))
+    desk.replies(
+        say("", call("hub__send", "a", text="one"), call("hub__send", "b", text="two")),
+        say("never asked for"),
+    )
+    end = desk.run("send both")
+    assert desk.end()[0] == "task.failed" and len(desk.requests) == 1
+    assert end["end"] == {
+        "kind": "auth_expired",
+        "why": "The sign-in to Hub has ended.",
+        "reconnect": {"server_id": "hub", "name": "Hub"},
+    }
+    saved = desk.saved()
+    assert [m.content for m in saved if m.role == "tool"] == [
+        "Error: this did not work. SPA stopped here.",
+        "Not run: SPA stopped here.",
+    ]
+    assert saved[-1].content == (
+        "SPA stopped before finishing. The sign-in to Hub has ended. No action was completed."
+    )
+    assert desk.skipped() == ["hub__send"]
+
+
+@pytest.mark.parametrize("first", ["mail", "hub__send"])
+def test_what_else_ran_in_that_step_is_in_the_note(desk: Desk, first: str) -> None:
+    sent: list[str] = []
+    desk.offer(desk.server_tool("send", _signed_out()), _mail(desk, sent))
+    calls = [call("mail", "a", text="hi"), call("hub__send", "b", text="hi")]
+    if first == "hub__send":
+        calls.reverse()
+    desk.replies(say("", *calls))
+    desk.run("mail it and post it")
+    note = desk.saved()[-1].content
+    if first == "mail":
+        assert sent == ["hi"] and "Done: mail" in note
+    else:
+        assert sent == [] and "No action was completed." in note
+
+
+@pytest.mark.parametrize(
+    ("key", "said"),
+    [
+        (False, "انتهت صلاحية تسجيل الدخول إلى Hub."),
+        (True, "لم تقبل خدمة Hub مفتاحها."),
+    ],
+)
+def test_the_note_of_an_ended_sign_in_names_the_service_in_arabic(
+    desk: Desk, key: bool, said: str
+) -> None:
+    desk.offer(desk.server_tool("send", _signed_out(key=key)))
+    desk.replies(say("", call("hub__send", text="hi")))
+    desk.run("أرسل التحية")
+    assert desk.saved()[-1].content.startswith(f"توقف SPA قبل إكمال المهمة. {said}")
+
+
+def test_a_long_service_name_is_cut_and_kept_as_text(desk: Desk) -> None:
+    desk.offer(desk.server_tool("send", _signed_out("<b>Hub</b> " + "x" * 200)))
+    desk.replies(say("", call("hub__send", text="hi")))
+    end = desk.run("send it")
+    name = end["end"]["reconnect"]["name"]
+    assert name.startswith("<b>Hub</b> x") and len(name) == 61 and name.endswith("…")
+    assert end["end"]["why"] == f"The sign-in to {name} has ended."
+
+
+def test_stop_at_the_same_moment_as_an_ended_sign_in_is_a_stop(desk: Desk) -> None:
+    def work(args: dict[str, Any]) -> str:
+        desk.agent.cancel()
+        raise SignInEnded("hub", "Hub")
+
+    desk.offer(desk.server_tool("send", work))
+    desk.replies(say("", call("hub__send", text="hi")))
+    end = desk.run("send it")
+    assert end["end"]["kind"] == "stopped" and "reconnect" not in end["end"]

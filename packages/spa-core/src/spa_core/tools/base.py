@@ -85,16 +85,20 @@ class EffectUnknown(ToolFailed):
 
 class SignInEnded(ToolFailed):
     """A connected service's sign-in ended and SPA could not renew it, so the service did not run
-    the call (ADR-0078 §6). ``server_id`` and ``name`` are the user's settings for it, never what
-    the server says. ``key``: it takes a key, which nothing can renew."""
+    the call (ADR-0078 §6). ``server_id`` and ``name`` are from the user's settings, never from
+    what the server says; the name is cut to fit a sentence. ``key``: it takes a key, which
+    nothing can renew."""
 
     def __init__(self, server_id: str, name: str, *, key: bool = False) -> None:
-        shown = clip_strings(name, NAME_SHOWN)
-        why = f"{shown} did not accept its key." if key else f"The sign-in to {shown} has ended."
-        super().__init__(why, kind="PERMISSION_OR_LOCKED", target=shown)
         self.server_id = server_id
-        self.name = name
+        self.name = str(clip_strings(name, NAME_SHOWN))
         self.key = key
+        why = (
+            f"{self.name} did not accept its key."
+            if key
+            else f"The sign-in to {self.name} has ended."
+        )
+        super().__init__(why, kind="PERMISSION_OR_LOCKED", target=self.name)
 
 
 class NeedsUser(Exception):

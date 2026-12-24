@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import anyio
 import httpx2
@@ -14,6 +15,7 @@ from spa_core.integrations import mcp_oauth
 from spa_core.integrations.mcp import McpManager
 from spa_core.storage.secrets import SecretStore
 from spa_core.tools.base import SignInEnded
+from spa_model import ModelResponse, ToolCall
 
 from .test_mcp_own_app import SERVER_ID, Connected
 from .vendor_server import Vendor
@@ -118,3 +120,65 @@ def test_without_a_sign_in_only_a_server_with_a_key_keeps_a_refused_call(
         return auth
 
     assert (anyio.run(call).refused is not None) is refused
+
+
+# ---- a whole task ------------------------------------------------------------------------
+def _agent(harness: Any, made: Connected, replies: list[ModelResponse]) -> Any:
+    h = harness(replies, extra=[made.start()])
+    h.settings.mcp_servers = [made.server]
+    emit = h.agent._emit
+
+    def answer(method: str, params: dict[str, Any]) -> None:
+        emit(method, params)
+        if method == "approval.requested":
+            h.agent.respond(params["approval_id"], "approve")
+
+    h.agent._emit = answer
+    return h
+
+
+def _send(call_id: str) -> ModelResponse:
+    return ModelResponse(tool_calls=(ToolCall("vendor__send", {"text": "hi"}, id=call_id),))
+
+
+def test_a_renewed_sign_in_lets_the_task_go_on_and_sends_each_call_once(
+    vendor: Vendor, harness: Any
+) -> None:
+    made = Connected(vendor)
+    try:
+        made.sign_in()
+        vendor.on_call = "401"
+        h = _agent(harness, made, [_send("a"), _send("b"), ModelResponse(text="Sent.")])
+        emit = h.agent._emit
+
+        def only_the_first_is_refused(method: str, params: dict[str, Any]) -> None:
+            if method == "tool.failed":
+                vendor.on_call = ""
+            emit(method, params)
+
+        h.agent._emit = only_the_first_is_refused
+        h.agent.submit("Send the greeting")
+        done = h.wait_for("task.completed", 15)
+        assert done["end"]["kind"] == "done"
+        assert (vendor.calls, vendor.done) == (2, 1)
+        assert [r["grant_type"] for r in vendor.token_requests][-1] == "refresh_token"
+    finally:
+        made.manager.stop()
+
+
+def test_a_task_ends_when_the_sign_in_cannot_be_renewed(vendor: Vendor, harness: Any) -> None:
+    made = Connected(vendor)
+    try:
+        made.sign_in()
+        vendor.on_call, vendor.reject_token = "401", True
+        h = _agent(harness, made, [_send("a"), ModelResponse(text="never asked for")])
+        h.agent.submit("Send the greeting")
+        failed = h.wait_for("task.failed", 15)
+        assert failed["end"] == {
+            "kind": "auth_expired",
+            "why": "The sign-in to vendor has ended.",
+            "reconnect": {"server_id": SERVER_ID, "name": "vendor"},
+        }
+        assert "task.completed" not in h.methods() and vendor.calls == 1
+    finally:
+        made.manager.stop()

@@ -54,6 +54,7 @@ from spa_core.tools.base import (
     EffectUnknown,
     ErrorKind,
     NeedsUser,
+    SignInEnded,
     Tool,
     ToolFailed,
     ToolText,
@@ -567,6 +568,7 @@ class StepExecutor:
         limit: frozenset[str] | None = None  # what a loaded skill leaves the task (ADR-0079)
         said = ""  # an error SPA wrote itself, which the log may keep (ADR-0073)
         kind: ErrorKind | None = None  # what SPA knows the failure to be (ADR-0075)
+        ended: SignInEnded | None = None  # nothing the model can do about this one
         # Only looking has no effect. A server's own word that a tool only looks is no proof.
         looked = tool.risk == decision.risk == "read_only"
         action = Action(call.id or "", tool.name, _target(tool, args), acts=external or not looked)
@@ -648,6 +650,7 @@ class StepExecutor:
             entered = window if entered_by(exc) else 0
             result, ok, said = str(exc), False, str(exc)
             kind = exc.kind
+            ended = exc if isinstance(exc, SignInEnded) else None
         except Exception as exc:
             if external:
                 # A connection may fail after the remote side committed.
@@ -778,6 +781,8 @@ class StepExecutor:
                 "companion_state": tool.companion_state,
             },
         )
+        if ended is not None:
+            raise ended  # the task ends here, with this step on record (ADR-0078 §6)
         if ok:
             return result
         # Identical failures are counted by the error alone; the model also gets the hint.
