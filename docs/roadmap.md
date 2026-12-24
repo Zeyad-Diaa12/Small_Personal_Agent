@@ -6,11 +6,11 @@ Every item marked *ADR* is a technical commitment that needs a decision record b
 built. Why this order, and how each idea compares with what exists, is in
 [research/positioning.md](research/positioning.md).
 
-## Where SPA stands (2026-12-17)
+## Where SPA stands (2026-12-22)
 
-SPA is a Windows developer preview, version 0.4.0. Phases 0–4 below are done or nearly done:
+SPA is a Windows developer preview, version 0.4.1. Phases 0–4 below are done or nearly done:
 the agent loop, the companion, computer use, the browser, MCP, skills, memory and approvals all
-ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0072), and ADR-0057–0065
+ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0073), and ADR-0057–0065
 decide the first parts of Phases 6 and 7. From Phase 5 on, the plan follows SPA's positioning in
 [vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small models, a
 companion that is the control center, execution the user can check and undo, and intelligence
@@ -92,8 +92,9 @@ check and undo what it did?*
       ([ADR-0046](decisions/0046-step-verification-and-error-recovery.md)); an outcome check by
       the loaded model at the end ([ADR-0054](decisions/0054-routing-and-outcome-check.md)).
 - [x] **Escalation:** a step the small model keeps failing first thinks harder, chosen by code
-      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md)),
-      and can then step up to a stronger local model
+      from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md);
+      no model has been measured yet, so Auto does not think harder today), and can then step up
+      to a stronger local model
       ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)).
 - [x] **Planted copies:** after outside text, a copy the user did not ask for asks first
       ([ADR-0057](decisions/0057-unrequested-copy-and-initiator.md)).

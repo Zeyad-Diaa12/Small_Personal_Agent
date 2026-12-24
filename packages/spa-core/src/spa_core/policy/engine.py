@@ -13,7 +13,7 @@ from typing import Any
 from spa_core.config.store import data_dir
 from spa_core.policy.grants import Grants
 from spa_core.policy.paths import off_limits_folders
-from spa_core.policy.rules import RULES
+from spa_core.policy.rules import REFUSALS, RULES
 from spa_core.policy.types import (
     NEVER_ALWAYS as NEVER_ALWAYS,
 )
@@ -43,6 +43,8 @@ def effective_risk(tool: Tool, args: dict[str, Any], overrides: dict[str, str]) 
     risk = overrides.get(tool.permission_key, tool.risk)
     if risk not in RISKS:
         risk = "unknown"
+    if tool.risk == "destructive":  # a setting can raise a risk, never lower this one (ADR-0073)
+        risk = tool.risk
     raised = tool.risk_for(args)
     order = {"read_only": 0, "reversible": 1, "sensitive": 2, "unknown": 2, "destructive": 3}
     if raised and order.get(raised, 0) > order.get(risk, 0):
@@ -55,6 +57,53 @@ def may_always_allow(tool: Tool, overrides: dict[str, str]) -> bool:
     if tool.always_ask or any(e in TASK_AT_MOST for e in tool.side_effects):
         return False
     return effective_risk(tool, {}, overrides) not in NEVER_ALWAYS
+
+
+def always_asks(tool: Tool) -> str | None:
+    """Why every call of this tool asks, whatever is set for it (ADR-0073): by its nature it
+    pays or runs code. ``None`` when that depends on the call, such as a click that pays."""
+    if "money" in tool.side_effects:
+        return "it can pay money"
+    # A predicate that reads the arguments finds nothing in an empty call, so yes means always.
+    if tool.executes({}):
+        return "it can run programs or code"
+    return None
+
+
+class Refused(ValueError):
+    """A call denied on the paths the model wrote, before its tool opened anything."""
+
+    def __init__(self, decision: Decision) -> None:
+        super().__init__(decision.reason)
+        self.decision = decision
+
+
+def prepare_checked(tool: Tool, args: dict[str, Any]) -> dict[str, Any]:
+    """``tool.prepare``, run only once the refusal rules passed the paths the model wrote
+    (ADR-0073). Every call is prepared here; ``decide`` then judges each file found."""
+    written = tool.shown_args(args)  # ``_`` notes are for ``prepare`` to make, not the model
+    ctx = PolicyContext(
+        tool=tool,
+        args=written,
+        risk=tool.risk,
+        key=tool.permission_key,
+        reads=tuple(normalize(p) for p in tool.reads(written)),
+        writes=tuple(normalize(p) for p in tool.writes(written)),
+        allowed_folders=(),
+        forbidden_folders=tuple(off_limits_folders()),
+        own_data=data_dir(),
+        grants=Grants(),
+        mode="manual",
+        tainted=False,
+        private=False,
+        trusted_sources=frozenset(),
+        user_words="",
+        profile_values=(),
+    )
+    for rule in REFUSALS:
+        if decision := rule(ctx):
+            raise Refused(replace(decision, rule=rule.__name__))
+    return tool.prepare(args)
 
 
 def decide(
@@ -99,6 +148,7 @@ def _evaluate(
     read_text: bool = False,
     approved_routine: bool = False,
     rehearsal_source: Path | None = None,
+    attached: tuple[Path, ...] = (),
 ) -> Decision:
     risk = effective_risk(tool, args, overrides)
     key = tool.permission_key
@@ -134,6 +184,7 @@ def _evaluate(
         read_text=read_text,
         approved_routine=approved_routine,
         rehearsal_source=rehearsal_source,
+        attached=attached,
     )
     for rule in RULES:
         decision = rule(ctx)

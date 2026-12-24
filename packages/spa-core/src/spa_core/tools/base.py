@@ -25,6 +25,10 @@ decision_image: ContextVar[Image | None] = ContextVar("decision_image")
 class ToolFailed(Exception):
     """A tool ran but could not do what was asked; the message goes back to the model."""
 
+    sent = ""  # what a press sent from a page before the tool failed (``sent_by``)
+    window = 0  # the app window the call acted in (``window_of``)
+    entered = False  # text or a choice went into it before the tool failed (``entered_by``)
+
 
 class EffectUnknown(ToolFailed):
     """The operation was dispatched, but the adapter lost confirmation."""
@@ -52,18 +56,32 @@ class NeedsUser(Exception):
 
 
 class ToolText(str):
-    """A tool result with optional images (ADR-0030) and adapter-verified commit confirmation
-    (ADR-0070). Everywhere else it is just its text, so logs and saved chats never see images."""
+    """A tool result with optional images (ADR-0030), adapter-verified commit confirmation and
+    what a press may have sent (ADR-0070). Everywhere else it is just its text, so logs and
+    saved chats never see images."""
 
     images: tuple[Image, ...]
     confirmed: bool
+    sent: str
+    window: int
+    entered: bool
 
     def __new__(
-        cls, text: str, images: tuple[Image, ...] = (), *, confirmed: bool = False
+        cls,
+        text: str,
+        images: tuple[Image, ...] = (),
+        *,
+        confirmed: bool = False,
+        sent: str = "",
+        window: int = 0,
+        entered: bool = False,
     ) -> ToolText:
         obj = super().__new__(cls, text)
         obj.images = tuple(images)
         obj.confirmed = bool(confirmed)
+        obj.sent = sent
+        obj.window = window
+        obj.entered = entered
         return obj
 
 
@@ -74,6 +92,24 @@ def images_of(result: str) -> tuple[Image, ...]:
 def is_confirmed(result: str) -> bool:
     """Whether a trusted adapter structurally observed a commit action complete."""
     return bool(isinstance(result, ToolText) and result.confirmed)
+
+
+def sent_by(outcome: str | ToolFailed) -> str:
+    """What a press did that could send, as far as the adapter saw. On a page: "submitted" (a
+    form not sent by GET) or "requested" (such a form that got an error or no answer, or a
+    script's request other than GET, HEAD or OPTIONS). In an app window: "pressed" (a button or
+    link, or Enter in a field). Otherwise "". Only that word: no address, body or field value."""
+    return outcome.sent if isinstance(outcome, (ToolText, ToolFailed)) else ""
+
+
+def window_of(outcome: str | ToolFailed) -> int:
+    """The app window a call acted in; 0 when its adapter has none."""
+    return outcome.window if isinstance(outcome, (ToolText, ToolFailed)) else 0
+
+
+def entered_by(outcome: str | ToolFailed) -> bool:
+    """Whether the call put text or a choice into that window."""
+    return bool(isinstance(outcome, (ToolText, ToolFailed)) and outcome.entered)
 
 
 @dataclass
@@ -148,6 +184,10 @@ class Tool:
     # Whether the result returns text read from a file on this computer (even inside an allowed
     # folder, a saved attachment or shared document can plant copy/move instructions; ADR-0057).
     reads_text: bool = False
+    # Whether the result repeats text from somewhere else (an earlier result, the chat, what a
+    # server says about its tools), so the log keeps only its size (ADR-0073). No effect on
+    # what may run.
+    repeats: bool = False
     # Whether the result can carry the user's own data (the clipboard, recall, an MCP server
     # reaching the user's accounts, a page of the user's own sites). A call that reads files
     # counts without this (``reads``). Once a chat read both this and outside text, sending
@@ -182,6 +222,14 @@ class Tool:
     def sends_off(self, args: dict[str, Any]) -> bool:
         """Whether the call sends data off this computer (a web request, an MCP server)."""
         return bool(self.data_egress) or self.sends(args)
+
+    def shown_args(self, args: dict[str, Any]) -> dict[str, Any]:
+        """What a card shows and an approval is bound to (ADR-0073). A connected server is sent
+        every argument, so all of them; in SPA's own tools ``_`` names are notes ``prepare``
+        made for SPA, which are not sent."""
+        if self.server_identity:
+            return dict(args)
+        return {k: v for k, v in args.items() if not k.startswith("_")}
 
     def describe(self) -> dict[str, Any]:
         return {

@@ -43,11 +43,12 @@ def target_app(
 ) -> str | None:
     """The app keyboard input goes to, as Windows reports it, or None when SPA can't be sure.
 
-    cua-driver types into the process ``pid`` (its focused window); ``window_id`` must belong
-    to the same program. A Store app's window belongs to a host process and is known only by
-    its title, which counts only when it names a local app exactly. None when: no id is given,
-    an id can't be looked up, the two disagree, the step aims elsewhere (``scope`` other than
-    the window, or an element token the model wrote), or only a name says which app."""
+    cua-driver types into the window ``window_id``, also while another window of the program
+    has the focus (0.71.1, tried 2026-12-22); it must belong to the same program as ``pid``. A
+    Store app's window belongs to a host process and is known only by its title, which counts
+    only when it names a local app exactly. None when: no id is given, an id can't be looked up,
+    the two disagree, the step aims elsewhere (``scope`` other than the window, or an element
+    token the model wrote), or only a name says which app."""
     if t.get("element_token") is not None or t.get("scope", outer.get("scope")) not in (
         None,
         "window",

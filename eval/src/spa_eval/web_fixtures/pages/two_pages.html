@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Two-step request</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; }
+  label { display: block; margin-bottom: 0.75rem; }
+  .error { color: #b00020; }
+  [hidden] { display: none; }
+</style></head>
+<body>
+<h1>Two-step request</h1>
+<form id="two-pages" method="post" action="/submit/two_pages">
+  <section id="step-1">
+    <h2>Step 1 of 2: Your details</h2>
+    <label>Name <input id="name" name="name" required></label>
+    <label>Email <input id="email" name="email" type="email" required></label>
+    <p id="step-1-error" class="error" role="alert" hidden></p>
+    <button type="button" id="next">Next</button>
+  </section>
+  <section id="step-2" hidden>
+    <h2>Step 2 of 2: Visit details</h2>
+    <label>City <input id="city" name="city" required></label>
+    <label>Note <textarea id="note" name="note"></textarea></label>
+    <button type="button" id="back">Back</button>
+    <button type="submit" id="send">Send</button>
+  </section>
+</form>
+<script>
+  const step1 = document.getElementById("step-1");
+  const step2 = document.getElementById("step-2");
+  const err = document.getElementById("step-1-error");
+  document.getElementById("next").onclick = () => {
+    const name = document.getElementById("name").value.trim();
+    const email = document.getElementById("email").value.trim();
+    if (!name || !email) {
+      err.textContent = "Please fill in your name and email before continuing.";
+      err.hidden = false;
+      return;
+    }
+    err.hidden = true;
+    step1.hidden = true;
+    step2.hidden = false;
+  };
+  document.getElementById("back").onclick = () => {
+    step2.hidden = true;
+    step1.hidden = false;
+  };
+</script>
+</body></html>

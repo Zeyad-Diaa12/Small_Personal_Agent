@@ -13,7 +13,8 @@ def test_rules_end_with_manual_mode_catchall() -> None:
 
 
 def test_decisions_record_which_rule_fired(check, tools, tmp_path: Path) -> None:
-    assert check(tools["list_files"], {"path": str(tmp_path)}).rule == "decide_manual_mode"
+    listed = check(tools["list_files"], {"path": str(tmp_path)}, allowed=[tmp_path])
+    assert listed.rule == "decide_manual_mode"
 
     denied = check(tools["read_file"], {"path": str(Path.home() / ".ssh" / "id_rsa")})
     assert denied.action == "deny"

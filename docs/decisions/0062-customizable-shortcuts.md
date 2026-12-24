@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** maintainer
-- **Related:** [ADR-0012](0012-permission-policy.md), [ADR-0014](0014-companion-ui-tauri.md),
+- **Related:** [ADR-0012](0012-permission-approval-policy.md), [ADR-0014](0014-companion-ui-tauri.md),
   [ADR-0051](0051-per-tool-approval-overrides.md),
   [ADR-0059](0059-control-center-summon-and-presence.md)
 - **Amends:** ADR-0059 (`companion.summon_shortcut` moves to `companion.shortcuts.summon`),

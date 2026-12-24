@@ -31,7 +31,7 @@
   const scopes = $derived(a.app_session ? a.scopes : [...a.scopes].reverse());
   const primaryScope = $derived(scopes[scopes.length - 1] ?? "once");
   const secondaryScopes = $derived(scopes.slice(0, -1));
-  const targetName = $derived(a.app_session ? undefined : a.for_app || a.for_site);
+  const targetName = $derived(a.app_session ? undefined : a.for_app || a.for_site || a.for_folder);
   const effectiveModelLabel = $derived(a.model_label ?? modelLabel ?? null);
   const effectiveIsCloud = $derived(Boolean(a.is_cloud || a.cloud || (!a.model_label && isCloud)));
   const modelBadge = $derived.by(() => {
@@ -129,7 +129,7 @@
             <code class="arg-v">{[label(a.tool), ...rows.map(([k, v]) => `${k}: ${v}`)].join(" · ")}</code>
           </div>
         {:else}
-          {#each prettyRows as row (row.key)}
+          {#each prettyRows as row}
             <div class="arg-entry" class:multiline={row.multiline}>
               <span class="arg-k">{row.key}</span>
               {#if row.multiline}
@@ -421,7 +421,7 @@
     line-height: 1.25;
     white-space: normal;
     text-align: center;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     display: inline-flex;
     align-items: center;
     justify-content: center;

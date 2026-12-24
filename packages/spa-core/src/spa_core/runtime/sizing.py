@@ -17,12 +17,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from spa_core.runtime.gguf import GgufInfo
+from spa_core.runtime.gguf import GgufError, GgufInfo
 
 MIB = 1 << 20
 # Bytes per cached value, relative to f16. q8_0 stores 32 values in 34 bytes.
 CACHE_FACTOR = {"f16": 1.0, "q8_0": 34 / 64}
+MAX_LAYERS = 1024  # far above any model; a file that claims more is damaged or hostile
 GPU_RESERVE = 1024 * MIB  # what llama.cpp leaves free on the GPU by default
+CHECKPOINTS = 6
+"""Snapshots of the state llama-server may keep per prompt, to go back to an earlier point of it
+(ADR-0074). Every step of a task adds two. Its default of 32 took 1.6 GB per prompt on the 4B
+model; with 2, the end of SPA's instructions was dropped and every new task read them again."""
+SAVED_PROMPTS = 2  # the user's chat and the call that interrupts it (routing, checking, a summary)
+RAM_SHARE = 16  # old prompts get at most this fraction of the computer's memory ...
+RAM_SHARE_MOST = 8  # ... or this one, if a full chat and a short check would not fit otherwise
+CHECK_TOKENS = 2048  # a short check: the longest that SPA made in the browser suite was 1,340
+CACHE_LEAST = 128 * MIB  # below this, only the running chat would ever be kept
+CACHE_UNKNOWN = 512 * MIB  # when the model file or the computer's memory cannot be read
 
 
 @dataclass(frozen=True)
@@ -45,36 +56,49 @@ class Shape:
         return sum(self.layer_bytes)
 
 
+def _whole(value: object, most: int = 1 << 24) -> int:
+    """A size read from the file. A model file is untrusted input: a number that no model has must
+    not decide how much SPA allocates."""
+    if not isinstance(value, int) or not 0 <= value <= most:
+        raise GgufError("The model file has an impossible size in its header.")
+    return int(value)
+
+
 def _per_layer(value: object, n: int, default: int) -> list[int]:
     if isinstance(value, list) and len(value) == n:
-        return [int(v) for v in value]
-    return [int(value) if isinstance(value, int) else default] * n
+        return [_whole(v) for v in value]
+    return [_whole(value) if isinstance(value, int) else default] * n
 
 
 def shape_of(info: GgufInfo) -> Shape:
-    n = info.block_count
+    """GgufError if the file is not a language model or its numbers make no sense."""
+
+    def number(key: str, default: int = 0) -> int:
+        return _whole(info.get(key) or default)
+
+    n = _whole(info.get("block_count", len(info.layer_bytes)) or 0, MAX_LAYERS)
+    if n < 1:
+        raise GgufError("This file has no model layers, so it is not a language model.")
     layer_bytes = tuple(info.layer_bytes.get(i, 0) for i in range(n))
-    embd = int(info.get("embedding_length", 0) or 0)
+    embd = number("embedding_length")
     heads = _per_layer(info.get("attention.head_count"), n, 1)
     kv_heads = _per_layer(info.get("attention.head_count_kv"), n, heads[0])
-    head_dim = embd // max(1, heads[0])
-    key = int(info.get("attention.key_length", head_dim) or head_dim)
-    value = int(info.get("attention.value_length", key) or key)
-    key_swa = int(info.get("attention.key_length_swa", key) or key)
-    value_swa = int(info.get("attention.value_length_swa", value) or value)
-    window = int(info.get("attention.sliding_window", 0) or 0)
+    key = number("attention.key_length", embd // max(1, heads[0]))
+    value = number("attention.value_length", key)
+    key_swa = number("attention.key_length_swa", key)
+    value_swa = number("attention.value_length_swa", value)
+    window = number("attention.sliding_window")
     swa = info.get("attention.sliding_window_pattern")
     swa = swa if isinstance(swa, list) and len(swa) == n else [False] * n
-    interval = int(info.get("full_attention_interval", 0) or 0)
-    shared = int(info.get("attention.shared_kv_layers", 0) or 0)
+    interval = number("full_attention_interval")
+    shared = number("attention.shared_kv_layers")
 
     kv: list[int] = []
     windows: list[int] = []
     state = 0
     for i in range(n):
         if interval and (i + 1) % interval:  # a linear-attention layer: fixed-size state
-            inner = int(info.get("ssm.inner_size", 0) or 0)
-            state += inner * int(info.get("ssm.state_size", 0) or 0) * 4
+            state += number("ssm.inner_size") * number("ssm.state_size") * 4
             kv.append(0)
             windows.append(0)
         elif shared and i >= n - shared:  # reuses an earlier layer's cache
@@ -137,15 +161,48 @@ def place(
             if used + cost > budget:
                 break
             used, n = used + cost, n + 1
-        rest = range(shape.layers - n)
-        ram = shape.cpu_bytes + shape.output_bytes + sum(shape.layer_bytes[i] for i in rest)
-        ram += kv_bytes(shape, context, kind, rest)
-        option = Placement(n, kind, used, ram)
+        option = Placement(n, kind, used, ram_bytes(shape, context, kind, n))
         if option.gpu_layers > best.gpu_layers:
             best = option
     return best
 
 
 def cpu_only(shape: Shape, context: int) -> Placement:
-    ram = shape.cpu_bytes + shape.weight_bytes + shape.output_bytes + kv_bytes(shape, context)
-    return Placement(0, "f16", 0, ram + compute_bytes(shape) + shape.state_bytes)
+    return Placement(0, "f16", 0, ram_bytes(shape, context, "f16", 0))
+
+
+def ram_bytes(shape: Shape, context: int, cache: str, gpu_layers: int) -> int:
+    """System memory the model itself takes with this many layers on the GPU."""
+    if gpu_layers > shape.layers:
+        return shape.cpu_bytes
+    rest = range(shape.layers - gpu_layers)
+    ram = shape.cpu_bytes + shape.output_bytes + sum(shape.layer_bytes[i] for i in rest)
+    ram += kv_bytes(shape, context, cache, rest)
+    return ram if gpu_layers else ram + compute_bytes(shape) + shape.state_bytes
+
+
+def saved_prompt_bytes(
+    shape: Shape, context: int, cache: str, checkpoints: int = CHECKPOINTS
+) -> int:
+    """System memory of one full prompt that llama-server put aside: the cached tokens, the
+    recurrent state, and the checkpoints (the parts of the state that cannot be rewound)."""
+    fixed = shape.state_bytes + sum(
+        int(b * w * CACHE_FACTOR[cache])
+        for b, w in zip(shape.kv_per_token, shape.window, strict=True)
+    )
+    return kv_bytes(shape, context, cache) + shape.state_bytes + checkpoints * fixed
+
+
+def prompt_cache_bytes(
+    shape: Shape | None, context: int, cache: str, *, ram: int, model_ram: int
+) -> int:
+    """The most system memory for old prompts (ADR-0074), always above zero. Room for the chat
+    and one more prompt, within a sixteenth of the computer's memory. If not even the chat and a
+    short check fit in that, the chat would be read again after every check, so they may take up to
+    an eighth. Never more than what the model leaves of the half that SPA allows itself."""
+    if shape is None or ram <= 0:
+        return CACHE_UNKNOWN
+    chat = saved_prompt_bytes(shape, context, cache)
+    check = saved_prompt_bytes(shape, min(context, CHECK_TOKENS), cache, checkpoints=2)
+    share = max(ram // RAM_SHARE, min(chat + check, ram // RAM_SHARE_MOST))
+    return max(CACHE_LEAST, min(SAVED_PROMPTS * chat, share, ram // 2 - model_ram))

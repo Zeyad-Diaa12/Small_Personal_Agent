@@ -198,4 +198,5 @@ def recall_tool(
         risk="read_only",
         run=run,
         companion_state="thinking",
+        repeats=True,
     )

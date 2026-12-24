@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 
 from spa_model import Message, ToolSpec
 
@@ -69,16 +70,18 @@ def request_size(
     return tools + sum(message_size(m) for m in (system, *history, *turn))
 
 
-def clip_message(m: Message, limit: int) -> Message:
+def clip_message(m: Message, limit: int, at: Callable[[str, int], int] | None = None) -> Message:
     """A tool result cut to ``limit`` characters. A closing note in brackets (how to read on,
-    ADR-0037) is kept, so the model still knows where the rest is."""
+    ADR-0037) is kept, so the model still knows where the rest is. ``at`` may move the cut
+    earlier, so that what is kept never ends inside a key."""
     if m.role != "tool" or len(m.content) <= limit:
         return m
     body, _, last = m.content.rpartition("\n")
     note = f"\n{last}" if body and last.startswith("[") and len(last) <= 300 else ""
     content = body if note else m.content
-    cut = len(content) - limit
-    text = f"{content[:limit]}\n... [{cut} more characters left out to fit the model's memory]"
+    end = limit if at is None else at(content, limit)
+    left = len(content) - end
+    text = f"{content[:end]}\n... [{left} more characters left out to fit the model's memory]"
     return Message(m.role, text + note, m.tool_calls, m.tool_call_id)
 
 

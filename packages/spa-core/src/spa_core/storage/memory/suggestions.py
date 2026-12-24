@@ -10,6 +10,7 @@ from typing import Any
 
 from spa_core.shared.clock import utc_now
 from spa_core.storage.memory.schema import MAX_SUGGESTIONS
+from spa_core.storage.redact import scrub, scrub_value
 
 
 class SuggestionStore:
@@ -29,6 +30,7 @@ class SuggestionStore:
     ) -> dict[str, Any]:
         suggestion_id = uuid.uuid4().hex[:12]
         now = utc_now()
+        summary, payload = scrub(summary), scrub_value(payload)
         encoded = json.dumps(payload, ensure_ascii=False)
         with self._lock:
             self._db.execute(

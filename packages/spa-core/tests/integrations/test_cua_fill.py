@@ -12,7 +12,7 @@ from spa_core.integrations.cua import driver as cua_driver
 from spa_core.integrations.cua import scene
 from spa_core.integrations.cua.constants import SHELL_WAITS
 from spa_core.tools.base import NeedsUser, Tool, ToolFailed
-from spa_model import ToolSpec
+from spa_model import ModelResponse, ToolSpec
 
 from .window_reads import printed
 
@@ -284,6 +284,33 @@ def test_a_whole_form_is_one_call_and_the_app_really_has_the_text(monkeypatch) -
     # A web-based app shows a value that was set without ever hearing of it: never used there.
     assert not desk.did("set_value")
     assert not any(n == "click" and desk._at(a) == "Submit" for n, a in desk.calls)
+
+
+def test_a_computer_tools_own_notes_are_not_shown_and_not_sent(monkeypatch, harness) -> None:
+    """SPA's computer tools run through a program too, but their ``_`` arguments are SPA's own:
+    they make the card's preview and go nowhere (ADR-0073)."""
+    desk = Desk(details="Two keys")
+    desk.shown["Topic"] = desk.state["Topic"] = "Spare keys"
+    desk.people = ["Dana Reyes"]
+    driver, _ = opened(desk, monkeypatch)
+    read, click = (driver.adapt(desk.tool(n)) for n in ("get_window_state", "click"))
+    assert read is not None and click is not None and not click.server_identity
+    window = {"pid": 1, "window_id": 2}
+    calls = [
+        ("computer__get_window_state", window),
+        ("computer__click", window | {"label": "Submit"}),
+    ]
+    replies = iter([ModelResponse.of_call(*call) for call in calls])
+    done = ModelResponse.of_text("Done.")  # also for the check on whether it worked
+    h = harness(lambda messages, specs: next(replies, done), extra=[read, click])
+    h.agent.submit("press Submit")
+    card = h.wait_for("approval.requested")
+    assert not [name for name in card["arguments"] if name.startswith("_")]
+    assert card["preview"]["title"] == "In the window now"
+    h.agent.respond(card["approval_id"], "approve")
+    h.wait_for("task.completed")
+    assert desk.calls, "the press went to the program"
+    assert not [name for _, sent in desk.calls for name in sent if name.startswith("_")]
 
 
 def test_without_leave_to_use_the_front_a_web_app_is_refused_not_faked(monkeypatch) -> None:

@@ -7,7 +7,9 @@ never elevated, with a time limit, and its output is clipped.
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -48,6 +50,8 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
             ["taskkill", "/PID", str(proc.pid), "/T", "/F"],  # noqa: S607
             capture_output=True, creationflags=0x0800_0000,
         )  # fmt: skip
+    else:  # the command runs in a session of its own, so this reaches what it started
+        os.killpg(proc.pid, signal.SIGKILL)
     proc.kill()
 
 
@@ -75,7 +79,7 @@ def _run_command(allowed: Callable[[], list[str]]) -> Callable[[dict[str, Any]],
         proc = subprocess.Popen(  # noqa: S603 - the user approved this exact command
             args, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            creationflags=flags,
+            creationflags=flags, start_new_session=sys.platform != "win32",
         )  # fmt: skip
         try:
             out, _ = proc.communicate(timeout=TIMEOUT_S)
@@ -109,5 +113,8 @@ def shell_tools(allowed: Callable[[], list[str]]) -> list[Tool]:
             companion_state="tool_use",
             writes=arg_paths("folder"),
             executes=lambda a: True,
+            # A command can print anything: a downloaded page or one of the user's own files.
+            untrusted=True,
+            private=lambda a: True,
         ),
     ]

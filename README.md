@@ -9,7 +9,7 @@ It works with your files, apps and the web, runs on your own computer, and alway
 anything risky.
 
 [![CI](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.4.0--preview-e3a832)](../../releases)
+[![Release](https://img.shields.io/badge/release-v0.4.1--preview-e3a832)](../../releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1f2a44)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078d4)](docs/windows-quick-start.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)](pyproject.toml)
@@ -79,7 +79,7 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 | ⚡ **Summon anywhere** | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app to bring the companion to your cursor (optionally with your selected text), and rebind every shortcut in Settings. |
 | 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks, in the open Agent Skills format. SPA can draft new skills in quarantine; only you approve or edit them. |
 | 🧠 **Remember what matters** | An "About you" profile, default apps for kinds of tasks, and notes you ask it to keep. You can see, edit and clear all of it. |
-| 🧾 **Handle long tasks** | Works through bigger jobs step by step, spends extra thinking only on harder steps, can step up to a stronger local model when needed, checks its outcome, and stops the moment you say so. |
+| 🧾 **Handle long tasks** | Works through bigger jobs step by step, can think longer if you turn that on, can switch to a stronger model you have downloaded when a task keeps failing, checks its outcome, and stops the moment you say so. |
 | ↩️ **Undo a task** | Every file change is recorded. One click in the task report or companion HUD puts them all back, and deleted files go to the Recycle Bin. |
 | 📎 **Show it files and screenshots** | Paste a screenshot, pick files, or drop them on the character to start a chat. Images stay on your computer and are never saved. |
 | 📈 **Learn from its mistakes & routines** | Checks each step, remembers what fixed failures, learns from completed multi-step tasks without bloating context, and suggests memory updates or skills for your approval. |
@@ -92,7 +92,11 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 - **Manual, Auto, or per-tool rules.** Auto lets routine work run freely, but SPA still asks
   before paying, deleting or running programs, and before sending your data out or copying
   unrequested files after reading text written by others. You can also set **Default**,
-  **Ask first**, or **Never ask** per tool in Settings.
+  **Ask first**, or **Never ask** per tool in Settings. No setting turns off the question before
+  a payment, before running code or before a change to what starts with Windows.
+- **Your files stay yours.** SPA asks before it reads outside the folders you allowed, once per
+  folder and task, and every time for files that hold keys, such as `.env`. Password stores,
+  SSH keys and browser profiles are refused.
 - **No made-up recipients.** SPA stops and checks before sending to an email address or phone
   number that neither you nor anything it read ever provided.
 - **Least privilege & watch boundaries.** You choose the folders, tools, sites, MCP servers and
@@ -102,8 +106,10 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
   instructions.
 - **No telemetry.** SPA does not phone home. Secrets live in an encrypted store, never in settings
   files or logs.
-- **Activity log and a stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>
-  by default; customisable in Settings → Shortcuts, and can never be turned off).
+- **An activity log you can read and clear.** It keeps what SPA did and decided, not the text of
+  your files, pages or commands, for 30 days unless you choose otherwise.
+- **A stop key** (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> by default;
+  customisable in Settings → Shortcuts, and can never be turned off).
 
 ### What leaves your computer
 
@@ -161,7 +167,7 @@ installer, its SHA-256 checksum, a quick start guide and the third-party notices
 **Check the download** before you run it. In PowerShell, in the folder you saved it to:
 
 ```powershell
-Get-FileHash .\SPA-Preview_0.4.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\SPA-Preview_0.4.1_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the one in the `.sha256` file on the release page. Then run the installer.
@@ -258,8 +264,9 @@ SPA is built in phases, each framed as a question to answer. The full plan is in
 - [x] **Agent loop:** files, web, approvals, audit log, stop key, MCP, skills, memory, cloud models
 - [x] **Companion:** a character driven by real agent events, fully customisable
 - [x] **Computer use:** app windows, whole-form filling, SPA's own pointer and the browser *(hardening continues)*
-- [ ] **Dependable small-model work** *(in progress)*: instant plain commands without the model
-      and broader eval suites. *Done:* step and outcome checks, adaptive thinking, local model
+- [ ] **Dependable small-model work** *(in progress)*: instant plain commands without the model,
+      measured Auto thinking profiles and broader eval suites. *Done:* step and outcome checks,
+      thinking effort controls (Auto is not used for any model yet), local model
       step-up, reflexes for proven skills, exact-action approvals, circuit breakers and undo this
       task.
 - [ ] **The companion as the control centre:** zero-setup model choice, voice and signed

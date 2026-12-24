@@ -19,7 +19,9 @@ from spa_model import OpenAICompatBackend
 
 from spa_core.config import ModelSettings
 from spa_core.runtime.gguf import GgufError, read_gguf
+from spa_core.runtime.hardware import total_ram
 from spa_core.runtime.setup import available_runtime, is_gpu_build, is_vulkan
+from spa_core.runtime.sizing import CHECKPOINTS, MIB, prompt_cache_bytes, ram_bytes, shape_of
 from spa_core.shared.urls import is_loopback_url
 
 Status = dict[str, Any]
@@ -84,6 +86,27 @@ def server_args(binary: Path, m: ModelSettings, port: int) -> list[str]:
         if is_vulkan(binary) and _any_image_size(Path(m.projector())):
             args += ["--image-max-tokens", str(MAX_IMAGE_TOKENS)]
     return args
+
+
+def server_env(binary: Path, m: ModelSettings, key: str) -> dict[str, str]:
+    """llama-server's environment: its key, and how much memory old prompts may take (ADR-0074).
+    The limits are variables, not flags: an older llama-server that the user chose ignores a
+    variable it does not know but stops at such a flag. A value the user set for this computer
+    wins."""
+    layers = m.gpu_layers if is_gpu_build(binary) else 0
+    try:
+        shape = shape_of(read_gguf(Path(m.gguf_path)))
+        model_ram = ram_bytes(shape, m.context, m.cache_type, layers)
+        if m.sees_images() and not layers:
+            model_ram += Path(m.projector()).stat().st_size
+    except (GgufError, OSError):
+        shape, model_ram = None, 0
+    room = prompt_cache_bytes(shape, m.context, m.cache_type, ram=total_ram(), model_ram=model_ram)
+    limits = {
+        "LLAMA_ARG_CACHE_RAM": str(room // MIB),
+        "LLAMA_ARG_CTX_CHECKPOINTS": str(CHECKPOINTS),
+    }
+    return {**limits, **os.environ, "LLAMA_API_KEY": key}
 
 
 def missing_detail(binary: Path | None, m: ModelSettings) -> str:
@@ -221,14 +244,14 @@ class LlamaServer:
         try:
             port = free_port()
             key = secrets.token_urlsafe(32)
-            args = server_args(binary, m, port)
+            args, env = server_args(binary, m, port), server_env(binary, m, key)
             with self._lock:
                 if self._generation != generation:
                     return
                 with (self._log_dir / "llama-server.log").open("wb") as log:
                     proc = subprocess.Popen(  # noqa: S603 - approved local server binary
                         args, cwd=binary.parent, stdout=log, stderr=subprocess.STDOUT,
-                        env={**os.environ, "LLAMA_API_KEY": key},
+                        env=env,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )  # fmt: skip
                 self._proc = proc

@@ -39,6 +39,7 @@ from spa_core.agent.context import (
 )
 from spa_core.config import Settings
 from spa_core.storage.audit import AuditLog
+from spa_core.storage.redact import cut
 from spa_core.tools.base import Tool
 
 SUPERSEDED = "[An older read of this window; a newer one follows below.]"
@@ -421,7 +422,7 @@ class ContextPipeline:
         pos = head.find(EARLIER, search_from)
         earlier = head[pos:] if pos >= 0 else ""
         turn[0] = Message("user", shown + earlier)
-        kept = [clip_message(m, HISTORY_TOOL_CHARS) for m in turn if not is_screenshot(m)]
+        kept = [clip_message(m, HISTORY_TOOL_CHARS, cut) for m in turn if not is_screenshot(m)]
         recent = history + kept
         if len(recent) > HISTORY_MESSAGES:
             recent = whole_turns(recent[-HISTORY_KEEP:])

@@ -177,3 +177,31 @@ def test_incident_synthesis_scrubs_pii_and_builds_episode_skeleton(tmp_path: Pat
     assert ep["incident_summary"]["failed_tools"] == ["computer__click"]
     assert ep["incident_summary"]["unconfirmed_tools"] == ["computer__click"]
     assert ep["gate"] is True
+
+
+def test_a_task_is_read_across_rotated_files_and_says_what_was_not_kept(tmp_path: Path) -> None:
+    kept = {"chars": 4000, "hash": "0123456789ab"}
+    older = [
+        {"kind": "instruction", "task_id": "t1", "text": "write the report"},
+        {
+            "kind": "tool_check",
+            "task_id": "t1",
+            "tool": "write_file",
+            "decision": "allow",
+            "arguments": {"path": "report.txt", "content": kept},
+        },
+    ]
+    newer = [
+        {"kind": "tool_result", "task_id": "t1", "tool": "write_file", "ok": True},
+        {"kind": "task_completed", "task_id": "t1", "answer": kept},
+    ]
+    for name, rows in (("audit.1.jsonl", older), ("audit.jsonl", newer)):
+        lines = "".join(json.dumps(row) + "\n" for row in rows)
+        (tmp_path / name).write_text(lines, encoding="utf-8")
+    tid, events = incident.load_task_events(tmp_path / "audit.jsonl")
+    assert tid == "t1" and len(events) == 4
+    episode = incident.synthesize_episode(events)
+    assert episode["messages"][0]["content"] == "write the report"
+    call = episode["reference"][0]["tool_calls"][0]
+    assert call["arguments"] == {"path": "report.txt", "content": "(4000 characters, not kept)"}
+    assert len(episode["reference"]) == 1  # an answer that was not kept is left out

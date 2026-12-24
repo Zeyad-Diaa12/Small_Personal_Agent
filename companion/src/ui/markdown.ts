@@ -192,9 +192,14 @@ export function parseMarkdown(text: string): Block[] {
 
 const LEADING_WARNING_PREFIXES = [
   "SPA is not sure",
-  "SPA did not send",
+  "SPA saw no sign",
+  "SPA could not confirm",
   "SPA found no evidence",
   "SPA غير متأكد",
+  "لم ير SPA",
+  "لم يتمكن SPA",
+  // Chats saved by earlier versions.
+  "SPA did not send",
   "لم يرسل SPA",
 ];
 

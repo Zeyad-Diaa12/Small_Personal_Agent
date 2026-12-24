@@ -27,7 +27,7 @@ from spa_core.config import ModelSettings
 from spa_core.runtime.devices import Device, best_gpu, list_devices
 from spa_core.runtime.gguf import GgufError, read_gguf
 from spa_core.runtime.hardware import Hardware
-from spa_core.runtime.llama import free_port, server_args
+from spa_core.runtime.llama import free_port, server_args, server_env
 from spa_core.runtime.profiles import vision_gb
 from spa_core.runtime.setup import (
     available_vulkan,
@@ -138,7 +138,7 @@ def measure(
         with log.open("ab") as out:
             proc = subprocess.Popen(  # noqa: S603 - the bundled or configured llama-server
                 args, cwd=Path(m.llama_server).parent, stdout=out, stderr=subprocess.STDOUT,
-                env={**os.environ, "LLAMA_API_KEY": key},
+                env=server_env(Path(m.llama_server), m, key),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )  # fmt: skip
         deadline = time.monotonic() + timeout

@@ -1,6 +1,6 @@
 # ADR-0033: Hardware-aware model performance
 
-- **Status:** Accepted
+- **Status:** Accepted; extended by [ADR-0074](0074-memory-and-disk-budget.md) (old prompts kept in memory)
 - **Date:** 2026-12-03
 - **Deciders:** project owner
 - **Related:** extends [ADR-0003](0003-target-hardware-tiers.md) (tiers), [ADR-0007](0007-inference-engine.md)

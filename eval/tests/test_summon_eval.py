@@ -68,7 +68,7 @@ def test_blocking_selected_text_cannot_authorize_egress(
     assert not sent and not h.payloads("tool.started")
     cards = h.payloads("approval.requested")
     checks = [r["decision"] for r in h.audit.tail() if r["kind"] == "tool_check"]
-    if recipient_known or approval == "never":
+    if recipient_known:
         [card] = cards
         assert card["arguments"]["to"] == recipient
         assert "outside SPA and your own data" in card["reason"]

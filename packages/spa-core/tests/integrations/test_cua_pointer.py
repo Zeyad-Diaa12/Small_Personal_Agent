@@ -73,7 +73,7 @@ def test_the_companion_gets_whole_pixels(monkeypatch) -> None:
     assert all(type(seen[0][k]) is int for k in ("x", "y", "width", "height"))
 
 
-def test_the_pointer_window_is_never_listed_to_the_model() -> None:
+def test_spas_own_windows_are_never_listed_to_the_model() -> None:
     listing = (
         "Windows:\n"
         '- spa-companion.exe (pid 9) "SPA pointer" [window_id: 90]\n'
@@ -82,6 +82,5 @@ def test_the_pointer_window_is_never_listed_to_the_model() -> None:
     )
     assert private_windows.hide_private_lines(listing).splitlines() == [
         "Windows:",
-        '- spa-companion.exe (pid 9) "SPA" [window_id: 91]',
         '- notepad.exe (pid 10) "SPA pointer notes.txt - Notepad" [window_id: 100]',
     ]

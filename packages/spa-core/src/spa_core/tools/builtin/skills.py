@@ -110,14 +110,17 @@ def _script(store: SkillStore, enabled: Callable[[], list[str]]) -> Callable[[di
                 stdin=subprocess.DEVNULL, timeout=SCRIPT_TIMEOUT_S, creationflags=flags,
             )  # fmt: skip
         except subprocess.TimeoutExpired:
-            return f"The script was stopped after {SCRIPT_TIMEOUT_S} seconds."
+            raise ToolFailed(f"The script was stopped after {SCRIPT_TIMEOUT_S} seconds.") from None
         except OSError as exc:
             raise ToolFailed(f"Error: could not start the script: {exc}") from exc
         out = (proc.stdout + ("\n" + proc.stderr if proc.stderr.strip() else "")).strip()
         if len(out) > SCRIPT_OUTPUT:
             out = out[:SCRIPT_OUTPUT] + f"\n[… {len(out) - SCRIPT_OUTPUT} more characters]"
         status = "finished" if proc.returncode == 0 else f"failed with exit code {proc.returncode}"
-        return f"The script {status}.\n{shield(out) or '(no output)'}"
+        said = f"The script {status}.\n{shield(out) or '(no output)'}"
+        if proc.returncode != 0:  # a failed step, so the skill's quality numbers see it
+            raise ToolFailed(said)
+        return said
 
     return run
 
@@ -172,5 +175,6 @@ def skill_tools(store: SkillStore, enabled: Callable[[], list[str]]) -> list[Too
             side_effects=("system",),
             source="skills",
             untrusted=True,  # its output can carry text from anywhere
+            private=lambda a: True,  # and the user's own data
         ),
     ]

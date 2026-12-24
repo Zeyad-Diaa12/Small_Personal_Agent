@@ -67,3 +67,46 @@ that briefly showed a disabled progress state still ended with stacked "not sure
   observation, the controller nudges the model once to read the window or page before answering.
 - The companion chat view avoids stacking a second fallback uncertainty banner when SPA's reply
   already carries an uncertainty or unbacked-claim notice.
+
+## Amendment (2026-12-22): "sent" and "not sent" come from what a press did
+
+SPA knew a browser press had committed only from the button's label, and a list of words can
+never be complete. After a form with any other label had been posted, SPA told the model that
+nothing was sent, and the model posted it again.
+
+- While SPA presses a control or Enter in its browser (a click, Enter, an option picked from a
+  list), it notes whether the page submitted a form by a method other than GET, in any frame or
+  into a new tab, or sent a script request (fetch or XHR) other than GET, HEAD or OPTIONS. Only
+  the word `submitted` or `requested` is kept: no address, body or field value. No waiting is
+  added to a press.
+- A form that got an error (HTTP 4xx or 5xx) or no answer is noted as `requested`: it left, but
+  SPA cannot say the site took it.
+- `submitted` makes the step a commit. `requested`, and `submitted` on a step that then failed,
+  mark it "may have sent". Approvals, confirmation and verification are unchanged.
+- The model is not sent back to check a claim when a step committed or may have sent, because
+  going on is what repeats the action.
+- SPA never says that nothing was sent. With no sign at all it says what it saw; with "may have
+  sent" it says it could not confirm that it was sent. This replaces the sentence described above.
+- In an app window SPA has no request to watch. A step there may have sent when it pressed a
+  button or link (never a tab, list or tree item, menu, check box, radio button, combo box or
+  field), or Enter with the cursor in a field, and an earlier step of the same task had put text
+  or a choice into the same window (a fill, typing, a paste, a ticked box). Only such a press
+  keeps the word `pressed` in the log. A press that failed or was refused counts as nothing. With nothing put into
+  the window first, it counts as nothing too, so a press that only opens a blank editor is still
+  checked.
+- Such a step never becomes a commit. SPA does not ask it to be confirmed from the window: the
+  rule that reads the window after a finishing click calls Cancel, Back and a saved draft done,
+  because the form is gone, and that would drop the warning about a claim of sending.
+
+Limits: a request sent after the page has settled is missed; a site that refuses a form on an
+ordinary page still counts as submitted; any posted form counts, also a search; a page that sends a background request during a press counts as "may have
+sent"; `browser_fill` and `browser_upload` are not watched.
+
+Limits in app windows: any button counts, also Cancel, Next or Browse, and Enter counts in any
+field, also a search box or a document, so the answer then only says that SPA could not confirm
+it; text typed into a search box counts as put into the window; once one step may have sent,
+the model is not sent back for the rest of the task; a press the app never answered counts; a
+dialog that is its own window is not linked to the window behind it; a press at a screenshot
+point, a menu item and `run_steps` are not noted; Enter is noted only where SPA knows which
+field the cursor is in (after typing or clicking into one); a fill stopped to wait for the user
+is not remembered.

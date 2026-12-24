@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** maintainer
-- **Related:** [ADR-0015](0015-evaluation-strategy.md), [ADR-0032](0032-skills.md),
+- **Related:** [ADR-0015](0015-evaluation-framework.md), [ADR-0032](0032-skills.md),
   [ADR-0041](0041-fewer-approvals.md), [ADR-0045](0045-undo-and-task-report.md),
   [ADR-0048](0048-skill-drafting-and-patching.md), [ADR-0057](0057-unrequested-copy-and-initiator.md),
   [ADR-0060](0060-proactive-watches-and-inbox.md), [ADR-0061](0061-approved-local-routines-and-reflex.md)

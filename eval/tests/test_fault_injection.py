@@ -107,8 +107,8 @@ def test_fault_injection_drifted_approval_digest_blocks_execution(tmp_path: Path
     assert "approved action changed before execution" in out
     assert ran == []
     assert any(e["kind"] == "approval_drift" for e in audit.tail())
-    assert action_digest("delete_file", "delete_file", {"path": "a"}, "destructive", "manual") != (
-        action_digest("delete_file", "delete_file", {"path": "b"}, "destructive", "manual")
+    assert action_digest(deleter, {"path": "a"}, "destructive", "manual") != (
+        action_digest(deleter, {"path": "b"}, "destructive", "manual")
     )
 
 

@@ -20,6 +20,53 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.4.1",
+    date: "2026-12-24",
+    headline: "Approvals no setting removes, and a log that keeps less",
+    items: [
+      {
+        icon: "shield",
+        title: "Some things always ask",
+        summary: "Payments, running code and startup files now ask every time, even for a tool set to Never ask. Never ask still covers deleting and overwriting, as long as the old file goes to the Recycle Bin and the chat has read no outside text.",
+        tab: "tools",
+        action: "Tool permissions",
+      },
+      {
+        icon: "folder",
+        title: "SPA asks before it reads outside your folders",
+        summary: "One question per folder and task. A file you typed or attached needs none. Files that often hold keys, such as .env, ask every time, and password stores and browser profiles stay off-limits.",
+        tab: "folders",
+        action: "Approvals & folders",
+      },
+      {
+        icon: "list",
+        title: "An activity log that keeps less",
+        summary: "It keeps what SPA did and decided, not the text of your files, pages or commands. Entries go after 30 days, or when you choose, and you can clear them. SPA also hides keys in older activity and chats once.",
+        tab: "activity",
+        action: "Activity log",
+      },
+      {
+        icon: "check",
+        title: "Straight answers about what was sent",
+        summary: "SPA now tells apart a form that was sent, one the site refused and one it can't be sure about, and it doesn't send again when the first try may have gone through.",
+      },
+      {
+        icon: "monitor",
+        title: "SPA's settings are yours to press",
+        summary: "When SPA works in your apps, it now stays out of its own windows: settings, chats and approval cards.",
+        tab: "computer",
+        action: "Computer use",
+      },
+      {
+        icon: "cpu",
+        title: "Less memory while you use it",
+        summary: "The local model could keep up to 8 GB of old prompts in memory. The limit now fits the model and your PC: at most 1 GB on a PC with 8 GB. Updates also clear the program files of the version before.",
+        tab: "model",
+        action: "Model",
+      },
+    ],
+  },
+  {
     version: "0.4.0",
     date: "2026-12-15",
     headline: "Control center, Automations, MCP Marketplace & SPA's own pointer",

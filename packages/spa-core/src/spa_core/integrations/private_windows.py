@@ -1,5 +1,6 @@
 """Windows SPA never reads or controls (ADR-0017 §3): password managers, sign-in and
-elevation prompts, and private browsing windows.
+elevation prompts, private browsing windows, and SPA's own windows, where only the user
+changes settings and answers cards (ADR-0073).
 
 The check asks the operating system itself which program owns a process or window and what the
 window's title is, so an id the model guesses is checked like any other. Windows only for now;
@@ -32,10 +33,9 @@ PRIVATE_APPS = frozenset(
 )
 PRIVATE_TITLES = re.compile(r"\b(InPrivate|Incognito|Private Browsing|Private window)\b", re.I)
 _LIST_LINE = re.compile(r"^\s*-\s+(?P<exe>[^(\n]+?)\s+\(pid \d+\)")
-# SPA's own pointer (ADR-0071) is only shown, never a window to work in. Its title is set in
-# companion/src-tauri/src/pointer.rs.
-_POINTER_LINE = re.compile(r'^\s*-\s+spa-companion(?:\.exe)?\s+\(pid \d+\)\s+"SPA pointer"', re.I)
-
+# The companion: its program (companion/src-tauri/Cargo.toml) and what its windows are called.
+_OWN_APP, _OWN_NAMES = "spa-companion", frozenset({"spa", "spa-companion"})
+OWN_WINDOW = "it is SPA's own window, which only the user controls"
 
 _STEMS = frozenset(name.removesuffix(".exe") for name in PRIVATE_APPS)
 # Password manager names, matched inside longer names too ("Bitwarden - vault").
@@ -49,6 +49,16 @@ def is_private_name(exe: str) -> bool:
     return name in PRIVATE_APPS or name.removesuffix(".exe") in _STEMS
 
 
+def is_own_app(exe: str) -> bool:
+    """Whether an executable, with or without its folder, is SPA's companion."""
+    return exe.strip().lower().rsplit("\\", 1)[-1].removesuffix(".exe") == _OWN_APP
+
+
+def is_own_target(name: str) -> bool:
+    """Whether an app name or window title the model gives is SPA itself."""
+    return name.strip().lower().removesuffix(".exe") in _OWN_NAMES
+
+
 def is_private_title(title: str) -> bool:
     return bool(PRIVATE_TITLES.search(title))
 
@@ -60,14 +70,11 @@ def is_private_target(name: str) -> bool:
 
 
 def hide_private_lines(text: str) -> str:
-    """A window or app list without the lines for private programs and windows, or SPA's own
-    pointer."""
+    """A window or app list without the lines for private programs and windows, or SPA's own."""
     kept = []
     for line in text.splitlines():
-        if _POINTER_LINE.match(line):
-            continue
         m = _LIST_LINE.match(line)
-        if m and (is_private_name(m["exe"]) or is_private_title(line)):
+        if m and (is_private_name(m["exe"]) or is_own_app(m["exe"]) or is_private_title(line)):
             continue
         kept.append(line)
     return "\n".join(kept)
@@ -82,6 +89,9 @@ if sys.platform == "win32":
     _user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
     _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    _user32.GetAncestor.restype = wintypes.HWND
+    _GA_ROOT, _GA_ROOTOWNER = 2, 3
     _kernel32.OpenProcess.restype = wintypes.HANDLE
     _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     _kernel32.QueryFullProcessImageNameW.argtypes = [
@@ -107,12 +117,12 @@ if sys.platform == "win32":
     _user32.IsWindowVisible.argtypes = [wintypes.HWND]
     _user32.IsIconic.argtypes = [wintypes.HWND]
 
-    def visible_windows() -> list[int]:
-        """Handles of the visible, not minimized top-level windows."""
+    def visible_windows(minimized: bool = False) -> list[int]:
+        """Handles of the visible top-level windows, ``minimized`` ones only if asked for."""
         found: list[int] = []
 
         def add(hwnd: int, _: int) -> bool:
-            if _user32.IsWindowVisible(hwnd) and not _user32.IsIconic(hwnd):
+            if _user32.IsWindowVisible(hwnd) and (minimized or not _user32.IsIconic(hwnd)):
                 found.append(int(hwnd))
             return True
 
@@ -126,9 +136,15 @@ if sys.platform == "win32":
         _user32.GetWindowTextW(hwnd, buf, len(buf))
         return pid.value, buf.value
 
+    def window_family(hwnd: int) -> set[int]:
+        """``hwnd``, the top-level window it is part of and the window that opened that one: a
+        web view, and the lists it opens, belong to another process than the app."""
+        above = (_user32.GetAncestor(hwnd, flag) for flag in (_GA_ROOT, _GA_ROOTOWNER))
+        return {hwnd, *(int(h) for h in above if h)}
+
 else:
 
-    def visible_windows() -> list[int]:
+    def visible_windows(minimized: bool = False) -> list[int]:
         return []
 
     def process_exe(pid: int) -> str | None:
@@ -137,27 +153,75 @@ else:
     def window_owner_and_title(hwnd: int) -> tuple[int, str]:
         return 0, ""
 
+    def window_family(hwnd: int) -> set[int]:
+        return {hwnd}
+
 
 def private_reason(pid: int | None, window_id: int | None) -> str | None:
     """Why this process or window is off-limits, or None if it is not."""
     pids = {pid} if pid else set()
-    if window_id:
-        owner, title = window_owner_and_title(int(window_id))
+    for window in window_family(int(window_id)) if window_id else ():
+        owner, title = window_owner_and_title(window)
         if is_private_title(title):
             return "it is a private browsing window"
         if owner:
             pids.add(owner)
-    for p in pids:
-        exe = process_exe(int(p))
-        if exe and is_private_name(exe):
+    for exe in filter(None, (process_exe(int(p)) for p in pids)):
+        if is_private_name(exe):
             return "it belongs to a password manager or a sign-in prompt"
+        if is_own_app(exe):
+            return OWN_WINDOW
+    return None
+
+
+def private_name(name: str) -> str | None:
+    """Why something the model calls by this name is off-limits, or None if it is not."""
+    if is_private_target(name):
+        return f"'{name}' is a password manager, a sign-in prompt or a private window"
+    return None
+
+
+def private_named(name: str, acts: bool = True) -> str | None:
+    """Why the app or window by this name is off-limits, or None if it is not. To act in it, the
+    driver takes any part of a name and picks the window itself, so a part that also fits an
+    off-limits window is refused, without saying which window that is."""
+    if reason := private_name(name):
+        return reason
+    if is_own_target(name):
+        return OWN_WINDOW
+    part = name.strip().lower().removesuffix(".exe") if acts else ""
+    for hwnd in visible_windows(minimized=True) if part else ():
+        owner, title = window_owner_and_title(hwnd)
+        exe = (process_exe(owner) or "") if owner else ""
+        program = exe.lower().rsplit("\\", 1)[-1].removesuffix(".exe")
+        if (part in title.lower() or part in program) and private_reason(None, hwnd):
+            return (
+                f"'{name}' also fits a window SPA must not touch. Give the window_id from "
+                "computer__list_windows instead of a name"
+            )
+    return None
+
+
+def private_window_of(pid: int, window_id: int | None = None) -> str | None:
+    """Why acting in this process is off-limits when ``window_id`` is not one of its windows, or
+    None if it is not: the driver may then pick the window itself."""
+    if window_id and window_owner_and_title(window_id)[0] == pid:
+        return None
+    for hwnd in visible_windows(minimized=True):
+        if window_owner_and_title(hwnd)[0] == pid and private_reason(None, hwnd):
+            return (
+                "one of this program's windows is off-limits. Give the window_id from "
+                "computer__list_windows too"
+            )
     return None
 
 
 def private_on_screen() -> str | None:
-    """Why a full-screen capture would show something private, or None."""
+    """Why a full-screen capture would show something private, or None. SPA's own windows do not
+    count: the character is nearly always there and the user asks from the chat, so they would
+    stop every picture, and seeing them changes nothing."""
     for hwnd in visible_windows():
         reason = private_reason(None, hwnd)
-        if reason:
+        if reason and reason != OWN_WINDOW:
             return f"a private window is on screen ({reason})"
     return None

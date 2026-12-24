@@ -23,5 +23,7 @@ permission) and `updater.rs` (checking for, downloading and installing a new ver
 `tauri-plugin-updater` is used from Rust only, and the web view has no updater permission).
 
 The updater's public key is `plugins.updater.pubkey` in `tauri.conf.json`. The matching private
-key is the repository secret `TAURI_SIGNING_PRIVATE_KEY` (with
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`); the release workflow signs each tagged installer with it.
+key is `TAURI_SIGNING_PRIVATE_KEY` (with `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), used only by the
+release workflow's `sign-update` job after the build and smoke test finish. To keep the key out
+of build runners, create a GitHub environment named `release-signing`, limit it to tags matching
+`v*`, move both secrets into that environment, and delete the repository-level copies.

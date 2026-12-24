@@ -1,6 +1,6 @@
 # ADR-0057: Ask before an unrequested copy after outside text, and record who started a task
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR-0073](0073-approval-floors-sensitive-files-and-what-spa-keeps.md) (which reads mark a chat)
 - **Date:** 2026-12-10
 - **Deciders:** maintainer
 - **Related:** [ADR-0012](0012-permission-approval-policy.md), [ADR-0041](0041-fewer-approvals.md),

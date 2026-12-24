@@ -21,25 +21,30 @@ from spa_model import ToolCall
 
 from spa_core.agent.approvals import action_digest
 from spa_core.agent.guards import CircuitBreaker, LoopGuard
-from spa_core.agent.recovery import RecoveryAdvisor, classify_error
+from spa_core.agent.recovery import RecoveryAdvisor, classify_error, is_outage
 from spa_core.agent.service_task import discovery
 from spa_core.agent.state import Cancelled, OutOfSteps, SessionState, StepTrace, TaskRun
 from spa_core.agent.tool_finder import parameters, rank
 from spa_core.agent.verifier import commit_scope, requires_receipt, unchanged_click, verify_step
 from spa_core.config import Settings
-from spa_core.policy import Decision, Grants, addresses, decide
+from spa_core.policy import Decision, Grants, Refused, addresses, decide, prepare_checked
 from spa_core.shared.paths import is_inside, normalize
 from spa_core.shared.text import shield
+from spa_core.shared.urls import url_host
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
+from spa_core.storage.redact import scrub, scrub_value, size_and_hash
 from spa_core.tools.base import (
     EffectUnknown,
     NeedsUser,
     Tool,
     ToolFailed,
     ToolText,
+    entered_by,
     images_of,
     is_confirmed,
+    sent_by,
+    window_of,
 )
 from spa_core.tools.changes import recording
 
@@ -65,6 +70,14 @@ def _duplicate_batch_arg(args: dict[str, Any]) -> tuple[str, int, int] | None:
         if len(seen) < len(value):
             return key, len(value), len(seen)
     return None
+
+
+def _says(mark: Callable[[dict[str, Any]], Any], args: dict[str, Any]) -> bool:
+    """What a tool says about a call; a mark that cannot be read counts as set (ADR-0073)."""
+    try:
+        return bool(mark(args))
+    except Exception:
+        return True
 
 
 def _reads_outside(tool: Tool, args: dict[str, Any], allowed: list[str]) -> bool:
@@ -102,11 +115,14 @@ class StepExecutor:
         self._breaker = CircuitBreaker()
 
     @staticmethod
-    def _breaker_key(tool: Tool) -> str | None:
+    def _breaker_key(tool: Tool, args: dict[str, Any]) -> str | None:
+        """What repeated outages pause: a connected server, or a built-in tool for the site the
+        call names, so one bad site leaves the others open."""
         if tool.server_identity:
             return f"mcp:{tool.source or tool.server_identity}"
         if tool.data_egress and tool.source == "builtin":
-            return tool.name
+            host = url_host(str(args.get("url") or ""))
+            return f"{tool.name}:{host}" if host else tool.name
         return None
 
     def execute(
@@ -135,6 +151,8 @@ class StepExecutor:
             jsonschema.validate(call.arguments, tool.spec.input_schema)
         except jsonschema.ValidationError as exc:
             path = exc.json_path[:160]
+            # The model's message can repeat the value; the log names the rule only.
+            logged = f"Error: invalid arguments at {path} ({exc.validator}). Nothing ran."
             shape = parameters(exc.schema) if isinstance(exc.schema, dict) else ""
             if not shape:
                 shape = parameters(tool.spec.input_schema)
@@ -145,7 +163,7 @@ class StepExecutor:
             message = f"Error: invalid arguments at {path}: {detail}.{hint} Nothing ran."
             if task is not None:
                 task.note_schema_mistake(call.name, f"at {path}: {detail}")
-            return self._refuse(call, guard, shield(message))
+            return self._refuse(call, guard, shield(message), logged=logged)
 
         if (
             tool.risk != "read_only"
@@ -162,16 +180,35 @@ class StepExecutor:
             return self._refuse(call, guard, message)
 
         try:
-            args = tool.prepare(call.arguments)
+            args = prepare_checked(tool, call.arguments)
+        except Refused as exc:
+            d = exc.decision
+            self._audit.write(
+                "tool_check",
+                task_id=task.id if task is not None else None,
+                tool=tool.name,
+                arguments=call.arguments,
+                decision=d.action,
+                risk=d.risk,
+                reason=d.reason,
+                rule=d.rule,
+            )
+            return self._blocked(tool, d.reason, guard)
         except (ToolFailed, OSError, ValueError) as exc:
-            return self._refuse(call, guard, f"Error: {exc}")
+            # A tool that brings in outside text may quote it in why it could not prepare.
+            logged = f"Error: {type(exc).__name__} while preparing." if tool.untrusted else None
+            return self._refuse(call, guard, f"Error: {exc}", logged=logged)
+        except Cancelled:
+            raise
+        except Exception as exc:
+            return self._unchecked(tool, exc, task.id if task is not None else None, guard)
 
         s = self._settings()
         if tool.server_identity and not any(
             m.enabled and m.identity() == tool.server_identity for m in s.mcp_servers
         ):
             return self._invalid(call, "Error: the MCP server configuration changed.")
-        breaker_key = self._breaker_key(tool)
+        breaker_key = self._breaker_key(tool, args)
         if breaker_key is not None and (tripped := self._breaker.check(breaker_key)):
             self._audit.write(
                 "circuit_open",
@@ -183,12 +220,35 @@ class StepExecutor:
                 "tool.failed",
                 {
                     "tool": call.name,
-                    "preview": tripped[:300],
+                    "preview": scrub(tripped)[:300],
                     "companion_state": tool.companion_state,
                 },
             )
             return guard.record_failure(call.name, tripped)
 
+        try:
+            return self._let_through(
+                call, tool, args, s, breaker_key, session=session, task=task, guard=guard
+            )
+        finally:
+            # A refusal, a no, Stop or an error says nothing about the site: without this a
+            # half-open probe that ends so would hold the only slot for the rest of the run.
+            if breaker_key is not None:
+                self._breaker.release(breaker_key)
+
+    def _let_through(
+        self,
+        call: ToolCall,
+        tool: Tool,
+        args: dict[str, Any],
+        s: Settings,
+        breaker_key: str | None,
+        *,
+        session: SessionState,
+        task: TaskRun | None,
+        guard: LoopGuard,
+    ) -> str:
+        """The loop guards, then the checked run of a call the breaker let through."""
         selection = (
             args.get("_selection") if call.name in ("computer__click", "browser_click") else None
         )
@@ -211,7 +271,7 @@ class StepExecutor:
                 "tool.failed",
                 {
                     "tool": call.name,
-                    "preview": stop.error[:300],
+                    "preview": scrub(stop.error)[:300],
                     "companion_state": tool.companion_state,
                 },
             )
@@ -228,14 +288,16 @@ class StepExecutor:
                 "tool.failed",
                 {
                     "tool": call.name,
-                    "preview": duplicate[:300],
+                    "preview": scrub(duplicate)[:300],
                     "companion_state": tool.companion_state,
                 },
             )
             return duplicate
 
         traced = len(task.steps) if task else 0
-        result = self._checked(call, tool, args, s, session=session, task=task, guard=guard)
+        result = self._checked(
+            call, tool, args, s, breaker_key, session=session, task=task, guard=guard
+        )
         last_step = task.steps[-1] if task is not None and len(task.steps) > traced else None
         succeeded = last_step is not None and last_step.ok
         if last_step is not None and last_step.uncertain_effect:
@@ -254,6 +316,7 @@ class StepExecutor:
         tool: Tool,
         args: dict[str, Any],
         s: Settings,
+        breaker_key: str | None,
         *,
         session: SessionState,
         task: TaskRun | None,
@@ -265,30 +328,36 @@ class StepExecutor:
         rejected = task.rejected if task is not None else set()
 
         grants = Grants(always=set(s.always_allow), task=task_grants)
-        decision = decide(
-            tool,
-            args,
-            allowed_folders=s.allowed_folders,
-            overrides=s.risk_overrides,
-            grants=grants,
-            mode=s.approval_mode,
-            tainted=session.tainted,
-            trusted_sources=frozenset(
-                m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
-            ),
-            private=session.private,
-            read_text=session.read_text,
-            user_words=self._user_words(),
-            # This task's message; one with only an attachment says nothing.
-            latest_words=str(task.info.get("instruction", "")) if task else None,
-            discovery_request=task.discovery_request if task else "",
-            # Apps the user chose as defaults count as named (ADR-0044).
-            chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
-            profile_values=self._profile_values() if session.tainted else (),
-            tool_approvals=s.tool_approvals,
-            seen_addresses=self._seen_addresses(session),
-            initiator=task.initiator if task else "user",
-        )
+        try:
+            decision = decide(
+                tool,
+                args,
+                allowed_folders=s.allowed_folders,
+                overrides=s.risk_overrides,
+                grants=grants,
+                mode=s.approval_mode,
+                tainted=session.tainted,
+                trusted_sources=frozenset(
+                    m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
+                ),
+                private=session.private,
+                read_text=session.read_text,
+                user_words=self._user_words(),
+                # This task's message; one with only an attachment says nothing.
+                latest_words=str(task.info.get("instruction", "")) if task else None,
+                discovery_request=task.discovery_request if task else "",
+                # Apps the user chose as defaults count as named (ADR-0044).
+                chosen_apps="\n".join(d["app"] for d in self._memory.defaults() if d["app"]),
+                profile_values=self._profile_values() if session.tainted else (),
+                tool_approvals=s.tool_approvals,
+                seen_addresses=self._seen_addresses(session),
+                initiator=task.initiator if task else "user",
+                attached=tuple(session.attached),
+            )
+        except Cancelled:
+            raise
+        except Exception as exc:
+            return self._unchecked(tool, exc, task_id, guard)
         key = decision.clarify_key
         if decision.action != "deny" and decision.clarify and key and key not in session.clarified:
             # A question for the user in chat before any card (ADR-0027 note), or a hint
@@ -336,18 +405,12 @@ class StepExecutor:
             rule=decision.rule,
         )
         if decision.action == "deny":
-            self._emit_task("tool.blocked", {"tool": tool.name, "reason": decision.reason})
-            return guard.record_failure(
-                tool.name,
-                f"Error: blocked by SPA's safety policy: {decision.reason}. Do not retry.",
-            )
+            return self._blocked(tool, decision.reason, guard)
         approved_by = "auto" if decision.reason == "auto mode" else "policy"
         approved_digest = ""
         if decision.action == "ask":
-            shown = {k: v for k, v in args.items() if not k.startswith("_")}
-            approved_digest = action_digest(
-                tool.name, tool.permission_key, args, decision.risk, s.approval_mode
-            )
+            shown = tool.shown_args(args)
+            approved_digest = action_digest(tool, args, decision.risk, s.approval_mode)
             answer = self._ask_approval(tool, args, decision)
             if answer != "approve":
                 rejected.add(tool.permission_key)
@@ -366,13 +429,7 @@ class StepExecutor:
 
         self._checkpoint()
         if approved_digest:
-            live_digest = action_digest(
-                tool.name,
-                tool.permission_key,
-                args,
-                decision.risk,
-                self._settings().approval_mode,
-            )
+            live_digest = action_digest(tool, args, decision.risk, self._settings().approval_mode)
             if live_digest != approved_digest:
                 self._audit.write(
                     "approval_drift",
@@ -404,9 +461,10 @@ class StepExecutor:
                 "source": tool.source,
             },
         )
-        if tool.untrusted or _reads_outside(tool, args, s.allowed_folders):
+        if tool.untrusted or _says(lambda a: _reads_outside(tool, a, s.allowed_folders), args):
             session.tainted = True
-        if tool.private(args) or tool.reads(args):
+        reads, private = _says(tool.reads, args), _says(tool.private, args)
+        if private or reads:
             session.private = True
         if tool.reads_text:
             session.read_text = True
@@ -417,6 +475,9 @@ class StepExecutor:
         lookup = discovery(tool)
         external = requires_receipt(tool, args, decision.risk)
         verified = True
+        sent = ""  # what a press may have sent, as far as the adapter saw
+        window, entered = 0, 0  # the app window acted in; the same one when text went into it
+        said = ""  # an error SPA wrote itself, which the log may keep (ADR-0073)
         try:
             self._checkpoint()
             # Something the user's message did not ask for, with no card approved: the tool
@@ -445,10 +506,13 @@ class StepExecutor:
                     looked = tool.risk == decision.risk == "read_only"
                     if not looked and not tool.records_changes:
                         task.repeatable = False
+            # Read before the result can be replaced below.
+            sent, window = sent_by(result), window_of(result)
+            entered = window if entered_by(result) else 0
             if (external and not is_confirmed(result)) or unchanged_click(tool.name, str(result)):
                 verified = False
-            if tool.private(args):  # asked again: where the call ended up (a redirect, a click)
-                session.private = True
+            if _says(tool.private, args):  # asked again: where the call ended up (a click)
+                session.private = private = True
             # What came back counts as seen, but never what the model made up and put into
             # a call: a search or a saved file can repeat it back (ADR-0055).
             put_in = addresses.in_text(json.dumps(call.arguments, ensure_ascii=False))
@@ -463,6 +527,7 @@ class StepExecutor:
             else:
                 verified = False
                 ok = False
+                said = f"Error: {check.detail}"
                 result = check.error_text(str(result))
                 self._audit.write(
                     "step_verification_failed",
@@ -475,12 +540,15 @@ class StepExecutor:
         except ToolFailed as exc:
             if external and isinstance(exc, EffectUnknown):
                 verified = False
-            result, ok = str(exc), False
+            sent, window = sent_by(exc), window_of(exc)
+            entered = window if entered_by(exc) else 0
+            result, ok, said = str(exc), False, str(exc)
         except Exception as exc:
             if external:
                 # A connection may fail after the remote side committed.
                 verified = False
             result, ok = f"Error: {type(exc).__name__}: {exc}", False
+            said = f"Error: {type(exc).__name__}"
 
         duration_ms = int((time.monotonic() - started_at) * 1000)
         error_category = ""
@@ -488,7 +556,7 @@ class StepExecutor:
         applied_fix_id: int | None = None
         raw_error = str(result) if not ok else ""
         if ok:
-            if breaker_key := self._breaker_key(tool):
+            if breaker_key:
                 self._breaker.record_success(breaker_key)
             if task is not None:
                 task.clear_schema_mistake(tool.name)
@@ -506,12 +574,8 @@ class StepExecutor:
             if task is not None and applied_fix_id is not None:
                 task.applied_fixes.append(applied_fix_id)
             if (
-                (breaker_key := self._breaker_key(tool))
-                and (
-                    classified.category == "EXTERNAL_RATE_OR_BLOCK"
-                    or raw_error.startswith("Error: Connection")
-                    or raw_error.startswith("Error: Timeout")
-                )
+                breaker_key
+                and is_outage(classified.category, raw_error)
                 and self._breaker.record_failure(breaker_key)
             ):
                 self._audit.write(
@@ -521,6 +585,11 @@ class StepExecutor:
                     breaker=breaker_key,
                 )
 
+        # A press in an app window can only send what this task put there before (ADR-0070).
+        if sent == "pressed" and not (
+            window and task is not None and any(s.entered == window for s in task.steps)
+        ):
+            sent = ""
         if task is not None:
             task.steps.append(
                 StepTrace(
@@ -530,21 +599,28 @@ class StepExecutor:
                     duration_ms=duration_ms,
                     error_category=error_category,
                     error_signature=error_signature,
-                    error_preview=raw_error[:240],
+                    error_preview=scrub(raw_error)[:240],
                     verified=verified,
                     uncertain_effect=external and not verified,
-                    # A press in a window or page commits only when it is a finishing control;
-                    # any other tool that changes something may have sent it.
+                    # A press in a window or page commits only when it is a finishing control
+                    # or the page was seen to post a form; any other tool that changes
+                    # something may have sent it.
                     discovery=lookup,
-                    commit=not lookup
-                    and not tool.declared_read
-                    and (
-                        external
-                        or (
-                            not tool.name.startswith(("computer__", "browser_"))
-                            and decision.risk != "read_only"
+                    commit=sent == "submitted"
+                    or (
+                        not lookup
+                        and not tool.declared_read
+                        and (
+                            external
+                            or (
+                                not tool.name.startswith(("computer__", "browser_"))
+                                and decision.risk != "read_only"
+                            )
                         )
                     ),
+                    may_have_sent=sent in ("pressed", "requested")
+                    or (sent == "submitted" and not ok),
+                    entered=entered,
                     applied_fix_id=applied_fix_id,
                 )
             )
@@ -553,6 +629,17 @@ class StepExecutor:
                 if skill_name and skill_name not in task.skills_used:
                     task.skills_used.append(skill_name)
 
+        marked = tool.untrusted or tool.reads_text or tool.repeats or reads or private
+        if marked:  # text from a file, a page or a person: its size stands in for it
+            size = size_and_hash(str(result))
+            kept = {"result_chars": size["chars"], "result_hash": size["hash"]}
+            if not ok:
+                if error_category:
+                    kept["error_category"] = error_category
+                if said and not tool.untrusted:
+                    kept["error"] = said
+        else:
+            kept = {"result": str(result)}
         self._audit.write(
             "tool_result",
             task_id=task_id,
@@ -560,15 +647,16 @@ class StepExecutor:
             ok=ok,
             approved_by=approved_by,
             duration_ms=duration_ms,
-            result=str(result),
+            **kept,
             verified=verified and ok,
             images=len(images_of(result)),  # never the images themselves
+            **({"sent": sent} if sent else {}),  # the word alone: no address or value
         )
         self._emit_task(
             "tool.finished" if ok else "tool.failed",
             {
                 "tool": tool.name,
-                "preview": (result if ok else raw_error)[:600],
+                "preview": scrub(str(result if ok else raw_error))[:600],
                 "duration_ms": duration_ms,
                 "companion_state": tool.companion_state,
             },
@@ -577,6 +665,25 @@ class StepExecutor:
             return result
         # Identical failures are counted by the error alone; the model also gets the hint.
         return guard.record_failure(tool.name, raw_error, shown=result)
+
+    def _unchecked(self, tool: Tool, exc: Exception, task_id: str | None, guard: LoopGuard) -> str:
+        """The policy check itself failed: an ordinary failed call, never an allow. Only the
+        kind of error is named, because its text can carry what the call was given."""
+        kind = type(exc).__name__
+        self._audit.write("policy_error", task_id=task_id, tool=tool.name, error=kind)
+        message = f"Error: SPA could not check this call ({kind}). Nothing ran."
+        self._emit_task(
+            "tool.failed",
+            {"tool": tool.name, "preview": message, "companion_state": tool.companion_state},
+        )
+        return guard.record_failure(tool.name, message)
+
+    def _blocked(self, tool: Tool, reason: str, guard: LoopGuard) -> str:
+        """A call the policy denied: the companion shows it and the model is told not to retry."""
+        self._emit_task("tool.blocked", {"tool": tool.name, "reason": reason})
+        return guard.record_failure(
+            tool.name, f"Error: blocked by SPA's safety policy: {reason}. Do not retry."
+        )
 
     def _seen_addresses(self, session: SessionState) -> frozenset[str]:
         """Addresses from tool results, About you, saved facts and default apps."""
@@ -591,18 +698,22 @@ class StepExecutor:
     def refuse_plan(self, call: ToolCall, guard: LoopGuard, reason: str) -> str:
         return self._refuse(call, guard, f"Error: {reason} Nothing ran.")
 
-    def _refuse(self, call: ToolCall, guard: LoopGuard, message: str) -> str:
+    def _refuse(
+        self, call: ToolCall, guard: LoopGuard, message: str, *, logged: str | None = None
+    ) -> str:
         """A call that cannot run. The exact same bad call over and over is a loop like any
         other; a corrected one is looked at again."""
         repeated = guard.check_duplicate_call(call)
         if repeated is not None:
             return repeated
-        result = self._invalid(call, message)
+        result = self._invalid(call, message, logged=logged)
         guard.record_call_result(call, result)
         return result
 
-    def _invalid(self, call: ToolCall, message: str) -> str:
-        self._audit.write("tool_invalid", tool=call.name, arguments=call.arguments, error=message)
+    def _invalid(self, call: ToolCall, message: str, *, logged: str | None = None) -> str:
+        self._audit.write(
+            "tool_invalid", tool=call.name, arguments=call.arguments, error=logged or message
+        )
         self._emit_task("tool.failed", {"tool": call.name, "preview": message})
         return message
 
@@ -612,9 +723,8 @@ def _preview_args(arguments: dict[str, Any] | None) -> str:
     if not arguments:
         return ""
     parts: list[str] = []
-    for k, v in arguments.items():
-        if str(k).startswith("_"):
-            continue
+    shown = {k: v for k, v in arguments.items() if not str(k).startswith("_")}
+    for k, v in scrub_value(shown).items():
         text = str(v).replace("\n", " ")
         if len(text) > 50:
             text = text[:47] + "..."

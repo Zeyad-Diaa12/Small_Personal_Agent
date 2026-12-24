@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from spa_core.shared.paths import plain_local_path
+from spa_core.shared.secret_paths import is_secret
 from spa_core.shared.text import FUZZY_THRESHOLD, fuzzy_score
 from spa_core.tools import changes
 from spa_core.tools.base import (
@@ -28,15 +29,50 @@ MAX_READ_CHARS = 12_000  # about 3,000-4,000 tokens
 
 
 # ---- files ----------------------------------------------------------------------------------
+def _left_out(count: int) -> str:
+    """The line a listing or search adds for entries ``is_secret`` refuses (ADR-0073)."""
+    if not count:
+        return ""
+    entries = "1 entry that holds" if count == 1 else f"{count} entries that hold"
+    was = "was" if count == 1 else "were"
+    return f"\n({entries} keys or credentials {was} left out)"
+
+
+def _walk(base: Path) -> Iterator[tuple[Path, bool]]:
+    """Every entry under ``base`` and whether it is refused. Refused folders and links to
+    folders are not entered, so nothing behind them is named."""
+    stack = [(base, base.resolve())]
+    while stack:
+        folder, real = stack.pop()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        inner: list[tuple[Path, Path]] = []
+        for entry in entries:
+            path = folder / entry.name
+            link = entry.is_symlink() or entry.is_junction()
+            refused = is_secret(real / entry.name, resolve=link)
+            yield path, refused
+            if not refused and not link and entry.is_dir():
+                inner.append((path, real / entry.name))
+        stack += reversed(inner)
+
+
 def _list_files(a: dict[str, Any]) -> str:
     folder = absolute_path(a["path"])
     if not folder.is_dir():
         raise ToolFailed(f"Error: folder not found: {folder}")
-    entries = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
+    real = folder.resolve()
+    found = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
+    entries = [
+        p for p in found
+        if not is_secret(real / p.name, resolve=p.is_symlink() or p.is_junction())
+    ]  # fmt: skip
     lines = [f"{p.name}{'/' if p.is_dir() else ''}" for p in entries[:500]]
     if len(entries) > 500:
         lines.append(f"... and {len(entries) - 500} more")
-    return "\n".join(lines) or "(empty folder)"
+    return ("\n".join(lines) or "(empty folder)") + _left_out(len(found) - len(entries))
 
 
 def _read_file(a: dict[str, Any]) -> str:
@@ -67,25 +103,32 @@ def _search_files(roots: Callable[[], list[str]]) -> Callable[[dict[str, Any]], 
         bases = [absolute_path(a["folder"])] if a.get("folder") else [Path(r) for r in roots()]
         hits: list[str] = []
         close: list[tuple[float, str]] = []
+        left_out = 0
         for base in bases:
             if not base.is_dir():
                 continue
-            for p in base.rglob("*"):
+            for p, refused in _walk(base):
+                if refused:
+                    left_out += 1
+                    continue
                 low = p.name.casefold()
                 if all(w in low for w in words):
                     hits.append(str(p))
                     if len(hits) >= 100:
-                        return "\n".join(hits) + "\n... (first 100 matches)"
+                        found = "\n".join(hits) + "\n... (first 100 matches)"
+                        return found + _left_out(left_out)
                 elif not hits and words:
                     score = max(fuzzy_score(query, p.stem), fuzzy_score(query, p.name))
                     if score >= FUZZY_THRESHOLD:
                         close.append((score, str(p)))
         if hits:
-            return "\n".join(hits)
-        if close:
+            found = "\n".join(hits)
+        elif close:
             close.sort(key=lambda item: (-round(item[0], 3), item[1].casefold()))
-            return "No exact match. Closest files:\n" + "\n".join(p for _, p in close[:20])
-        return "No matching files."
+            found = "No exact match. Closest files:\n" + "\n".join(p for _, p in close[:20])
+        else:
+            found = "No matching files."
+        return found + _left_out(left_out)
 
     return run
 
@@ -140,6 +183,9 @@ def _target(a: dict[str, Any]) -> tuple[Path, Path]:
 
 def _file_transfer(a: dict[str, Any]) -> dict[str, Any]:
     source, dest = _target(a)
+    # A credential file may be known by the folders above it, which a move would change.
+    if source.is_dir() and any(refused for _, refused in _walk(source.resolve())):
+        raise ToolFailed("Error: that folder holds keys or credentials, so it stays where it is.")
     return {
         **a,
         "source": str(source.resolve()),
@@ -275,7 +321,8 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             run=_search_files(search_roots),
             side_effects=("filesystem",),
             companion_state="searching",
-            reads=arg_paths("folder"),
+            # No folder, or an empty one, searches the allowed folders.
+            reads=lambda a: [str(a["folder"])] if a.get("folder") else [],
         ),
         tool(
             "write_file",
@@ -344,6 +391,7 @@ def file_tools(search_roots: Callable[[], list[str]]) -> list[Tool]:
             side_effects=("filesystem",),
             companion_state="file_management",
             writes=arg_paths("source", "destination"),
+            reads=arg_paths("source"),  # the file arrives where later steps may read it
             risk_for=riskier_if_exists("destructive", "destination"),
             undoable=changes.recyclable("destination"),
             records_changes=True,

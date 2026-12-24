@@ -1,5 +1,5 @@
 """Ordered permission-policy rules (ADR-0012, ADR-0027, ADR-0036, ADR-0041, ADR-0045,
-ADR-0057, ADR-0060, ADR-0066).
+ADR-0057, ADR-0060, ADR-0066, ADR-0073).
 
 Each rule inspects a ``PolicyContext`` and returns either a ``Decision`` or ``None`` to pass to
 the next rule. ``RULES`` defines the exact evaluation priority in one place.
@@ -9,13 +9,28 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
+from dataclasses import replace
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from spa_core.config.store import data_dir
 from spa_core.policy import addresses
-from spa_core.policy.paths import is_autostart, is_secret, off_limits_folders
-from spa_core.policy.private_text import mentions, names_path, own_words
+from spa_core.policy.paths import (
+    is_autostart,
+    is_broad_folder,
+    is_secret,
+    is_sensitive_file,
+    off_limits_folders,
+)
+from spa_core.policy.private_text import (
+    gave_file,
+    gave_folder,
+    mentions,
+    names_path,
+    own_words,
+)
 from spa_core.policy.types import (
     INITIATORS,
     NEVER_ALWAYS,
@@ -27,6 +42,7 @@ from spa_core.policy.types import (
 )
 from spa_core.shared.intents import mentions_clipboard
 from spa_core.shared.paths import is_inside, normalize, plain_local_path
+from spa_core.shared.secret_paths import is_folder
 from spa_core.tools.base import Tool
 from spa_core.tools.discovery import fixed_lookup
 
@@ -55,7 +71,7 @@ def _may_carry_own_data(ctx: PolicyContext) -> bool:
         # Only a fixed operation label can leave here. The usual trust, approval,
         # destructive action and execution rules still apply.
         return False
-    shown = {k: v for k, v in ctx.args.items() if not k.startswith("_")}
+    shown = ctx.tool.shown_args(ctx.args)
     typed = ctx.tool.typed(ctx.args)
     # The user's own words are exempt only when they are all the text the call carries.
     if _texts(shown) == [typed] and own_words(typed, ctx.user_words):
@@ -83,6 +99,22 @@ def deny_secrets_and_own_data(ctx: PolicyContext) -> Decision | None:
         if is_inside(p, ctx.own_data):
             return Decision("deny", ctx.risk, "SPA's own settings, chats and memory are off-limits")
     return None
+
+
+# The rules that also judge the paths the model wrote, before a tool opens anything (ADR-0073).
+REFUSALS: tuple[PolicyRule, ...] = (deny_forbidden_writes, deny_secrets_and_own_data)
+
+
+def ask_sensitive_files(ctx: PolicyContext) -> Decision | None:
+    """Reading or writing a file that often holds keys asks each time, in both modes and under
+    every tool setting, also for one the user named (ADR-0073). A watch has nobody to ask."""
+    found = next((p for p in (*ctx.reads, *ctx.writes) if is_sensitive_file(p)), None)
+    if found is None:
+        return None
+    reason = f"{found} often holds keys"
+    if ctx.initiator not in ("user", "summon"):
+        return Decision("deny", ctx.risk, f"{reason}, and a watch has nobody to ask")
+    return Decision("ask", ctx.risk, reason + _replaces(ctx), ("once",))
 
 
 # What a task a watch started may never do, whatever the user set elsewhere (ADR-0060).
@@ -274,17 +306,97 @@ def ask_automation_removal(ctx: PolicyContext) -> Decision | None:
     return None
 
 
+def ask_tainted_floor(ctx: PolicyContext) -> Decision | None:
+    """After outside text, "Never ask" does not cover deleting or overwriting, an address
+    nobody gave (ADR-0055), or what an app's Send or Delete finishes (ADR-0066, ADR-0073)."""
+    if not ctx.tainted or ctx.tool_approval != "never":
+        return None
+    return ask_destructive(ctx) or ask_unseen_address(ctx) or ask_app_commit(ctx)
+
+
+READ_GRANT = "read:"  # then the folder a "for this task" answer covers
+
+
+def _user_gave(path: Path, ctx: PolicyContext, named: Callable[[Path], bool]) -> bool:
+    """Whether the user typed or attached this file, or a folder that holds it (ADR-0073):
+    ``named`` says whether their words name a folder. A file they gave covers that file only."""
+    real = path.resolve(strict=False)
+    attached = [a.resolve(strict=False) for a in ctx.attached]
+    if real in attached or any(is_folder(a) and real.is_relative_to(a) for a in attached):
+        return True
+    gave = gave_folder if is_folder(real) else gave_file
+    return gave(real, ctx.user_words) or any(map(named, real.parents))
+
+
+def _outside_folders(paths: list[Path]) -> list[Path]:
+    """The folder of each path (a listed or searched folder itself), without those that lie
+    inside another of them."""
+    real = [p.resolve(strict=False) for p in paths]
+    found = dict.fromkeys(p if is_folder(p) else p.parent for p in real)
+    return [f for f in found if not any(parent in found for parent in f.parents)]
+
+
+def ask_outside_reads(ctx: PolicyContext) -> Decision | None:
+    """Reading outside the allowed folders asks once per folder per task, also in Auto mode and
+    under "Never ask" (ADR-0073). What the user typed or attached passes. A granted folder
+    only passes this rule: whatever asks later still does."""
+    if ctx.tool_approval == "ask":
+        return None  # that setting asks about every call anyway
+    granted = [Path(g.removeprefix(READ_GRANT)) for g in ctx.grants.task
+               if g.startswith(READ_GRANT)]  # fmt: skip
+    open_to = (*ctx.allowed_folders, *granted)
+    # Asked once per folder: the files of one call share most of the folders above them.
+    named = cache(lambda f: gave_folder(f, ctx.user_words) and not is_broad_folder(f))
+    # SPA's own file tools refuse a relative path themselves, so it reads nothing.
+    refuses_relative = ctx.tool.source == "builtin" and not ctx.tool.sends_off(ctx.args)
+    outside = [
+        p
+        for p in ctx.reads
+        if (p.is_absolute() or not refuses_relative)
+        and not any(is_inside(p, f) for f in open_to)
+        and not _user_gave(p, ctx, named)
+    ]
+    if not outside:
+        return None
+    folders = _outside_folders(outside)
+    note = f"{folders[0]} is outside your allowed folders"
+    if ctx.risk == "destructive":
+        return Decision("ask", ctx.risk, note + _replaces(ctx), ("once",))
+    # A card this call would get anyway says what matters more, so it is the one shown.
+    for rule in (ask_unseen_address, ask_app_commit, ask_tainted_uploads,
+                 ask_tainted_private_egress):  # fmt: skip
+        stronger = rule(ctx)
+        if stronger is not None and stronger.action == "ask":
+            return replace(stronger, reason=f"{stronger.reason}; {note}")
+    if more := len(folders) - 1:
+        note += f", and so {'is' if more == 1 else 'are'} {more} more folder{'s'[: more > 1]}"
+        return Decision("ask", ctx.risk, note, ("once",))
+    if is_broad_folder(folders[0]):
+        return Decision("ask", ctx.risk, note, ("once",))
+    return Decision(
+        "ask",
+        ctx.risk,
+        f"{note}; for this task covers it and its subfolders",
+        ("once", "task"),
+        grant=f"{READ_GRANT}{folders[0]}",
+    )
+
+
 def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
     """Explicit per-tool approval override set by the user in Settings (ADR-0051).
 
-    Hard denies (protected system folders and secrets) always run before this rule, and
-    prompt-injection taint guards remain enforced when a tool is set to ``never``.
+    Hard denies, key files, watch limits, payments, running code, startup files and reads
+    outside the allowed folders are decided before this rule, so no setting removes them
+    (ADR-0073). The taint guards stay on for ``never``.
     """
     if ctx.tool_approval == "default":
         return None
     if ctx.tool_approval == "ask":
         return Decision("ask", ctx.risk, "you set this tool to ask first in Settings", ("once",))
     if ctx.tool_approval == "never":
+        # Deleting or overwriting goes ahead only when Undo can bring the old file back.
+        if ctx.risk == "destructive" and ctx.tool.undoable(ctx.args) is not True:
+            return ask_destructive(ctx)
         for guard in (ask_tainted_uploads, ask_tainted_private_egress):
             blocked = guard(ctx)
             if blocked is not None:
@@ -296,14 +408,15 @@ def decide_user_tool_approval(ctx: PolicyContext) -> Decision | None:
 
 
 def ask_payments(ctx: PolicyContext) -> Decision | None:
-    """Payments always ask once, in Manual and Auto mode (ADR-0027, ADR-0041)."""
+    """Payments always ask once, in both modes and under every tool setting (ADR-0073)."""
     if "money" in ctx.tool.side_effects or ctx.tool.pays(ctx.args):
         return Decision("ask", ctx.risk, "payments always need approval", ("once",))
     return None
 
 
 def ask_code_execution(ctx: PolicyContext) -> Decision | None:
-    """Code and program execution always asks once, in both modes (ADR-0027)."""
+    """Running code or programs always asks once, in both modes and under every tool setting
+    (ADR-0027, ADR-0073)."""
     if ctx.tool.executes(ctx.args):
         return Decision(
             "ask", ctx.risk, "it can run programs or code, so it always asks", ("once",)
@@ -312,7 +425,8 @@ def ask_code_execution(ctx: PolicyContext) -> Decision | None:
 
 
 def ask_autostart_writes(ctx: PolicyContext) -> Decision | None:
-    """Writing into startup, shell-rc, or hook paths always asks once (ADR-0027)."""
+    """Writing into startup, shell-rc, or hook paths always asks once, under every tool setting
+    (ADR-0027, ADR-0073)."""
     if any(is_autostart(p) for p in ctx.writes):
         return Decision(
             "ask", ctx.risk, "files there run on their own later, so it always asks", ("once",)
@@ -320,19 +434,31 @@ def ask_autostart_writes(ctx: PolicyContext) -> Decision | None:
     return None
 
 
-def ask_destructive(ctx: PolicyContext) -> Decision | None:
-    """Deleting or overwriting always asks once, noting Recycle Bin status (ADR-0045)."""
-    if ctx.risk != "destructive":
-        return None
+def _old_file(ctx: PolicyContext) -> str:
+    """What a card says becomes of a deleted or replaced file."""
     undoable = ctx.tool.undoable(ctx.args)
-    where = (
+    return (
         "; the old file goes to the Recycle Bin, so it can be undone"
         if undoable
         else "; this drive has no Recycle Bin, so it cannot be undone"
         if undoable is False
         else ""
     )
-    return Decision("ask", ctx.risk, f"deleting or overwriting asks every time{where}", ("once",))
+
+
+def _replaces(ctx: PolicyContext) -> str:
+    """The same for a card that asks in ``ask_destructive``'s place."""
+    if ctx.risk != "destructive":
+        return ""
+    return f"; it deletes or replaces a file{_old_file(ctx)}"
+
+
+def ask_destructive(ctx: PolicyContext) -> Decision | None:
+    """Deleting or overwriting always asks once, noting Recycle Bin status (ADR-0045)."""
+    if ctx.risk != "destructive":
+        return None
+    reason = f"deleting or overwriting asks every time{_old_file(ctx)}"
+    return Decision("ask", ctx.risk, reason, ("once",))
 
 
 def clarify_unnamed_creations(ctx: PolicyContext) -> Decision | None:
@@ -377,8 +503,7 @@ def ask_unseen_address(ctx: PolicyContext) -> Decision | None:
     (ADR-0055)."""
     if not (ctx.tool.sends_off(ctx.args) or ctx.tool.sends_to(ctx.args)):
         return None
-    shown = {k: v for k, v in ctx.args.items() if not k.startswith("_")}
-    sent = addresses.in_call(_texts(shown))
+    sent = addresses.in_call(_texts(ctx.tool.shown_args(ctx.args)))
     unseen = sent.keys() - ctx.seen_addresses - addresses.in_text(ctx.user_words)
     if not unseen:
         return None
@@ -552,15 +677,17 @@ def decide_manual_mode(ctx: PolicyContext) -> Decision:
 
 
 RULES: tuple[PolicyRule, ...] = (
-    deny_forbidden_writes,
-    deny_secrets_and_own_data,
+    *REFUSALS,
+    ask_sensitive_files,
     limit_watch_runs,
     ask_unrequested_copy,
     ask_automation_removal,
-    decide_user_tool_approval,
     ask_payments,
     ask_code_execution,
     ask_autostart_writes,
+    ask_tainted_floor,
+    ask_outside_reads,
+    decide_user_tool_approval,
     ask_destructive,
     clarify_unnamed_creations,
     ask_unasked_clipboard,

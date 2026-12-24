@@ -196,3 +196,27 @@ def test_skill_drafts_quarantine_cap_ttl_and_rollback_history(tmp_path: Path) ->
     assert len(drafts.list_history("notes-export")) == 1
     found = drafts.read_history("notes-export", ver)
     assert found is not None and found[1].strip() == original.strip()
+
+
+def test_a_saved_lesson_or_suggestion_holds_no_key(tmp_path: Path) -> None:
+    key = "sk-" + "Zq7mVx2bNc9rTp4wLs8dKj1hGf6aYe3u"
+    mem = Memory(tmp_path / "memory.db")
+    mem.episodes.save_error_fix(
+        tool="write_file",
+        error_signature=f"write_file:DENIED:{key}",
+        task_summary=f"Saving with {key}",
+        lesson=f"Read the key {key} from the settings file first.",
+    )
+    mem.episodes.save_lesson(
+        task_summary=f"Calling the service with {key}",
+        lesson=f"Send {key} only to the service it belongs to.",
+    )
+    mem.suggestions.add(
+        kind="lesson",
+        summary=f"Use {key}",
+        payload={"lesson": f"token={key}", "password": "hunter2x9"},
+        tainted=True,
+    )
+    mem.close()
+    stored = b"".join(p.read_bytes() for p in tmp_path.glob("memory.db*"))
+    assert key.encode() not in stored and b"hunter2x9" not in stored

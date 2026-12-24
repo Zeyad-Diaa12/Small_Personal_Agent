@@ -18,25 +18,49 @@ def not_answering(text: str, structured: dict[str, Any]) -> bool:
     return "did not answer" in text or (timed_out and not structured.get("element_count"))
 
 
+# Tools whose names only find or start an app: SPA leaves private windows out of what they return.
+_FINDERS = frozenset({"list_windows", "list_apps", "launch_app"})
+
+
 def private_target(remote: str, args: dict[str, Any]) -> str | None:
     """Return why a call would touch a private window or app, or ``None``."""
     if remote == "get_desktop_state":
         return private_windows.private_on_screen()
-    targets: list[dict[str, Any]] = [args]
-    for step in args.get("steps") or []:
-        if isinstance(step, dict):
-            targets.append(step)
-    targets += [t for _, t in step_actions(args)]
-    for t in targets:
-        reason = private_windows.private_reason(as_int(t.get("pid")), as_int(t.get("window_id")))
+    for t, named in _targets(remote, args):
+        pid, window = as_int(t.get("pid")), as_int(t.get("window_id"))
+        reason = private_windows.private_reason(pid, window)
+        if reason is None and pid and remote != "kill_app":
+            reason = private_windows.private_window_of(pid, window)
         if reason:
             return reason
-        named = remote != "launch_app" and "role" not in t
-        for key in ("app", "window", "name") if named else ("app", "window"):
+        for key in ("app", "window"):
             value = t.get(key)
-            if isinstance(value, str) and private_windows.is_private_target(value):
-                return f"'{value}' is a password manager, a sign-in prompt or a private window"
+            if isinstance(value, str):
+                reason = private_windows.private_named(value, acts=remote not in _FINDERS)
+                if reason:
+                    return reason
+        value = t.get("name")
+        if named and "role" not in t and isinstance(value, str):
+            reason = private_windows.private_name(value)
+            if reason:
+                return reason
     return None
+
+
+def _targets(remote: str, args: dict[str, Any]) -> list[tuple[dict[str, Any], bool]]:
+    """Everything in a call that can name a window, and whether its ``name`` may be an app's
+    rather than a control's. The checks of a step and the read after the last one name windows
+    too, and the driver tells what it found there."""
+    named = remote != "launch_app"
+    found = [(args, named)]
+    steps = [s for s in args.get("steps") or [] if isinstance(s, dict)]
+    found += [(s, named) for s in steps]
+    found += [(t, named) for _, t in step_actions(args)]
+    looks = [args.get("observe")]
+    for step in [*steps, *(t for _, t in step_actions(args))]:
+        for check in (step.get("wait_for"), step.get("expect")):
+            looks += check if isinstance(check, list) else [check]
+    return found + [(look, False) for look in looks if isinstance(look, dict)]
 
 
 def runs_code(tool: str, t: dict[str, Any], outer: dict[str, Any]) -> bool:
@@ -58,6 +82,10 @@ def runs_code(tool: str, t: dict[str, Any], outer: dict[str, Any]) -> bool:
 # happens to hold "send" or "delete" is only text.
 _ACTING = ("Button", "SplitButton", "MenuItem", "Hyperlink")
 _SHORT_NAME = 3
+# What can send with one press: not a tab, list or tree item, menu, tick box, choice or field.
+_SENDING = ("Button", "SplitButton", "Hyperlink")
+_CTRL = {"ctrl", "control"}
+_CHORD = _CTRL | {"alt", "cmd", "win"}
 # Fields where Enter looks something up instead of sending it.
 _LOOKUP = ("search", "find", "filter", "address", "url", "go to", "بحث", "ابحث", "عنوان")
 
@@ -73,6 +101,27 @@ def focus_denied(message: str) -> bool:
 def is_lookup(name: str) -> bool:
     """Whether a field is for looking something up, not part of what is sent."""
     return page_signals.mentions(name, _LOOKUP)
+
+
+def presses(
+    remote: str,
+    args: dict[str, Any],
+    row: Row | None,
+    cursor: tuple[str, str, str] | None,
+) -> bool:
+    """Whether a call presses something that can send (ADR-0070): a button or link, or Enter with
+    the cursor in a field (role, name, id). Shift+Enter only starts a new line. No field is
+    excused by its name: a false yes only words the answer more carefully."""
+    if remote in ("click", "double_click"):
+        return row is not None and row.role in _SENDING and args.get("button") in (None, "left")
+    if remote not in ("press_key", "hotkey"):
+        return False
+    keys = keys_of(args)
+    if row is not None:
+        if row.role in _SENDING:
+            return bool(keys & {"enter", "return", "space"})
+        cursor = (row.role, row.name, row.ident) if row.field else None
+    return cursor is not None and bool(keys & {"enter", "return"}) and "shift" not in keys
 
 
 def finishes(name: str) -> bool:
@@ -91,6 +140,20 @@ def _pressed_kind(name: str, *, local: bool) -> str | None:
     if kind is not None:
         return kind
     return "send" if not local and page_signals.sends(name) else None
+
+
+def keys_of(args: dict[str, Any]) -> set[str]:
+    """Every key of a press_key or hotkey call, the held ones included, in lower case."""
+    raw = args.get("keys", args.get("key"))
+    keys = {str(k).strip().casefold() for k in (raw if isinstance(raw, list) else [raw]) if k}
+    if len(keys) == 1:
+        keys = {k for k in next(iter(keys)).split("+") if k}
+    return keys | {str(k).casefold() for k in args.get("modifiers") or []}
+
+
+def pastes(args: dict[str, Any]) -> bool:
+    keys = keys_of(args)
+    return ("v" in keys and bool(keys & _CTRL)) or {"shift", "insert"} <= keys
 
 
 def commits(
@@ -121,18 +184,13 @@ def commits(
         return "send" if breaks and not local and (row is None or row.role != "Document") else None
     if remote not in ("press_key", "hotkey"):
         return None
-    raw = args.get("keys", args.get("key"))
-    keys = {str(k).strip().casefold() for k in (raw if isinstance(raw, list) else [raw]) if k}
-    if len(keys) == 1:
-        keys = {k for k in next(iter(keys)).split("+") if k}
-    held = {str(k).casefold() for k in args.get("modifiers") or []}
-    keys |= held
+    keys = keys_of(args)
     if keys & {"delete", "del"} and cursor is None:
         return "delete"
     if local:
         return None
     if keys & {"enter", "return"}:
-        plain = not keys & {"ctrl", "control", "alt", "cmd", "win"}
+        plain = not keys & _CHORD
         looked_up = cursor is not None and is_lookup(f"{cursor[1]} {cursor[2]}")
         return None if plain and looked_up else "send"
     if "alt" in keys and any(len(k) == 1 and k.isalpha() for k in keys):

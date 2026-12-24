@@ -48,10 +48,11 @@ class ChatSession:
         store: ChatStore,
         *,
         emit: Emit,
-        load_history: Callable[[list[Message], bool | None, bool | None], None],
+        load_history: Callable[[list[Message], bool | None, bool | None, bool | None], None],
         busy: Callable[[], bool],
         tainted: Callable[[], bool] = lambda: False,
         private: Callable[[], bool] = lambda: False,
+        read_text: Callable[[], bool] = lambda: False,
     ) -> None:
         self._store = store
         self._emit = emit
@@ -59,6 +60,7 @@ class ChatSession:
         self._busy = busy
         self._tainted = tainted
         self._private = private
+        self._read_text = read_text
         self.active: str | None = None
         # Where the running task's events start in the open chat: recall searches only what
         # came before, since the task's own messages are in front of the model already.
@@ -130,7 +132,7 @@ class ChatSession:
 
     def save_history(
         self, messages: list[Message], chat_id: str | None = None, *,
-        tainted: bool | None = None, private: bool | None = None,
+        tainted: bool | None = None, private: bool | None = None, read_text: bool | None = None,
     ) -> None:  # fmt: skip
         chat_id = self.active if chat_id is None else chat_id
         if chat_id is not None:
@@ -139,18 +141,26 @@ class ChatSession:
                     tainted = self._tainted()
                 if private is None:
                     private = self._private()
+                if read_text is None:
+                    read_text = self._read_text()
             else:
                 if tainted is None:
                     tainted = self._store.tainted(chat_id) is not False
                 if private is None:
                     private = self._store.private(chat_id) is not False
-            self._store.save_history(chat_id, messages, tainted=tainted, private=private)
+                if read_text is None:
+                    saved = self._store.read_text(chat_id)
+                    read_text = bool(messages) if saved is None else saved
+            self._store.save_history(
+                chat_id, messages, tainted=tainted, private=private, read_text=read_text
+            )
 
-    def _saved(self, chat_id: str) -> tuple[list[Message], bool | None, bool | None]:
+    def _saved(self, chat_id: str) -> tuple[list[Message], bool | None, bool | None, bool | None]:
         return (
             self._store.history(chat_id),
             self._store.tainted(chat_id),
             self._store.private(chat_id),
+            self._store.read_text(chat_id),
         )
 
     def recall(self, query: str, limit: int, chat_id: str | None = None) -> list[dict[str, Any]]:
@@ -182,7 +192,7 @@ class ChatSession:
     def new(self) -> None:
         """Start a fresh chat; the old one stays in the list."""
         self._check_idle()
-        self._load_history([], False, False)
+        self._load_history([], False, False, False)
         self._set_active(None, reload=True)
 
     def open_notice(self, chat_id: str | None, title: str, source: str, text: str) -> str:
@@ -209,7 +219,7 @@ class ChatSession:
     def delete(self, chat_id: str) -> None:
         if chat_id == self.active:
             self._check_idle()
-            self._load_history([], False, False)
+            self._load_history([], False, False, False)
             self.active = None
             self._store.set_active(None)
         self._store.delete(chat_id)
@@ -218,7 +228,7 @@ class ChatSession:
     def delete_all(self) -> int:
         self._check_idle()
         removed = self._store.delete_all()
-        self._load_history([], False, False)
+        self._load_history([], False, False, False)
         self._set_active(None, reload=True)
         return removed
 

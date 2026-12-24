@@ -39,7 +39,7 @@ from spa_core.integrations.browser.session import BrowserSession
 from spa_core.integrations.cua.constants import SERVER as CUA_SERVER
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
-from spa_core.policy import Decision, Grants, decide
+from spa_core.policy import Decision, Grants, decide, prepare_checked
 from spa_core.runtime.cloud import CloudModels
 from spa_core.runtime.downloads import Downloads
 from spa_core.runtime.lifecycle import LeasedBackend, ModelLifecycle
@@ -63,10 +63,12 @@ from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
 from spa_core.storage.watches import WatchStore, canonical_hash
 from spa_core.tools import builtin_tools
-from spa_core.tools.base import Tool
+from spa_core.tools.base import Tool, ToolFailed
 from spa_core.tools.builtin.browser import browser_tools
 from spa_core.tools.builtin.skills import skill_tools
 from spa_core.tools.registry import ToolRegistry
+
+LOG_TIDY_SECONDS = 24 * 3600.0  # how often old log entries are dropped while SPA runs
 
 
 class Application:
@@ -101,6 +103,7 @@ class Application:
         self._hold_lock = threading.Lock()
         self._task_hold: AbstractContextManager[None] | None = None
         self._started = False
+        self._tidying: threading.Thread | None = None
         self.mcp = McpManager(
             lambda m, p: self.server.emit(m, p),
             self.secrets,
@@ -146,15 +149,17 @@ class Application:
             ],
             settings=lambda: self.settings,
         )
+        self.chat_store = ChatStore(folder / "chats.db")
         self.chats = ChatSession(
-            ChatStore(folder / "chats.db"),
+            self.chat_store,
             emit=lambda m, p: self.server.emit(m, p),
-            load_history=lambda history, tainted, private: self.agent.load_history(
-                history, tainted, private
+            load_history=lambda history, tainted, private, read_text: self.agent.load_history(
+                history, tainted, private, read_text
             ),
             busy=lambda: self.agent.busy,
             tainted=lambda: self.agent.tainted,
             private=lambda: self.agent.private,
+            read_text=lambda: self.agent.read_text,
         )
         self.learning = LearningCoordinator(
             settings=lambda: self.settings.for_agent(),
@@ -399,6 +404,8 @@ class Application:
             self.settings = new
             self.settings_revision = uuid.uuid4().hex
             self.audit.write("settings_changed", by="user", approval_mode=new.approval_mode)
+            if old.log_days != new.log_days:
+                self.audit.prune(new.log_days)
             self.models.switch_model(old, new)
             self.mcp_service.reconcile_secrets_on_settings_change(
                 old, new, connected_id=connected_id
@@ -808,11 +815,7 @@ class Application:
         self, text: str, trust: dict[str, bool] | None = None
     ) -> Callable[[Tool, dict[str, Any]], Decision]:
         s = self.settings
-        state = (
-            trust
-            if trust is not None
-            else {"tainted": self.agent.tainted, "private": self.agent.private}
-        )
+        state = trust if trust is not None else self._chat_marks()
 
         def check(tool: Tool, args: dict[str, Any]) -> Decision:
             return decide(
@@ -824,6 +827,7 @@ class Application:
                 mode=s.approval_mode,
                 tainted=state["tainted"],
                 private=state["private"],
+                read_text=state["read_text"],
                 trusted_sources=frozenset(
                     m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
                 ),
@@ -835,18 +839,32 @@ class Application:
 
         return check
 
+    def _chat_marks(self) -> dict[str, bool]:
+        """What the policy needs to know about the chat a reflex runs in (ADR-0057)."""
+        agent = self.agent
+        return {"tainted": agent.tainted, "private": agent.private, "read_text": agent.read_text}
+
     def _run_reflex(
         self, text: str, reflex: dict[str, Any], steps: list[Step]
     ) -> dict[str, Any] | None:
         skill = str(reflex["skill"])
         tools = {t.name: t for t in self.tools.enabled()}
-        trust = {"tainted": self.agent.tainted, "private": self.agent.private}
+        trust = self._chat_marks()
         check = self._reflex_check(text, trust)
-        for step in steps:  # anything that would ask goes to the model, which asks properly
+
+        def would_run(step: Step) -> bool:
             tool = tools.get(step.tool)
-            if tool is None or check(tool, tool.prepare(dict(step.args))).action != "allow":
-                self.reflexes.fell_back(skill)
-                return None
+            if tool is None:
+                return False
+            try:
+                args = prepare_checked(tool, dict(step.args))
+            except (ToolFailed, OSError, ValueError):
+                return False  # the model meets the refusal or the error and can say so
+            return check(tool, args).action == "allow"
+
+        if not all(map(would_run, steps)):  # what would ask goes to the model, which asks
+            self.reflexes.fell_back(skill)
+            return None
         allowed = [Path(f) for f in self.settings.allowed_folders]
 
         def on_step_done(tool: Tool, args: dict[str, Any]) -> None:
@@ -855,6 +873,8 @@ class Application:
                 trust["tainted"] = True
             if tool.private(args) or reads:
                 trust["private"] = True
+            if tool.reads_text:
+                trust["read_text"] = True
 
         key = uuid.uuid4().hex[:12]
         task_id = f"reflex-{key}"
@@ -866,6 +886,7 @@ class Application:
             check=check,
             on_change=lambda change: self.chats.record_change(key, change, chat_id),
             on_step_done=on_step_done,
+            prepare_step=prepare_checked,
         )
         self.audit.write(
             "reflex_ran", skill=skill, ok=outcome.ok, steps=len(outcome.ran), why=outcome.why
@@ -1104,6 +1125,8 @@ class Application:
         port = await self.server.start(port)
         write_connection(self.folder / "connection.json", port, self.server)
         self.audit.write("core_started", port=port, version=__version__)
+        self._tidying = threading.Thread(target=self._tidy_log, daemon=True, name="spa-log")
+        self._tidying.start()
         print(f"spa-core {__version__} listening on 127.0.0.1:{port}", flush=True)
         self.restart_model()
         enabled_mcp = {server.identity() for server in self.settings.mcp_servers if server.enabled}
@@ -1122,6 +1145,37 @@ class Application:
         await stop.wait()
         await self.shutdown()
 
+    def _tidy_log(self) -> None:
+        """What SPA keeps, looked after in the background, at start and once a day: old data is
+        cleaned after an upgrade and log entries past the chosen age go (ADR-0073)."""
+        while True:
+            self._clean_old_data()
+            self.audit.prune(self.settings.log_days)
+            if self._closing.wait(LOG_TIDY_SECONDS):
+                return
+
+    def _clean_old_data(self) -> None:
+        """Clean what an earlier version saved. The log and the chats are done apart, so one
+        that can't be done yet never holds back the other; what failed is tried again."""
+        parts = (
+            ("log", self._clean_old_log),
+            ("chats", lambda: self.chat_store.clean(self._closing)),
+        )
+        for part, clean in parts:
+            try:
+                if not clean() and not self._closing.is_set():
+                    self.audit.write("cleanup_failed", part=part)
+            except Exception as exc:  # SPA works meanwhile
+                self.audit.write("cleanup_failed", part=part, error=type(exc).__name__)
+
+    def _clean_old_log(self) -> bool:
+        if self.chat_store.log_cleaned():
+            return True
+        if not self.audit.upgrade(self._closing):
+            return False
+        self.chat_store.set_log_cleaned()
+        return True
+
     async def shutdown(self) -> None:
         self._closing.set()
         self.learning.stop()
@@ -1137,6 +1191,8 @@ class Application:
         )
         await self.server.close()
         await asyncio.to_thread(self.proactive.wait_analysis)
+        if self._tidying:
+            await asyncio.to_thread(self._tidying.join, 10.0)
         if not self.agent.busy:
             self.memory.close()
             self.chats.close()

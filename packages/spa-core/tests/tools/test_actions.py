@@ -338,7 +338,7 @@ def test_file_info_and_system_tools_are_read_only(tools, check, tmp_path: Path) 
     assert "5 bytes" in tools["file_info"].run({"path": str(f)})
     assert "1 files" in tools["file_info"].run({"path": str(folder)})
     for name in ("file_info", "system_info", "list_processes"):
-        assert check(tools[name], {"path": str(f)}).action == "allow"
+        assert check(tools[name], {"path": str(f)}, allowed=[tmp_path]).action == "allow"
     assert "Memory:" in tools["system_info"].run({})
     assert tools["list_processes"].run({"name": "python"})
 

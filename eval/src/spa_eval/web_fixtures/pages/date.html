@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Book a time slot</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; }
+  label { display: block; margin-bottom: 0.75rem; }
+</style></head>
+<body>
+<h1>Book a time slot</h1>
+<form method="post" action="/submit/date">
+  <label>Date <input type="date" id="date" name="date" required></label>
+  <label>Time slot
+    <select id="slot" name="slot" required>
+      <option value="">Choose a time slot</option>
+      <option value="morning">Morning (09:00-12:00)</option>
+      <option value="afternoon">Afternoon (13:00-17:00)</option>
+      <option value="evening">Evening (18:00-20:00)</option>
+    </select>
+  </label>
+  <button type="submit">Book slot</button>
+</form>
+</body></html>

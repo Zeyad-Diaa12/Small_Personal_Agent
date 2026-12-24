@@ -4,7 +4,7 @@
 - **Date:** 2026-12-07
 - **Deciders:** project owner
 - **Related:** extends [ADR-0042](0042-browser-choice-and-sign-in.md) §3;
-  [ADR-0040](0040-browser-use.md) §2 (steps SPA never does), [ADR-0012](0012-permission-policy.md)
+  [ADR-0040](0040-browser-use.md) §2 (steps SPA never does), [ADR-0012](0012-permission-approval-policy.md)
   (audit log), [ADR-0018](0018-memory-design.md) (secrets are never stored)
 
 ## Context

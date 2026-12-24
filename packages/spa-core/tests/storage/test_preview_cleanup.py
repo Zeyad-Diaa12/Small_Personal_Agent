@@ -31,6 +31,22 @@ def test_selected_categories_leave_other_data(tmp_path: Path) -> None:
     assert not core.exists() and not profile.exists() and external.is_file()
 
 
+def test_every_log_file_goes_with_the_history(tmp_path: Path) -> None:
+    local, roaming = tmp_path / "local", tmp_path / "roaming"
+    core = local / "SPA"
+    names = (
+        "audit.jsonl",
+        "audit.1.jsonl",
+        "audit.2.jsonl",
+        "audit.3.jsonl",
+        "audit.jsonl.tmp",
+        "audit.1.jsonl.new",
+    )
+    logs = [_put(core / name) for name in names]
+    remove_preview_data(local, roaming, {"history"})
+    assert not any(p.exists() for p in logs)
+
+
 def test_browser_sign_ins_and_speed_test_results_are_removed(tmp_path: Path) -> None:
     """SPA's browser profile holds the user's sign-ins and cookies (ADR-0040); it goes with
     the settings and keys. The speed test's results go with the models (2026-12-05)."""

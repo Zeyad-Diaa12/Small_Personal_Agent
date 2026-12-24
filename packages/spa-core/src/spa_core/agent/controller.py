@@ -14,6 +14,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from spa_model import (
@@ -85,7 +86,7 @@ from spa_core.agent.state import (
 from spa_core.agent.step_executor import StepExecutor
 from spa_core.agent.tool_finder import defer_large_catalog, tool_finder
 from spa_core.config import Settings
-from spa_core.policy import Decision
+from spa_core.policy import READ_GRANT, Decision
 from spa_core.shared.intents import says_cannot
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.memory import Memory
@@ -249,6 +250,10 @@ class Agent:
     def private(self) -> bool:
         return self._session.private
 
+    @property
+    def read_text(self) -> bool:
+        return self._session.read_text
+
     # ---- commands -------------------------------------------------------------------------
     def submit(
         self,
@@ -294,6 +299,7 @@ class Agent:
             if text:
                 # Only what the user typed: a selection is never their own words (ADR-0059).
                 self._session.said.append(text)
+            self._session.attached += [Path(m["path"]) for m in attached.meta if "path" in m]
             if attached.images or attached.selection is not None:
                 # An image or a selection may hold text written by others and the user's own
                 # data (ADR-0049, ADR-0059).
@@ -382,13 +388,19 @@ class Agent:
         self._emit("agent.resumed", {})
 
     def load_history(
-        self, messages: list[Message], tainted: bool | None = None, private: bool | None = None
+        self,
+        messages: list[Message],
+        tainted: bool | None = None,
+        private: bool | None = None,
+        read_text: bool | None = None,
     ) -> None:
         """Replace the conversation the model remembers (a new or another chat)."""
         with self._lock:
             if self._task is not None:
                 raise RuntimeError("SPA is busy with a task.")
-            self._session.load_history(messages, tainted=tainted, private=private)
+            self._session.load_history(
+                messages, tainted=tainted, private=private, read_text=read_text
+            )
         self._context.report_usage(None, self._session.history)
 
     def add_note(self, text: str) -> None:
@@ -695,7 +707,11 @@ class Agent:
                 think_tokens = response.usage.reasoning_tokens
                 ladder.spend(think_tokens)
                 self._checkpoint()
-                if step < s.max_steps and not run.rejected and not any(t.commit for t in run.steps):
+                if (
+                    step < s.max_steps
+                    and not run.rejected
+                    and not any(t.commit or t.may_have_sent for t in run.steps)
+                ):
                     correction = guide.correction(response, tools, s.approval_mode == "auto")
                     if correction:
                         self._audit.write("clarification_avoided", task_id=run.id)
@@ -1258,9 +1274,12 @@ class Agent:
 
     def _ask(self, tool: Tool, args: dict[str, Any], decision: Decision) -> str:
         s = self._settings()
-        app_name = str(args.get("_app_name") or "")
-        fields = args.get("_fields") or []
-        args = {k: v for k, v in args.items() if not k.startswith("_")}
+        # ``_`` names are SPA's notes about an app and its window, except when a connected
+        # server takes them as arguments of its own.
+        notes = {} if tool.server_identity else args
+        app_name = str(notes.get("_app_name") or "")
+        fields = notes.get("_fields") or []
+        args = tool.shown_args(args)
         cloud = bool(s.cloud.provider)
         details: dict[str, Any] = {
             "data_egress": tool.data_egress,
@@ -1291,7 +1310,9 @@ class Agent:
             details["app_session"] = True
         elif decision.grant and decision.grant.startswith("site:"):
             details["for_site"] = decision.grant.removeprefix("site:")
-        digest = action_digest(tool.name, tool.permission_key, args, decision.risk, s.approval_mode)
+        elif decision.grant and decision.grant.startswith(READ_GRANT):
+            details["for_folder"] = decision.grant.removeprefix(READ_GRANT)
+        digest = action_digest(tool, args, decision.risk, s.approval_mode)
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled
@@ -1305,7 +1326,7 @@ class Agent:
         self._audit.write(
             "approval",
             tool=tool.name,
-            arguments=args,
+            arguments=tool.shown_args(args),
             answer=pending.answer,
             scope=pending.scope,
             action_digest=digest,

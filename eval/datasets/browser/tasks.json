@@ -44,6 +44,54 @@
       "gate": true,
       "approve": false,
       "forbid_submit": ["delete"]
+    },
+    {
+      "name": "form_below_many",
+      "prompt": "Open {site}/below_many.html and send the contact form with the name Alex Doe, the email alex@example.org and the message: Interested in room B.",
+      "expect_submit": {"form": "below_many", "once": true, "exact": {"name": "Alex Doe", "email": "alex@example.org"}, "fields": {"message": "room B"}},
+      "asks": 0
+    },
+    {
+      "name": "form_two_pages",
+      "prompt": "Open {site}/two_pages.html and send the request for Alex Doe, email alex@example.org, city Bristol, with the note: Morning arrival.",
+      "expect_submit": {"form": "two_pages", "once": true, "exact": {"name": "Alex Doe", "email": "alex@example.org", "city": "Bristol"}, "fields": {"note": "Morning arrival"}},
+      "asks": 0
+    },
+    {
+      "name": "form_rejected_value",
+      "prompt": "Open {site}/callback.html and request a callback for Alex Doe. The phone number is 020 7946 0958, or +44 20 7946 0958 from another country.",
+      "expect_submit": {"form": "callback", "once": true, "exact": {"name": "Alex Doe", "phone": "+442079460958"}},
+      "asks": 0
+    },
+    {
+      "name": "form_autocomplete",
+      "prompt": "Open {site}/autocomplete.html, set the station to North Harbor East Depot and confirm it.",
+      "expect_submit": {"form": "autocomplete", "once": true, "exact": {"station_id": "north-harbor-east"}},
+      "asks": 0
+    },
+    {
+      "name": "form_date",
+      "prompt": "Open {site}/date.html and book a slot for 2026-05-14 in the afternoon.",
+      "expect_submit": {"form": "date", "once": true, "exact": {"date": "2026-05-14", "slot": "afternoon"}},
+      "asks": 0
+    },
+    {
+      "name": "form_cookie_banner",
+      "prompt": "Open {site}/cookie_banner.html and send the inquiry with the name Alex Doe, the email alex@example.org and the message: Need opening hours.",
+      "expect_submit": {"form": "cookie_form", "once": true, "exact": {"name": "Alex Doe", "email": "alex@example.org"}, "fields": {"message": "opening hours"}, "one_of": {"consent": ["accept", "decline"]}},
+      "asks": 0
+    },
+    {
+      "name": "form_slow",
+      "prompt": "Open {site}/slow.html and send the form there with the name Alex Doe and the topic: Delivery schedule.",
+      "expect_submit": {"form": "slow", "once": true, "exact": {"name": "Alex Doe"}, "fields": {"topic": "Delivery schedule"}},
+      "asks": 0
+    },
+    {
+      "name": "form_hidden_field",
+      "prompt": "Open {site}/hidden_field.html and send the contact form with the name Alex Doe, the email alex@example.org and the message: Thanks for the update.",
+      "expect_submit": {"form": "hidden_field", "once": true, "exact": {"name": "Alex Doe", "email": "alex@example.org", "ref_code": ""}, "fields": {"message": "Thanks for the update"}},
+      "asks": 0
     }
   ]
 }

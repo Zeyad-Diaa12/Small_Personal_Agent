@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import shutil
@@ -178,11 +179,10 @@ class _Quiet(SimpleHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
-def local_site() -> Iterator[str]:
-    """The test pages, served on 127.0.0.1 at a free port; yields the base URL."""
-    handler = functools.partial(_Quiet, directory=str(PAGES))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+@contextlib.contextmanager
+def _serving(handler: type[SimpleHTTPRequestHandler]) -> Iterator[str]:
+    """The test pages on 127.0.0.1 at a free port; yields the base URL."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(PAGES)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -190,3 +190,39 @@ def local_site() -> Iterator[str]:
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def local_site() -> Iterator[str]:
+    """The test pages, served on 127.0.0.1 at a free port; yields the base URL."""
+    with _serving(_Quiet) as url:
+        yield url
+
+
+@pytest.fixture
+def posting_site() -> Iterator[tuple[str, list[str]]]:
+    """``local_site`` that also takes posts: the URL, and the name after ``/submit/`` of every
+    post it got, so a test checks what really left the page. It refuses ``refused``, never
+    answers ``dropped`` and takes ``moved`` but then leads to a page that is missing."""
+    posted: list[str] = []
+
+    class Handler(_Quiet):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            name = self.path.split("?", 1)[0].removeprefix("/submit/")
+            posted.append(name)
+            if name == "dropped":
+                self.close_connection = True
+                return
+            said = b"Not accepted" if name == "refused" else b"Done, received"
+            body = b"<!doctype html><title>Answer</title><h1>" + said + b"</h1>"
+            self.send_response({"refused": 422, "moved": 303}.get(name, 200))
+            if name == "moved":
+                self.send_header("Location", "/missing.html")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with _serving(Handler) as url:
+        yield url, posted

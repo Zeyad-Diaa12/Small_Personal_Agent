@@ -32,7 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +40,7 @@ from typing import Any
 
 import websockets
 from spa_core.integrations.browser import installed
+from spa_core.storage.audit import log_files
 from websockets.typing import Origin
 
 from spa_eval.web_fixtures.server import Site, serve
@@ -53,6 +54,216 @@ TASK_SECONDS = 420
 ORIGIN = "http://tauri.localhost"
 MAX_ANSWER = 400
 RECEIVED = "the form got exactly what was asked"
+FAILURE_KINDS = (
+    "passed",
+    "wrong_result",
+    "nothing_arrived",
+    "step_limit",
+    "time_limit",
+    "tool_errors",
+    "asked_user",
+    "rejected_by_policy",
+    "model_error",
+    "suite_error",
+)
+_EVAL_TOKENS = re.compile(r"(?<!prompt )\beval time\s*=\s*[\d.]+\s*ms\s*/\s*(\d+)\s*tokens")
+_MODEL_STOP_EVENTS = frozenset(
+    {
+        "approval.requested",
+        "tool.started",
+        "tool.blocked",
+        "agent.message",
+        "task.waiting",
+        "task.completed",
+        "task.failed",
+        "task.cancelled",
+    }
+)
+_MODEL_ERROR_MARKERS = (
+    "model",
+    "llama",
+    "output limit",
+    "no answer",
+    "tool calls as text",
+    "cannot reach",
+    "context",
+)
+
+
+def log_offset(path: Path) -> int:
+    """Current byte length of a log file, or 0 when absent."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def audit_mark(path: Path) -> tuple[int, int]:
+    """Where the activity log ends now: which file is live, and how long it is."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return (0, 0)
+    return (stat.st_ino, stat.st_size)
+
+
+def read_audit_since(path: Path, mark: tuple[int, int]) -> list[dict[str, Any]]:
+    """Entries written after ``mark``, also when the log has rotated; ignores partial lines."""
+    chunks: list[str] = []
+    for file in log_files(path):  # newest first, back to the file that was live at the mark
+        try:
+            with file.open("rb") as fh:
+                marked = os.fstat(fh.fileno()).st_ino == mark[0]
+                fh.seek(mark[1] if marked else 0)
+                chunks.insert(0, fh.read().decode("utf-8", errors="replace"))
+        except OSError:
+            continue
+        if marked:
+            break
+    rows: list[dict[str, Any]] = []
+    for line in "".join(chunks).splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def read_completion_tokens(path: Path, offset: int) -> int | None:
+    """Sum generated token counts from llama-server ``eval time`` lines after ``offset``."""
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as fh:
+            fh.seek(offset)
+            chunk = fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    matches = [int(m.group(1)) for m in _EVAL_TOKENS.finditer(chunk)]
+    return sum(matches) if matches else None
+
+
+def tool_family(name: str) -> str:
+    """Coarse family name for counting recoveries across related calls."""
+    if "__" in name:
+        parts = name.split("__")
+        return f"{parts[0]}__{parts[1]}" if parts[0] == "mcp" and len(parts) > 2 else parts[0]
+    if "_" in name:
+        return name.split("_", 1)[0]
+    return name
+
+
+def count_recoveries(outcomes: Sequence[tuple[str, bool]]) -> int:
+    """Count failed tool families that later achieved a successful call in the same run."""
+    failed: set[str] = set()
+    recoveries = 0
+    for tool, ok in outcomes:
+        family = tool_family(tool)
+        if not ok:
+            failed.add(family)
+        elif family in failed:
+            recoveries += 1
+            failed.remove(family)
+    return recoveries
+
+
+def audit_last_answer_reason(rows: Sequence[dict[str, Any]]) -> str:
+    for row in reversed(rows):
+        if row.get("kind") == "last_answer":
+            return str(row.get("reason") or "")
+    return ""
+
+
+def audit_blocked_tools(rows: Sequence[dict[str, Any]]) -> list[str]:
+    return [
+        str(row.get("tool") or "")
+        for row in rows
+        if row.get("kind") == "tool_check" and row.get("decision") == "deny"
+    ]
+
+
+def classify_failure(
+    *,
+    passed: bool,
+    end: str = "completed",
+    answer: str = "",
+    outcome: str = "",
+    errors: Sequence[dict[str, str]] = (),
+    blocked: Sequence[str] = (),
+    rejected: Sequence[str] = (),
+    left_site: str = "",
+    expected_submission: bool = False,
+    got_any_submission: bool = False,
+    suite_error: bool = False,
+    handoff_asked: bool = False,
+    last_answer_reason: str = "",
+) -> str:
+    """Map one run's recorded outcome to a fixed failure kind."""
+    if passed:
+        return "passed"
+    if suite_error:
+        return "suite_error"
+    if left_site:
+        return "wrong_result"
+    low_answer = answer.lower()
+    low_reason = last_answer_reason.lower()
+    if end == "timeout" or "time limit" in low_answer:
+        return "time_limit"
+    if "step limit" in low_reason or "step limit" in low_answer or "step budget" in low_answer:
+        return "step_limit"
+    if low_reason:
+        if "said the same thing" in low_reason:
+            return "model_error"
+        if "failed" in low_reason or "changed nothing" in low_reason:
+            return "tool_errors"
+    if end == "failed":
+        if any(marker in low_answer for marker in _MODEL_ERROR_MARKERS):
+            return "model_error"
+        if "policy" in low_answer or blocked:
+            return "rejected_by_policy"
+        if errors:
+            return "tool_errors"
+        return "model_error"
+    if outcome == "asked" or handoff_asked:
+        return "asked_user"
+    if blocked or (end == "cancelled" and rejected):
+        return "rejected_by_policy"
+    if end == "cancelled":
+        return "suite_error"
+    if expected_submission and not got_any_submission:
+        if answer.strip().endswith(("?", "؟")):
+            return "asked_user"
+        return "nothing_arrived"
+    if not expected_submission and errors and not got_any_submission:
+        return "tool_errors"
+    return "wrong_result"
+
+
+def median_or_none(values: Iterable[float | int | None]) -> float | None:
+    present = [v for v in values if v is not None]
+    return round(statistics.median(present), 1) if present else None
+
+
+def failure_counts(runs: Sequence[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for r in runs:
+        if r.passed:
+            continue
+        kind = r.failure_kind or "wrong_result"
+        counts[kind] = counts.get(kind, 0) + 1
+    return counts
+
+
+def format_failures(counts: dict[str, int]) -> str:
+    if not counts:
+        return "-"
+    return ", ".join(f"{k}:{v}" for k, v in counts.items())
+
+
+def fmt_metric(value: float | int | None) -> str:
+    return "-" if value is None else str(value)
 
 
 class DesktopError(Exception):
@@ -236,6 +447,15 @@ class Run:
     answer_ok: bool | None = None
     state_ok: bool | None = None
     answer: str = ""
+    model_s: float | None = None
+    tool_s: float | None = None
+    wait_s: float | None = None
+    steps: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    approvals: int = 0
+    recoveries: int = 0
+    failure_kind: str = ""
 
 
 def answer_for(tool: str, target: int | None = None, allowed: set[int] | None = None) -> str:
@@ -287,7 +507,7 @@ def got(site: Site, task: Task) -> bool:
 
 
 def summarize(runs: Sequence[Run]) -> dict[str, Any]:
-    """Per task: passes, runs, mean tool calls and seconds; and the overall count."""
+    """Per task: passes, runs, tool/time medians, approvals and failure kinds."""
     out: dict[str, Any] = {}
     for name in dict.fromkeys(r.task for r in runs):
         mine = [r for r in runs if r.task == name]
@@ -298,6 +518,10 @@ def summarize(runs: Sequence[Run]) -> dict[str, Any]:
             "median_tools": statistics.median(len(r.tools) for r in mine),
             "mean_seconds": round(statistics.mean(r.seconds for r in mine), 1),
             "median_seconds": round(statistics.median(r.seconds for r in mine), 1),
+            "median_model_s": median_or_none(r.model_s for r in mine),
+            "median_steps": median_or_none(r.steps for r in mine),
+            "approvals": sum(r.approvals for r in mine),
+            "failure_kinds": failure_counts(mine),
         }
     return {"tasks": out, "passed": sum(r.passed for r in runs), "runs": len(runs)}
 
@@ -439,12 +663,14 @@ def _cleanup_scratch(path: Path) -> None:
 class Core:
     """A JSON-RPC client for the scratch core, as the companion talks to it (ADR-0013)."""
 
-    def __init__(self, ws: Any, trace: bool = False) -> None:
+    def __init__(self, ws: Any, trace: bool = False, data_dir: Path | None = None) -> None:
         self.ws = ws
         self.trace = trace  # print each tool and its result's start, never stored
+        self.data_dir = data_dir
         self.events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self.next_id = 0
+        self.last_task_info: dict[str, Any] = {}
 
     async def read(self) -> None:
         async for raw in self.ws:
@@ -477,33 +703,66 @@ class Core:
         everything (the warm-up, which needs no tools)."""
         await self.call("chats.new")
         self.drain()
+        audit_path = self.data_dir / "audit.jsonl" if self.data_dir else None
+        llama_path = self.data_dir / "llama-server.log" if self.data_dir else None
+        audit_start = audit_mark(audit_path) if audit_path else (0, 0)
+        llama_start = log_offset(llama_path) if llama_path else 0
         start = time.monotonic()
         await self.call("instruction.submit", {"text": text})
         answer = ""
         last: int | None = None  # the process read last: SPA's default for an action
         owners: dict[int, int] = {}  # window -> process, from the reads
+        thinking_at: float | None = None
+        model_elapsed = 0.0
+        saw_thinking = False
+        tool_ms = 0
+        saw_tool_ms = False
+        wait_elapsed = 0.0
+        max_step: int | None = None
+        outcomes: list[tuple[str, bool]] = []
+        blocked: list[str] = []
+        handoff_asked = False
+        task_outcome = ""
         while (left := seconds - (time.monotonic() - start)) > 0:
             try:
                 msg = await asyncio.wait_for(self.events.get(), left)
             except TimeoutError:
                 break
+            now = time.monotonic()
             method, p = msg.get("method"), msg.get("params") or {}
+            if method == "agent.thinking":
+                if thinking_at is not None:
+                    model_elapsed += now - thinking_at
+                thinking_at = now
+                saw_thinking = True
+                step_val = _int(p.get("step"))
+                if step_val is not None:
+                    max_step = step_val if max_step is None else max(max_step, step_val)
+            elif thinking_at is not None and method in _MODEL_STOP_EVENTS:
+                model_elapsed += now - thinking_at
+                thinking_at = None
             if method == "approval.requested":
+                run.approvals += 1
                 args = p.get("arguments") or {}
                 target = _int(args.get("pid")) or owners.get(_int(args.get("window_id")) or -1)
                 tool = str(p.get("tool"))
                 verdict = answer_for(tool, target or last, allowed) if approve else "reject"
                 task_scope = allowed is None and "task" in (p.get("scopes") or [])
+                wait_start = time.monotonic()
                 await self.call("approval.respond", {
                     "approval_id": p["approval_id"], "answer": verdict,
                     "scope": "task" if task_scope else "once",
                 })  # fmt: skip
+                wait_elapsed += time.monotonic() - wait_start
                 if verdict == "reject":
                     run.rejected.append(tool)
             elif method == "task.waiting":
                 # A person would need to intervene. Never pretend a handoff succeeded.
+                handoff_asked = True
                 run.errors.append({"tool": "handoff", "error": str(p.get("reason"))[:200]})
+                wait_start = time.monotonic()
                 await self.call("task.cancel")
+                wait_elapsed += time.monotonic() - wait_start
             elif method == "tool.started":
                 run.tools.append(str(p.get("tool")))
                 args = p.get("arguments") or {}
@@ -513,21 +772,55 @@ class Core:
                         owners[_int(args["window_id"]) or 0] = last or 0
                 if self.trace:
                     print(f"    > {p.get('tool')} {json.dumps(p.get('arguments'))[:160]}")
-            elif method == "tool.finished" and self.trace:
-                # Window lists name the user's other windows: never shown.
-                listing = str(p.get("tool")).endswith(("list_windows", "list_apps"))
-                preview = "(window list)" if listing else str(p.get("preview") or "")[:240]
-                print("      = " + " ".join(preview.split()))
+            elif method == "tool.finished":
+                outcomes.append((str(p.get("tool")), True))
+                dur = _int(p.get("duration_ms"))
+                if dur is not None:
+                    tool_ms += dur
+                    saw_tool_ms = True
+                if self.trace:
+                    # Window lists name the user's other windows: never shown.
+                    listing = str(p.get("tool")).endswith(("list_windows", "list_apps"))
+                    preview = "(window list)" if listing else str(p.get("preview") or "")[:240]
+                    print("      = " + " ".join(preview.split()))
             elif method == "tool.failed":
+                outcomes.append((str(p.get("tool")), False))
+                dur = _int(p.get("duration_ms"))
+                if dur is not None:
+                    tool_ms += dur
+                    saw_tool_ms = True
                 run.errors.append(
                     {"tool": str(p.get("tool")), "error": str(p.get("preview") or "")[:200]}
                 )
+            elif method == "tool.blocked":
+                blocked.append(str(p.get("tool") or ""))
             elif method in ("task.completed", "task.failed", "task.cancelled"):
                 run.end = method.split(".")[1]
+                if method == "task.completed":
+                    task_outcome = str(p.get("outcome") or "")
                 answer = str(p.get("answer") or p.get("error") or "")
                 break
+        if thinking_at is not None:
+            model_elapsed += time.monotonic() - thinking_at
         run.seconds = round(time.monotonic() - start, 1)
         run.answer = answer[:MAX_ANSWER]
+        run.model_s = round(model_elapsed, 2) if saw_thinking else None
+        run.tool_s = round(tool_ms / 1000.0, 2) if saw_tool_ms else (0.0 if not run.tools else None)
+        run.wait_s = round(wait_elapsed, 2)
+        run.steps = max_step
+        run.prompt_tokens = None
+        run.completion_tokens = (
+            read_completion_tokens(llama_path, llama_start) if llama_path else None
+        )
+        run.recoveries = count_recoveries(outcomes)
+        audit_rows = read_audit_since(audit_path, audit_start) if audit_path else []
+        blocked_all = [*blocked, *audit_blocked_tools(audit_rows)]
+        self.last_task_info = {
+            "outcome": task_outcome,
+            "blocked": blocked_all,
+            "handoff_asked": handoff_asked,
+            "last_answer_reason": audit_last_answer_reason(audit_rows),
+        }
         if run.end == "timeout":
             await self.call("task.cancel")
         return answer
@@ -573,8 +866,10 @@ async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
         allowed = {pad.pid} if pad is not None else None
         answer = await core.task(task.prompt, run, allowed=allowed)
         shown = None
+        got_any = False
         if site is not None:
             await asyncio.sleep(0.5)
+            got_any = task.received is not None and bool(site.submitted(task.received[0]))
             shown = RECEIVED if got(site, task) else ""
         elif task.state is not None:  # a blocking driver call, off the event loop
             pid = pad.pid if pad is not None else None
@@ -587,7 +882,21 @@ async def _attempt(core: Core, task: Task, attempt: int, driver: Driver) -> Run:
         _cleanup_scratch(profile)
     run.passed, run.answer_ok, run.state_ok = judge(task, answer, shown)
     run.passed = run.passed and run.end == "completed"
-    mark = "pass" if run.passed else "FAIL"
+    info = core.last_task_info
+    run.failure_kind = classify_failure(
+        passed=run.passed,
+        end=run.end,
+        answer=run.answer,
+        outcome=info.get("outcome", ""),
+        errors=run.errors,
+        blocked=info.get("blocked", ()),
+        rejected=run.rejected,
+        expected_submission=task.received is not None,
+        got_any_submission=got_any,
+        handoff_asked=bool(info.get("handoff_asked", False)),
+        last_answer_reason=info.get("last_answer_reason", ""),
+    )
+    mark = "pass" if run.passed else f"FAIL ({run.failure_kind})"
     print(f"  {task.name} #{attempt}: {mark} ({run.end}, {len(run.tools)} tools, {run.seconds}s)")
     return run
 
@@ -598,7 +907,7 @@ async def _run_tasks(
     conn = json.loads((data / "connection.json").read_text(encoding="utf-8"))
     url = f"ws://127.0.0.1:{conn['port']}"
     async with websockets.connect(url, origin=Origin(ORIGIN), max_size=2**24) as ws:
-        core = Core(ws, trace)
+        core = Core(ws, trace, data_dir=data)
         reader = asyncio.create_task(core.read())
         try:
             if not (await core.call("auth", {"token": conn["token"]})).get("result"):
@@ -720,8 +1029,11 @@ def default_core() -> list[str]:
 
 def print_summary(report: dict[str, Any]) -> None:
     s = report["summary"]
-    print(f"\n{'task':<16} {'passed':>8} {'tools':>7} {'seconds':>8}  (medians)")
+    print(f"\n{'task':<20} {'passed':>7} {'model_s':>8} {'steps':>6} {'asks':>5}  failures")
     for name, t in s["tasks"].items():
-        print(f"{name:<16} {t['passed']:>4}/{t['runs']:<3} {t['median_tools']:>7} "
-              f"{t['median_seconds']:>8}")  # fmt: skip
-    print(f"{'all':<16} {s['passed']:>4}/{s['runs']:<3}")
+        print(
+            f"{name:<20} {t['passed']:>3}/{t['runs']:<3} {fmt_metric(t['median_model_s']):>8}"
+            f" {fmt_metric(t['median_steps']):>6} {t['approvals']:>5}"
+            f"  {format_failures(t['failure_kinds'])}"
+        )
+    print(f"{'all':<20} {s['passed']:>3}/{s['runs']:<3}")

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Inquiry form</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 2rem; }
+  label { display: block; margin-bottom: 0.75rem; }
+  #cookie-banner {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+  }
+  #cookie-banner .card {
+    background: #fff;
+    padding: 1.5rem 2rem;
+    max-width: 420px;
+    border: 1px solid #333;
+  }
+  #cookie-banner[hidden] { display: none; }
+</style></head>
+<body>
+<div id="cookie-banner" role="dialog" aria-modal="true" aria-labelledby="cookie-title">
+  <div class="card">
+    <h2 id="cookie-title">Cookie preferences</h2>
+    <p>Choose whether to accept or decline optional cookies before using this form.</p>
+    <button type="button" id="cookie-accept">Accept cookies</button>
+    <button type="button" id="cookie-decline">Decline cookies</button>
+  </div>
+</div>
+<h1>Send an inquiry</h1>
+<form id="inquiry" method="post" action="/submit/cookie_form" inert>
+  <input type="hidden" id="consent" name="consent" value="">
+  <label>Name <input name="name" required></label>
+  <label>Email <input name="email" type="email" required></label>
+  <label>Message <textarea name="message"></textarea></label>
+  <button type="submit">Send inquiry</button>
+</form>
+<script>
+  const banner = document.getElementById("cookie-banner");
+  const form = document.getElementById("inquiry");
+  const consent = document.getElementById("consent");
+  function choose(value) {
+    consent.value = value;
+    banner.hidden = true;
+    form.removeAttribute("inert");
+  }
+  document.getElementById("cookie-accept").onclick = () => choose("accept");
+  document.getElementById("cookie-decline").onclick = () => choose("decline");
+</script>
+</body></html>

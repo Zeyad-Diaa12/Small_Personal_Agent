@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from spa_model import Message
@@ -67,6 +68,12 @@ class StepTrace:
     # It could send, submit, pay or change something outside SPA (a commit, ADR-0070).
     commit: bool = False
     discovery: bool = False
+    # Something may have left, but SPA cannot say it was this or that it was taken: a script's
+    # request, a form the site refused or one posted by a step that then failed, or a button
+    # pressed in an app window after text went into it. Trying again could send it twice.
+    may_have_sent: bool = False
+    # The app window this step put text or a choice into; 0 when it put none (ADR-0070).
+    entered: int = 0
 
 
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
@@ -115,20 +122,26 @@ class SessionState:
     after_undo_or_reject: bool = False
     # Short-lived clarification only. Never included in saved history or events.
     pending_question: Pending | None = None
+    # Files and folders the user attached in this chat: reading them does not ask (ADR-0073).
+    # Kept apart from ``said``, whose words other rules read.
+    attached: list[Path] = field(default_factory=list)
 
     def load_history(
         self,
         messages: list[Message],
         tainted: bool | None = None,
         private: bool | None = None,
+        read_text: bool | None = None,
     ) -> None:
         """Replace the conversation when switching chats; unknown trust flags fail safe."""
         self.history = list(messages)
         self.tainted = may_hold_untrusted(messages) if tainted is None else tainted
         self.private = may_hold_untrusted(messages) if private is None else private
-        self.read_text = False
+        # Unknown counts as yes: the words alone don't show whether a file was read.
+        self.read_text = bool(messages) if read_text is None else read_text
         self.loaded = {}
         self.said = []
+        self.attached = []
         self.addresses, self.guessed = _addresses_in(messages)
         self.pieces.clear()
         self.skills_used = {

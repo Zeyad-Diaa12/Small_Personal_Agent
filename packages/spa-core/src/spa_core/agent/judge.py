@@ -201,9 +201,9 @@ def with_receipt_warning(run: TaskRun, request: str, answer: str) -> str:
 
 
 def unbacked_claim(run: TaskRun, request: str, answer: str) -> bool:
-    """The answer says something was sent, paid or the like, and no step of this task could
-    have done it: a model said an email was sent after it pressed the button that opens a
-    new one (2026-12-14). Code, not the judging model, which agreed with it."""
+    """The answer says something was sent, paid or the like, and SPA saw no step of this task
+    commit it: a model said an email was sent after it pressed the button that opens a new
+    one (2026-12-14). Code, not the judging model, which agreed with it."""
     steps = run.steps
     if not steps or any(s.commit and s.ok for s in steps):
         return False
@@ -219,21 +219,35 @@ def unbacked_claim(run: TaskRun, request: str, answer: str) -> bool:
     )
 
 
+def may_have_sent(run: TaskRun) -> bool:
+    """Whether a step may have sent something, which SPA can neither confirm nor rule out."""
+    return any(s.may_have_sent for s in run.steps)
+
+
 def with_claim_warning(run: TaskRun, request: str, answer: str) -> str:
-    """Say so first when the answer claims something no step did."""
+    """Say first what SPA saw when the answer claims something SPA saw no step commit. It
+    never says that nothing was sent: what it saw is all it knows."""
     if not unbacked_claim(run, request, answer):
         return answer
     run.doubted = True
-    if _ARABIC.search(request):
+    arabic = bool(_ARABIC.search(request))
+    if may_have_sent(run):
         warning = (
-            "لم يرسل SPA أو يقدّم أو يدفع أي شيء في هذه المهمة، فتحقق قبل الاعتماد على هذا الرد."
+            "لم يتمكن SPA من تأكيد إرسال هذا. تحقق قبل تكرار الأمر."
+            if arabic
+            else "SPA could not confirm that this was sent. Check before doing it again."
+        )
+    elif arabic:
+        warning = (
+            "لم ير SPA أي علامة على إرسال أو تقديم أو دفع أو طلب أي شيء في هذه المهمة، "
+            "فتحقق قبل الاعتماد على هذا الرد أو تكرار الأمر."
         )
     elif operation(request).startswith("create "):
         warning = "SPA found no evidence that the requested change was made."
     else:
         warning = (
-            "SPA did not send, submit, pay or order anything in this task, so check before "
-            "relying on this answer."
+            "SPA saw no sign that anything was sent, submitted, paid or ordered in this task, "
+            "so check before relying on this answer or doing it again."
         )
     return warning + "\n\n" + answer
 
@@ -334,7 +348,12 @@ def finish_hook(
     """
     if asks_user(answer):
         return None
-    if "claim_unbacked" not in fired and unbacked_claim(run, request, answer):
+    # Asking the model to go on is what repeats an action that may already have happened.
+    if (
+        "claim_unbacked" not in fired
+        and not may_have_sent(run)
+        and unbacked_claim(run, request, answer)
+    ):
         return "claim_unbacked", CLAIM_NOTE
     if "observe_pending" not in fired and needs_observation(done, tools):
         return "observe_pending", OBSERVE_NOTE
@@ -365,10 +384,10 @@ RETRY_START = "Check your work before finishing."
 
 
 CLAIM_NOTE = (
-    f"{RETRY_START} No step in this task sent, submitted, paid or ordered anything, so what "
-    "your answer says was done has no evidence. Check the requested service for a receipt. "
-    "Do not repeat an uncertain action. If it was done in an earlier message, or it is not "
-    "done, say exactly that."
+    f"{RETRY_START} SPA saw no sign that anything was sent, submitted, paid or ordered in "
+    "this task, so what your answer says was done has no evidence. Check the requested "
+    "service for a receipt. Do not repeat an uncertain action. If it was done in an earlier "
+    "message, or it is not done, say exactly that."
 )
 
 OBSERVE_NOTE = (

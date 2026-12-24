@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Community hall</title>
+<h1>Community hall</h1>
+
+<!-- What the test server does with each of these is in ``posting_site`` (tests/conftest.py). -->
+<form method="post" action="/submit/refused">
+  <label>Name <input name="name"></label>
+  <button>Hand it in</button>
+</form>
+<form method="post" action="/submit/moved"><button>Hand it over</button></form>
+<form method="post" action="/submit/dropped"><button>Hand it out</button></form>
+</html>

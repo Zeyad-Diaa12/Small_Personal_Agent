@@ -257,6 +257,11 @@ class CircuitBreaker:
             self._probing.add(key)
         return None
 
+    def release(self, key: str) -> None:
+        """Give back the probe slot of a call that proved nothing about the endpoint: the circuit
+        stays half open and the next call may probe."""
+        self._probing.discard(key)
+
     def record_success(self, key: str) -> None:
         self._failures.pop(key, None)
         self._opened_at.pop(key, None)

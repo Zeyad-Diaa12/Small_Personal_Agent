@@ -14,9 +14,9 @@ from spa_core.config import ModelSettings
 from spa_core.runtime import benchmark, devices, llama, profiles, setup
 from spa_core.runtime.benchmark import Candidate, Result
 from spa_core.runtime.devices import Device, best_gpu, parse
-from spa_core.runtime.gguf import GgufInfo
+from spa_core.runtime.gguf import GgufError, GgufInfo
 from spa_core.runtime.hardware import Hardware
-from spa_core.runtime.llama import server_args
+from spa_core.runtime.llama import server_args, server_env
 from spa_core.runtime.sizing import MIB
 
 GIB = 1024 * MIB
@@ -118,6 +118,63 @@ def test_screenshots_stay_small_enough_for_the_graphics_card(
     args = server_args(_binary(tmp_path / "bin", vulkan=vulkan), m, 1)
     assert "--mmproj" in args
     assert ("--image-max-tokens" in args) is capped
+
+
+# ---- old prompts kept in memory (ADR-0074) ---------------------------------------------------
+def _limits(env: dict[str, str]) -> tuple[int, int]:
+    return int(env["LLAMA_ARG_CACHE_RAM"]), int(env["LLAMA_ARG_CTX_CHECKPOINTS"])
+
+
+def test_llama_server_gets_a_limit_that_fits_this_computer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-22: left alone, llama-server kept 8 GB of old prompts, on any computer."""
+    model = tmp_path / "m.gguf"
+    model.touch()
+    monkeypatch.setattr(llama, "read_gguf", lambda p: QWEN_2B)
+    gpu, cpu = _binary(tmp_path / "vk", vulkan=True), _binary(tmp_path / "cpu")
+    m = ModelSettings(alias="m", gguf_path=str(model), context=262144)
+    rooms = {}
+    for ram in (8, 16, 32):
+        monkeypatch.setattr(llama, "total_ram", lambda ram=ram: ram * GIB)
+        rooms[ram], checkpoints = _limits(server_env(gpu, m, "key"))
+        assert 0 < rooms[ram] <= ram * 1024 // 8 and 0 < checkpoints < 32
+        # On the processor the model itself is in system memory, so less is left.
+        assert 0 < _limits(server_env(cpu, m, "key"))[0] <= rooms[ram]
+    assert rooms[8] < rooms[16] <= rooms[32]
+
+
+@pytest.mark.parametrize("failure", [OSError("gone"), GgufError("not a model")])
+def test_an_unreadable_model_file_still_gets_a_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    def fails(path: Path) -> GgufInfo:
+        raise failure
+
+    monkeypatch.setattr(llama, "read_gguf", fails)
+    monkeypatch.setattr(llama, "total_ram", lambda: 0)
+    m = ModelSettings(alias="m", gguf_path=str(tmp_path / "m.gguf"))
+    room, checkpoints = _limits(server_env(_binary(tmp_path / "cpu"), m, "key"))
+    assert 0 < room <= 1024 and checkpoints > 0
+    monkeypatch.setattr(llama, "read_gguf", lambda p: GgufInfo("clip", {}, 1))  # a vision file
+    assert _limits(server_env(_binary(tmp_path / "cpu"), m, "key"))[0] == room
+
+
+def test_the_limits_are_variables_and_the_users_own_win(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older llama-server the user chose stops at a flag it does not know. It ignores a
+    variable. Someone who set llama.cpp's own variable for this computer keeps that value."""
+    binary = _binary(tmp_path / "cpu")
+    m = ModelSettings(alias="m", gguf_path=str(tmp_path / "m.gguf"))
+    monkeypatch.delenv("LLAMA_ARG_CACHE_RAM", raising=False)
+    monkeypatch.setenv("LLAMA_API_KEY", "not this one")
+    env = server_env(binary, m, "key")
+    assert env["LLAMA_API_KEY"] == "key" and "LLAMA_ARG_CACHE_RAM" in env
+    line = " ".join(server_args(binary, m, 1))
+    assert "--cache-ram" not in line and "--ctx-checkpoints" not in line
+    monkeypatch.setenv("LLAMA_ARG_CACHE_RAM", "300")
+    assert server_env(binary, m, "key")["LLAMA_ARG_CACHE_RAM"] == "300"
 
 
 # ---- the speed test --------------------------------------------------------------------------

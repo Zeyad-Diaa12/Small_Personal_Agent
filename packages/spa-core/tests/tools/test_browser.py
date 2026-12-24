@@ -586,3 +586,68 @@ def test_enter_never_sends_a_form_that_has_more_fields(kit, local_site: str) -> 
     booking = tools["browser_open"].run({"url": f"{local_site}/booking.html"})
     assert "browser_fill" not in booking
     assert "Thanks, we got it." not in out
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"fields": None},
+        {"fields": {}},
+        {"fields": "City: Oslo"},
+        {"fields": {"": "Oslo"}},
+        {"fields": {"City": ["Oslo"]}},
+        {"fields": {"City": {"nested": 1}}},
+    ],
+)
+def test_browser_fill_policy_helpers_never_raise_on_unusable_fields(args: dict) -> None:
+    """Empty or malformed fields fail at run time, never inside policy decide()."""
+    from spa_core.policy.engine import decide
+    from spa_core.policy.grants import Grants
+
+    tools = {t.name: t for t in browser_tools(BrowserSession(Path("unused")), list, list)}
+    fill = tools["browser_fill"]
+    assert fill.typed(args) == ""
+    assert fill.sends(args) is True
+    assert fill.sends_off(args) is True
+    assert fill.pays(args) is False
+    assert fill.commits(args) is None
+    decision = decide(
+        fill,
+        args,
+        allowed_folders=[],
+        overrides={},
+        grants=Grants(),
+        mode="auto",
+        tainted=True,
+        private=True,
+    )
+    assert decision.action == "ask"
+    with pytest.raises(ToolFailed):
+        fill.run(args)
+
+
+def test_browser_open_and_element_policy_helpers_handle_malformed_input() -> None:
+    """Malformed URLs and non-finite element numbers never raise inside policy helpers."""
+    from spa_core.integrations.browser import reader
+    from spa_core.tools.builtin.browser.runner import BrowserRunner
+
+    session = BrowserSession(Path("unused"))
+    tools = {t.name: t for t in browser_tools(session, list, list)}
+    bad_open = {"url": "http://[bad"}
+    assert tools["browser_open"].sends_to(bad_open) is None
+    assert tools["browser_open"].private(bad_open) is False
+
+    runner = BrowserRunner(session, list, list, lambda: Path("unused"), lambda e: None)
+    runner.current = reader.PageView(
+        url="https://example.org/form",
+        title="Form",
+        text="",
+        elements=[reader.Element(1, "textbox", "City", "t1", "", "")],
+        frame_urls=[],
+        payment_fields=False,
+        epoch="1",
+        next_n=2,
+    )
+    assert runner.element(float("inf")) is None
+    assert runner.click_kind({"n": float("inf")}) is None

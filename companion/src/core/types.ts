@@ -30,6 +30,8 @@ export interface Approval {
   /** The one app a "task" answer covers (typing into it, ADR-0027 note). */
   for_app?: string;
   for_site?: string;
+  /** The one folder a "task" read answer covers (ADR-0073). */
+  for_folder?: string;
   /** The "task" answer covers working in ``for_app`` with every computer-use tool (ADR-0066). */
   app_session?: boolean;
   data_egress?: string | null;
@@ -477,10 +479,11 @@ export interface CompanionPrefs {
   open_chat_on_approval?: boolean;
 }
 
-/** Partial typed view of newer top-level settings fields (ADR-0056, ADR-0058, ADR-0059, ADR-0060). */
+/** Partial typed view of newer top-level settings fields (ADR-0056, ADR-0058, ADR-0059, ADR-0060, ADR-0073). */
 export interface ControlSettingsFields {
   effort_mode?: EffortMode;
   idle_unload_minutes?: number;
+  log_days?: number;
   proactivity_level?: ProactivityLevel;
   quiet_hours_enabled?: boolean;
   quiet_hours_start?: string;

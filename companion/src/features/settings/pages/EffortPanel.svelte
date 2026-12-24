@@ -12,8 +12,8 @@
   const s = $derived(store.s);
 
   const EFFORT_MODES: [EffortMode, string, string][] = [
-    ["off", "Off", "Fastest replies. Never escalates into deeper thinking."],
-    ["auto", "Auto", "Starts fast and steps up to deep thinking only when a task hits a snag or verification fails."],
+    ["off", "Off", "Fastest replies. Never thinks deeper and never switches models."],
+    ["auto", "Auto", "No deeper thinking yet. When a task keeps failing, SPA can finish it with a stronger model you have already downloaded."],
     ["always", "Always", "Uses deeper thinking on every step. Slower, sometimes more thorough."],
   ];
 
@@ -68,7 +68,7 @@
 <section class="panel">
   <h2><Icon name="bolt" size={14} /> Adaptive thinking effort</h2>
   <p class="note top">
-    Code — not the model — decides per step when to spend extra thinking budget. Real failures raise effort; verified steps bring it back down.
+    Deeper thinking can help on hard tasks but makes every step slower. Auto will raise it only where it was measured to help, and no model has been measured yet.
   </p>
   <div class="field stack">
     <div class="lbl">

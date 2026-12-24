@@ -1,4 +1,4 @@
-"""Per-tool user approval overrides in Settings (ADR-0051)."""
+"""Per-tool user approval overrides in Settings (ADR-0051, ADR-0073)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ from spa_core.tools.base import Tool
 from spa_model import ToolSpec
 
 
-def test_never_ask_allows_destructive_cua_code_and_payment_tools(
+def test_never_ask_covers_recoverable_deletes_and_clicks_but_not_code_or_payments(
     check, tools, tmp_path: Path
 ) -> None:
     target = tmp_path / "note.txt"
     target.write_text("old", encoding="utf-8")
 
-    # Destructive file delete
+    # A delete the Recycle Bin can undo, in a clean chat
     d_del = check(
         tools["delete_file"],
         {"path": str(target)},
@@ -25,15 +25,14 @@ def test_never_ask_allows_destructive_cua_code_and_payment_tools(
     assert d_del.action == "allow"
     assert d_del.rule == "decide_user_tool_approval"
 
-    # Code execution
+    # Running code asks under every setting
     d_cmd = check(
         tools["run_command"],
         {"command": "echo hi"},
         allowed=[tmp_path],
         tool_approvals={"run_command": "never"},
     )
-    assert d_cmd.action == "allow"
-    assert d_cmd.rule == "decide_user_tool_approval"
+    assert (d_cmd.action, d_cmd.rule) == ("ask", "ask_code_execution")
 
     # Computer-use (CUA) tool
     cua_click = Tool(
@@ -48,7 +47,7 @@ def test_never_ask_allows_destructive_cua_code_and_payment_tools(
     assert d_cua.action == "allow"
     assert d_cua.rule == "decide_user_tool_approval"
 
-    # Payment tool
+    # So does paying
     pay = Tool(
         spec=ToolSpec("shop__pay", "Pay", {"type": "object", "properties": {}}),
         risk="sensitive",
@@ -56,8 +55,7 @@ def test_never_ask_allows_destructive_cua_code_and_payment_tools(
         side_effects=("money",),
     )
     d_pay = check(pay, {}, tool_approvals={pay.permission_key: "never"})
-    assert d_pay.action == "allow"
-    assert d_pay.rule == "decide_user_tool_approval"
+    assert (d_pay.action, d_pay.rule) == ("ask", "ask_payments")
 
 
 def test_never_ask_keeps_hard_denies_and_taint_guards_active(check, tools) -> None:

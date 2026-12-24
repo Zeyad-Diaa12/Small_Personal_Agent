@@ -1,6 +1,6 @@
 # ADR-0052: In-app updates from the public Releases page
 
-- **Status:** Accepted
+- **Status:** Accepted; amended on 2026-12-22 (the signing job, see the note at the end)
 - **Date:** 2026-12-07
 - **Deciders:** project owner
 - **Related:** builds out [ADR-0020](0020-packaging-distribution.md) item 4 (updates);
@@ -80,3 +80,11 @@ Options considered for where the update information lives:
 - SPA's first automatic network request goes to github.com. It is visible and can be turned off.
 - Revisit when releases are signed with a code-signing certificate, or when SPA ships on macOS
   or Linux (the feed gains their platforms).
+
+## Note, 2026-12-22: the key stays out of the build
+
+The release workflow signs in its own job, `sign-update`, after the build and the smoke test. The
+job that installs packages and builds the app never sees the updater key. The signing job runs in
+the GitHub environment `release-signing`. The maintainer creates that environment, limits it to tags
+matching `v*`, moves both secrets there and deletes the repository copies. Until then the workflow
+still finds the repository secrets, so releases keep working.

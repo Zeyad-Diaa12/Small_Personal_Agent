@@ -28,8 +28,8 @@ def describe_opened_dialog(
         return ""
     hwnd, title = waiting
     set_last((pid, hwnd))
-    if private_windows.private_reason(pid, hwnd):
-        return "A private window opened (a sign-in or password prompt). Tell the user."
+    if reason := private_windows.private_reason(pid, hwnd):
+        return f"A window opened that SPA does not read or control: {reason}. Tell the user."
     return (
         f"It opened the window '{title}' (window_id {hwnd}), which waits for an answer. "
         "Read it with get_window_state and answer it there."
@@ -48,8 +48,8 @@ def describe_waiting_window(
         return "Its window does not answer right now. Wait a moment, then read it again."
     hwnd, title = others[0]
     set_last((pid, hwnd))
-    if private_windows.private_reason(pid, hwnd):
-        return "A private window opened (a sign-in or password prompt). Tell the user."
+    if reason := private_windows.private_reason(pid, hwnd):
+        return f"A window opened that SPA does not read or control: {reason}. Tell the user."
     shown = [f"- {c.describe()}" for c in win32_ui.controls(hwnd)]
     head = (
         f"The window '{title}' (window_id {hwnd}) is open and waiting. Its controls cannot "

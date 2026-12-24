@@ -150,4 +150,5 @@ class Pieces:
                 int(a["ref"]), int(a.get("start") or 0), size, str(a.get("find") or "")
             ),
             companion_state="thinking",
+            repeats=True,
         )
