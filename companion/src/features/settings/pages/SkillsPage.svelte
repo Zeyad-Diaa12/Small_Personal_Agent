@@ -73,6 +73,7 @@ Steps for SPA to follow, in your own words.
   let checking = $state<SkillDetail | null>(null);
   let checkBusy = $state(false);
   let checkError = $state("");
+  let checkRefusedCount = $state(0);
 
   let routineForSkill = $state("");
   let routineFolder = $state("");
@@ -159,6 +160,7 @@ Steps for SPA to follow, in your own words.
     if (editing) return;
     error = "";
     checkError = "";
+    checkRefusedCount = 0;
     try {
       const got = (await core.request("skills.get", { name })) as SkillDetail;
       checking = got;
@@ -186,7 +188,8 @@ Steps for SPA to follow, in your own words.
         } catch {
           checking = null;
         }
-        checkError = msg;
+        checkError = `${msg} This is the new version below.`;
+        checkRefusedCount += 1;
         scheduleReload("skills");
       } else if (checking && checking.name === name) {
         checkError = msg;
@@ -323,6 +326,7 @@ Steps for SPA to follow, in your own words.
       const got = (await core.request("skills.import", { path: importPath.trim() })) as SkillDetail;
       importPath = "";
       // Open Check and trust immediately using the exact snapshot returned by skills.import.
+      checkRefusedCount = 0;
       checking = got;
       store.flash(`Imported ${got.name}: check it to trust it`);
       scheduleReload("skills");
@@ -514,10 +518,12 @@ Steps for SPA to follow, in your own words.
     folderPath={checkFolderPath}
     busy={checkBusy}
     error={checkError}
+    refusedCount={checkRefusedCount}
     onTrust={(name, digest, on) => void submitTrust(name, digest, on)}
     onClose={() => {
       checking = null;
       checkError = "";
+      checkRefusedCount = 0;
     }}
   />
 {/if}

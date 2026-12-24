@@ -2,7 +2,7 @@
   // "Check and trust" view for imported skills (ADR-0079).
   // Shows the exact text and file list returned by one `skills.get` / `skills.import` response.
   // "I trust this skill" sends that exact response's `digest` — never a freshly re-fetched one.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import Icon from "../../../../ui/Icon.svelte";
   import {
     canTrustSkill,
@@ -23,6 +23,7 @@
     folderPath = "",
     busy = false,
     error = "",
+    refusedCount = 0,
     onTrust,
     onClose,
   }: {
@@ -31,12 +32,15 @@
     folderPath?: string;
     busy?: boolean;
     error?: string;
+    refusedCount?: number;
     onTrust: (name: string, digest: string, on: boolean) => void;
     onClose: () => void;
   } = $props();
 
   let headingEl = $state<HTMLElement | null>(null);
+  let docEl = $state<HTMLElement | null>(null);
   let errorEl = $state<HTMLElement | null>(null);
+  let lastHandledRefusal = 0;
 
   const imported = $derived(isImportedSkill(skill, trustMarks));
   const trusted = $derived(isTrustedSkill(skill, trustMarks));
@@ -48,7 +52,13 @@
   const displayName = $derived(sanitizeSingleLine(skill.name, 100));
 
   $effect(() => {
-    if (error && errorEl) {
+    if (refusedCount > lastHandledRefusal) {
+      lastHandledRefusal = refusedCount;
+      void tick().then(() => {
+        if (docEl) docEl.scrollTop = 0;
+        headingEl?.focus();
+      });
+    } else if (error && refusedCount === 0 && errorEl) {
       errorEl.scrollIntoView({ block: "nearest" });
     }
   });
@@ -77,7 +87,11 @@
       <div class="chips">
         <span class="chip" class:dark={imported}>{imported ? "imported" : "yours"}</span>
         {#if imported}
-          {#if changedSince}
+          {#if error && refusedCount > 0}
+    <p class="note err action-err" role="alert">{error}</p>
+  {/if}
+
+  {#if changedSince}
             <span class="chip warn">Changed since you trusted it</span>
           {:else if trusted}
             <span class="chip ok">Trusted</span>
@@ -91,6 +105,10 @@
       </div>
     </div>
   </div>
+
+  {#if error && refusedCount > 0}
+    <p class="note err action-err" role="alert">{error}</p>
+  {/if}
 
   {#if changedSince}
     <p class="note warn">
@@ -162,7 +180,7 @@
           : `${sanitized.hiddenCount} hidden control or direction characters are shown as [U+XXXX].`}
       </p>
     {/if}
-    <pre class="doc" aria-label="Full SKILL.md plain text" dir="auto">{sanitized.text}</pre>
+    <pre class="doc" aria-label="Full SKILL.md plain text" dir="auto" bind:this={docEl}>{sanitized.text}</pre>
   </div>
 
   <div class="files-block">
@@ -187,7 +205,7 @@
     {/if}
   </div>
 
-  {#if error}
+  {#if error && refusedCount === 0}
     <p class="note err action-err" role="alert" bind:this={errorEl}>{error}</p>
   {/if}
 
