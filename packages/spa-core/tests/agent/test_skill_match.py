@@ -80,6 +80,16 @@ def test_a_whole_phrase_counts_more_than_the_words() -> None:
     assert suggest("write it up: the garden notes", skills)[0].name == "minutes"
 
 
+def test_a_phrase_missing_its_asking_word_helps_only_the_skill_named_for_the_rest() -> None:
+    skills = [
+        _skill("invoice-maker", "Bill for work, with tax.", "make an invoice"),
+        _skill("meeting-notes", "Minutes of a meeting.", "write the minutes"),
+        _skill("tax-guide", "Explain tax on a meeting of the board."),
+    ]
+    assert suggest("I need an invoice with tax", skills)[0].name == "invoice-maker"
+    assert suggest("the meeting is at three, remind me ten minutes before", skills) == []
+
+
 def test_at_most_two_and_the_second_only_when_close() -> None:
     alike = [_skill(f"oak-survey-{i}", "Count the oak trees in a survey.") for i in range(3)]
     got = suggest("survey the oak trees", alike)

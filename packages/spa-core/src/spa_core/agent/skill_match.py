@@ -121,9 +121,14 @@ def _score(
         elif len(key) > 1 and heard.issuperset(key):
             phrase_score, whole = max(phrase_score, LOOSE * weight + longer), True
         else:
-            # "Make an invoice" still says something of "I need an invoice".
+            # "Make an invoice" still says something of "I need an invoice", when what is left of
+            # the phrase is what the skill is named for.
             subject = [w for w in key if w not in _ASKING]
-            if subject and len(subject) < len(key) and heard.issuperset(subject):
+            if (
+                0 < len(subject) < len(key)
+                and profile.name.issuperset(subject)
+                and (heard.issuperset(subject))
+            ):
                 hint = max(hint, LONGER * max(rare.get(w, 1.0) for w in subject))
     agreed = (heard & profile.words) - _ASKING
     if not whole and len(agreed) < 2:

@@ -8,7 +8,8 @@ Application-level domain services extracted from the composition root (`app.py`,
   server's credentials with the verified set and rejects intervening edits or sign-outs.
   If saving settings fails, the secret store restores its previous contents. Existing
   read grants are revoked only after a successful save.
-- `skill_service.py` — user-managed skill CRUD, import, and enable/disable sync.
+- `skill_service.py` — user-managed skill CRUD, import, enable/disable sync, and the user's
+  trust in an imported skill's exact files (`skills.trust`, ADR-0079).
 - `browser_service.py` — SPA browser status, sign-in windows, data clearing, and site rate-limiting.
 - `watch_service.py` — proactive watches (ADR-0060): one scheduler thread (never with proactivity
   off), Tier 1 checks, the inbox, dry runs with an egress preview, and the kill switch.
