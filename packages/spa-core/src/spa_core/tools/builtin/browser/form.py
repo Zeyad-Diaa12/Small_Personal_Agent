@@ -103,6 +103,8 @@ class FieldResult:
 @dataclass
 class _CheckRecord:
     index: int
+    label: str
+    by_number: bool
     el: Element
     expected: str
     input_type: str
@@ -324,7 +326,7 @@ def _fail_summary(
     if done:
         parts.append(
             "Already filled in and checked, do not repeat these:\n"
-            + "\n".join(f"- {shield(r.label)}: {shield(r.detail)}" for r in done)
+            + "\n".join(f"- {r.label}" for r in done)
         )
     if not_tried:
         parts.append("Not tried yet: " + ", ".join(f"'{shield(n)}'" for n in not_tried) + ".")
@@ -333,6 +335,20 @@ def _fail_summary(
         "\n".join(parts),
         kind=_summary_kind(results, stopped_by_change, dialog_failed=dialog_failed),
         target=target,
+    )
+
+
+def _new_page_result(
+    b: BrowserRunner,
+    results: list[FieldResult],
+    total: int,
+    *,
+    checked: bool = True,
+) -> str:
+    b.unconfirmed_fields.clear()
+    verb = "Filled in and checked" if checked else "Filled in"
+    return f"{verb} {len(results)} of {total} fields (a new page loaded):\n" + "\n".join(
+        r.line() for r in results
     )
 
 
@@ -363,10 +379,32 @@ def _blur_and_recheck(
         return True, []
     if len(b.notes) > notes_start:
         return False, list(b.notes[notes_start:])
+    fresh_view: PageView | None = None
     for rec in records:
+        target: Locator | None = None
+        rebound = False
         try:
             target = b.locate_target(page, {"n": rec.el.n})
-        except (StaleRead, Error):
+        except StaleRead:
+            rebound = True
+            if not rec.by_number:
+                if fresh_view is None:
+                    fresh_view = form_lists.read_view(b, page)
+                cand, _, _, _ = lookup(fresh_view, rec.label)
+                if cand is not None and cand.role == rec.el.role:
+                    try:
+                        target = b.locate_target(page, {"n": cand.n})
+                    except (StaleRead, Error):
+                        target = None
+            if target is None:
+                results[rec.index] = FieldResult(
+                    rec.label,
+                    "refused",
+                    "the page cleared or replaced this field after a later one was filled",
+                    "VERIFICATION_FAILED",
+                )
+                continue
+        except Error:
             continue
         try:
             invalid, v_reason = _validation(target)
@@ -380,7 +418,11 @@ def _blur_and_recheck(
                     or ""
                 )
                 ok = form_values.flat(now_label) == form_values.flat(rec.expected) and not invalid
-                bad_detail = v_reason or f"after leaving it shows {now_label[:120]!r}"
+                bad_detail = v_reason or (
+                    "the page cleared or replaced this field after a later one was filled"
+                    if rebound
+                    else f"after leaving it shows {now_label[:120]!r}"
+                )
             else:
                 held = str(target.evaluate(HELD, timeout=CHECK_MS) or "")
                 matches = form_values.values_match(
@@ -390,10 +432,14 @@ def _blur_and_recheck(
                     is_phone=rec.is_phone,
                 )
                 ok = matches and not invalid
-                bad_detail = v_reason or f"after leaving it shows {held[:120]!r}"
+                bad_detail = v_reason or (
+                    "the page cleared or replaced this field after a later one was filled"
+                    if rebound
+                    else f"after leaving it shows {held[:120]!r}"
+                )
             if not ok:
                 results[rec.index] = FieldResult(
-                    rec.el.name or results[rec.index].label,
+                    rec.label,
                     "refused",
                     bad_detail,
                     "VERIFICATION_FAILED",
@@ -466,7 +512,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                     )
                 )
                 continue
-            status, detail, rec = _one(b, page, el, target, text, len(results))
+            status, detail, rec = _one(b, page, label, by_number, el, target, text, len(results))
             results.append(FieldResult(label, status, detail))
             if rec is not None:
                 records.append(rec)
@@ -479,12 +525,12 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                 if idx + 1 == len(keys) and all(
                     r.status in ("filled", "already right") for r in results
                 ):
-                    results.append(FieldResult(label, "filled", "a new page loaded"))
-                    b.unconfirmed_fields.clear()
-                    return (
-                        f"Filled in and checked {len(results)} of {len(texts)} fields "
-                        "(a new page loaded):\n" + "\n".join(r.line() for r in results)
+                    results.append(
+                        FieldResult(
+                            label, "filled", "a new page loaded before this field could be checked"
+                        )
                     )
+                    return _new_page_result(b, results, len(texts), checked=False)
                 raise _fail_summary(
                     results,
                     keys[idx + 1 :],
@@ -516,12 +562,12 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                         reason="a new page loaded",
                     ) from exc
                 if all(r.status in ("filled", "already right") for r in results):
-                    results.append(FieldResult(label, "filled", "a new page loaded"))
-                    b.unconfirmed_fields.clear()
-                    return (
-                        f"Filled in and checked {len(results)} of {len(texts)} fields "
-                        "(a new page loaded):\n" + "\n".join(r.line() for r in results)
+                    results.append(
+                        FieldResult(
+                            label, "filled", "a new page loaded before this field could be checked"
+                        )
                     )
+                    return _new_page_result(b, results, len(texts), checked=False)
                 break
             results.append(FieldResult(label, "refused", _human_error(exc), "VERIFICATION_FAILED"))
 
@@ -535,11 +581,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
                     reason="a new page loaded",
                 )
             if all(r.status in ("filled", "already right") for r in results):
-                b.unconfirmed_fields.clear()
-                return (
-                    f"Filled in and checked {len(results)} of {len(texts)} fields "
-                    "(a new page loaded):\n" + "\n".join(r.line() for r in results)
-                )
+                return _new_page_result(b, results, len(texts), checked=True)
             raise _fail_summary(
                 results,
                 [],
@@ -570,11 +612,7 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
         raise _fail_summary(results, [], page_url=page.url, stopped_by_change=False)
 
     if new_page:
-        b.unconfirmed_fields.clear()
-        return (
-            f"Filled in and checked {len(results)} of {len(texts)} fields (a new page loaded):\n"
-            + "\n".join(r.line() for r in results)
-        )
+        return _new_page_result(b, results, len(texts), checked=True)
     if b.current is not None:
         # What changed is told against the page before the first field; numbers stay used up.
         b.views[id(page)] = replace(before_view, next_n=b.current.next_n)
@@ -586,6 +624,8 @@ def fill(b: BrowserRunner, page: Page, texts: dict[str, str]) -> str:
 def _one(
     b: BrowserRunner,
     page: Page,
+    label: str,
+    by_number: bool,
     el: Element,
     target: Locator,
     text: str,
@@ -598,7 +638,9 @@ def _one(
         want = answer in YES
         already = bool(target.evaluate(IS_CHECKED, timeout=CHECK_MS))
         if already == want:
-            rec = _CheckRecord(result_index, el, "", "", False, "ticked", want_checked=want)
+            rec = _CheckRecord(
+                result_index, label, by_number, el, "", "", False, "ticked", want_checked=want
+            )
             return "already right", "is checked" if want else "is not checked", rec
         if el.role == "radio" and not want:
             raise Stop(
@@ -614,11 +656,13 @@ def _one(
         now = bool(target.evaluate(IS_CHECKED, timeout=CHECK_MS))
         if now != want:
             raise Stop("the toggle did not keep the new state.", kind="VERIFICATION_FAILED")
-        rec = _CheckRecord(result_index, el, "", "", False, "ticked", want_checked=want)
+        rec = _CheckRecord(
+            result_index, label, by_number, el, "", "", False, "ticked", want_checked=want
+        )
         return "filled", "is checked" if want else "is not checked", rec
 
     if target.evaluate(IS_SELECT, timeout=CHECK_MS):
-        return _select(target, el, text, result_index)
+        return _select(target, label, by_number, el, text, result_index)
 
     input_type = el.input_type or str(
         target.evaluate(
@@ -659,22 +703,32 @@ def _one(
             if not open_items:
                 invalid, _ = _validation(target)
                 if not invalid:
-                    rec = _CheckRecord(result_index, el, value, input_type, is_phone, "text")
+                    rec = _CheckRecord(
+                        result_index, label, by_number, el, value, input_type, is_phone, "text"
+                    )
                     return "already right", f"already holds {held_before[:120]!r}", rec
             else:
                 picked = _pick_from_items(b, page, el, target, value, open_items, open_handle)
                 if picked:
-                    b.unconfirmed_fields.discard(el.token)
-                    rec = _CheckRecord(result_index, el, picked[1], input_type, is_phone, "choice")
+                    b.unconfirmed_fields.pop(el.token, None)
+                    rec = _CheckRecord(
+                        result_index,
+                        label,
+                        by_number,
+                        el,
+                        picked[1],
+                        input_type,
+                        is_phone,
+                        "choice",
+                    )
                     return "filled", picked[0], rec
         finally:
             if open_handle is not None:
                 open_handle.dispose()
 
-    before_handle = form_lists.snapshot_lists(target) if check_lists else None
+    before_handle: JSHandle | None = None
     try:
         if unconfirmed and held_before and form_values.flat(held_before) == form_values.flat(value):
-            # Re-fire input on an already-typed unconfirmed field so its list opens again.
             open_items, open_handle, _, _ = form_lists.find_offers(
                 page, target, None, is_aria=is_aria, wait_for_plain=False
             )
@@ -682,9 +736,16 @@ def _one(
                 try:
                     picked = _pick_from_items(b, page, el, target, value, open_items, open_handle)
                     if picked:
-                        b.unconfirmed_fields.discard(el.token)
+                        b.unconfirmed_fields.pop(el.token, None)
                         rec = _CheckRecord(
-                            result_index, el, picked[1], input_type, is_phone, "choice"
+                            result_index,
+                            label,
+                            by_number,
+                            el,
+                            picked[1],
+                            input_type,
+                            is_phone,
+                            "choice",
                         )
                         return "filled", picked[0], rec
                 finally:
@@ -692,7 +753,10 @@ def _one(
                         open_handle.dispose()
             elif open_handle is not None:
                 open_handle.dispose()
+            # Clear first, then capture the snapshot so pre-existing buttons never count as a list.
             target.fill("", timeout=TIMEOUT_MS)
+        if check_lists:
+            before_handle = form_lists.snapshot_lists(target)
         target.fill(value, timeout=TIMEOUT_MS)
         if check_lists:
             if is_search:
@@ -703,12 +767,16 @@ def _one(
                     handle.dispose()
                 held_search = str(target.evaluate(HELD, timeout=CHECK_MS) or "")
                 suffix = "; suggestions are open" if items else ""
-                rec = _CheckRecord(result_index, el, value, input_type, is_phone, "text")
+                rec = _CheckRecord(
+                    result_index, label, by_number, el, value, input_type, is_phone, "text"
+                )
                 return "filled", f"now holds {held_search[:120]!r}{suffix}", rec
             picked = _offered(b, page, el, target, value, before_handle, is_aria=is_aria)
             if picked:
-                b.unconfirmed_fields.discard(el.token)
-                rec = _CheckRecord(result_index, el, picked[1], input_type, is_phone, "choice")
+                b.unconfirmed_fields.pop(el.token, None)
+                rec = _CheckRecord(
+                    result_index, label, by_number, el, picked[1], input_type, is_phone, "choice"
+                )
                 return "filled", picked[0], rec
     finally:
         if before_handle is not None:
@@ -725,12 +793,17 @@ def _one(
         raise Stop(reason, kind="VERIFICATION_FAILED")
     if invalid:
         raise Stop("the page marked this field invalid.", kind="VERIFICATION_FAILED")
-    rec = _CheckRecord(result_index, el, value, input_type, is_phone, "text")
+    rec = _CheckRecord(result_index, label, by_number, el, value, input_type, is_phone, "text")
     return "filled", f"now holds {held[:120]!r}", rec
 
 
 def _select(
-    target: Locator, el: Element, text: str, result_index: int
+    target: Locator,
+    label: str,
+    by_number: bool,
+    el: Element,
+    text: str,
+    result_index: int,
 ) -> tuple[str, str, _CheckRecord]:
     offered = [str(t).strip() for t in target.locator("option").all_inner_texts()]
     same = [t for t in offered if form_values.flat(t) == form_values.flat(text)]
@@ -741,7 +814,7 @@ def _select(
         )
     current = str(target.evaluate("e => e.selectedOptions[0]?.label || ''", timeout=CHECK_MS) or "")
     if form_values.flat(current) == form_values.flat(same[0]):
-        rec = _CheckRecord(result_index, el, same[0], "", False, "select")
+        rec = _CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
         return "already right", f"already holds {same[0]!r}", rec
     target.select_option(label=same[0], timeout=TIMEOUT_MS)
     if target.evaluate("e => e.selectedOptions[0]?.label", timeout=CHECK_MS) != same[0]:
@@ -749,7 +822,7 @@ def _select(
             "the selected option did not stick. Check the field before continuing.",
             kind="VERIFICATION_FAILED",
         )
-    rec = _CheckRecord(result_index, el, same[0], "", False, "select")
+    rec = _CheckRecord(result_index, label, by_number, el, same[0], "", False, "select")
     return "filled", f"now holds {same[0]!r}", rec
 
 
@@ -819,7 +892,10 @@ def _pick_from_items(
                             e.token in disabled and e.role == "button" and not e.off
                             for e in current.all_elements
                         )
-                    if selected or (closed and (held != before_held or enabled or hidden_changed)):
+                    if selected or (
+                        closed
+                        and (not disabled or held != before_held or enabled or hidden_changed)
+                    ):
                         return f"chose {chosen_text!r}", chosen_text
             raise Stop(
                 "choice not confirmed. Check this field before proceeding. Do not submit.",
@@ -828,8 +904,8 @@ def _pick_from_items(
         finally:
             option_handle.dispose()
 
-    b.unconfirmed_fields.add(el.token)
-    listed = form_lists.offer_choices(b, page, items, handle, owner=el)
+    listed, offered_tokens = form_lists.offer_choices(b, page, items, handle, owner=el)
+    b.unconfirmed_fields[el.token] = offered_tokens
     raise Stop(
         f"typed, but not chosen; this field does not count yet. Click the right one of:\n{listed}",
         kind="NEEDS_SELECTION",
@@ -854,7 +930,7 @@ def _offered(
     try:
         if not items:
             if aria_owned or expanded:
-                b.unconfirmed_fields.add(el.token)
+                b.unconfirmed_fields.setdefault(el.token, set())
                 raise Stop(
                     "text entered, but no matching choice appeared. "
                     "Check the list before proceeding.",

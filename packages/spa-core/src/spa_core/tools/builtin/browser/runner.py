@@ -194,7 +194,8 @@ class BrowserRunner:
         self.notes: list[str] = []
         self.accept_next_dialog = False
         self.last_dismissed = ""
-        self.unconfirmed_fields: set[str] = set()
+        # Maps field token -> offered suggestion tokens waiting for a click.
+        self.unconfirmed_fields: dict[str, set[str]] = {}
         self.last_unconfirmed_list: tuple[str, str] | None = None
         self._hooked: set[int] = set()
         self._watch = PressWatch()

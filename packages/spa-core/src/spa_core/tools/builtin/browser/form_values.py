@@ -52,6 +52,8 @@ def normalize_digits(raw: str) -> str:
             out.append(".")
         elif ch == "\u066c":
             out.append(",")
+        elif ch == "\u2212":
+            out.append("-")
         elif ch.isdecimal() and not ch.isascii():
             out.append(str(unicodedata.decimal(ch)))
         else:
@@ -217,11 +219,23 @@ def _same_number(a: str, b: str) -> bool:
         return False
 
 
+def _spacing_key(text: str) -> tuple[bool, str]:
+    """Strip spaces, hyphens and brackets while keeping any leading minus sign."""
+    s = text.strip()
+    if s.startswith("\u2212"):
+        s = "-" + s[1:]
+    neg = s.startswith("-")
+    if neg:
+        s = s[1:]
+    return neg, _SPACING_PUNCT.sub("", s).casefold()
+
+
 def values_match(input_type: str, held: str, expected: str, *, is_phone: bool = False) -> bool:
     """Compare what the page holds against what we intended to put in.
 
     Digit-only comparison applies only to phone fields. On other fields, spaces, hyphens and
-    brackets may differ, and a point or comma may differ only when both parse as the same number.
+    brackets may differ (preserving a leading minus sign), and a point or comma may differ only
+    when both parse as the same number.
     """
     h = held.strip()
     e = expected.strip()
@@ -246,6 +260,6 @@ def values_match(input_type: str, held: str, expected: str, *, is_phone: bool = 
         return hp is not None and ep is not None and hp[1] == ep[1] and (not ep[0] or hp[0])
     if flat(h) == flat(e):
         return True
-    if _SPACING_PUNCT.sub("", h).casefold() == _SPACING_PUNCT.sub("", e).casefold():
+    if _spacing_key(h) == _spacing_key(e):
         return True
     return _same_number(h, e)

@@ -133,6 +133,17 @@ class PageView:
             self._by_n = {e.n: e for e in (self.all_elements or self.elements)}
         return self._by_n.get(n)
 
+    def add_element(self, el: Element) -> None:
+        """Append a newly tagged element (such as an unnumbered suggestion item) to this view."""
+        if not self._by_n:
+            self._by_n = {e.n: e for e in (self.all_elements or self.elements)}
+        self.all_elements.append(el)
+        self.elements.append(el)
+        self.total_controls = len(self.all_elements)
+        self._by_n[el.n] = el
+        if el.n >= self.next_n:
+            self.next_n = el.n + 1
+
 
 def _rank_key(meta: dict[str, Any], frame_index: int) -> tuple[int, int, int, int, int, int, int]:
     tier = int(meta.get("tier", 2))

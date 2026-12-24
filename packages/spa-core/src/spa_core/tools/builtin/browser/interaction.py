@@ -222,6 +222,10 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                 target.click(timeout=ACT_TIMEOUT_MS)
 
         out = b.run(press)
+        if el.token:
+            for field_tok, offered in list(b.unconfirmed_fields.items()):
+                if el.token in offered:
+                    b.unconfirmed_fields.pop(field_tok, None)
         if commit := a.get("_commit"):
             return _finish_browser_commit(out, before, b.current, el, str(commit))
         return out
@@ -248,8 +252,10 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                 raise ToolFailed(err, kind="INVALID_ARGS", target=el.name)
             is_search = bool(target.evaluate(form_lists.IS_SEARCH_FIELD))
             is_aria = bool(target.evaluate(form_lists.IS_ARIA_COMBO))
+            skip_lists_for_submit = is_search and bool(a.get("submit"))
             check_lists = (
                 bool(value.strip())
+                and not skip_lists_for_submit
                 and el.role != "spinbutton"
                 and input_type not in form_lists.NO_LIST_TYPES
                 and target.evaluate("e => e.tagName !== 'TEXTAREA'")
@@ -258,6 +264,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             offer_handle = None
             items: list[dict[str, Any]] = []
             listed = ""
+            offered_tokens: set[str] = set()
             try:
                 with covered(b, target, el.name):
                     target.fill(value, timeout=ACT_TIMEOUT_MS)
@@ -273,7 +280,9 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                         page, target, before_handle, is_aria=is_aria, wait_for_plain=True
                     )
                     if items and not is_search:
-                        listed = form_lists.offer_choices(b, page, items, offer_handle, owner=el)
+                        listed, offered_tokens = form_lists.offer_choices(
+                            b, page, items, offer_handle, owner=el
+                        )
             finally:
                 if before_handle is not None:
                     before_handle.dispose()
@@ -286,11 +295,11 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
                 allow_repeat = bool(a.get("submit")) and not others and not a.get("_commit")
                 if allow_repeat and b.last_unconfirmed_list == key:
                     b.last_unconfirmed_list = None
-                    b.unconfirmed_fields.discard(el.token)
+                    b.unconfirmed_fields.pop(el.token, None)
                     b.pressing(page)
                     target.press("Enter")
                     return None
-                b.unconfirmed_fields.add(el.token)
+                b.unconfirmed_fields[el.token] = offered_tokens
                 b.last_unconfirmed_list = key if allow_repeat else None
                 tail = ""
                 if a.get("submit"):
@@ -316,7 +325,7 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
 
             b.last_unconfirmed_list = None
             if not is_search:
-                b.unconfirmed_fields.discard(el.token)
+                b.unconfirmed_fields.pop(el.token, None)
             if not a.get("submit"):
                 if items and is_search:
                     return "Suggestions are open."

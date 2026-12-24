@@ -283,16 +283,11 @@ FIND_OFFERS = """(target, before) => {
         if (!sib && !wrap && !floatNear) continue;
         if (!isAriaList && !changed) {
             if (hasBefore) continue;
-            // Without a before snapshot, require interactive suggestion items.
-            const rawEls = extractItems(c);
-            const interactive = rawEls.some(el => {
-                const st = getComputedStyle(el);
-                const r = (el.getAttribute('role') || '').toLowerCase();
-                return r === 'option' || r === 'menuitem' || st.cursor === 'pointer' ||
-                    el.hasAttribute('onclick') || el.tagName.toLowerCase() === 'button';
-            });
-            if (!interactive) continue;
+            // Without a before snapshot, only a list the field owns or an ARIA list while
+            // aria-expanded="true" counts; never treat adjacent buttons as a suggestion list.
+            continue;
         }
+        if (!hasBefore && !(isAriaList && expanded)) continue;
         if (floatNear && !sib && !wrap && !changed) continue;
         const els = extractItems(c);
         if (!els.length) continue;
@@ -340,7 +335,7 @@ def find_offers(
     expanded = False
 
     def probe() -> tuple[list[dict[str, Any]], JSHandle, bool, bool]:
-        handle = target.evaluate_handle(FIND_OFFERS, before)
+        handle = target.evaluate_handle(FIND_OFFERS, before, timeout=CHECK_MS)
         meta = handle.evaluate("x => x.meta")
         raw_items = meta.get("items") if isinstance(meta, dict) else None
         items: list[dict[str, Any]] = list(raw_items) if isinstance(raw_items, list) else []
@@ -348,12 +343,12 @@ def find_offers(
         exp = bool(meta.get("expanded")) if isinstance(meta, dict) else False
         return items, handle, owned, exp
 
-    def check_once() -> bool:
+    def check_once() -> bool | None:
         nonlocal best_items, best_handle, aria_owned, expanded
         try:
             items, handle, owned, exp = probe()
         except Error:
-            return False
+            return None  # target is gone or page navigated; stop polling immediately
         aria_owned = owned
         expanded = exp
         if items:
@@ -364,14 +359,16 @@ def find_offers(
         handle.dispose()
         return False
 
-    if check_once():
+    first = check_once()
+    if first is True or first is None:
         return best_items, best_handle, aria_owned, expanded
     schedule = list(delays)
     i = 0
     while i < len(schedule):
         page.wait_for_timeout(schedule[i])
         i += 1
-        if check_once():
+        found = check_once()
+        if found is True or found is None:
             return best_items, best_handle, aria_owned, expanded
         if expanded and i == len(schedule) and not is_aria:
             schedule.extend((400, 400))
@@ -391,8 +388,11 @@ def offer_choices(
     *,
     owner: Element | None = None,
     limit: int = 8,
-) -> str:
-    """Read the page and ensure every returned suggestion carries a clickable ``[n]`` number."""
+) -> tuple[str, set[str]]:
+    """Read the page and ensure every returned suggestion carries a clickable ``[n]`` number.
+
+    Returns ``(formatted_lines, offered_tokens)`` so clicking one clears its unconfirmed mark.
+    """
     view = read_view(b, page)
     tokens: list[str] = []
     if handle is not None:
@@ -407,6 +407,7 @@ def offer_choices(
     frame_label = owner.frame if owner is not None else ""
     frame_url = owner.frame_url if owner is not None else ""
     lines: list[str] = []
+    offered_tokens: set[str] = set()
     for idx, item in enumerate(items[:limit]):
         tok = tokens[idx] if idx < len(tokens) and tokens[idx] else str(item.get("token") or "")
         el = by_token.get(tok) if tok else None
@@ -425,7 +426,6 @@ def offer_choices(
             except Error:
                 tagged = False
             if tagged:
-                view.next_n = n + 1
                 el = Element(
                     n=n,
                     role="option",
@@ -437,13 +437,12 @@ def offer_choices(
                     frame_index=frame_idx,
                     frame_url=frame_url,
                 )
-                view.all_elements.append(el)
-                view.elements.append(el)
-                view.total_controls = len(view.all_elements)
-                view._by_n[n] = el
+                view.add_element(el)
                 by_token[tok] = el
         if el is not None:
+            if el.token:
+                offered_tokens.add(el.token)
             lines.append(reader.line(el))
         else:
             lines.append(f'option "{item.get("text") or ""}"')
-    return "\n".join(lines)
+    return "\n".join(lines), offered_tokens
