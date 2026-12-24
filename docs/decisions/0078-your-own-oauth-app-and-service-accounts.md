@@ -45,7 +45,7 @@ Three things need care:
    on this computer only. The user can copy the address. If the port is in use, SPA says so and stops. A vendor that accepts no
    local http address can't be connected this way.
 4. **The secret is kept in the encrypted store,** apart from the sign-in. Signing out, reconnecting and changing permissions keep it.
-   It goes when the server is removed or its address or client ID changes. SPA never shows it again, not even to its own Settings page.
+   It goes when the server is removed or its address, client ID or sign-in server changes. SPA never shows it again, not even to its own Settings page.
 5. **Permissions the user gave SPA belong to one sign-in.** A changed client, address, permission list or account ends the grants, the
    automatic trust and the running connection. A renewal that finishes after signing out or replacing the sign-in writes nothing.
 6. **Every call to a connected service is sent once.** SPA renews a sign-in before the call when it knows the end is near. If the server
