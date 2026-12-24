@@ -16,7 +16,7 @@ export function ending(p: { end?: TaskEnd }): { end?: TaskEnd } {
 }
 
 /** Whether a limit ended the task: its answer is what SPA had until then. */
-export function cutShort(item: ChatItem): boolean {
+export function cutShort(item: Pick<ChatItem, "end">): boolean {
   return item.end?.kind === "time" || item.end?.kind === "steps";
 }
 

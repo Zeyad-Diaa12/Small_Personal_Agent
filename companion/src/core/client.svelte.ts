@@ -11,6 +11,7 @@ import {
   type PresenceState,
   type WorkPhase,
 } from "./presence";
+import { ending } from "../features/chat/format";
 import { applyEvent, replay, summarizeArgs } from "./transcript";
 import { RpcTransport, type QueuedEvent } from "./transport";
 import type {
@@ -35,6 +36,7 @@ import type {
   SelectionAttachment,
   SettingsPatchResult,
   StepSummary,
+  TaskEnd,
   UndoableTask,
   UndoResult,
   WatchItem,
@@ -107,6 +109,8 @@ class CoreClient {
   effort = $state<EffortState | null>(null);
   /** Honest outcome of the most recent completed task (ADR-0054). */
   lastOutcome = $state<"done" | "unsure" | "asked" | null>(null);
+  /** How the most recent task ended (ADR-0075). */
+  lastEnd = $state<TaskEnd | null>(null);
   /** Count of unread proactive inbox notices (ADR-0060). */
   unreadNotices = $state(0);
   pendingActions = $state(0);
@@ -351,6 +355,7 @@ class CoreClient {
         this.#stepCounter = 0;
         this.effort = null;
         this.lastOutcome = null;
+        this.lastEnd = null;
         this.#transientOutcome = null;
         this.#errorActive = false;
         this.#errorLabel = null;
@@ -480,6 +485,7 @@ class CoreClient {
         this.waitingAction = "";
         this.effort = null;
         this.lastOutcome = outcome;
+        this.lastEnd = ending(p).end ?? null;
         this.#workPhase = null;
         this.#toolState = null;
         this.#toolName = null;

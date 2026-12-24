@@ -6,6 +6,7 @@
   import type { SelectionAttachment } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
   import ApprovalCard from "../chat/ApprovalCard.svelte";
+  import { cutShort } from "../chat/format";
   import WaitingCard from "../chat/WaitingCard.svelte";
   import { parseQuickReminder, safeReminderTitle } from "./quickReminder";
   import ResourceStrip from "./ResourceStrip.svelte";
@@ -283,6 +284,7 @@
 
   // SPA's question to the user, the last thing it said (ADR-0066).
   const question = $derived([...core.chat].reverse().find((c) => c.kind === "agent" && c.outcome === "asked"));
+  const wasCutShort = $derived(cutShort({ end: core.lastEnd ?? undefined }));
 
   async function send(): Promise<void> {
     const t = text.trim();
@@ -382,9 +384,9 @@
             {/if}
           </div>
         {:else if core.lastOutcome}
-          <div class="outcome" class:unsure={core.lastOutcome === "unsure"} role="status">
-            <Icon name={core.lastOutcome === "unsure" ? "warn" : "check"} size={12} />
-            <span>{core.lastOutcome === "unsure" ? "Finished — please double-check the result." : "Done."}</span>
+          <div class="outcome" class:unsure={core.lastOutcome === "unsure" || wasCutShort} role="status">
+            <Icon name={core.lastOutcome === "unsure" || wasCutShort ? "warn" : "check"} size={12} />
+            <span>{wasCutShort ? "Stopped before finishing. Say 'continue' to go on." : core.lastOutcome === "unsure" ? "Finished — please double-check the result." : "Done."}</span>
             <button type="button" class="ghost sm" onclick={() => onexpand({ tab: "chat" })}>View in chat</button>
           </div>
         {/if}
