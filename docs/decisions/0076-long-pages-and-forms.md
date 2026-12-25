@@ -108,3 +108,6 @@ The runs with the real model showed that a page's lists (`<select>`) worked with
   soon as something is chosen. Typing never chooses such an option, and an option can't be named by its hidden value.
 - **A list is not named by its options.** One option with a word like "Delete" made SPA refuse the whole list.
 - **The hint about another window** now appears only when the page does not answer. Only then can such a window be the cause.
+- **In an app window, a fill names the lists it left alone,** with what they still show. A list without a choice is not empty:
+  it shows words like "none chosen", so "Still empty" never mentioned it and the model skipped it. With more than four such
+  lists SPA says nothing.

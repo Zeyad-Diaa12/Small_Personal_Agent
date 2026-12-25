@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 CHECKS = (0.25, 0.4, 0.7, 1.0)  # waits before each look at whether the app took the text
 TALL = 60  # a field this high takes several lines
+MAX_LEFT = 4  # more lists than this are a page of its own, not a slip
 MODES = ("replace", "add")
 YES = ("yes", "true", "on", "ticked", "checked", "selected")
 NO = ("no", "false", "off", "not ticked", "unticked", "unchecked")
@@ -282,9 +283,30 @@ def run(form: Form) -> str:
         stuck = [n.describe() for n in scene.disabled_buttons(view.nodes)]
         if stuck and len(stuck) <= 3:
             out += f" Still disabled: {', '.join(stuck)}."
+    if alone := lists_left(before, view.nodes, texts):
+        out += f"\nNot changed: {', '.join(alone)}."
     if behind is None and (note := scene.dialog_note(view.nodes)):
         out += f"\n{note}"
     return out
+
+
+def lists_left(before: list[Row], now: list[Row], texts: Iterable[str]) -> list[str]:
+    """The drop-downs of the form this call did not name, with what they still show. One without
+    a choice is not empty to SPA: it shows words like "none chosen", in any language."""
+    named = {t.strip("[]\"' ").casefold() for t in texts}
+    was = {(n.role, n.name, n.value) for n in before}
+    left = [
+        f"'{n.name}' still shows {quote(n.value)}"
+        for n in scene.active(now)
+        if n.role == "ComboBox"
+        and n.enabled
+        and n.name
+        and n.value
+        and (n.role, n.name, n.value) in was
+        and not named & {n.name.casefold(), str(n.ref)}
+        and not predicates.is_lookup(n.name)
+    ]
+    return left if len(left) <= MAX_LEFT else []
 
 
 def still_empty(view: grounding.View) -> list[str]:

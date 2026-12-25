@@ -873,3 +873,26 @@ def test_after_the_window_changed_a_press_still_hits_the_control_it_names(monkey
             hit.clear()
             act(d, desk, "click", **{by: row.name if by == "label" else row.ref})
             assert hit and set(hit) == {row.name}
+
+
+def test_a_drop_down_the_call_left_out_is_named(monkeypatch) -> None:
+    """A model booked a room without choosing one: "3 of 3 fields" said nothing was missing, and
+    a list without a choice does not look empty to SPA (real run, 2026-12-25)."""
+    desk = Desk(choices=True)
+    desk.room = "No room chosen"
+    d, tool = opened(desk, monkeypatch)
+    out = fill(tool, {"Topic": "Spare keys"})
+    assert """Not changed: 'Room' still shows "No room chosen".""" in out
+    assert "Not changed" not in fill(tool, {"Room": "maple"})
+    assert "Not changed" not in fill(tool, {"Room": "Maple"})  # named, and right already
+    assert "'Room' still shows" in fill(tool, {"Topic": "Keys"})
+
+    rooms, plain = [f"Room {i}" for i in range(5)], desk.nodes
+    desk.nodes = lambda: [  # type: ignore[method-assign]
+        *plain(),
+        *({"role": "ComboBox", "label": r, "depth": 2, "enabled": True, "actions": [],
+           "in_web_content": True, "value": "None", "element_index": 90 + i}
+          for i, r in enumerate(rooms)),
+    ]  # fmt: skip
+    assert '"Room 4"' in act(d, desk, "get_window_state")
+    assert "Not changed" not in fill(tool, {"Topic": "Many"})  # a page of lists is not a slip
