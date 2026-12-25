@@ -105,6 +105,26 @@ def image_ready(backend: ModelBackend, enabled: bool) -> bool:
     return not isinstance(props, dict) or props.get("vision") is not False
 
 
+ON_SCREEN = ("computer__", "browser_")  # tools that work in a window or on a page
+_RECENT_TASKS = 3
+
+
+def worked_on_screen(history: list[Message]) -> bool:
+    """Whether one of the last few tasks of a chat worked in a window or on a page."""
+    tasks = 0
+    for m in reversed(history):
+        if any(c.name.startswith(ON_SCREEN) for c in m.tool_calls or ()):
+            return True
+        if m.role == "user":
+            folded = m.content.partition(EARLIER)[2]  # steps kept as lines
+            if any(name in folded for name in ON_SCREEN):
+                return True
+            tasks += 1
+            if tasks == _RECENT_TASKS:
+                break
+    return False
+
+
 class ContextPipeline:
     """Fits requests into the model's context window and manages compaction, folding & recall."""
 

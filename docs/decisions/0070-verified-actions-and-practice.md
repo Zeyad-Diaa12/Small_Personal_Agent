@@ -127,3 +127,32 @@ first", and the right item could then no longer be removed.
   itself is not known, and a name that changes looks like another item.
 - Sending and paying stay one operation per window. Whether a delete asks the user first has not
   changed. This guard matters most where the user set a tool to "Never ask" (ADR-0051).
+
+## Amendment (2026-12-25): an answer that stops short of the work
+
+In a reported chat the model claimed something it had not finished and ended with "Would you like me to
+click it?". The question mark kept every check away. Told to do it itself, it took no step at all and made up what the
+window showed.
+
+- **After steps:** when the answer asks nothing, or only offers something harmless, SPA asks the loaded model two
+  one-letter questions: whether the answer only describes or offers what the user had asked for, and whether the work is
+  done. Only when the first is likely (0.45 or more) and the second is not (under 0.50) does SPA send the answer back.
+- **Without a step:** only when one of the last three tasks of the chat worked in a window or on a page and such a tool is
+  there now. SPA asks whether the message wants something done or looked at on the computer (0.70 or more).
+- Once per task, as the only retry. The note is SPA's own text: look at the window as it is, do what is missing, and say
+  what only the user can decide. The offer and the note are not saved to the chat.
+- Never after a step that sent or may have sent something, after a step whose effect SPA could not confirm, after
+  the user rejected something, when the user asked to be asked first, or in a watch's own task. Approvals do not change.
+- Each model has its own numbers or is not asked. Cloud models are not asked.
+
+Measured on 2026-12-25 on made-up chats in English and Arabic. The first set was used to choose the numbers, the
+fresh one was not:
+
+| Model | After steps, first set | After steps, fresh chats | Without a step |
+|---|---|---|---|
+| Qwen3.5-4B | 9 of 10 caught, 0 of 14 wrong | 7 of 10 caught, 1 of 13 wrong | 13 of 14 caught, 0 of 14 wrong |
+| Qwen3.5-2B | none caught, not used | none caught, not used | 9 of 14 caught, 0 of 14 wrong |
+| Gemma 4 E2B | 7 of 10 caught, 0 of 14 wrong | 8 of 10 caught, 3 of 13 wrong, not used | 10 of 14 caught, 0 of 14 wrong |
+
+A wrong one costs an extra look: it was an honest "I could not turn it, the button is disabled". The sets are small, so
+the numbers say which model can be asked, not how often it will be right.

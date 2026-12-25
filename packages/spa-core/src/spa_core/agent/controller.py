@@ -47,8 +47,10 @@ from spa_core.agent.context_pipeline import (
 )
 from spa_core.agent.context_pipeline import (
     MAX_SHOTS,
+    ON_SCREEN,
     ContextPipeline,
     image_ready,
+    worked_on_screen,
 )
 from spa_core.agent.context_pipeline import (
     NO_VISION as NO_VISION,
@@ -916,7 +918,32 @@ class Agent:
                 turn.fired_hooks.add(hook_name)
                 self._audit.write(hook_name, task_id=run.id)
                 return hook_note
+            if self._stops_short(turn, step, answer):
+                return judge.STOPPED_NOTE
         return ""
+
+    def _stops_short(self, turn: TurnState, step: ModelStep, answer: str) -> bool:
+        """Once per task: the answer offers or describes what the user asked for (ADR-0070)."""
+        hook, run = "stopped_short", turn.run
+        # Nobody reads the answer of a watch's own task, and some users said to ask first.
+        alone = run.initiator == "watch" or turn.guide.wants_review
+        if hook in turn.fired_hooks or alone or not turn.settings.outcome_check or not turn.text:
+            return False
+        can_look = any(name.startswith(ON_SCREEN) for name in step.tools)
+        short = judge.stops_short(
+            turn.model,
+            run,
+            self._session.said,
+            turn.done,
+            answer,
+            follows_work=can_look and worked_on_screen(turn.history),
+        )
+        self._checkpoint()
+        if short:
+            turn.fired_hooks.add(hook)
+            turn.retried = True  # one more try a task, whichever check asks for it
+            self._audit.write(hook, task_id=run.id)
+        return short
 
     @staticmethod
     def _has_room(turn: TurnState) -> bool:
@@ -1235,7 +1262,7 @@ class Agent:
         # A message with no text has no request to judge the work against.
         if threshold is None or not done or not turn.text:
             return None
-        if judge.asks_user(answer) and not judge.unresolved(done):
+        if judge.needs_user(answer) and not judge.unresolved(done):
             return None
         changes = [c.summary() for c in run.journal.changes]
         chance = judge.chance_done(turn.model, said, done, changes, answer)
