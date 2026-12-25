@@ -11,8 +11,9 @@ from spa_core.tools.base import Tool
 from spa_core.tools.builtin.browser.profile import NAME as PROFILE
 from spa_core.tools.builtin.browser.runner import BrowserRunner
 
-# Which site and what kind of action: the policy decides by these, so they stay as they are.
-_FOR_THE_POLICY = ("_site", "_commit")
+# Which site, what kind of action and which row (a hash): the policy and the guard against doing a
+# thing twice decide by these, so they stay as they are.
+_FOR_THE_POLICY = ("_site", "_commit", "_item")
 
 
 def covered_tool(b: BrowserRunner, inner: Tool) -> Tool:

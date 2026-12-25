@@ -41,7 +41,13 @@ from spa_core.agent.state import (
     TaskRun,
 )
 from spa_core.agent.tool_finder import parameters, rank
-from spa_core.agent.verifier import commit_scope, requires_receipt, unchanged_click, verify_step
+from spa_core.agent.verifier import (
+    chosen_for_delete,
+    commit_scope,
+    requires_receipt,
+    unchanged_click,
+    verify_step,
+)
 from spa_core.config import Settings
 from spa_core.policy import Decision, Grants, Refused, addresses, decide, prepare_checked
 from spa_core.shared.paths import is_inside, normalize
@@ -339,6 +345,7 @@ class StepExecutor:
         observation = succeeded and tool.risk == "read_only"
         if succeeded and not observation:
             guard.after_change(selection)
+            guard.chose(chosen_for_delete(tool, args, result))
         guard.record_call_result(call, result, observation=observation)
         return tried_twice(result, succeeded) if tries else result
 

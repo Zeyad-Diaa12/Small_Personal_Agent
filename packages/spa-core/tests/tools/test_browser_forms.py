@@ -1472,3 +1472,20 @@ def test_only_a_page_that_does_not_answer_points_at_another_window(
             tools["browser_type"].run({"n": _n(page, "Go"), "text": "hello"})
         assert "not an <input>" in str(failed.value)
         assert "outside the page" not in str(failed.value)
+
+
+@pytest.mark.browser
+def test_a_delete_button_belongs_to_its_row(kit: tuple[BrowserSession, dict[str, Any]]) -> None:
+    html = """<!doctype html><title>Rows</title><ul>
+    <li>Oats <button aria-label="Delete oats">x</button></li>
+    <li>Rice <button aria-label="Delete rice">x</button></li></ul>
+    <button>Delete all</button>"""
+    _, tools = kit
+    click = tools["browser_click"]
+    for url in _serve_pages({"/rows.html": html}):
+        page = tools["browser_open"].run({"url": f"{url}/rows.html"})
+        plans = [click.prepare({"n": _n(page, f"Delete {n}")}) for n in ("oats", "rice", "all")]
+        assert all(p["_commit"] == "delete" for p in plans)
+        items = [p.get("_item") for p in plans]
+        assert items[0] != items[1] and items[2] is None
+        assert "Oats" not in str(plans[0]) and "Rice" not in str(plans[1])

@@ -110,3 +110,16 @@ dialog that is its own window is not linked to the window behind it; a press at 
 point, a menu item and `run_steps` are not noted; Enter is noted only where SPA knows which
 field the cursor is in (after typing or clicking into one); a fill stopped to wait for the user
 is not remembered.
+
+## Amendment (2026-12-25): deleting is one operation per item
+
+After a delete SPA could not confirm, every later delete in that window was refused as a possible
+repeat, also for another item. In a run with the real model the app had answered "choose an item
+first", and the right item could then no longer be removed.
+
+- In SPA's browser, a delete button inside a row belongs to that row. Only a hash of the row's
+  text is kept, for the length of the task.
+- Elsewhere, choosing another list or tree item in the same window ends the block, if the choice
+  changed something. From then on the button means that item.
+- The same item is still never deleted twice without a confirmation, and sending and paying stay
+  one operation per window. Whether a delete asks the user first has not changed.

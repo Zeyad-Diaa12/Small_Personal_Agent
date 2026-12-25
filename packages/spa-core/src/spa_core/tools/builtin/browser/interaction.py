@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -195,6 +196,8 @@ def interaction_tools(b: BrowserRunner, common: dict[str, Any]) -> list[Tool]:
             ):
                 args["_commit"] = kind
                 args["_site"] = b.site(args)
+                if el.near:  # which row's button it is, never the row's text
+                    args["_item"] = hashlib.sha256(el.near.encode()).hexdigest()[:16]
             if el.role in ("tab", "treeitem", "menuitem", "option", "radio", "listitem"):
                 args["_selection"] = (
                     b.current.url,

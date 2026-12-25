@@ -99,6 +99,11 @@ class LoopGuard:
         """A potentially irreversible write lacked confirmation. Never replay in this task."""
         self._uncertain.add(identity)
 
+    def chose(self, identity: str | None) -> None:
+        """Another item was chosen, so the write of this name now means that one."""
+        if identity is not None:
+            self._uncertain.discard(identity)
+
     def check_write(self, identity: str) -> str | None:
         if identity not in self._uncertain:
             return None
