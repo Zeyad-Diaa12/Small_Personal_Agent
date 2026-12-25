@@ -189,7 +189,11 @@ $extra = @(Compare-Object $installed (Get-InstalledFiles) | ForEach-Object { $_.
 Assert-That ($extra.Count -eq 0) "$(if ($Previous) { 'the upgrade' } else { 'the first install' }) left exactly the files of a clean install $($extra | Select-Object -First 5)"
 $fake = Join-Path ([IO.Path]::GetTempPath()) ('spa-smoke-data-' + [guid]::NewGuid().ToString('N'))
 $fakeData = Join-Path $fake 'Local\SPA'
-foreach ($file in 'config.json', 'chats.db', 'models\starter.gguf', 'browser\Default\Cookies', 'performance.json') {
+New-Item -ItemType Directory -Path $fakeData -Force | Out-Null
+# What the installed core really wrote on its scratch folder, then files that only use makes.
+Copy-Item -Path (Join-Path $data '*') -Destination $fakeData -Recurse -Force
+Assert-That (Test-Path -LiteralPath (Join-Path $fakeData 'watches.db')) "the test data holds the core's own files"
+foreach ($file in 'models\starter.gguf', 'browser\Default\Cookies', 'performance.json', 'reflexes.json', 'shortcuts.json') {
     $path = Join-Path $fakeData $file
     New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
     Set-Content -LiteralPath $path -Value 'test'
@@ -203,7 +207,7 @@ try {
 } finally {
     $env:LOCALAPPDATA, $env:APPDATA = $realLocal, $realRoaming
 }
-Assert-That (-not (Test-Path -LiteralPath $fakeData)) 'the chosen data is removed, website sign-ins included'
+Assert-That (-not (Test-Path -LiteralPath $fakeData)) 'the chosen data is removed, with every file the core wrote and website sign-ins'
 Assert-That (-not (Test-Path -LiteralPath (Join-Path $fake 'Roaming\dev.spa.companion'))) "the companion's own data is removed"
 Remove-Item -LiteralPath $fake -Recurse -Force
 Remove-Item -LiteralPath $data -Recurse -Force

@@ -1,9 +1,17 @@
 """The preview uninstaller only removes selected SPA-owned local data."""
 
+import re
 from pathlib import Path
 
 import pytest
-from spa_core.storage.preview_cleanup import CATEGORIES, lock_core, remove_preview_data
+from spa_core.storage.preview_cleanup import (
+    CATEGORIES,
+    lock_core,
+    managed_files,
+    remove_preview_data,
+)
+
+REPO = Path(__file__).resolve().parents[4]
 
 
 def _put(path: Path) -> Path:
@@ -77,6 +85,72 @@ def test_the_agent_profile_goes_with_the_preferences(tmp_path: Path) -> None:
     assert all(p.exists() for p in kept)
     remove_preview_data(local, roaming, {"preferences"})
     assert not any(p.exists() for p in kept)
+
+
+def test_automations_and_learned_steps_go_with_the_history(tmp_path: Path) -> None:
+    local, roaming = tmp_path / "local", tmp_path / "roaming"
+    core = local / "SPA"
+    names = ("watches.db", "watches.db-wal", "watches.db-shm", "reflexes.json", ".reflexes-a1.tmp")
+    history = [_put(core / name) for name in names]
+    shortcuts = _put(core / "shortcuts.json")
+    remove_preview_data(local, roaming, {"models", "preferences"})
+    assert all(p.exists() for p in history) and not shortcuts.exists()
+    remove_preview_data(local, roaming, {"history"})
+    assert not core.exists()
+
+
+def test_a_save_that_was_cut_off_leaves_nothing(tmp_path: Path) -> None:
+    local, roaming = tmp_path / "local", tmp_path / "roaming"
+    core = local / "SPA"
+    for name in ("connection.tmp", "secrets.tmp", "performance.tmp", "shortcuts.json.tmp",
+                 "tmpab12cd34.tmp"):  # fmt: skip
+        _put(core / name)
+    remove_preview_data(local, roaming, set(CATEGORIES))
+    assert not core.exists()
+
+
+def test_everything_a_real_core_writes_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list of files is kept by hand, so the stores themselves say when one is missing."""
+    from spa_core.app import Application
+
+    local, roaming = tmp_path / "local", tmp_path / "roaming"
+    core = local / "SPA"
+    core.mkdir(parents=True)
+    monkeypatch.setenv("SPA_DATA_DIR", str(core))
+    app = Application(core)
+    app.reflexes._save()
+    app.memory.close()
+    app.chats.close()
+    app.watch_store.close()
+    assert {"config.json", "chats.db", "memory.db", "watches.db", "reflexes.json"} <= {
+        p.name for p in core.iterdir()
+    }
+    remove_preview_data(local, roaming, set(CATEGORIES))
+    assert not core.exists()
+
+
+def test_every_file_named_in_the_code_belongs_to_a_choice(tmp_path: Path) -> None:
+    """A new store or shell file that nobody added to the uninstaller fails here."""
+    python = (REPO / "packages/spa-core/src/spa_core").rglob("*.py")
+    shell = (REPO / "companion/src-tauri/src").glob("*.rs")
+    named = {
+        name
+        for file in python
+        for name in re.findall(
+            r'(?:\bfolder|data_dir\(\)|_log_dir) / "([\w.-]+)"', file.read_text(encoding="utf-8")
+        )
+    } | {
+        name
+        for file in shell
+        for name in re.findall(r'data_dir\(\)\s*\.join\("([\w.-]+)"\)', file.read_text("utf-8"))
+    }
+    assert {"watches.db", "shortcuts.json", "runtime"} <= named
+    known = {path.name for path in managed_files(tmp_path, set(CATEGORIES))}
+    # Not in SPA's data folder: files of one skill, of a model's folder, and the lock itself.
+    elsewhere = {"SKILL.md", ".importing", "core.lock"}
+    assert named - known - elsewhere == set()
 
 
 def test_remove_all_preserves_unknown_files_and_other_apps(tmp_path: Path) -> None:
