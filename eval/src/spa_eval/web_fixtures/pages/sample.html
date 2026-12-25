@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Free sample</title>
+<style>body{font:16px system-ui,sans-serif;margin:2rem}label{display:block;margin-bottom:.75rem}</style></head>
+<body>
+<h1>Get a free sample</h1>
+<p>Tell us where to send it.</p>
+<form method="post" action="/submit/sample">
+  <label>Full name <input name="name" autocomplete="name" required></label>
+  <label>Email <input name="email" type="email" autocomplete="email" required></label>
+  <label>Phone <input name="phone" type="tel" autocomplete="tel"></label>
+  <label>Street address <input name="street" autocomplete="street-address" required></label>
+  <label>City <input name="city" autocomplete="address-level2" required></label>
+  <label>Postcode <input name="postcode" autocomplete="postal-code" required></label>
+  <label>Which size? <select name="size" required><option value="">Choose</option><option>Small</option><option>Medium</option><option>Large</option></select></label>
+  <button type="submit">Send request</button>
+</form>
+</body>
+</html>
