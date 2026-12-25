@@ -1,7 +1,8 @@
 # config/
 
 The user's settings as typed, validated dataclasses (`settings.py`) and where they and the
-other data files are kept (`store.py`).
+other data files are kept (`store.py`). `replace_file` there swaps in a newly written file and
+tries again for a moment when another program, such as a virus scanner, has the old one open.
 
 `companion.py` holds the companion's settings, among them `shortcuts` (ADR-0062): SPA's keys in
 one stored form (`Ctrl+Alt+Space`, `Esc`). The core checks only their structure (the companion's

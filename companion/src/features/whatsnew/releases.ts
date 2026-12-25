@@ -20,6 +20,58 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.4.2",
+    date: "2026-12-25",
+    headline: "Steadier with websites, apps and long tasks",
+    items: [
+      {
+        icon: "globe",
+        title: "Better with websites",
+        summary: "SPA reads long pages with up to 2,000 controls, uses lists that suggest entries, date fields and switches, and says for each field whether it worked. A choice that deletes or pays always asks.",
+        tab: "browser",
+        action: "Browser",
+      },
+      {
+        icon: "person",
+        title: "An agent profile for forms",
+        summary: "Save your name, address, phone and other details once. SPA fills them in after you allow it for that site and task, and the model sees only names such as “(your email)”. The browser remembers typed text, as usual, until you clear its data.",
+        tab: "browser",
+        action: "Agent profile",
+      },
+      {
+        icon: "list",
+        title: "Stopped tasks keep their work",
+        summary: "When a task reaches a limit, fails or is stopped, SPA says what is done and what is uncertain, and remembers it for your next message. If the local model crashes, SPA starts it again.",
+      },
+      {
+        icon: "monitor",
+        title: "Better with apps",
+        summary: "SPA types into windows without a text field, such as calculators, finds the dialog that blocks a window, and notices when typed text did not go in.",
+        tab: "computer",
+        action: "Computer use",
+      },
+      {
+        icon: "plug",
+        title: "Sign in with your own app",
+        summary: "Connect Gmail, Google Drive, Slack and other services with your own client ID and secret, or use a service account. When a sign-in ends during a task, the chat offers a button to sign in again.",
+        tab: "mcp",
+        action: "MCP servers",
+      },
+      {
+        icon: "shield",
+        title: "Check a skill before you trust it",
+        summary: "Read the exact files of an imported skill, hidden characters included, then trust it. A skill whose files changed needs a new check. Skills you imported earlier show “Not checked” until you do.",
+        tab: "skills",
+        action: "Skills",
+      },
+      {
+        icon: "check",
+        title: "Fixes",
+        summary: "Approval cards in the small window keep their buttons in view. A file name typed over an old one is no longer doubled. A service whose first connection broke connects again.",
+      },
+    ],
+  },
+  {
     version: "0.4.1",
     date: "2026-12-24",
     headline: "Approvals no setting removes, and a log that keeps less",

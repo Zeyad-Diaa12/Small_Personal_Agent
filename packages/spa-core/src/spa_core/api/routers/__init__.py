@@ -9,6 +9,7 @@ from spa_core.api.routers import (
     resource_rpc,
     settings_rpc,
     watch_rpc,
+    web_profile_rpc,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "resource_rpc",
     "settings_rpc",
     "watch_rpc",
+    "web_profile_rpc",
 ]

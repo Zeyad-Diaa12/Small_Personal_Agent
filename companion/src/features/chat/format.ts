@@ -1,5 +1,5 @@
 // Display helpers for the chat: tool names, risk labels, approval scopes, arguments, and row grouping.
-import type { ChatItem } from "../../core/types";
+import type { Approval, ChatItem, ProfileApprovalField, ProfileApprovalValue, TaskEnd } from "../../core/types";
 
 export const RISK: Record<string, { label: string; tone: string }> = {
   read_only: { label: "Read-only", tone: "ok" },
@@ -9,6 +9,16 @@ export const RISK: Record<string, { label: string; tone: string }> = {
   destructive: { label: "Destructive", tone: "dest" },
   unknown: { label: "Unknown risk", tone: "unk" },
 };
+
+/** How a task ended, from its last event. Chats from before ADR-0075 have none. */
+export function ending(p: { end?: TaskEnd }): { end?: TaskEnd } {
+  return typeof p.end?.kind === "string" ? { end: p.end } : {};
+}
+
+/** Whether a limit ended the task: its answer is what SPA had until then. */
+export function cutShort(item: Pick<ChatItem, "end">): boolean {
+  return item.end?.kind === "time" || item.end?.kind === "steps";
+}
 
 // Each answer names what it allows: "For this task" alone did not say it allowed anything.
 export const SCOPE: Record<string, string> = { once: "Allow once", task: "Allow for this task", always: "Always allow" };
@@ -70,6 +80,151 @@ export interface FormattedArg {
   multiline: boolean;
 }
 
+export const PROFILE_TOOL = "browser_fill_profile";
+
+export const PROFILE_DETAIL_LABELS: Record<string, string> = {
+  full_name: "Full name",
+  given_name: "First name",
+  family_name: "Last name",
+  email: "Email",
+  phone: "Phone",
+  company: "Company",
+  job_title: "Job title",
+  street: "Street",
+  street2: "Address line 2",
+  city: "City",
+  region: "Region",
+  postcode: "Postcode",
+  country: "Country",
+  birthday: "Birthday",
+  website: "Website",
+};
+
+export function isProfileApproval(approval: Pick<Approval, "tool"> | null | undefined): boolean {
+  return approval?.tool === PROFILE_TOOL;
+}
+
+export function isKnownDetail(detail: string): boolean {
+  return Object.prototype.hasOwnProperty.call(PROFILE_DETAIL_LABELS, detail);
+}
+
+/** Readable name for a detail key; own answers keep the user's label. */
+export function profileDetailLabel(detail: string): string {
+  if (isKnownDetail(detail)) return PROFILE_DETAIL_LABELS[detail];
+  return detail.trim() || "Own answer";
+}
+
+/** Primary button label counting the rows with values on this card. */
+export function profileFillButtonLabel(count: number): string {
+  if (count <= 0) return "Fill in";
+  return `Fill in ${count} ${count === 1 ? "field" : "fields"}`;
+}
+
+export interface ProfileCardRow {
+  field: string;
+  detailLabel: string;
+  value: string;
+  own: boolean;
+  replaces: boolean;
+}
+
+export interface ProfileCardData {
+  address: string;
+  rows: ProfileCardRow[];
+  alreadyAllowedCount: number;
+  ownOnly: boolean;
+}
+
+function asProfileFields(args: Record<string, unknown> | undefined): ProfileApprovalField[] {
+  const raw = args?.fields;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is ProfileApprovalField =>
+      Boolean(item) && typeof item === "object" && typeof (item as Record<string, unknown>).detail === "string",
+  );
+}
+
+function asProfileValues(values: unknown): ProfileApprovalValue[] {
+  if (!Array.isArray(values)) return [];
+  return values.filter(
+    (item): item is ProfileApprovalValue =>
+      Boolean(item) &&
+      typeof item === "object" &&
+      typeof (item as Record<string, unknown>).detail === "string" &&
+      typeof (item as Record<string, unknown>).value === "string",
+  );
+}
+
+/** View model for an open `browser_fill_profile` approval card. Never exposes `n` or `revision`. */
+export function buildProfileCardData(approval: Approval): ProfileCardData {
+  const address = typeof approval.arguments?.address === "string" ? approval.arguments.address : "";
+  const fields = asProfileFields(approval.arguments);
+  const values = asProfileValues(approval.values);
+
+  const byN = new Map<number, ProfileApprovalField>();
+  for (const f of fields) {
+    if (typeof f.n === "number") byN.set(f.n, f);
+  }
+
+  const shownNs = new Set<number>();
+  const rows: ProfileCardRow[] = values.map((v) => {
+    if (typeof v.n === "number") shownNs.add(v.n);
+    const meta = typeof v.n === "number" ? byN.get(v.n) : undefined;
+    const own = !isKnownDetail(v.detail);
+    return {
+      field: String(v.field ?? meta?.field ?? "").trim() || "(no label)",
+      detailLabel: profileDetailLabel(v.detail),
+      value: v.value,
+      own,
+      replaces: Boolean(meta?.replaces),
+    };
+  });
+
+  let alreadyAllowedCount = 0;
+  for (const f of fields) {
+    if (typeof f.n === "number" ? !shownNs.has(f.n) : rows.length === 0) {
+      alreadyAllowedCount += 1;
+    }
+  }
+
+  const ownOnly =
+    rows.length > 0 ? rows.every((r) => r.own) : !approval.scopes.includes("task");
+
+  return { address, rows, alreadyAllowedCount, ownOnly };
+}
+
+function readableProfileDetails(args: Record<string, unknown>): string[] {
+  const raw = Array.isArray(args.fields) ? args.fields : [];
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const detail = (item as Record<string, unknown>).detail;
+    if (typeof detail !== "string") continue;
+    const name = profileDetailLabel(detail);
+    const k = name.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+/** Strip profile values, `revision`, and element numbers (`n`) before anything enters the transcript. */
+export function sanitizeToolArgs(
+  tool: string,
+  args: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  if (tool !== PROFILE_TOOL) return args;
+  const out: Record<string, unknown> = {};
+  if (typeof args.address === "string" && args.address) out.address = args.address;
+  const names = readableProfileDetails(args);
+  if (names.length) out.details = names;
+  return out;
+}
+
 /** Structured argument rows for approval cards and step details, pretty-printing nested JSON. */
 export function formattedArgs(args: Record<string, unknown> | undefined): FormattedArg[] {
   if (!args || typeof args !== "object") return [];
@@ -97,6 +252,12 @@ export function summarizeToolCall(tool: string, args: Record<string, unknown> | 
   const entries = Object.entries(args);
   if (!entries.length) return "";
 
+  if (tool === PROFILE_TOOL) {
+    const addr = typeof args.address === "string" ? args.address.replace(/^https?:\/\//i, "") : "";
+    const names = readableProfileDetails(args);
+    const joined = names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
+    return headOf([addr, joined].filter(Boolean).join(" · "), 64);
+  }
   if (tool === "run_command" && typeof args.command === "string") {
     return headOf(args.command, 64);
   }

@@ -2,8 +2,15 @@
 // live events and the stored events of a past chat, so a reopened chat looks exactly as it did.
 
 import { explain } from "./errors";
-import { summarizeToolCall } from "../features/chat/format";
+import { ending, sanitizeToolArgs, summarizeToolCall } from "../features/chat/format";
 import type { ChatItem, LearningSuggestion, SkillDraft, TaskReport, UndoResult } from "./types";
+
+/** The reply before a failed or stopped end is the closing note (ADR-0075). Code writes it and
+ * names things as the user typed them, so it is shown as typed, not as Markdown. */
+function plainNote(chat: ChatItem[]): void {
+  const last = chat.at(-1);
+  if (last?.kind === "agent" && !last.noticeSource && !last.end) last.plain = true;
+}
 
 /** Apply one event to the transcript, in place. Events that show nothing are ignored. */
 export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date.now()): void {
@@ -24,11 +31,12 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       // memory change as its own step with Undo (memory.changed), and a question as SPA's
       // message. A refusal still shows, as a failed step.
       if (p.tool === RECALL_TOOL || p.tool === ASK_TOOL || MEMORY_TOOLS.has(p.tool)) break;
+      const safeArgs = sanitizeToolArgs(p.tool, p.arguments);
       add({
         kind: "tool",
         text: p.tool,
         detail: summarizeToolCall(p.tool, p.arguments),
-        ...(p.arguments && typeof p.arguments === "object" ? { args: p.arguments } : {}),
+        ...(safeArgs ? { args: safeArgs } : {}),
         ...(typeof p.risk === "string" ? { risk: p.risk } : {}),
         status: "running",
         ...(typeof p.effort_rung === "number" && p.effort_rung > 0 ? { effort_rung: p.effort_rung } : {}),
@@ -89,6 +97,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
           task_id: p.task_id ?? undefined,
           saveable: Boolean(p.saveable),
           outcome: p.outcome === "unsure" || p.outcome === "asked" ? p.outcome : "done",
+          ...ending(p),
           // Old chat events can contain model-invented buttons, including a literal "Other".
           ...(p.outcome === "asked" && p.choices_grounded === true && p.choices?.length
             ? { choices: p.choices.map(String) } : {}),
@@ -96,12 +105,14 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       }
       break;
     case "task.failed": {
+      plainNote(chat);
       const why = explain(p.error);
-      add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw });
+      add({ kind: "error", text: "That didn't work", detail: why.text, raw: why.raw, ...ending(p) });
       break;
     }
     case "task.cancelled":
-      add({ kind: "info", text: "Cancelled." });
+      plainNote(chat);
+      add({ kind: "info", text: "Cancelled.", ...ending(p) });
       break;
     case "agent.stopped":
       add({ kind: "info", text: "SPA is stopped (kill switch). Resume to continue." });
@@ -149,7 +160,7 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
       add({ kind: "recall", text: "Looked back at earlier messages", detail: p.query, excerpts: p.excerpts ?? [] });
       break;
     case "mcp.error":
-      add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail });
+      add({ kind: "error", text: p.server === "computer" ? "Computer use could not start" : `MCP server ${p.server} failed`, detail: p.detail, ...(p.sign_in ? { signIn: String(p.sign_in) } : {}) });
       break;
   }
 }

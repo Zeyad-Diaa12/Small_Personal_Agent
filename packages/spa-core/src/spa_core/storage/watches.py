@@ -942,8 +942,10 @@ class WatchStore:
         state: WatchStatePatch,
         item: NewItem | None = None,
         act_triggers: list[tuple[str, dict[str, Any]]] | None = None,
+        once: bool = False,
     ) -> dict[str, Any] | None:
-        """Atomically persist progress, the notice and its pending Act triggers."""
+        """Atomically persist progress, the notice and its pending Act triggers. ``once`` keeps
+        a notice about something watches share to one for all of them."""
         with self._lock, self._db:
             self._db.execute("BEGIN IMMEDIATE")
             watch = self._db.execute(
@@ -967,6 +969,13 @@ class WatchStore:
                 ).fetchone()
             ):
                 return None  # this one-shot already fired before its definition was edited
+            if (
+                once
+                and self._db.execute(
+                    "SELECT 1 FROM proactive_items WHERE fingerprint = ?", (item["fingerprint"],)
+                ).fetchone()
+            ):
+                return None  # another watch said it
             row = self._insert_item(watch_id, revision, item)
             if row is not None and act_triggers:
                 self._db.executemany(

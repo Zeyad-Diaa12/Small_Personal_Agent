@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -31,13 +31,14 @@ from spa_core.integrations.cua import predicates, scene
 from spa_core.integrations.cua.constants import WEB_HOSTS
 from spa_core.integrations.cua.schema import as_int
 from spa_core.integrations.cua_grounding import Row, quote
-from spa_core.tools.base import ToolFailed
+from spa_core.tools.base import ErrorKind, ToolFailed
 
 if TYPE_CHECKING:
     from spa_core.integrations.cua.driver import CuaDriver
 
 CHECKS = (0.25, 0.4, 0.7, 1.0)  # waits before each look at whether the app took the text
 TALL = 60  # a field this high takes several lines
+MAX_LEFT = 4  # more lists than this are a page of its own, not a slip
 MODES = ("replace", "add")
 YES = ("yes", "true", "on", "ticked", "checked", "selected")
 NO = ("no", "false", "off", "not ticked", "unticked", "unchecked")
@@ -47,9 +48,13 @@ Call = Callable[[dict[str, Any]], str]
 class Stop(Exception):
     """This field could not be filled; the message says why and what to do."""
 
+    def __init__(self, message: str, *, kind: ErrorKind) -> None:
+        super().__init__(message)
+        self.kind: ErrorKind = kind
+
 
 def unavailable(_: dict[str, Any]) -> str:
-    raise Stop("computer use cannot type real keys right now")
+    raise Stop("computer use cannot type real keys right now", kind="ENVIRONMENT_MISSING")
 
 
 @dataclass(frozen=True)
@@ -90,7 +95,9 @@ class Form:
     def view(self) -> grounding.View:
         view = self.driver._view(self.args)
         if view is None:
-            raise ToolFailed("SPA could not read this window, so it filled nothing in.")
+            raise ToolFailed(
+                "SPA could not read this window, so it filled nothing in.", kind="STALE_STATE"
+            )
         return view
 
     def look(self, wait: float) -> grounding.View:
@@ -100,15 +107,24 @@ class Form:
         raw = json.loads((self.driver._read or self.set_value)(self.driver._reading(self.args)))
         view = self.driver._keep(self.args, raw.get("structured") or {}, str(raw.get("text") or ""))
         if view is None or not view.rows:
-            raise Stop("SPA could not read the window after typing; read it to check")
+            raise Stop(
+                "SPA could not read the window after typing; read it to check",
+                kind="VERIFICATION_FAILED",
+            )
         if view.frame_only:
-            raise Stop("the page is no longer visible. Check the result before typing again")
+            raise Stop(
+                "the page is no longer visible. Check the result before typing again",
+                kind="VERIFICATION_FAILED",
+            )
         return view
 
     def token(self, row: Row) -> dict[str, Any]:
         now = self.view().numbered(row.ref) if row.ref >= 0 else row
         if now is None:
-            raise Stop("that field is not in the window any more; read the window again")
+            raise Stop(
+                "that field is not in the window any more; read the window again",
+                kind="STALE_STATE",
+            )
         return {"element_token": f"{self.view().snapshot}:{now.index}"}
 
 
@@ -119,19 +135,24 @@ def wanted(args: dict[str, Any]) -> dict[str, str]:
     """The fields and texts of a call, in order."""
     given = args.get("fields")
     if not isinstance(given, dict) or not given:
-        raise ToolFailed('fill needs fields, e.g. {"fields": {"Title": "Team lunch"}}.')
+        raise ToolFailed(
+            'fill needs fields, e.g. {"fields": {"Title": "Team lunch"}}.', kind="INVALID_ARGS"
+        )
     if len(given) > 1 and given.get("existing") in MODES:
         raise ToolFailed(
             'Nothing typed. Put existing outside fields, e.g. {"fields":{"Details":"text"},'
             '"existing":"add"}. Keep existing content unless the user asked to replace it. '
-            'For a field literally named "existing", use its number.'
+            'For a field literally named "existing", use its number.',
+            kind="INVALID_ARGS",
         )
     out = {}
     for label, text in given.items():
         if isinstance(text, list):
             text = "; ".join(str(t) for t in text)
         if not str(label).strip() or not isinstance(text, str | int | float):
-            raise ToolFailed("Each field needs its name and the text to put in it.")
+            raise ToolFailed(
+                "Each field needs its name and the text to put in it.", kind="INVALID_ARGS"
+            )
         out[str(label).strip()] = str(text)
     return out
 
@@ -158,7 +179,7 @@ def resolve(view: grounding.View, label: str) -> Target:
     clean = label.strip().strip("\"'").casefold()
     rows = scene.numbered(scope)
     if any(r.password and r.name.casefold() == clean for r in rows.values()):
-        raise Stop("it is a password field, which the user fills in")
+        raise Stop("it is a password field, which the user fills in", kind="PERMISSION_OR_LOCKED")
     typed = {r.index: r for r in grounding.fields(rows)}
     exact = [r for r in typed.values() if r.name.casefold() == clean]
     number = label.strip().strip("[]")
@@ -178,7 +199,10 @@ def resolve(view: grounding.View, label: str) -> Target:
         return Target(exact[0])
     if len(exact) > 1:
         named = "; ".join(r.describe() for r in exact[:6])
-        raise Stop(f"several fields have this name: {named}. Use the number instead of the name")
+        raise Stop(
+            f"several fields have this name: {named}. Use the number instead of the name",
+            kind="INVALID_ARGS",
+        )
     ticks = [r for r in rows.values() if r.role in scene.TICKED and r.name.casefold() == clean]
     if len(ticks) == 1 and not number.isdecimal():
         return Target(ticks[0])
@@ -186,7 +210,10 @@ def resolve(view: grounding.View, label: str) -> Target:
         (i, n) for i, n in enumerate(scope) if scene.box_candidate(n) and n.name.casefold() == clean
     ]
     if len(named_boxes) > 1:
-        raise Stop("several boxes have this name. Read the window and choose a unique field")
+        raise Stop(
+            "several boxes have this name. Read the window and choose a unique field",
+            kind="INVALID_ARGS",
+        )
     for i, box in named_boxes:
         mine = grounding.fields(scene.numbered(scene.inside(scope, i)))
         if len(mine) == 1:
@@ -215,7 +242,7 @@ def resolve(view: grounding.View, label: str) -> Target:
             said += f"; boxes: {boxes}"
         if scope is not nodes:
             said += ". " + scene.dialog_note(nodes)
-        raise Stop(said) from exc
+        raise Stop(said, kind="FORM_SCOPE") from exc
 
 
 def unsure(view: grounding.View, window: int, label: str) -> bool:
@@ -241,7 +268,8 @@ def run(form: Form) -> str:
         try:
             said = _fill_one(form, label, text, mode)
         except Stop as stop:
-            raise ToolFailed(_stopped(form, label, str(stop), left[1:])) from stop
+            said = _stopped(form, label, str(stop), left[1:])
+            raise ToolFailed(said, kind=stop.kind, target=label) from stop
         form.done.append(f"- {label}: {said}")
         left.pop(0)
     view = form.view()
@@ -255,9 +283,30 @@ def run(form: Form) -> str:
         stuck = [n.describe() for n in scene.disabled_buttons(view.nodes)]
         if stuck and len(stuck) <= 3:
             out += f" Still disabled: {', '.join(stuck)}."
+    if alone := lists_left(before, view.nodes, texts):
+        out += f"\nNot changed: {', '.join(alone)}."
     if behind is None and (note := scene.dialog_note(view.nodes)):
         out += f"\n{note}"
     return out
+
+
+def lists_left(before: list[Row], now: list[Row], texts: Iterable[str]) -> list[str]:
+    """The drop-downs of the form this call did not name, with what they still show. One without
+    a choice is not empty to SPA: it shows words like "none chosen", in any language."""
+    named = {t.strip("[]\"' ").casefold() for t in texts}
+    was = {(n.role, n.name, n.value) for n in before}
+    left = [
+        f"'{n.name}' still shows {quote(n.value)}"
+        for n in scene.active(now)
+        if n.role == "ComboBox"
+        and n.enabled
+        and n.name
+        and n.value
+        and (n.role, n.name, n.value) in was
+        and not named & {n.name.casefold(), str(n.ref)}
+        and not predicates.is_lookup(n.name)
+    ]
+    return left if len(left) <= MAX_LEFT else []
 
 
 def still_empty(view: grounding.View) -> list[str]:
@@ -327,7 +376,8 @@ def _fill_target(form: Form, label: str, text: str, mode: str, target: Target) -
             raise Stop(
                 f"it already holds {quote(row.value, 80)}. To preserve it call fill with "
                 f'{{"fields":{{{json.dumps(label)}:"your text"}},"existing":"add"}}. '
-                'Use "replace" only if the user asked to discard it'
+                'Use "replace" only if the user asked to discard it',
+                kind="VERIFICATION_FAILED",
             )
         adding = mode == "add"
         if adding:
@@ -339,7 +389,7 @@ def _fill_target(form: Form, label: str, text: str, mode: str, target: Target) -
                 if not text:
                     return "already holds this"
     if "\n" in text and not many:
-        raise Stop("it takes one line, and the text has several")
+        raise Stop("it takes one line, and the text has several", kind="INVALID_ARGS")
     web = row.web or _web_window(form)
     if web:
         _type_web(form, row, text, adding)
@@ -356,9 +406,13 @@ def _fill_target(form: Form, label: str, text: str, mode: str, target: Target) -
         if actual and not actual.password and actual.value and actual.value != row.value:
             raise Stop(
                 f"the field now holds {quote(actual.value, 160)}, different from the request. "
-                "Inspect the difference before continuing. Do not append the text again"
+                "Inspect the difference before continuing. Do not append the text again",
+                kind="VERIFICATION_FAILED",
             )
-        raise Stop("the window does not show the text, so it most likely did not go in")
+        raise Stop(
+            "the window does not show the text, so it most likely did not go in",
+            kind="VERIFICATION_FAILED",
+        )
     was = f" (it held {quote(row.value, 60)})" if row.value and not adding else ""
     kept = " (existing text preserved)" if adding else ""
     return f"now holds {quote(held, 160)}{was}{kept}"
@@ -373,20 +427,27 @@ def _tick(form: Form, row: Row, text: str) -> str:
     """A tick box or a choice button, pressed only when it is not already as asked."""
     answer = _flat(text).casefold()
     if answer not in YES + NO or (row.role == "RadioButton" and answer in NO):
-        raise Stop('it takes "yes" or "no"' if row.role == "CheckBox" else 'it only takes "yes"')
+        raise Stop(
+            'it takes "yes" or "no"' if row.role == "CheckBox" else 'it only takes "yes"',
+            kind="INVALID_ARGS",
+        )
     on = answer in YES
     said = "ticked" if on else "not ticked"
     if row.selected == on:
         return f"is {said} already"
     if form.driver._click is None or not row.enabled or predicates.finishes(row.name):
-        raise Stop(f"fill cannot change it. Click {row.describe()} yourself")
+        raise Stop(
+            f"fill cannot change it. Click {row.describe()} yourself", kind="PERMISSION_OR_LOCKED"
+        )
     form.driver._into_view(form.args, row)
     form.driver._click(form.where | form.token(row))
     for wait in CHECKS:
         now = form.look(wait).numbered(row.ref)
         if now is not None and now.selected == on:
             return f"is {said} now"
-    raise Stop(f"the window does not show it as {said}; click it, then check")
+    raise Stop(
+        f"the window does not show it as {said}; click it, then check", kind="VERIFICATION_FAILED"
+    )
 
 
 def _choose_in_menu(form: Form, menu: Row, choice: str) -> str:
@@ -400,7 +461,8 @@ def _choose_in_menu(form: Form, menu: Row, choice: str) -> str:
         held = _confirm(form, menu, choice, False, any_case=True)
     if held is None:
         raise Stop(
-            f"it does not offer {quote(choice)} by that exact name. Click it to see its choices"
+            f"it does not offer {quote(choice)} by that exact name. Click it to see its choices",
+            kind="NEEDS_SELECTION",
         )
     return f"now holds {quote(held)}"
 
@@ -444,7 +506,8 @@ def _need_front(form: Form) -> None:
     if not _may_type(form):
         raise Stop(
             "this app takes text only with its window in front for a moment, and that is off in "
-            "Settings > Computer use. Tell the user"
+            "Settings > Computer use. Tell the user",
+            kind="PERMISSION_OR_LOCKED",
         )
     if not form.fronted and form.driver._front is not None:
         form.driver._front(form.where)
@@ -467,7 +530,10 @@ def _type_web(form: Form, row: Row, text: str, adding: bool) -> None:
         if len(matches) == 1 and matches[0].role == row.role and matches[0].text:
             box = matches[0]
             if box.password or not box.enabled or not win32_uia.focus(form.window, box):
-                raise Stop("the field could not be focused safely, so nothing was typed")
+                raise Stop(
+                    "the field could not be focused safely, so nothing was typed",
+                    kind="VERIFICATION_FAILED",
+                )
             target = {}
     if row.value and not adding:
         form.press(form.where | target | FRONT | {"key": "a", "modifiers": ["ctrl"]})
@@ -500,7 +566,7 @@ def _fill_box(form: Form, box: Row, text: str) -> str:
     _need_front(form)
     entries = [t.strip() for t in text.replace("\n", ";").split(";") if t.strip()]
     if not entries:
-        raise Stop("there is nothing to type")
+        raise Stop("there is nothing to type", kind="INVALID_ARGS")
     added = []
     for entry in entries:
         if _entry(form.view().nodes, box, entry):
@@ -517,7 +583,7 @@ def _fill_box(form: Form, box: Row, text: str) -> str:
                 added.append(f"{quote(entry)} was there already")
                 continue
             if not _empty(again, box, previous):
-                raise Stop(pending_hint(again, box.name, previous))
+                raise Stop(pending_hint(again, box.name, previous), kind="NEEDS_SELECTION")
         _cursor_in(form, box)
         previous = PendingEntry(
             entry,
@@ -542,13 +608,18 @@ def _cursor_in(form: Form, box: Row) -> None:
     found = win32_uia.boxes(form.window, box.name)
     if len(found) != 1:
         many = "more than one box has" if found else "no box that takes the cursor has"
-        raise Stop(f"{many} this name, so nothing was typed. Click it first, then use type_text")
+        raise Stop(
+            f"{many} this name, so nothing was typed. Click it first, then use type_text",
+            kind="INVALID_ARGS" if found else "NOT_FOUND",
+        )
     if found[0].password:
-        raise Stop("it is a password field, which the user fills in")
+        raise Stop("it is a password field, which the user fills in", kind="PERMISSION_OR_LOCKED")
     if not found[0].enabled:
-        raise Stop("this field is disabled")
+        raise Stop("this field is disabled", kind="STALE_STATE")
     if not win32_uia.focus(form.window, found[0]):
-        raise Stop("SPA could not put the cursor in it, so nothing was typed")
+        raise Stop(
+            "SPA could not put the cursor in it, so nothing was typed", kind="VERIFICATION_FAILED"
+        )
 
 
 OPTION_ROLES = {"Button", "MenuItem", "ListItem", "DataItem"}
@@ -644,25 +715,37 @@ def _choose(form: Form, box: Row, item: PendingEntry) -> str:
         raise Stop(
             "text is pending, not selected. Check and click the matching choice: "
             + "; ".join(n.describe() for n in exact[:4])
-            + ". Then resume fill. Do not retype or press Enter"
+            + ". Then resume fill. Do not retype or press Enter",
+            kind="NEEDS_SELECTION",
         )
     if len(exact) != 1:
         if offers:
             listed = "; ".join(n.describe() for n in offers[:5])
             raise Stop(
-                f"typed {quote(entry)}, not confirmed as chosen. Click the right one of: {listed}"
+                f"typed {quote(entry)}, not confirmed as chosen. Click the right one of: {listed}",
+                kind="NEEDS_SELECTION",
             )
         if not shown:
-            raise Stop("the window does not show the text, so it most likely did not go in")
+            raise Stop(
+                "the window does not show the text, so it most likely did not go in",
+                kind="VERIFICATION_FAILED",
+            )
         raise Stop(
             f"typed {quote(entry)}, but the app offered nothing to choose and has not taken it "
-            "as an entry yet. Inspect choices with get_window_state. Do not retype or press Enter"
+            "as an entry yet. Inspect choices with get_window_state. Do not retype or press Enter",
+            kind="NEEDS_SELECTION",
         )
     if predicates.finishes(exact[0].name):
-        raise Stop(f"typed {quote(entry)}. Click {exact[0].describe()} yourself to choose it")
+        raise Stop(
+            f"typed {quote(entry)}. Click {exact[0].describe()} yourself to choose it",
+            kind="NEEDS_SELECTION",
+        )
     click = form.driver._click
     if click is None:
-        raise Stop(f"typed {quote(entry)}. Click {exact[0].describe()} to choose it")
+        raise Stop(
+            f"typed {quote(entry)}. Click {exact[0].describe()} to choose it",
+            kind="NEEDS_SELECTION",
+        )
     form.driver._into_view(form.args, exact[0])
     click(form.where | form.token(exact[0]))
     for wait in CHECKS:
@@ -670,7 +753,8 @@ def _choose(form: Form, box: Row, item: PendingEntry) -> str:
         if _entry(nodes, box, exact[0].name) or _entry(nodes, box, entry):
             return f"added {quote(exact[0].name)}"
     raise Stop(
-        f"chose {exact[0].describe()}, but the box does not show it as an entry; read the window"
+        f"chose {exact[0].describe()}, but the box does not show it as an entry; read the window",
+        kind="VERIFICATION_FAILED",
     )
 
 

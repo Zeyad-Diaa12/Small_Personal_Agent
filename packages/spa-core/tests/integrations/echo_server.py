@@ -8,6 +8,7 @@ import os
 import sys
 
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.types import CallToolResult, TextContent
 
 server = MCPServer("echo")
 
@@ -29,6 +30,12 @@ def show_header(ctx: Context) -> str:
 def fail() -> str:
     """Fails, repeating the secret it was given."""
     raise ValueError("bad key " + os.environ.get("SPA_TEST_KEY", ""))
+
+
+@server.tool()
+def refuse(reason: str) -> CallToolResult:
+    """Fails with the words it was given."""
+    return CallToolResult(content=[TextContent(type="text", text=reason)], is_error=True)
 
 
 if __name__ == "__main__":

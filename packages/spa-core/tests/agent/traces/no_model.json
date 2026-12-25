@@ -1,0 +1,84 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "check the table"
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The model is not ready yet. Check Settings > Model. No action was completed."
+   }
+  ]
+ },
+ {
+  "audit": "task_failed",
+  "task_id": "t1",
+  "error": "The model is not ready yet. Check Settings > Model.",
+  "end": "model"
+ },
+ {
+  "event": "task.failed",
+  "task_id": "t1",
+  "error": "The model is not ready yet. Check Settings > Model.",
+  "end": {
+   "kind": "model",
+   "why": "The model is not ready yet. Check Settings > Model."
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 0,
+  "completed": false,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "check the table"
+   },
+   {
+    "role": "assistant",
+    "text": "SPA stopped before finishing. The model is not ready yet. Check Settings > Model. No action was completed."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

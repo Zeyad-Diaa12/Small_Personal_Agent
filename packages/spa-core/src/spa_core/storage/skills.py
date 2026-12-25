@@ -5,17 +5,23 @@ front matter holding ``name`` and ``description``, then the instructions; the fo
 reference files and scripts. Only the user adds, edits, imports or deletes skills, from
 Settings; no tool can. Reading a skill's files goes through ``read_file``, which never leaves
 the skill's folder.
+
+A skill that was imported is someone else's text until the user trusts its exact files
+(ADR-0079): ``Skill.digest`` covers them, and the user's trust is kept in SPA's settings, never
+in the skill's folder. ``.spa.json`` marks an imported skill; whatever it says, it can only mean
+that.
 """
 
 from __future__ import annotations
 
-import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -26,6 +32,10 @@ MAX_SKILL_MD = 200_000  # characters of SKILL.md the editor may save
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_IMPORT_FILES = 300
 FILE_CHUNK = 8000  # characters read_file returns at once
+MAX_TRIGGERS = 30
+MAX_TRIGGER_CHARS = 100
+MAX_COMPATIBILITY = 500
+MAX_ALLOWED_TOOLS = 50
 META = ".spa.json"  # SPA's own note about the skill: where it came from
 SCRIPT_TYPES = (".py", ".ps1", ".js")
 TEMPLATE = """---
@@ -35,6 +45,10 @@ description: {description}
 
 {body}
 """
+_KEY = re.compile(r"([ \t]*)([A-Za-z0-9_-]+)[ \t]*:(?:[ \t]+(.*))?$")
+_ITEM = re.compile(r"[ \t]*-[ \t]+(.*)$")
+_PART = re.compile(r"""\s*(?:"([^"]*)"|'([^']*)'|([^,]*))\s*(?:,|$)""")
+_TOOL = re.compile(r"[\w.:*-]{1,80}")
 
 
 class SkillError(ValueError):
@@ -50,6 +64,10 @@ class Skill:
     source: str = "yours"  # or "imported"
     files: list[str] = field(default_factory=list)  # other files, relative, "/" separated
     size: int = 0
+    triggers: list[str] = field(default_factory=list)  # phrases that call for it
+    compatibility: str = ""
+    allowed_tools: list[str] = field(default_factory=list)  # as written; empty means no list
+    digest: str = ""  # of every file but SPA's own note; "" when one can't be read
 
     @property
     def scripts(self) -> list[str]:
@@ -59,8 +77,24 @@ class Skill:
         return {
             "name": self.name, "description": self.description, "source": self.source,
             "files": self.files, "scripts": self.scripts, "size": self.size,
-            "body_chars": len(self.body),
+            "body_chars": len(self.body), "triggers": self.triggers,
+            "compatibility": self.compatibility, "allowed_tools": self.allowed_tools,
+            "digest": self.digest,
         }  # fmt: skip
+
+
+def imported(skill: Skill, marks: Mapping[str, str]) -> bool:
+    """Whether someone else wrote the skill: its folder says so, or SPA noted it when it was
+    imported or trusted."""
+    return skill.source == "imported" or skill.name in marks
+
+
+def trusted(skill: Skill, marks: Mapping[str, str]) -> bool:
+    """Whether the skill's own words may reach the model as the user's (ADR-0079). ``marks``
+    are the digests the user trusted, by name; no digest is ever trusted."""
+    if not imported(skill, marks):
+        return True
+    return bool(skill.digest) and marks.get(skill.name) == skill.digest
 
 
 def parse(text: str) -> tuple[dict[str, str], str]:
@@ -68,17 +102,14 @@ def parse(text: str) -> tuple[dict[str, str], str]:
     and the ``>`` / ``|`` blocks often used for long descriptions; other keys are kept as
     text and ignored. No YAML library (ADR-0032)."""
     text = text.lstrip("﻿")
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    fenced = _fenced(text)
+    if fenced is None:
         return {}, text
-    try:
-        end = next(i for i in range(1, len(lines)) if lines[i].strip() in ("---", "..."))
-    except StopIteration:
-        return {}, text
+    front, rest = fenced
     meta: dict[str, str] = {}
-    i = 1
-    while i < end:
-        line = lines[i]
+    i = 0
+    while i < len(front):
+        line = front[i]
         m = re.match(r"([A-Za-z0-9_-]+)\s*:\s*(.*)$", line)
         i += 1
         if not m or line[:1].isspace():
@@ -86,15 +117,121 @@ def parse(text: str) -> tuple[dict[str, str], str]:
         key, value = m.group(1), m.group(2).strip()
         if value in (">", "|", ">-", "|-", ">+", "|+"):
             block: list[str] = []
-            while i < end and (not lines[i].strip() or lines[i][:1].isspace()):
-                block.append(lines[i].strip())
+            while i < len(front) and (not front[i].strip() or front[i][:1].isspace()):
+                block.append(front[i].strip())
                 i += 1
             literal = value.startswith("|")
             value = ("\n".join(block) if literal else " ".join(b for b in block if b)).strip()
         elif len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         meta[key] = value
-    return meta, "\n".join(lines[end + 1 :]).strip("\n")
+    return meta, "\n".join(rest).strip("\n")
+
+
+def _fenced(text: str) -> tuple[list[str], list[str]] | None:
+    """The lines of the front matter and the lines after it, or None without one."""
+    lines = text.lstrip("﻿").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), 0)
+    return (lines[1:end], lines[end + 1 :]) if end else None
+
+
+# ---- the fields other agents' skills carry (ADR-0079) -----------------------------------------
+# Read on their own and only as far as they are plain: anything odd is ignored, so that a skill
+# that loads without them still loads with them.
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _under(lines: list[str], at: int, indent: int) -> list[str]:
+    """The lines that belong to the key on ``lines[at]``: deeper ones, and list items at its
+    own depth, which YAML allows."""
+    out: list[str] = []
+    for line in lines[at + 1 :]:
+        content = line.strip()
+        if content and not (
+            _indent(line) > indent or (_indent(line) == indent and content.startswith("- "))
+        ):
+            break
+        out.append(line)
+    return out
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1].strip()
+    return value
+
+
+def _listed(inline: str, under: list[str]) -> list[str]:
+    """A list as ``- item`` lines, as ``[a, b]`` or as one comma-separated line."""
+    inline = inline.strip()
+    if inline:
+        if inline.startswith("[") and inline.endswith("]"):
+            inline = inline[1:-1]
+        found = [next((g for g in m if g), "") for m in _PART.findall(inline)]
+    else:
+        rows = [line for line in under if line.strip()]
+        if not rows or not _ITEM.match(rows[0]):
+            return []  # nothing, or a block that is not a list
+        depth = _indent(rows[0])
+        found = [
+            m.group(1)
+            for line in rows
+            if _indent(line) == depth and (m := _ITEM.match(line)) is not None
+        ]
+    return [v for v in (_unquote(f) for f in found) if v]
+
+
+def _triggers(front: list[str]) -> list[str]:
+    """``metadata.triggers``, one level down."""
+    for at, line in enumerate(front):
+        if line.rstrip() != "metadata:":
+            continue
+        children = _under(front, at, 0)
+        depth = next((_indent(c) for c in children if c.strip()), 0)
+        for j, child in enumerate(children):
+            m = _KEY.match(child)
+            if m and len(m.group(1)) == depth and m.group(2) == "triggers":
+                found = _listed(m.group(3) or "", _under(children, j, depth))
+                cut = [t[:MAX_TRIGGER_CHARS].strip() for t in found]
+                return list(dict.fromkeys(cut))[:MAX_TRIGGERS]
+        break
+    return []
+
+
+def _allowed_tools(meta: dict[str, str], front: list[str]) -> list[str]:
+    """``allowed-tools``, a list or text split by spaces or commas; ``Bash(git:*)`` is
+    ``Bash``."""
+    text = meta.get("allowed-tools", "")
+    if not text:
+        at = next((i for i, line in enumerate(front) if line.rstrip() == "allowed-tools:"), -1)
+        text = " ".join(_listed("", _under(front, at, 0))) if at >= 0 else ""
+    words = re.split(r"[\s,\[\]]+", re.sub(r"\([^)]*\)?", " ", text))
+    names = [w for w in (_unquote(word) for word in words) if _TOOL.fullmatch(w)]
+    return list(dict.fromkeys(names))[:MAX_ALLOWED_TOOLS]
+
+
+def _digest(files: list[tuple[str, Path]], skill_md: bytes) -> str:
+    """Over the name and contents of every file but SPA's own note, so that any change,
+    rename, new file or removed file is seen. ``SKILL.md`` counts as the bytes it was read
+    from."""
+    out = hashlib.sha256()
+    for rel, path in sorted(files):
+        if rel == META:
+            continue
+        try:
+            data = skill_md if rel == "SKILL.md" else path.read_bytes()
+        except OSError:
+            return ""
+        for part in (rel.encode("utf-8", "surrogateescape"), data):
+            out.update(len(part).to_bytes(8, "big"))
+            out.update(part)
+    return out.hexdigest()
 
 
 def check(meta: dict[str, str]) -> tuple[str, str]:
@@ -237,7 +374,8 @@ class SkillStore:
         md = d / "SKILL.md"
         if not md.is_file() or _is_link(md):
             return None
-        text = md.read_text(encoding="utf-8", errors="replace")
+        data = md.read_bytes()
+        text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
         meta, body = parse(text)
         try:
             name, description = check(meta)
@@ -245,16 +383,20 @@ class SkillStore:
             return None
         if name != d.name:
             return None
-        source = "yours"
-        with contextlib.suppress(OSError, ValueError, AttributeError):
-            source = str(json.loads((d / META).read_text(encoding="utf-8")).get("source", "yours"))
-        files, size = [], 0
-        for path in _walk(d):
-            rel = path.relative_to(d).as_posix()
-            size += path.stat().st_size
-            if rel not in ("SKILL.md", META):
-                files.append(rel)
-        return Skill(name, description, body, text, source, sorted(files), size)
+        # SPA writes the note only at import, so having one is what says "imported".
+        source = "imported" if (d / META).exists() or (d / META).is_symlink() else "yours"
+        found = [(path.relative_to(d).as_posix(), path) for path in _walk(d)]
+        size = sum(path.stat().st_size for _, path in found)
+        files = sorted(rel for rel, _ in found if rel not in ("SKILL.md", META))
+        fenced = _fenced(text)
+        front = fenced[0] if fenced else []
+        return Skill(
+            name, description, body, text, source, files, size,
+            triggers=_triggers(front),
+            compatibility=meta.get("compatibility", "")[:MAX_COMPATIBILITY],
+            allowed_tools=_allowed_tools(meta, front),
+            digest=_digest(found, data),
+        )  # fmt: skip
 
 
 def _is_link(path: Path) -> bool:

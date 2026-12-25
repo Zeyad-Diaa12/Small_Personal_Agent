@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import pytest
 from spa_model import (
     BackendError,
@@ -215,6 +218,31 @@ def test_unreachable_server_raises_backend_error() -> None:
     backend = OpenAICompatBackend(model="m", base_url="http://127.0.0.1:9/v1", timeout_s=2)
     with pytest.raises(BackendError, match="Cannot reach"):
         backend.generate([Message(role="user", content="x")], [], GenerationConfig())
+
+
+def test_an_answer_cut_off_in_the_middle_raises_backend_error() -> None:
+    class Half(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", "500")
+            self.end_headers()
+            self.wfile.write(b"{")
+            self.close_connection = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Half)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        backend = OpenAICompatBackend(model="m", base_url=url, timeout_s=10)
+        with pytest.raises(BackendError, match="Cannot reach"):
+            backend.generate([Message(role="user", content="x")], [], GenerationConfig())
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_llama_cpp_timings_are_parsed() -> None:

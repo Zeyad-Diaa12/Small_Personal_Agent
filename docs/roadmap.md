@@ -6,15 +6,18 @@ Every item marked *ADR* is a technical commitment that needs a decision record b
 built. Why this order, and how each idea compares with what exists, is in
 [research/positioning.md](research/positioning.md).
 
-## Where SPA stands (2026-12-22)
+## Where SPA stands (2026-12-25)
 
-SPA is a Windows developer preview, version 0.4.1. Phases 0–4 below are done or nearly done:
-the agent loop, the companion, computer use, the browser, MCP, skills, memory and approvals all
-ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0073), and ADR-0057–0065
-decide the first parts of Phases 6 and 7. From Phase 5 on, the plan follows SPA's positioning in
-[vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small models, a
-companion that is the control center, execution the user can check and undo, and intelligence
-the user owns.
+SPA is a Windows developer preview. The latest release is 0.4.2. Phases 0–4 below are done or
+nearly done: the agent loop, the companion, computer use, the browser, MCP, skills, memory and
+approvals all ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0076), and
+parts of Phases 6 and 7 ship already (ADR-0057–0065). New in 0.4.2: one end for every task that
+keeps its work (ADR-0075), long pages and forms (ADR-0076), an agent profile for websites
+(ADR-0077), connected services through your own OAuth app or a service account (ADR-0078), and
+skills picked by code and trusted by the user (ADR-0079). From Phase 5 on, the plan follows SPA's
+positioning in [vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small
+models, a companion that is the control center, execution the user can check and undo, and
+intelligence the user owns.
 
 ## Phase 0 — Foundations ✅
 - [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.
@@ -43,7 +46,8 @@ the user owns.
       [ADR-0027](decisions/0027-approval-modes.md), [ADR-0041](decisions/0041-fewer-approvals.md)).
 - [x] MCP servers, local and remote, with keys in an encrypted store
       ([ADR-0031](decisions/0031-remote-mcp-servers-and-secrets.md)); skills
-      ([ADR-0032](decisions/0032-skills.md)).
+      ([ADR-0032](decisions/0032-skills.md)), picked by code for a message and trusted by the
+      user when imported ([ADR-0079](decisions/0079-choosing-and-trusting-skills.md)).
 - [x] Memory: About you, saved facts, default apps, long-chat summaries and recall
       ([ADR-0034](decisions/0034-long-chat-recall.md), [ADR-0036](decisions/0036-about-you-and-saved-facts.md),
       [ADR-0044](decisions/0044-default-apps.md)); long tasks folded step by step
@@ -66,9 +70,12 @@ the user owns.
       [ADR-0038](decisions/0038-harder-computer-use.md)).
 - [x] Browser use in SPA's own browser profile
       ([ADR-0040](decisions/0040-browser-use.md), [ADR-0042](decisions/0042-browser-choice-and-sign-in.md)).
+- [x] Long pages and forms, and forms filled from an encrypted profile whose values the model
+      never sees ([ADR-0076](decisions/0076-long-pages-and-forms.md),
+      [ADR-0077](decisions/0077-agent-profile-for-websites.md)).
 - [ ] The full Windows computer-use suite on real apps, with pass rates per hardware tier.
 
-## Phase 5 — Dependable small-model work *(next)*
+## Phase 5 — Dependable small-model work *(under way)*
 *Can a 2B–9B model complete everyday tasks as reliably as a large one, and can the user always
 check and undo what it did?*
 - [x] **Constrained decoding, measured first:** llama.cpp already holds Qwen3.5's tool calls to
@@ -93,31 +100,37 @@ check and undo what it did?*
       the loaded model at the end ([ADR-0054](decisions/0054-routing-and-outcome-check.md)).
 - [x] **Escalation:** a step the small model keeps failing first thinks harder, chosen by code
       from real failures and measured per model ([ADR-0056](decisions/0056-adaptive-effort.md);
-      no model has been measured yet, so Auto does not think harder today), and can then step up
-      to a stronger local model
+      no model in the catalog has a measured profile yet, so Auto does not think harder today),
+      and can then step up to a stronger local model
       ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)).
+- [x] **One end for every task:** Stop, limits, errors and crashes keep what was done, and code
+      repairs a failure only where nothing can happen twice
+      ([ADR-0075](decisions/0075-one-end-for-every-task.md)).
 - [x] **Planted copies:** after outside text, a copy the user did not ask for asks first
       ([ADR-0057](decisions/0057-unrequested-copy-and-initiator.md)).
 - [ ] Eval suites that measure all of the above, as blocking gates where they guard safety.
 
 ## Phase 6 — The companion as the control center
 *Can the character be the fastest way to use SPA, not just its face?*
-- [ ] **A panel on the character:** the running task and its steps, pending approvals, the
-      active model, memory and CPU/GPU use, and what can be undone
+- [x] **A panel on the character:** the running task and its steps, pending approvals, the
+      active model, memory and graphics memory in use, and what can be undone
       ([ADR-0059](decisions/0059-control-center-summon-and-presence.md)).
-- [ ] **Drop onto the character:** files, folders or text dropped on it become a task (organise
-      this folder, summarise this PDF).
+- [ ] Processor and graphics load in that panel.
+- [x] **Drop onto the character:** files and folders dropped on it open a new chat with them
+      attached, ready for what you want done ([ADR-0049](decisions/0049-chat-attachments.md)).
+- [ ] Dropped text becomes a task in the same way.
 - [x] **Summon hotkey:** brings the character next to the cursor, with the selected text when
       the user turned that on ([ADR-0059](decisions/0059-control-center-summon-and-presence.md)).
 - [ ] **Zero-setup:** the welcome picks the model that fits the PC and sets it up after one
-      confirmation.
+      confirmation. Today it marks the best fit and the user chooses.
 - [ ] **Voice:** local speech in and out, push-to-talk first, with the microphone closed
       otherwise (*ADR*).
 - [ ] **Show me how:** SPA's own pointer highlights what to click while the user does the
       clicking, and a rehearsal plays a task without touching anything; every action is refused
       by the permission policy while either is on (*ADR*, builds on
       [ADR-0071](decisions/0071-spas-own-pointer.md)).
-- [ ] Signed installers and a user-controlled updater (ADR-0020, still open).
+- [x] An updater the user controls ([ADR-0052](decisions/0052-in-app-updates.md)).
+- [ ] Signed installers ([ADR-0020](decisions/0020-packaging-distribution.md), still open).
 
 ## Phase 7 — Awareness, by permission
 *Can SPA help with what the user is doing right now, without screenshots in the background and
@@ -125,7 +138,7 @@ without draining the battery?*
 - [ ] **Opt-in context:** the active app and window title, the selection and the clipboard,
       read only while the user allows it; accessibility tree first, vision only on demand;
       sensitive apps excluded by default; nothing stored unless the user asks (*ADR*).
-- [ ] **Proactivity levels:** Off (default) → Notice (understands, stays quiet) → Suggest →
+- [x] **Proactivity levels:** Off (default) → Notice (understands, stays quiet) → Suggest →
       Act on routines the user approved; deterministic watches, an inbox, quiet hours and a
       firewall for what watch runs may do
       ([ADR-0060](decisions/0060-proactive-watches-and-inbox.md),
@@ -135,17 +148,21 @@ without draining the battery?*
       verify invitations, wake cost and mixed-DPI placement on supported machines
       ([ADR-0065](decisions/0065-automation-authoring-and-scheduled-tasks.md),
       [implementation plan](plans/2026-12-12-automations.md)).
-- [ ] **Resource manager:** unload the model when idle and reload on demand, with an idle memory
-      budget under 200 MB and one priority arbiter for the model
-      ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)); gaming and battery
-      next.
+- [x] **Resource manager:** the model is unloaded when idle and reloaded on demand, with one
+      priority arbiter for it
+      ([ADR-0058](decisions/0058-model-standby-and-inference-arbiter.md)). The idle memory budget
+      of under 200 MB is a target below.
+- [ ] Unload for games and on battery.
 
 ## Phase 8 — Learning from the user
 *Can SPA learn a task from being shown once, and get better without retraining?*
 - [ ] **Teach Mode:** the user demonstrates a task; SPA drafts a skill with its steps and
       variables, dry-runs it, and saves it only when the user approves, so ADR-0032's rule
       (only the user adds skills) still holds (*ADR*).
-- [ ] **Save a successful task as a skill**, offered after it works.
+- [x] **Save a successful task as a skill:** after a task SPA may draft one, and it is used only
+      once the user approves it
+      ([ADR-0047](decisions/0047-post-task-reflection-and-memory-evolution.md),
+      [ADR-0048](decisions/0048-skill-drafting-and-patching.md)).
 - [ ] **Personal timeline:** an opt-in, text-only history of permitted activity, organised by
       project and searchable ("the article I read about local inference last week"), with
       exclusions and one-click delete; never screenshots (ADR-0017) (*ADR*).
@@ -157,17 +174,18 @@ without draining the battery?*
 *Can SPA reach more people and work alongside other tools without giving up privacy?*
 - [x] **MCP Marketplace:** a curated offline catalogue plus opt-in search of the official registry
       ([ADR-0068](decisions/0068-mcp-marketplace.md)).
-- [ ] **Easier MCP connections:** sign-in with the user's own client ID and secret, testing a
-      server before it is saved, importing an `mcpServers` snippet, and logs and Restart for local
-      servers (*ADR*, amends [ADR-0031](decisions/0031-remote-mcp-servers-and-secrets.md) and
-      ADR-0068).
+- [x] **Your own app:** sign-in with the user's own client ID and secret, or a service account
+      ([ADR-0078](decisions/0078-your-own-oauth-app-and-service-accounts.md)).
+- [ ] **Easier MCP connections:** testing a server before it is saved, importing an `mcpServers`
+      snippet, and logs and Restart for local servers (*ADR*, amends
+      [ADR-0031](decisions/0031-remote-mcp-servers-and-secrets.md) and ADR-0068).
 - [ ] **macOS, then Linux** ([ADR-0005](decisions/0005-os-targets.md)).
 - [ ] **Portable profile:** export and import memory, skills, settings and character as one
       encrypted file; it survives a model change or a new PC (*ADR*).
 - [ ] **Working with other agents:** hand a task to an agent the user connected, through MCP,
       and let other tools use SPA as an MCP server, all under SPA's one permission policy (*ADR*).
 - [ ] **Sharing skills:** a simple way to publish and install skills, still installed only by
-      the user (*ADR*).
+      the user (*ADR*). A folder or zip file on this computer can already be imported.
 
 ## Targets to measure
 

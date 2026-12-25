@@ -14,6 +14,7 @@ from spa_core.api.routers import (
     resource_rpc,
     settings_rpc,
     watch_rpc,
+    web_profile_rpc,
 )
 from spa_core.api.server import EventServer
 
@@ -27,6 +28,7 @@ class Services(
     learning_rpc.LearningApi,
     resource_rpc.ResourceApi,
     watch_rpc.WatchApi,
+    web_profile_rpc.WebProfileApi,
     Protocol,
 ):
     """Intersection of the focused router protocols (ISP)."""
@@ -48,6 +50,7 @@ class RpcHandlers:
         learning_rpc.register(server, self._app)
         resource_rpc.register(server, self._app)
         watch_rpc.register(server, self._app, self._chat_lock)
+        web_profile_rpc.register(server, self._app)
 
     # Direct helper methods kept for callers and tests using RpcHandlers directly.
     def profile(self) -> dict[str, Any]:

@@ -11,6 +11,11 @@ Each chat keeps two kinds of items:
   (ADR-0027), the user's own data (ADR-0041) or a file on this computer (ADR-0057), saved
   with it.
 
+A task leaves a note in ``actions`` when it begins, without a tool, and one for each step that
+can change something right before it runs, with how it went right after (ADR-0075): the tool's name
+and a short, masked target, never a value or text it read. Saving the history removes them. Any
+that are left belong to a task SPA did not survive.
+
 The messages a chat shows (the user's, SPA's and clipped tool results) are also indexed in an
 FTS5 table, ``recall``, so SPA can look back at the parts of a long chat it only has a summary of
 (ADR-0034). The index row of an event has the event's ``seq`` as its rowid. It is built from the
@@ -159,6 +164,11 @@ class ChatStore:
             " seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, payload TEXT NOT NULL);"
             "CREATE INDEX IF NOT EXISTS items_chat ON items (chat_id, kind);"
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);"
+            "CREATE TABLE IF NOT EXISTS actions ("
+            " seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,"
+            " task TEXT NOT NULL, call_id TEXT NOT NULL, tool TEXT NOT NULL,"
+            " target TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT);"
         )
         self._db.commit()
         self.recall_ready = self._open_recall()
@@ -413,20 +423,23 @@ class ChatStore:
     # ---- items ---------------------------------------------------------------------------------
     def add_event(self, chat_id: str, method: str, params: dict[str, Any]) -> int:
         """Store one event (and index its text for recall); returns its ``seq``."""
+        with self._tx():
+            return self._put_event(chat_id, method, params)
+
+    def _put_event(self, chat_id: str, method: str, params: dict[str, Any]) -> int:
         payload = {
             "method": method,
             "params": clip_strings(scrub_value(params)),  # masked before anything is cut
             "time": int(time.time() * 1000),
         }
-        with self._tx():
-            cur = self._db.execute(
-                "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'event', ?)",
-                (chat_id, json.dumps(payload, ensure_ascii=False)),
-            )
-            seq = int(cur.lastrowid or 0)
-            if self.recall_ready:
-                self._index(seq, chat_id, method, payload["params"], payload["time"])
-            self._db.execute("UPDATE chats SET updated = ? WHERE id = ?", (utc_now(), chat_id))
+        cur = self._db.execute(
+            "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'event', ?)",
+            (chat_id, json.dumps(payload, ensure_ascii=False)),
+        )
+        seq = int(cur.lastrowid or 0)
+        if self.recall_ready:
+            self._index(seq, chat_id, method, payload["params"], payload["time"])
+        self._db.execute("UPDATE chats SET updated = ? WHERE id = ?", (utc_now(), chat_id))
         return seq
 
     def record_event(self, chat_id: str, method: str, params: dict[str, Any]) -> int:
@@ -568,25 +581,84 @@ class ChatStore:
         """Replace the chat's history; ``tainted`` records that it read text written by
         others (ADR-0027), ``private`` that it read the user's own data (ADR-0041) and
         ``read_text`` that it read a file (ADR-0057), so the policy keeps all three when the
-        chat is reopened. A ``read_text`` of None stays unknown."""
+        chat is reopened. A ``read_text`` of None stays unknown. The notes of the running task
+        go with it: the history now says what happened."""
+        with self._tx():
+            self._put_history(chat_id, messages, tainted, private, read_text)
+            self._db.execute("DELETE FROM actions WHERE chat_id = ?", (chat_id,))
+
+    def _put_history(
+        self,
+        chat_id: str,
+        messages: list[Message],
+        tainted: bool,
+        private: bool,
+        read_text: bool | None,
+    ) -> None:
         payload = json.dumps([_kept_message(m) for m in messages], ensure_ascii=False)
         marks = {"taint": tainted, "private": private, "read_text": read_text}
+        self._db.execute(
+            "DELETE FROM items WHERE chat_id = ?"
+            " AND kind IN ('history', 'taint', 'private', 'read_text')",
+            (chat_id,),
+        )
+        self._db.execute(
+            "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'history', ?)",
+            (chat_id, payload),
+        )
+        for kind, value in marks.items():
+            if value is not None:
+                self._db.execute(
+                    "INSERT INTO items (chat_id, kind, payload) VALUES (?, ?, ?)",
+                    (chat_id, kind, json.dumps(bool(value))),
+                )
+
+    # ---- what the running task does (ADR-0075) -------------------------------------------------
+    def note_action(self, chat_id: str, task: str, call_id: str, tool: str, target: str) -> int:
+        """Keep a step that is about to run; returns the ``seq`` to settle it with."""
+        with self._tx():
+            cur = self._db.execute(
+                "INSERT INTO actions (chat_id, task, call_id, tool, target, state)"
+                " VALUES (?, ?, ?, ?, ?, 'pending')",
+                (chat_id, task, call_id, tool, scrub(target)),
+            )
+            return int(cur.lastrowid or 0)
+
+    def settle_action(self, seq: int, outcome: str) -> None:
         with self._tx():
             self._db.execute(
-                "DELETE FROM items WHERE chat_id = ?"
-                " AND kind IN ('history', 'taint', 'private', 'read_text')",
+                "UPDATE actions SET state = 'settled', outcome = ? WHERE seq = ?", (outcome, seq)
+            )
+
+    def interrupted(self) -> list[str]:
+        """The chats that still hold the notes of a task."""
+        with self._lock:
+            rows = self._db.execute("SELECT DISTINCT chat_id FROM actions").fetchall()
+        return [r[0] for r in rows]
+
+    def actions(self, chat_id: str) -> list[dict[str, Any]]:
+        """The chat's notes in the order the steps ran; ``outcome`` is None for one that was
+        never settled."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT call_id, tool, target, outcome FROM actions WHERE chat_id = ? ORDER BY seq",
                 (chat_id,),
-            )
-            self._db.execute(
-                "INSERT INTO items (chat_id, kind, payload) VALUES (?, 'history', ?)",
-                (chat_id, payload),
-            )
-            for kind, value in marks.items():
-                if value is not None:
-                    self._db.execute(
-                        "INSERT INTO items (chat_id, kind, payload) VALUES (?, ?, ?)",
-                        (chat_id, kind, json.dumps(bool(value))),
-                    )
+            ).fetchall()
+        return [dict(zip(("call_id", "tool", "target", "outcome"), r, strict=True)) for r in rows]
+
+    def close_interrupted(
+        self, chat_id: str, messages: list[Message], events: list[tuple[str, dict[str, Any]]]
+    ) -> None:
+        """Replace a chat's leftover notes with ``messages`` and ``events`` that report them, in
+        one transaction, so that they are reported exactly once. What the lost task had read is
+        not known, so the chat counts as having read everything."""
+        with self._tx():
+            left = self._db.execute("DELETE FROM actions WHERE chat_id = ?", (chat_id,))
+            if not left.rowcount:
+                return
+            self._put_history(chat_id, messages, True, True, True)
+            for method, params in events:
+                self._put_event(chat_id, method, params)
 
     def append_history_note(self, chat_id: str, text: str) -> None:
         """Append an Undo note without changing the closed chat's trust flags."""

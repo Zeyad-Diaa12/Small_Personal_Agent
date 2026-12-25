@@ -123,7 +123,8 @@ def prepare(
                 raise ToolFailed(
                     f"run_steps cannot run {tool!r}; steps may only use "
                     + ", ".join(sorted(STEP_TOOLS))
-                    + ". Call other tools directly."
+                    + ". Call other tools directly.",
+                    kind="INVALID_ARGS",
                 )
             for key in [k for k in target if k in HIDDEN_ARGS and k != "element_token"]:
                 del target[key]

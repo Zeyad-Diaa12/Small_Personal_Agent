@@ -124,10 +124,13 @@ def watch_tools(
                 ],
                 " ".join(words.casefold().split()),
             ):
-                raise ToolFailed("Please type the watch target and any filters yourself in chat.")
+                raise ToolFailed(
+                    "Please type the watch target and any filters yourself in chat.",
+                    kind="PERMISSION_OR_LOCKED",
+                )
             result = service().propose(params)
         except ValueError as exc:
-            raise ToolFailed(str(exc)) from exc
+            raise ToolFailed(str(exc), kind="INVALID_ARGS") from exc
         schedule = result.get("schedule") or ""
         return json.dumps({
             "watch_id": result["id"], "status": "proposed", "egress": result["egress"],
@@ -149,7 +152,7 @@ def watch_tools(
         try:
             found = service().find(str(args["watch"]))
         except ValueError as exc:
-            raise ToolFailed(str(exc)) from exc
+            raise ToolFailed(str(exc), kind="NOT_FOUND") from exc
         return {
             "watch": found["name"], "details": found["details"],
             "status": service().describe(found)["lifecycle"],
@@ -159,8 +162,8 @@ def watch_tools(
     def remove(args: dict[str, Any]) -> str:
         try:
             service().remove(args["_id"], expected_version=args["_version"])
-        except ValueError as exc:
-            raise ToolFailed(str(exc)) from exc
+        except ValueError as exc:  # no longer what the card showed
+            raise ToolFailed(str(exc), kind="VERIFICATION_FAILED") from exc
         return f"Removed {args['watch']} ({args['details']})"
 
     return [tool(

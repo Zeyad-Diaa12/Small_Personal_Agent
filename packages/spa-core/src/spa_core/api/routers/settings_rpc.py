@@ -58,6 +58,8 @@ def _validate_settings(app: SettingsApi, values: dict[str, Any]) -> Settings:
         except ValueError as exc:
             raise RpcError(-32602, str(exc)) from exc
     new = Settings.from_dict(values)
+    # Trust is given by skills.trust, which checks what the user saw (ADR-0079).
+    new.skills_trusted = dict(app.settings.skills_trusted)
     bad = [r for r in new.risk_overrides.values() if r not in RISKS]
     if bad:
         raise RpcError(-32602, f"unknown risk level {bad[0]!r}")

@@ -177,11 +177,14 @@
     input?.focus();
   }
 
-  export async function draft(value: string) {
-    if (!text.trim()) text = value;
+  /** Put ``value`` in an empty box, never sending it. False when other text is there. */
+  export async function draft(value: string): Promise<boolean> {
+    const free = !text.trim() || text === value;
+    if (free) text = value;
     await tick();
     autosize();
     focus();
+    return free;
   }
 
   /** Send ``value`` (the box's text by default) as a new instruction. */

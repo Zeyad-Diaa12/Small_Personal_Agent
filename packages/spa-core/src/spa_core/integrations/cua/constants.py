@@ -86,6 +86,8 @@ LOOKED = (
     "\n\nSPA took the screenshot below to show the window as it is now. Look at it before the "
     "next step; click, double_click and right_click also take a point x, y of it."
 )
+READ_ON = "Read the window to see what changed."
+UNREAD = "SPA could not read the window after this action; read it to check."
 NONE_FOUND = "Found 0 window(s)"
 
 FILL = "fill"  # what SPA offers in place of the driver's set_value

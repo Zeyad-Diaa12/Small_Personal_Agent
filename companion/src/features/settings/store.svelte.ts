@@ -3,6 +3,8 @@
 
 import { core } from "../../core/client.svelte";
 import { look } from "../character/look.svelte";
+import { createCoalescedLoader } from "./mcp/mcpLogic";
+import { reconcileConnectedServer } from "./mcp/ownApp";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -38,6 +40,8 @@ export class SettingsStore {
   #revision = "";
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   saving = $state(false);
+  /** The row a link asked for, for a page that has to open something to show it. */
+  anchor = $state<string | null>(null);
 
   dirty = $derived(this.s !== null && JSON.stringify(this.s) !== this.original);
 
@@ -66,7 +70,7 @@ export class SettingsStore {
     look.set(snap.settings.companion?.appearance);
   }
 
-  async refresh(): Promise<void> {
+  #refreshCoalesced = createCoalescedLoader(async () => {
     try {
       const snap = await core.request("settings.snapshot");
       if (this.saving) return;
@@ -78,10 +82,21 @@ export class SettingsStore {
     } catch (e) {
       this.loadError = String((e as Error).message);
     }
+  });
+
+  #loadToolsCoalesced = createCoalescedLoader(async () => {
+    this.tools = (await core.request("tools.list")).tools;
+  });
+
+  /** Load the settings again. `announced` is the revision a `settings.changed` event names:
+   * nothing is asked when this page holds it already, as after its own save. */
+  async refresh(announced = ""): Promise<void> {
+    if (announced && announced === this.#revision) return;
+    await this.#refreshCoalesced();
   }
 
   async loadTools(): Promise<void> {
-    this.tools = (await core.request("tools.list")).tools;
+    await this.#loadToolsCoalesced();
   }
 
   /** Instantly apply a partial settings update via `settings.patch` without deadlocking
@@ -122,6 +137,65 @@ export class SettingsStore {
     }
   }
 
+  /** Save one updated server row in `mcp_servers` without sending or wiping other rows' edits. */
+  async saveOneMcpServer(serverId: string, toSend: any[], message = "Saved"): Promise<boolean> {
+    if (!core.connected || !this.s) {
+      this.error = "Core is disconnected.";
+      return false;
+    }
+    this.saving = true;
+    this.error = "";
+    try {
+      const snap = await core.patchSettings({ mcp_servers: toSend });
+      const saved = (snap.settings?.mcp_servers ?? []).find((r: any) => r.id === serverId);
+      if (saved) {
+        const base = JSON.parse(this.original);
+        const rec = reconcileConnectedServer(this.s, base, serverId, saved, (u) => u.trim());
+        this.s = rec.nextDraft;
+        this.original = JSON.stringify(rec.nextOriginal);
+        if (snap.previous_revision === this.#revision) {
+          this.#revision = snap.revision;
+          this.conflict = false;
+        } else {
+          this.conflict = true;
+        }
+      }
+      this.flash(message);
+      return true;
+    } catch (e) {
+      this.error = String((e as Error).message ?? e);
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  /** Take over servers that `mcp.connect` saved. Edits the user has not saved yet stay, and only
+   * they make a change elsewhere a conflict. */
+  async syncSavedServers(serverIds: string[], normUrl: (url: string) => string): Promise<void> {
+    try {
+      const snap = await core.request("settings.snapshot");
+      if (this.saving || !this.s) return;
+      let draft = this.s;
+      let base = JSON.parse(this.original);
+      for (const id of serverIds) {
+        const saved = (snap.settings?.mcp_servers ?? []).find((r: any) => r.id === id);
+        if (!saved) continue;
+        const rec = reconcileConnectedServer(draft, base, id, saved, normUrl);
+        draft = rec.nextDraft;
+        base = rec.nextOriginal;
+      }
+      if (JSON.stringify(draft) === JSON.stringify(base)) {
+        this.#accept(snap);
+        return;
+      }
+      this.s = draft;
+      this.original = JSON.stringify(base);
+      this.conflict = snap.revision !== this.#revision;
+    } catch (e) {
+      this.loadError = String((e as Error).message);
+    }
+  }
   async save(): Promise<void> {
     this.saving = true;
     try {

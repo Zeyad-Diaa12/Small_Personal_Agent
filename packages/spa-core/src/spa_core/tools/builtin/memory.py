@@ -73,7 +73,9 @@ def _forget(memory: Memory) -> Callable[[dict[str, Any]], str]:
     def run(a: dict[str, Any]) -> str:
         old = memory.forget(int(a["id"]))
         if old is None:
-            raise ToolFailed(f"Error: there is no fact {a['id']}; use recall to find its id.")
+            raise ToolFailed(
+                f"Error: there is no fact {a['id']}; use recall to find its id.", kind="NOT_FOUND"
+            )
         return f"Forgot fact {old['id']}: {old['text']}. The user can undo it."
 
     return run

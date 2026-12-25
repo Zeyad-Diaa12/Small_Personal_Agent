@@ -58,6 +58,7 @@ class LoopGuard:
         self._observations: set[str] = set()
         self._selections: list[tuple[object, ...]] = []
         self._uncertain: set[str] = set()
+        self._chosen: dict[str, str] = {}
         # What the model said last and how many steps in a row; actions that changed nothing.
         self._last_said = ""
         self.same_text_in_a_row = 0
@@ -98,6 +99,17 @@ class LoopGuard:
     def uncertain(self, identity: str) -> None:
         """A potentially irreversible write lacked confirmation. Never replay in this task."""
         self._uncertain.add(identity)
+
+    def chose(self, choice: tuple[str, str] | None) -> None:
+        """An item was chosen: (the write that now means it, the item)."""
+        if choice is not None:
+            self._chosen[choice[0]] = choice[1]
+
+    def about(self, identity: str) -> str:
+        """The write together with the item it means now. Coming back to an item whose write is
+        unconfirmed gives the same name again, so it stays blocked."""
+        item = self._chosen.get(identity)
+        return identity if item is None else f"{identity} {item}"
 
     def check_write(self, identity: str) -> str | None:
         if identity not in self._uncertain:
@@ -165,7 +177,8 @@ class LoopGuard:
         self._failures[key] = self._failures.get(key, 0) + 1
         times = self._failures[key]
         if times >= REPEATS_TO_STOP:
-            raise OutOfSteps(f"{tool_name} failed the same way {times} times ({error})")
+            said = f"{tool_name} failed the same way {times} times"
+            raise OutOfSteps(f"{said} ({error})", plain=f"The tool {said}.")
         shown = result if shown is None else shown
         if times > 1:
             return (

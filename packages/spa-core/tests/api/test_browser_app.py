@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from spa_core.app import Application
@@ -26,6 +27,35 @@ def test_browser_tools_are_offered_only_when_browser_use_is_on(tmp_path: Path) -
     data["browser_use"] = True
     app.apply_settings(Settings.from_dict(data))
     assert {"browser_open", "browser_read", "browser_click", "browser_type"} <= _names(app)
+
+
+def test_a_page_points_to_the_saved_details_only_when_the_task_may_use_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from spa_core import app as composed
+    from spa_core.agent.state import TaskRun
+    from spa_core.tools.builtin.browser.profile import NAME
+
+    given: dict[str, Any] = {}
+    monkeypatch.setattr(composed, "browser_tools_now", lambda *a, **k: given.update(k) or list)
+    app = Application(tmp_path)
+    may_fill = given["may_fill"]
+
+    def running(initiator: str) -> TaskRun:
+        return TaskRun(
+            "t", "x", "k", deadline=0, record_change=lambda *a: None, initiator=initiator
+        )
+
+    assert may_fill()
+    app.agent._active_run = running("watch")
+    assert not may_fill()  # nobody is there to answer the card
+    app.agent._active_run = run = running("user")
+    assert may_fill()
+    run.limit_tools("a skill", frozenset({"browser_open"}))
+    assert not may_fill()
+    app.agent._active_run = None
+    app.settings.disabled_tools = [NAME]
+    assert not may_fill()
 
 
 def test_a_site_the_user_visits_is_saved_once(tmp_path: Path) -> None:
@@ -113,22 +143,25 @@ def test_cancel_and_the_kill_switch_drop_queued_browser_jobs(
     assert dropped == ["x", "x"]
 
 
-def test_page_downloads_go_to_the_audit_log(
+def test_downloads_and_filled_in_details_go_to_the_audit_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from spa_core.tools.builtin.browser import browser_tools
+    from spa_core.tools.builtin.browser import browser_tools_now
 
     seen: dict = {}
 
     def spy(*args, **kwargs):
         seen.update(kwargs)
-        return browser_tools(*args, **kwargs)
+        return browser_tools_now(*args, **kwargs)
 
-    monkeypatch.setattr("spa_core.app.browser_tools", spy)
+    monkeypatch.setattr("spa_core.app.browser_tools_now", spy)
     app = Application(tmp_path)
     seen["on_download"]({"by": "user", "site": "example.org", "file": "a.pdf", "saved": True})
     last = app.audit.tail()[-1]
     assert last["kind"] == "browser_download" and last["file"] == "a.pdf"
+    seen["on_fill"]({"address": "https://example.org:443", "details": ["email"], "end": "done"})
+    last = app.audit.tail()[-1]
+    assert last["kind"] == "profile_filled" and last["details"] == ["email"]
 
 
 def test_opening_the_window_needs_browser_use_on(tmp_path: Path) -> None:

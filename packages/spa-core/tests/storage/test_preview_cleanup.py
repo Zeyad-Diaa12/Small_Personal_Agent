@@ -41,6 +41,9 @@ def test_every_log_file_goes_with_the_history(tmp_path: Path) -> None:
         "audit.3.jsonl",
         "audit.jsonl.tmp",
         "audit.1.jsonl.new",
+        "llama-server.log",
+        "llama-server-gpu.log",
+        "llama-server-crash.log",
     )
     logs = [_put(core / name) for name in names]
     remove_preview_data(local, roaming, {"history"})
@@ -65,6 +68,15 @@ def test_browser_sign_ins_and_speed_test_results_are_removed(tmp_path: Path) -> 
     assert not cookies.exists() and not any(p.exists() for p in others)
     remove_preview_data(local, roaming, set(CATEGORIES))
     assert not core.exists()
+
+
+def test_the_agent_profile_goes_with_the_preferences(tmp_path: Path) -> None:
+    local, roaming = tmp_path / "local", tmp_path / "roaming"
+    kept = [_put(local / "SPA" / name) for name in ("web_profile.bin", "web_profile.tmp")]
+    remove_preview_data(local, roaming, {"models", "history"})
+    assert all(p.exists() for p in kept)
+    remove_preview_data(local, roaming, {"preferences"})
+    assert not any(p.exists() for p in kept)
 
 
 def test_remove_all_preserves_unknown_files_and_other_apps(tmp_path: Path) -> None:

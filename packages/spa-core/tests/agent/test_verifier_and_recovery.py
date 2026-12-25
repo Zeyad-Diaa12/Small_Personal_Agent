@@ -8,13 +8,21 @@ import socket
 import urllib.error
 from email.message import Message
 from pathlib import Path
+from typing import get_args
 
 import pytest
 import spa_core.tools
-from spa_core.agent.recovery import RecoveryAdvisor, classify_error, is_outage
+from spa_core.agent.recovery import _RULES, RecoveryAdvisor, classify_error, is_outage
 from spa_core.agent.verifier import VerificationResult, verify_step
 from spa_core.storage.memory import Memory
-from spa_core.tools.base import object_schema, text_param, tool
+from spa_core.tools.base import (
+    EffectUnknown,
+    ErrorKind,
+    ToolFailed,
+    object_schema,
+    text_param,
+    tool,
+)
 from spa_core.tools.builtin.files import file_tools
 from spa_core.tools.builtin.net_guard import fetch_problem
 from spa_core.tools.builtin.web import CHECKED
@@ -322,3 +330,96 @@ def test_only_trouble_at_the_endpoint_is_an_outage() -> None:
     for code in (401, 403, 404, 410):
         assert not outage(_fetch_error(_status(code, "No")))
     assert not outage("Error: that value is not valid.")
+
+
+def test_a_kind_set_by_spa_wins_over_the_words() -> None:
+    text = "Error: the request timed out."
+    assert classify_error("fetch_url", text).category == "EXTERNAL_RATE_OR_BLOCK"
+    said = classify_error("fetch_url", text, kind="INVALID_ARGS")
+    assert said.category == "INVALID_ARGS"
+    assert said.hint == classify_error("t", "Error: invalid arguments").hint
+    assert said.signature == "fetch_url:INVALID_ARGS:request"
+    assert classify_error("fetch_url", text, kind="UNKNOWN").category == "UNKNOWN"
+
+
+def test_a_kind_keeps_the_hint_its_words_would_get() -> None:
+    disabled = '[3] button "Send" is disabled, so nothing was pressed.'
+    no_field = "No text field is labelled 'Nickname'."
+    cases: tuple[tuple[str, ErrorKind], ...] = ((disabled, "STALE_STATE"), (no_field, "NOT_FOUND"))
+    for text, kind in cases:
+        assert classify_error("t", text, kind=kind) == classify_error("t", text)
+    # Words that none of the kind's rules know get the kind's general hint.
+    unworded = classify_error("t", "Something odd happened.", kind="NOT_FOUND")
+    assert unworded.hint == classify_error("t", "Error: it does not exist").hint
+
+
+def test_a_fix_saved_from_the_words_is_still_found_by_kind(tmp_path: Path) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    try:
+        text = "Error: file not found: C:\\x\\y.txt"
+        saved = mem.episodes.save_error_fix(
+            tool="read_file",
+            error_signature=classify_error("read_file", text).signature,
+            task_summary="missing file",
+            lesson="Look in the Reports folder first.",
+        )
+        found, message, used = RecoveryAdvisor(mem).advise(
+            "read_file", text, memory_paused=False, kind="NOT_FOUND"
+        )
+        assert used == saved
+        assert found.category == "NOT_FOUND" and "Look in the Reports folder first." in message
+    finally:
+        mem.close()
+
+
+def test_a_fix_saved_before_the_failure_had_a_kind_is_still_found(tmp_path: Path) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    try:
+        # Its signature token is a common word, so full-text search cannot find the fix.
+        text = "Error: this widget offers nothing usable."
+        words = classify_error("do_step", text)
+        assert words.category == "UNKNOWN"
+        saved = mem.episodes.save_error_fix(
+            tool="do_step",
+            error_signature=words.signature,
+            task_summary="an earlier run",
+            lesson="Open another view first.",
+        )
+        found, message, used = RecoveryAdvisor(mem).advise(
+            "do_step", text, memory_paused=False, kind="ENVIRONMENT_MISSING"
+        )
+        assert used == saved and "Open another view first." in message
+        assert found.signature.startswith("do_step:ENVIRONMENT_MISSING:")
+    finally:
+        mem.close()
+
+
+def test_advice_uses_the_kind_it_is_given(tmp_path: Path) -> None:
+    mem = Memory(tmp_path / "memory.db")
+    try:
+        found, message, _ = RecoveryAdvisor(mem).advise(
+            "t", "Error: the page timed out.", memory_paused=True, repeat_count=2, kind="COVERED"
+        )
+        assert found.category == "COVERED"
+        assert "[Recovery hint (COVERED):" in message and "still covered" in message
+    finally:
+        mem.close()
+
+
+def test_a_tool_failure_says_nothing_until_spa_does() -> None:
+    plain = ToolFailed("Error: no.")
+    assert (plain.kind, plain.retry, plain.target) == (None, "no", "")
+    assert str(plain) == "Error: no." and not str(ToolFailed())
+    assert (plain.sent, plain.window, plain.entered) == ("", 0, False)
+    said = ToolFailed("Error: no.", kind="NOT_FOUND", retry="read", target="notes.txt")
+    assert (said.kind, said.retry, said.target) == ("NOT_FOUND", "read", "notes.txt")
+
+
+def test_what_may_have_happened_is_never_repeated() -> None:
+    unsure = EffectUnknown("Error: lost.", kind="EXTERNAL_RATE_OR_BLOCK", retry="read")
+    assert isinstance(unsure, ToolFailed)
+    assert unsure.retry == "no" and unsure.kind == "EXTERNAL_RATE_OR_BLOCK"
+
+
+def test_the_kinds_are_the_categories_the_rules_know() -> None:
+    assert set(get_args(ErrorKind)) == {rule[0] for rule in _RULES} | {"UNKNOWN"}

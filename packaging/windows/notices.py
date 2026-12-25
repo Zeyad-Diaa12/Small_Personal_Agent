@@ -15,7 +15,7 @@ components that use them. Sources, all from what the build actually uses:
   JavaScript package, ADR-0040), the Microsoft C++ runtime, the WebView2 bootstrapper and NSIS.
 
 Run from the repository root:
-``uv run --locked --no-sync python experiments/2026-12-03-windows-installer/notices.py
+``uv run --locked --no-sync python packaging/windows/notices.py
 --js-packages <file> --out <file>``
 """
 

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from spa_core.api.server import EventServer
+from spa_core.config import replace_file
 
 
 def write_connection(path: Path, port: int, server: EventServer) -> None:
@@ -21,4 +22,4 @@ def write_connection(path: Path, port: int, server: EventServer) -> None:
             json.dump(data, f)
     else:  # files under %LOCALAPPDATA% inherit an ACL limited to the user
         tmp.write_text(json.dumps(data), encoding="utf-8")
-    tmp.replace(path)
+    replace_file(tmp, path)

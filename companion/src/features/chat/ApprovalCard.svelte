@@ -4,7 +4,16 @@
   import { core } from "../../core/client.svelte";
   import type { Approval, ApprovalPreviewDiff } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
-  import { argRows, formattedArgs, label, RISK, scopeLabel } from "./format";
+  import {
+    argRows,
+    buildProfileCardData,
+    formattedArgs,
+    isProfileApproval,
+    label,
+    profileFillButtonLabel,
+    RISK,
+    scopeLabel,
+  } from "./format";
 
   type ApprovalWithMeta = Approval & {
     model_label?: string | null;
@@ -24,8 +33,11 @@
   } = $props();
   let sending = $state(false);
   const r = $derived(RISK[a.risk] ?? RISK.unknown);
+  const isProfile = $derived(isProfileApproval(a));
+  const profileData = $derived(isProfile ? buildProfileCardData(a) : null);
+  const fillLabel = $derived(profileData ? profileFillButtonLabel(profileData.rows.length) : "Fill in");
   const rows = $derived(argRows(a.arguments));
-  const prettyRows = $derived(formattedArgs(a.arguments));
+  const prettyRows = $derived(isProfile ? [] : formattedArgs(a.arguments));
   // The last scope is the main CTA: usually the smallest allowance. For working in an app it is
   // the whole task, because asking again for every click was what users gave up on (ADR-0066).
   const scopes = $derived(a.app_session ? a.scopes : [...a.scopes].reverse());
@@ -77,15 +89,89 @@
   }
 </script>
 
-<div class="approval tone-{r.tone}" role="group" aria-label="Approval needed">
+<div class="approval tone-{r.tone}" class:is-profile={isProfile} role="group" aria-label="Approval needed">
   <div class="ahead">
     <span class="ahead-icon" aria-hidden="true"><Icon name="shield" size={14} /></span>
     <span class="title">
-      {#if a.app_session}Let SPA work in <b>{a.for_app}</b>?{:else}Allow <b>{label(a.tool)}</b>?{/if}
+      {#if isProfile}
+        Fill in your saved details?
+      {:else if a.app_session}
+        Let SPA work in <b>{a.for_app}</b>?
+      {:else}
+        Allow <b>{label(a.tool)}</b>?
+      {/if}
     </span>
     <span class="risk">{r.label}</span>
   </div>
   <div class="abody">
+    {#if profileData}
+      {#if modelBadge}
+        <p class="model-badge" class:cloud={effectiveIsCloud}>
+          <Icon name={effectiveIsCloud ? "globe" : "cpu"} size={12} />
+          <span>{modelBadge}</span>
+        </p>
+      {/if}
+      <div class="wp-target">
+        <span class="wp-target-label">Website address</span>
+        <p class="wp-addr" dir="ltr">{profileData.address}</p>
+      </div>
+      {#if profileData.rows.length}
+        <div class="wp-table-wrap" role="region" aria-label="Fields to fill in">
+          <table class="wp-table">
+            <thead>
+              <tr>
+                <th scope="col">Field on the page</th>
+                <th scope="col">What goes in</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each profileData.rows as row, i (i)}
+                <tr>
+                  <td class="wp-field">
+                    <bdi class="wp-field-text" dir="auto">{row.field}</bdi>
+                    {#if row.replaces}
+                      <span class="wp-tag replace">replaces what is there now</span>
+                    {/if}
+                    {#if row.own}
+                      <span class="wp-tag">asks every time</span>
+                    {/if}
+                  </td>
+                  <td class="wp-val-cell">
+                    <div class="wp-val">
+                      <bdi class="wp-detail-name" dir="auto">{row.detailLabel}</bdi>
+                      <bdi class="wp-value" dir="auto">{row.value}</bdi>
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+      {#if profileData.alreadyAllowedCount > 0}
+        <p class="wp-prior">and {profileData.alreadyAllowedCount} {profileData.alreadyAllowedCount === 1 ? "field" : "fields"} you allowed before</p>
+      {/if}
+      <p class="wp-scope-note">
+        {#if profileData.ownOnly || primaryScope === "once"}
+          Asks again every time for your own answers.
+        {:else}
+          Covers these details on this exact address for this task.
+        {/if}
+      </p>
+      <div class="actions wp-actions">
+        <div class="primary-row">
+          <button type="button" class="ghost reject-btn" disabled={sending} onclick={() => respond("reject")}>Reject</button>
+          <button
+            type="button"
+            class="primary"
+            disabled={sending}
+            onclick={() => respond("approve", primaryScope)}
+          >
+            {fillLabel}
+          </button>
+        </div>
+      </div>
+    {:else}
     {#if modelBadge}
       <p class="model-badge" class:cloud={effectiveIsCloud}>
         <Icon name={effectiveIsCloud ? "globe" : "cpu"} size={12} />
@@ -170,6 +256,7 @@
         </div>
       {/if}
     </div>
+    {/if}
   </div>
 </div>
 
@@ -179,7 +266,7 @@
     align-self: stretch;
     min-width: 0;
     max-width: 100%;
-    overflow: hidden;
+    overflow: clip;
     background: var(--surface-raised);
     border: 2px solid var(--navy);
     box-shadow: var(--shadow-card);
@@ -287,8 +374,6 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: 110px;
-    overflow-y: auto;
   }
   .preview-files li { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex-wrap: wrap; }
   .preview-files code {
@@ -312,8 +397,7 @@
   .preview-diff {
     margin: 0;
     padding: 6px 9px;
-    max-height: 140px;
-    overflow: auto;
+    overflow-x: auto;
     font-family: "Cascadia Mono", Consolas, monospace;
     font-size: 11px;
     line-height: 1.4;
@@ -345,8 +429,6 @@
     padding: 9px 10px;
     background: var(--paper);
     border: 2px solid var(--cream);
-    max-height: 190px;
-    overflow-y: auto;
     min-width: 0;
   }
   .arg-entry {
@@ -376,8 +458,7 @@
   .arg-pre {
     margin: 0;
     padding: 6px 8px;
-    max-height: 120px;
-    overflow: auto;
+    overflow-x: auto;
     background: var(--surface-raised);
     border: 1px solid var(--line);
     font-family: "Cascadia Mono", Consolas, monospace;
@@ -388,25 +469,37 @@
     overflow-wrap: anywhere;
   }
 
-  /* Deterministic, overflow-proof action grid at both 360px and 480px+ widths. */
+  /* Pinned to the bottom of the window's single scroll container so answers stay reachable. */
   .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
     display: flex;
     flex-direction: column;
-    gap: 7px;
-    padding-top: 10px;
+    gap: 5px;
+    background: var(--surface-raised);
+    padding: 7px 12px 8px;
+    margin: 0 -12px -12px;
     border-top: 2px solid var(--cream);
     min-width: 0;
+  }
+  @media (max-height: 300px) {
+    .actions {
+      position: static;
+      padding: 10px 0 0;
+      margin: 0;
+    }
   }
   .primary-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
   .secondary-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
   .secondary-row.single {
@@ -415,10 +508,10 @@
   .actions button {
     width: 100%;
     min-width: 0;
-    min-height: 34px;
-    padding: 6px 10px;
+    min-height: 32px;
+    padding: 5px 8px;
     font-size: 12px;
-    line-height: 1.25;
+    line-height: 1.2;
     white-space: normal;
     text-align: center;
     overflow-wrap: anywhere;
@@ -436,7 +529,139 @@
     border-color: var(--navy);
   }
 
-  @container (max-width: 310px) {
+  .is-profile .abody {
+    gap: 9px;
+  }
+  .wp-target {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    background: var(--paper);
+    border: 2px solid var(--navy);
+    min-width: 0;
+  }
+  .wp-target-label {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  .wp-addr {
+    margin: 0;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--navy);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: left;
+  }
+  .wp-table-wrap {
+    border: 2px solid var(--line);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .wp-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 12px;
+  }
+  .wp-table thead th {
+    padding: 6px 8px;
+    text-align: start;
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: var(--cream);
+    color: var(--navy);
+    border-bottom: 2px solid var(--line-strong);
+  }
+  .wp-table th:first-child { width: 42%; }
+  .wp-table th:first-child,
+  .wp-table tbody td:first-child { border-right: 1px solid var(--line); }
+  .wp-table tbody td {
+    padding: 7px 8px;
+    vertical-align: top;
+    border-top: 1px solid var(--line);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-align: left;
+  }
+  .wp-table tbody tr:first-child td { border-top: 0; }
+  .wp-field {
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .wp-field-text { display: block; text-align: left; }
+  .wp-val-cell { min-width: 0; }
+  .wp-val { display: flex; flex-direction: column; gap: 2px; min-width: 0; align-items: flex-start; }
+  .wp-detail-name {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .wp-value {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--navy);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .wp-tag {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 1px 5px;
+    font-size: 9.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    background: var(--warn-soft);
+    border: 1px solid var(--gold);
+    color: var(--warn-ink);
+  }
+  .wp-tag.replace {
+    background: var(--dest-soft);
+    border-color: var(--dest);
+    color: var(--dest-ink);
+    margin-right: 4px;
+  }
+  .wp-prior {
+    margin: 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .wp-scope-note {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+
+  @container (max-width: 340px) {
+    .ahead { padding: 6px 9px; font-size: 12px; gap: 6px; }
+    .risk { font-size: 9.5px; padding: 2px 5px; }
+    .abody { padding: 7px 9px; gap: 5px; }
+    .is-profile .abody { gap: 5px; }
+    .model-badge { padding: 1px 6px; font-size: 10px; gap: 4px; }
+    .wp-target { padding: 4px 7px; gap: 1px; }
+    .wp-target-label { font-size: 9px; }
+    .wp-addr { font-size: 12.5px; line-height: 1.2; }
+    .wp-table thead th { padding: 3px 6px; font-size: 9.5px; }
+    .wp-table tbody td { padding: 4px 6px; font-size: 11.5px; }
+    .wp-detail-name { font-size: 9.5px; }
+    .wp-value { font-size: 11px; line-height: 1.25; }
+    .actions { padding: 5px 9px 6px; margin: 0 -9px -7px; gap: 4px; }
+    .actions button { min-height: 28px; padding: 3px 6px; font-size: 11px; }
+  }
+
+  @container (max-width: 240px) {
     .arg-entry {
       grid-template-columns: minmax(0, 1fr);
     }

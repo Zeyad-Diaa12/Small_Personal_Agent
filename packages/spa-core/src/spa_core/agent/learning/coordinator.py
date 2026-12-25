@@ -20,6 +20,7 @@ from spa_core.agent.learning.gate import should_reflect, substantive_tools
 from spa_core.agent.learning.reflector import ReflectionResult, reflect
 from spa_core.agent.learning.trace import TaskTrace, build_trace
 from spa_core.agent.recovery import RecoveryAdvisor
+from spa_core.agent.skills import described
 from spa_core.agent.state import TaskRun
 from spa_core.config import Settings
 from spa_core.runtime.lifecycle import P0_INTERACTIVE, P2_LEARNING, InferenceArbiter
@@ -39,6 +40,19 @@ IDLE_BEFORE_REFLECT_S = 20.0
 ROUTINE_COOLDOWN_S = 180.0
 MAX_PENDING = 3  # older gated tasks are dropped first
 ROUTINE_ARGS = {"list_files": "path", "file_info": "path", "read_file": "path", "fetch_url": "url"}
+# A task that ends one of these ways says nothing about its skills: the user or the model stopped
+# it, not what the skill says to do.
+UNCOUNTED_ENDS = frozenset({"stopped", "asked", "auth_expired", "model"})
+FAILED_ENDS = frozenset({"steps", "time", "error"})
+
+
+def _counted(run: TaskRun) -> bool | None:
+    """Whether the task counts for its skills (True), against them (False) or neither."""
+    if run.end == "done" and not run.doubted:
+        return True
+    if run.end in FAILED_ENDS or (run.doubted and run.end not in UNCOUNTED_ENDS):
+        return False
+    return None
 
 
 def _routine_target(tool: str, args_preview: str) -> str | None:
@@ -138,6 +152,11 @@ class LearningCoordinator:
                 return self._recent[task_id]
             return next(reversed(self._recent.values()))
 
+    def installed_skills(self) -> list[tuple[str, str]]:
+        """What the reflection model is told exists, so it drafts no duplicate."""
+        marks = self._settings().skills_trusted
+        return [(k.name, described(k, marks)) for k in self._skills.list()[:12]]
+
     def on_task_finished(self, run: TaskRun) -> None:
         """Handle deterministic post-task telemetry and schedule reflection when gated in."""
         if getattr(run, "initiator", "user") == "watch":
@@ -154,12 +173,12 @@ class LearningCoordinator:
         worked = run.completed and not run.doubted
         if run.applied_fixes and not run.cancelled:
             self._advisor.record_outcome(run.applied_fixes, succeeded=worked)
-        if run.skills_used and not run.cancelled:
+        succeeded = _counted(run) if run.skills_used else None
+        if succeeded is not None:
             failed = [s for s in run.steps if not s.ok]
-            last_err = failed[-1].error_preview if failed else ""
-            skill_ok = worked and not failed
-            for name in run.skills_used:
-                self._memory.skill_stats.record(name, succeeded=skill_ok, error=last_err)
+            last_err = failed[-1].error_preview if failed and not succeeded else ""
+            for name in dict.fromkeys(run.skills_used):
+                self._memory.skill_stats.record(name, succeeded=succeeded, error=last_err)
 
         trace = build_trace(run, mask_fn=self._mask_secrets)
         if trace.completed and trace.steps:
@@ -239,7 +258,7 @@ class LearningCoordinator:
                         trace.instruction, limit=3, record_use=False
                     )
                 )
-                existing_skills = [(sk.name, sk.description) for sk in self._skills.list()[:12]]
+                existing_skills = self.installed_skills()
                 if lease is not None and lease.preempt_event.is_set():
                     return {"skipped": True, "reason": "preempted"}
                 result = reflect(

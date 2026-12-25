@@ -103,6 +103,23 @@ def focused(window: int) -> Focusable | None:
     return _run(lambda: _focused(window))
 
 
+@dataclass(frozen=True)
+class Holder:
+    """What has the keyboard now, in whatever program it is."""
+
+    pid: int
+    role: str  # as the driver names it
+    name: str = ""
+    password: bool = False
+
+
+def holder() -> Holder | None:
+    """What has the keyboard, or None when Windows does not say."""
+    if sys.platform != "win32":
+        return None
+    return _run(_holder)
+
+
 def _run[T](job: Callable[[], T]) -> T | None:
     """A call into another app can wait for it, so it gets its own thread and a limit."""
     if sys.platform != "win32":
@@ -339,3 +356,12 @@ if sys.platform == "win32":
             if _get(el, 20, ctypes.c_int).value != owner.value:
                 return None  # another app has the cursor: not this window's business
             return _describe(el)
+
+    def _holder() -> Holder:
+        with _Com() as com:
+            el = ctypes.c_void_p()
+            _call(com.automation(), 8, ctypes.byref(el), types=(POINTER,))
+            com.keep(el)
+            found = _describe(el)
+            role = _ALL_TYPES.get(_get(el, 21, ctypes.c_int).value, "")
+            return Holder(_get(el, 20, ctypes.c_int).value, role, found.name, found.password)

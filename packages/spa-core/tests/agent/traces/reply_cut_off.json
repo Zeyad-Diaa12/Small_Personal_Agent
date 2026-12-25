@@ -1,0 +1,311 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "count to three"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "count to three"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "count to three"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 22,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "audit": "reply_cut_off",
+  "task_id": "t1"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [],
+  "tools": [],
+  "settings": {
+   "max_tokens": 2048,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 22,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "count to three"
+   },
+   {
+    "role": "assistant",
+    "text": "One, two, three."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "One, two, three."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "One, two, three.",
+  "saveable": false,
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 1,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "One, two, three.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t2",
+  "text": "go on"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t2",
+  "text": "go on"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t2",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "One, two, three."
+   },
+   {
+    "role": "user",
+    "text": "go on"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 37,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "audit": "reply_cut_off",
+  "task_id": "t2"
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 4,
+  "messages": [],
+  "tools": [],
+  "settings": {
+   "max_tokens": 2048,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 37,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "count to three"
+   },
+   {
+    "role": "assistant",
+    "text": "One, two, three."
+   },
+   {
+    "role": "user",
+    "text": "go on"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Four, five,",
+      "",
+      "(The answer was too long, so it is cut off here.)"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t2",
+  "answer": {
+   "chars": 62,
+   "hash": "0fde234b45c9"
+  }
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t2",
+  "answer": {
+   "lines": [
+    "Four, five,",
+    "",
+    "(The answer was too long, so it is cut off here.)"
+   ]
+  },
+  "saveable": false,
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t2",
+  "steps_taken": 1,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": {
+   "lines": [
+    "Four, five,",
+    "",
+    "(The answer was too long, so it is cut off here.)"
+   ]
+  },
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "count to three"
+   },
+   {
+    "role": "assistant",
+    "text": "One, two, three."
+   },
+   {
+    "role": "user",
+    "text": "go on"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Four, five,",
+      "",
+      "(The answer was too long, so it is cut off here.)"
+     ]
+    }
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

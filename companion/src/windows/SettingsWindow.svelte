@@ -6,6 +6,7 @@
   import { core } from "../core/client.svelte";
   import Sprite from "../features/character/Sprite.svelte";
   import "../features/settings/form.css";
+  import { createDebouncedAction } from "../features/settings/mcp/mcpLogic";
   import {
     SEARCH_INDEX,
     SECTION_MAP,
@@ -140,9 +141,10 @@
     }
     selected = true;
     search = "";
+    const anchor = explicitAnchor ?? resolved.anchor;
+    store.anchor = anchor ?? null;
     await tick();
     body?.scrollTo({ top: 0 });
-    const anchor = explicitAnchor ?? resolved.anchor;
     if (anchor) void showAnchor(anchor);
   }
 
@@ -176,7 +178,8 @@
     await new Promise((r) => requestAnimationFrame(r));
     const row = body?.querySelector<HTMLElement>(`[data-anchor="${CSS.escape(anchor)}"]`);
     if (!row) return;
-    row.scrollIntoView({ block: "center" });
+    // A row taller than the page starts at its top, so its name stays in view.
+    row.scrollIntoView({ block: row.offsetHeight > (body?.clientHeight ?? 0) ? "start" : "center" });
     row.querySelector<HTMLElement>("[data-focus]")?.focus({ preventScroll: true });
     row.classList.remove("anchor-flash");
     void row.offsetWidth;
@@ -215,13 +218,29 @@
     // Which global keys really work, from Rust; kept current by `shortcut-status`.
     void shortcutStatus().then((s) => shortcuts.setStatus(s)).catch(() => {});
     const offStatus = watchShortcutStatus();
-    const off = core.onEvent((m) => {
-      if (m === "settings.changed") void store.refresh();
-      if (m === "mcp.connected" || m === "mcp.tools_changed" || m === "mcp.error" || m === "settings.changed") {
-        void store.loadTools().catch(() => {});
+    // The settings and the tool list are loaded here only, for every page.
+    let announced: string | null = null;
+    let wantTools = false;
+    const flushEvents = createDebouncedAction(() => {
+      const revision = announced;
+      const doTools = wantTools;
+      announced = null;
+      wantTools = false;
+      if (revision !== null) void store.refresh(revision);
+      if (doTools) void store.loadTools().catch(() => {});
+    }, 450);
+    const off = core.onEvent((m, p) => {
+      if (m === "settings.changed") {
+        announced = String(p?.revision ?? "");
+        wantTools = true;
+        flushEvents.schedule();
+      } else if (m === "mcp.connected" || m === "mcp.tools_changed" || m === "mcp.error") {
+        wantTools = true;
+        flushEvents.schedule();
       }
     });
     return () => {
+      flushEvents.cancel();
       removeEventListener("focus", onFocus);
       removeEventListener("keydown", onKeyDown);
       offStatus();

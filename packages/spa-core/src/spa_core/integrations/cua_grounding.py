@@ -263,7 +263,9 @@ def resolve_label(
     clean = label.strip().strip("\"'")
     want = _norm(clean)
     if not want:
-        raise ToolFailed("label is empty. Give a control's name as the window shows it.")
+        raise ToolFailed(
+            "label is empty. Give a control's name as the window shows it.", kind="INVALID_ARGS"
+        )
     words = set(_words(clean))
     stages = (
         lambda r: _norm(r.name) == want,
@@ -296,7 +298,9 @@ def resolve_label(
             return chosen, note
         listed = "; ".join(r.describe() for r in narrowed[:6])
         raise ToolFailed(
-            f"Several controls match '{clean}': {listed}. Pick one with element_index."
+            f"Several controls match '{clean}': {listed}. Pick one with element_index.",
+            kind="INVALID_ARGS",
+            target=clean,
         )
     candidates = _miss_candidates(rows, want, words, prefer, past_cut)
     vis = ", or look with include_screenshot: true" if vision else ""
@@ -305,11 +309,15 @@ def resolve_label(
         raise ToolFailed(
             f"No control in this window is labelled '{clean}'. "
             f"Controls here you can click: {listed}. "
-            f"Use one of these names or its number as element_index{vis}."
+            f"Use one of these names or its number as element_index{vis}.",
+            kind="NOT_FOUND",
+            target=clean,
         )
     raise ToolFailed(
         f"No control in this window is labelled '{clean}'. "
-        f"Use a name as the window read shows it or its number as element_index{vis}."
+        f"Use a name as the window read shows it or its number as element_index{vis}.",
+        kind="NOT_FOUND",
+        target=clean,
     )
 
 

@@ -6,6 +6,8 @@
   import type { SelectionAttachment } from "../../core/types";
   import Icon from "../../ui/Icon.svelte";
   import ApprovalCard from "../chat/ApprovalCard.svelte";
+  import { cutShort } from "../chat/format";
+  import { watchService, type ServiceView } from "../chat/signInAgain";
   import WaitingCard from "../chat/WaitingCard.svelte";
   import { parseQuickReminder, safeReminderTitle } from "./quickReminder";
   import ResourceStrip from "./ResourceStrip.svelte";
@@ -251,6 +253,8 @@
     return parts.length ? `Open Inbox (${parts.join(", ")})` : "Open Inbox";
   });
 
+  // A task that stopped for a service's sign-in says only that (ADR-0078 §6).
+  const signInNeeded = $derived(core.lastEnd?.kind === "auth_expired" ? (core.lastEnd.reconnect ?? null) : null);
   const hasScrollContent = $derived(
     undoOpen ||
       core.approvals.length > 0 ||
@@ -258,6 +262,7 @@
       core.busy ||
       core.stopped ||
       Boolean(core.lastOutcome) ||
+      Boolean(signInNeeded) ||
       Boolean(remindPrompt),
   );
 
@@ -283,6 +288,22 @@
 
   // SPA's question to the user, the last thing it said (ADR-0066).
   const question = $derived([...core.chat].reverse().find((c) => c.kind === "agent" && c.outcome === "asked"));
+  const wasCutShort = $derived(cutShort({ end: core.lastEnd ?? undefined }));
+  // Signing in elsewhere must not leave the HUD asking for it: follow the service's real state.
+  let serviceView = $state<ServiceView | null>(null);
+  const serviceLook = $derived(serviceView?.look ?? "sign_in");
+  $effect(() => {
+    const service = signInNeeded;
+    serviceView = null;
+    if (!service) return;
+    const source = {
+      request: (method: string) => core.request(method),
+      onEvent: (fn: (method: string, params: any) => void) => core.onEvent(fn),
+    };
+    const watching = watchService(service, source, (view) => (serviceView = view));
+    void watching.read();
+    return watching.stop;
+  });
 
   async function send(): Promise<void> {
     const t = text.trim();
@@ -370,6 +391,18 @@
           <WaitingCard reason={core.waiting} action={core.waitingAction} />
         {:else if core.busy || core.stopped}
           <TaskStepsCard />
+        {:else if signInNeeded}
+          <div class="outcome" class:unsure={serviceLook !== "signed_in"} role="status">
+            <Icon name={serviceLook === "signed_in" ? "check" : "warn"} size={12} />
+            <span>
+              {#if serviceLook === "signed_in"}Signed in to <bdi>{signInNeeded.name}</bdi>. Send your message again to go on.
+              {:else if serviceLook === "key"}Check the key for <bdi>{signInNeeded.name}</bdi> to go on.
+              {:else if serviceLook === "gone"}This connection to <bdi>{signInNeeded.name}</bdi> was removed from SPA.
+              {:else if serviceLook === "off"}<bdi>{signInNeeded.name}</bdi> is turned off in Settings.
+              {:else}Sign in to <bdi>{signInNeeded.name}</bdi> again to go on.{/if}
+            </span>
+            <button type="button" class="ghost sm" onclick={() => onexpand({ tab: "chat" })}>View in chat</button>
+          </div>
         {:else if core.lastOutcome === "asked" && question}
           <div class="outcome ask" role="status">
             <span>{question.text}</span>
@@ -382,9 +415,9 @@
             {/if}
           </div>
         {:else if core.lastOutcome}
-          <div class="outcome" class:unsure={core.lastOutcome === "unsure"} role="status">
-            <Icon name={core.lastOutcome === "unsure" ? "warn" : "check"} size={12} />
-            <span>{core.lastOutcome === "unsure" ? "Finished — please double-check the result." : "Done."}</span>
+          <div class="outcome" class:unsure={core.lastOutcome === "unsure" || wasCutShort} role="status">
+            <Icon name={core.lastOutcome === "unsure" || wasCutShort ? "warn" : "check"} size={12} />
+            <span>{wasCutShort ? "Stopped before finishing. Say 'continue' to go on." : core.lastOutcome === "unsure" ? "Finished — please double-check the result." : "Done."}</span>
             <button type="button" class="ghost sm" onclick={() => onexpand({ tab: "chat" })}>View in chat</button>
           </div>
         {/if}
@@ -606,6 +639,13 @@
     overflow-y: auto;
     user-select: text;
     cursor: auto;
+  }
+  /* Children keep their natural height so .hbody is the one scroll area. */
+  .hbody > :global(*) {
+    flex: none;
+  }
+  .hbody :global(.approval .actions) {
+    bottom: -9px;
   }
   .hbody :global(button) {
     user-select: none;

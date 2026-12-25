@@ -476,9 +476,12 @@ def _int(value: Any) -> int | None:
 
 
 def _contains(text: str, expected: str) -> bool:
-    """Numeric results must match a complete number, including grouping and decimals."""
-    if not expected or not expected[-1].isdecimal():
+    """Whether `text` has `expected` as a whole: "plan.txt" is not in "plan.txt.txt", and a number
+    must match completely, including grouping and decimals."""
+    if not expected or not expected[-1].isalnum():
         return expected in text
+    if not expected[-1].isdecimal():
+        return re.search(re.escape(expected) + r"(?!\.?\w)", text) is not None
     start = r"(?<![\w+-])(?<!\d[.,])" if expected[0].isdecimal() else ""
     return re.search(start + re.escape(expected) + r"(?!\w|[.,]\d)", text) is not None
 

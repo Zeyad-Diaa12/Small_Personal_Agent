@@ -130,6 +130,7 @@ class Step:
     result: str
     status: Status
     mutation: bool = False
+    repeat: bool = False  # refused because this exact action had already succeeded
 
     def record(self) -> dict[str, Any]:
         # Nested forms and MCP payloads can exceed the judge's entire context.
@@ -156,6 +157,8 @@ def unresolved(steps: Sequence[Step]) -> Step | None:
                 return step
             break
     for step in reversed(steps):
+        if step.repeat:
+            continue
         if step.status != "ok":
             return step
         if step.tool != "find_tools":
@@ -185,19 +188,26 @@ def _tool_name(raw: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "", raw[:64]) or "tool"
 
 
-def with_receipt_warning(run: TaskRun, request: str, answer: str) -> str:
-    """Put the executor's evidence ahead of any unsupported model claim."""
+def is_arabic(request: str) -> bool:
+    """Whether SPA's own lines about this request are in Arabic."""
+    return bool(_ARABIC.search(request))
+
+
+def receipt_warning(run: TaskRun, request: str) -> str:
+    """The line that names the actions SPA could not confirm, or "" when there is none."""
     actions = list(dict.fromkeys(_tool_name(s.tool) for s in run.steps if s.uncertain_effect))
     if not actions:
-        return answer
+        return ""
     names = ", ".join(actions[:3])
-    if _ARABIC.search(request):
-        warning = f"SPA غير متأكد من نتيجة الإجراء ({names}). تحقق منها قبل تكراره."
-    else:
-        warning = (
-            f"SPA is not sure whether the action took effect ({names}). Check before retrying."
-        )
-    return warning + "\n\n" + answer.removesuffix(unsure(request))
+    if is_arabic(request):
+        return f"SPA غير متأكد من نتيجة الإجراء ({names}). تحقق منها قبل تكراره."
+    return f"SPA is not sure whether the action took effect ({names}). Check before retrying."
+
+
+def with_receipt_warning(run: TaskRun, request: str, answer: str) -> str:
+    """Put the executor's evidence ahead of any unsupported model claim."""
+    warning = receipt_warning(run, request)
+    return warning + "\n\n" + answer.removesuffix(unsure(request)) if warning else answer
 
 
 def unbacked_claim(run: TaskRun, request: str, answer: str) -> bool:
@@ -230,7 +240,7 @@ def with_claim_warning(run: TaskRun, request: str, answer: str) -> str:
     if not unbacked_claim(run, request, answer):
         return answer
     run.doubted = True
-    arabic = bool(_ARABIC.search(request))
+    arabic = is_arabic(request)
     if may_have_sent(run):
         warning = (
             "لم يتمكن SPA من تأكيد إرسال هذا. تحقق قبل تكرار الأمر."
@@ -408,11 +418,11 @@ def retry_note(request: str) -> str:
 
 def checking(request: str) -> str:
     """What the user sees while SPA goes over a task again."""
-    return "سأتحقق من ذلك مرة أخرى." if _ARABIC.search(request) else "Let me check that once more."
+    return "سأتحقق من ذلك مرة أخرى." if is_arabic(request) else "Let me check that once more."
 
 
 def unsure(request: str) -> str:
     """The line added to an answer SPA doubts."""
-    if _ARABIC.search(request):
+    if is_arabic(request):
         return "\n\n(SPA غير متأكد من أن المهمة اكتملت. من فضلك تحقق.)"
     return "\n\n(SPA is not sure this is finished. Please check.)"

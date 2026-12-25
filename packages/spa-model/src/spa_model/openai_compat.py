@@ -6,6 +6,7 @@ Standard library only. Connects to loopback addresses unless ``allow_remote=True
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import math
 import re
@@ -279,7 +280,8 @@ class OpenAICompatBackend:
             if isinstance(exc, urllib.error.HTTPError):
                 detail = exc.read().decode("utf-8", errors="replace")[:500]
                 raise BackendError(f"HTTP {exc.code} from model server: {detail}") from exc
-            if isinstance(exc, urllib.error.URLError | TimeoutError | OSError):
+            # HTTPException: an answer cut off in the middle, as when the server ends.
+            if isinstance(exc, urllib.error.URLError | OSError | http.client.HTTPException):
                 raise BackendError(f"Cannot reach model server at {self._base_url}: {exc}") from exc
             if isinstance(exc, json.JSONDecodeError):
                 raise BackendError(f"Model server returned invalid JSON: {exc}") from exc

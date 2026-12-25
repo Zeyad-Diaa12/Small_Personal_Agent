@@ -14,7 +14,6 @@ import signal
 import sys
 import threading
 import uuid
-from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
@@ -25,8 +24,9 @@ from spa_core.agent import Agent
 from spa_core.agent.chats import ChatSession
 from spa_core.agent.effort import EffortProfile
 from spa_core.agent.learning import LearningCoordinator
-from spa_core.agent.proactive import ProactiveRunner, routine_policy_hash, validate_routine
-from spa_core.agent.reflex import ReflexCompiler, SlashCommands, Step, run_steps
+from spa_core.agent.proactive import ProactiveRunner
+from spa_core.agent.recall import NAME as RECALL_TOOL
+from spa_core.agent.reflex import ReflexCompiler, SlashCommands
 from spa_core.agent.skills import SkillBook
 from spa_core.agent.state import TaskRun
 from spa_core.agent.undo import TaskUndo
@@ -35,11 +35,13 @@ from spa_core.api.handlers import RpcHandlers
 from spa_core.api.server import EventServer
 from spa_core.config import ModelSettings, Settings, load_settings, save_settings
 from spa_core.integrations.browser import installed
+from spa_core.integrations.browser.pictures import browser_shows
 from spa_core.integrations.browser.session import BrowserSession
+from spa_core.integrations.browser.veil import Veil
 from spa_core.integrations.cua.constants import SERVER as CUA_SERVER
+from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
-from spa_core.policy import Decision, Grants, decide, prepare_checked
 from spa_core.runtime.cloud import CloudModels
 from spa_core.runtime.downloads import Downloads
 from spa_core.runtime.lifecycle import LeasedBackend, ModelLifecycle
@@ -54,18 +56,22 @@ from spa_core.services import (
     ModelService,
     SkillService,
 )
+from spa_core.services.mcp_service import end_permissions, keeps_app_secret
 from spa_core.services.model_service import name_known_model
+from spa_core.services.reflex_service import ReflexService
+from spa_core.services.routine_service import RoutineService
 from spa_core.services.watch_service import WatchService
-from spa_core.shared.paths import is_inside
 from spa_core.storage import AuditLog, ChatStore, Memory
 from spa_core.storage.secrets import NoSecretStore, SecretStore, open_secret_store
 from spa_core.storage.skill_drafts import SkillDraftStore
 from spa_core.storage.skills import SkillStore
-from spa_core.storage.watches import WatchStore, canonical_hash
+from spa_core.storage.watches import WatchStore
+from spa_core.storage.web_profile import open_web_profile
 from spa_core.tools import builtin_tools
-from spa_core.tools.base import Tool, ToolFailed
-from spa_core.tools.builtin.browser import browser_tools
-from spa_core.tools.builtin.skills import skill_tools
+from spa_core.tools.base import Tool
+from spa_core.tools.builtin.browser import browser_tools_now
+from spa_core.tools.builtin.browser.profile import NAME as PROFILE_TOOL
+from spa_core.tools.builtin.skills import HELPERS, skill_tools, translate_tools
 from spa_core.tools.registry import ToolRegistry
 
 LOG_TIDY_SECONDS = 24 * 3600.0  # how often old log entries are dropped while SPA runs
@@ -88,6 +94,7 @@ class Application:
         self.server.on_auth_failure = lambda r: self.audit.write("auth_failed", reason=r)
         self.secrets = self._open_secrets(folder)
         self.audit.mask = self.secrets.mask
+        self.web_profile = open_web_profile(folder)
 
         self.downloads = Downloads()
         self.cloud = CloudModels(self.secrets, self.audit)
@@ -98,7 +105,10 @@ class Application:
         )
         self.arbiter = self.lifecycle.arbiter
         self._leased = LeasedBackend(
-            self._backend, self.arbiter, cancelled=lambda: self.agent.cancel_requested
+            self._backend,
+            self.arbiter,
+            cancelled=lambda: self.agent.cancel_requested,
+            server=self.model,
         )
         self._hold_lock = threading.Lock()
         self._task_hold: AbstractContextManager[None] | None = None
@@ -112,19 +122,30 @@ class Application:
         self.skills = SkillStore(folder / "skills")
         self.skill_drafts = SkillDraftStore(folder / "skills")
         on = lambda: list(self.settings.enabled_skills)  # noqa: E731
-        self._skill_tools = skill_tools(self.skills, on)
+        self._skill_tools = skill_tools(
+            self.skills, on, lambda: self.settings.skills_trusted, self._tool_names
+        )
 
         self.browser = BrowserSession(
             folder / "browser",
             on_user_site=self._add_user_site,
             launches=lambda: installed.launches(self.settings.browser, folder),
         )
-        self._browser_tools = browser_tools(
+        # One for the whole app: what the browser tools filled in, computer use hides too.
+        veil = Veil(self.web_profile.get)
+        self._browser_tools = browser_tools_now(
             self.browser,
             lambda: list(self.settings.user_sites),
             lambda: list(self.settings.allowed_folders),
+            self.web_profile,
+            veil=veil,
+            on_fill=lambda entry: self.audit.write("profile_filled", **entry),
             vision=lambda: self.settings.for_agent().model.sees_images(),
             on_download=lambda entry: self.audit.write("browser_download", **entry),
+            may_fill=lambda: (
+                PROFILE_TOOL not in self.settings.disabled_tools
+                and self.agent.may_ask_for(PROFILE_TOOL)
+            ),
             spa_browser=lambda: (
                 installed.KINDS.get(self.settings.browser, installed.KINDS["edge"]).id
             ),
@@ -145,7 +166,7 @@ class Application:
             external=lambda: [
                 *self.mcp.tools,
                 *(self._skill_tools if on() else []),
-                *(self._browser_tools if self.settings.browser_use else []),
+                *(self._browser_tools() if self.settings.browser_use else []),
             ],
             settings=lambda: self.settings,
         )
@@ -179,6 +200,7 @@ class Application:
             folder / "reflexes.json",
             enabled_skills=lambda: list(self.settings.enabled_skills),
             audit=self.audit,
+            skill_now=self._skill_now,
         )
         self.agent = Agent(
             settings=lambda: self.settings.for_agent(),
@@ -189,9 +211,10 @@ class Application:
             emit=self._agent_event,
             save_always=self._save_always,
             on_history=self.chats.save_history,
-            skills=SkillBook(self.skills, on),
+            skills=SkillBook(self.skills, on, lambda: self.settings.skills_trusted),
             recall_search=self.chats.recall,
             record_change=self.chats.record_change,
+            keep_action=self.chats.keep_action,
             on_task_starting=self._task_starting,
             on_task_finished=self._task_finished,
             effort_profile=self._effort_profile,
@@ -252,6 +275,9 @@ class Application:
             invalidate_read_tools=lambda keys: self.watches.invalidate_mcp_tools(keys),
             reconcile_read_grant_schemas=lambda: self.watches.reconcile_mcp_schemas(),
             access_lock=self.settings_lock,
+            own_browser=OwnBrowser(
+                veil, self.browser, shows=lambda: browser_shows(veil, self.browser)
+            ),
         )
         self.skill_service = SkillService(
             self.skills,
@@ -260,6 +286,7 @@ class Application:
             settings_lock=self.settings_lock,
             audit=self.audit,
             emit=emit,
+            known_tools=self._tool_names,
         )
         self.browser_service = BrowserService(
             folder,
@@ -280,10 +307,29 @@ class Application:
             audit=self.audit,
             emit=self._agent_event,
         )
+        self.slash = SlashCommands(
+            {
+                "undo": self._slash_undo,
+                "sleep": self._slash_sleep,
+                "watches_pause": self._slash_watches_pause,
+                "watches_resume": self._slash_watches_resume,
+            }
+        )
+        # Before the watches: they hold back while a reflex runs.
+        self.reflex_service = ReflexService(
+            agent=self.agent,
+            reflexes=self.reflexes,
+            slash=self.slash,
+            tools=self.tools,
+            chats=self.chats,
+            get_settings=get_settings,
+            audit=self.audit,
+            emit=emit,
+            agent_event=self._agent_event,
+        )
 
         # ADR-0060: proactive watches; nothing runs while proactivity is off (the default).
         self._boot_id = uuid.uuid4().hex[:8]
-        self._reflex_lock = threading.Lock()
         self.watch_store = WatchStore(folder / "watches.db")
         self.proactive = ProactiveRunner(
             store=self.watch_store,
@@ -324,19 +370,22 @@ class Application:
             mcp_access_lock=self.settings_lock,
             mcp_reconnect=self.mcp_service.reconnect_for_poll,
             mcp_catalog_known=lambda identity: identity in self.mcp.known_catalogs,
+            mcp_signed_out=lambda name: self.mcp.status.get(name, {}).get("state") == "sign_in",
+            mcp_credentials=lambda server: self.mcp.credential_generation(server),
             mask=lambda text: self.secrets.mask(text),
             profile_values=self._profile_values,
             on_item=lambda watch, item: self.proactive.act(watch, item),
             on_suggest=self.proactive.suggest,
             on_analysis=self.proactive.schedule_analysis,
         )
-        self.slash = SlashCommands(
-            {
-                "undo": self._slash_undo,
-                "sleep": self._slash_sleep,
-                "watches_pause": self._slash_watches_pause,
-                "watches_resume": self._slash_watches_resume,
-            }
+        self.routine_service = RoutineService(
+            watches=self.watches,
+            watch_store=self.watch_store,
+            proactive=self.proactive,
+            skills=self.skills,
+            get_settings=get_settings,
+            settings_lock=self.settings_lock,
+            audit=self.audit,
         )
         self.memory.listener = lambda change: self.agent.announce("memory.changed", change)
         self._move_name_to_profile()
@@ -386,18 +435,24 @@ class Application:
             old = self.settings
             name_known_model(new)
             previous = {server.id: server for server in old.mcp_servers}
+            changed: set[str] = set()
             for server in new.mcp_servers:
                 before = previous.get(server.id)
                 if before and before.identity() != server.identity():
                     server.trusted_for_auto = False
+                    changed.add(before.identity())
+            # What was allowed for a server as it was does not return if it is changed back.
+            end_permissions(new, changed)
             connected_id = None
             if mcp_credentials is not None:
                 connected_id, credentials = mcp_credentials
+                after = next((s for s in new.mcp_servers if s.id == connected_id), None)
                 self.secrets.commit_mcp(
                     connected_id,
                     credentials,
                     reconnect=connected_id in previous,
                     save_settings=lambda: save_settings(new),
+                    keep_app_secret=keeps_app_secret(previous.get(connected_id), after),
                 )
             else:
                 save_settings(new)
@@ -601,6 +656,26 @@ class Application:
     def skill_set_enabled(self, name: str, on: bool) -> dict[str, Any]:
         return self.skill_service.set_enabled(name, on)
 
+    def skill_trust(self, name: str, digest: str, on: bool) -> dict[str, Any]:
+        return self.skill_service.trust(name, digest, on)
+
+    def _skill_now(self, name: str) -> tuple[str, frozenset[str] | None] | None:
+        """A skill's files as they are and the tools its list leaves, for its reflex."""
+        skill = self.skills.get(name)
+        if skill is None:
+            return None
+        if not skill.allowed_tools:
+            return skill.digest, None
+        allowed, _ = translate_tools(skill.allowed_tools, self._tool_names())
+        return skill.digest, frozenset(allowed) | HELPERS
+
+    def _tool_names(self) -> set[str]:
+        """Every tool SPA has, also the ones turned off: what a skill's list is checked
+        against."""
+        every = (*self.tools.all(), *self._browser_tools(), *self._skill_tools)
+        # The profile tool is offered only while details are saved, but SPA always has it.
+        return {t.name for t in every} | {RECALL_TOOL, PROFILE_TOOL}
+
     def _add_user_site(self, domain: str) -> None:
         self.browser_service.add_user_site(domain)
 
@@ -658,7 +733,7 @@ class Application:
     def learning_dismiss_draft(self, draft_id: str) -> dict[str, Any]:
         return self.learning_service.dismiss_draft(draft_id)
 
-    def learning_skill_history(self, name: str) -> dict[str, Any]:
+    def learning_skill_history(self, name: str | None = None) -> dict[str, Any]:
         return self.learning_service.skill_history(name)
 
     def learning_revert_skill(self, name: str, version: str | None = None) -> dict[str, Any]:
@@ -669,6 +744,22 @@ class Application:
 
     def learning_save_task_as_skill(self, task_id: str | None = None) -> dict[str, Any]:
         return self.learning_service.save_task_as_skill(task_id)
+
+    def fast_path(
+        self, text: str, attachments: list[dict[str, Any]] | None
+    ) -> dict[str, Any] | None:
+        return self.reflex_service.fast_path(text, attachments)
+
+    def approve_proposal(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.routine_service.approve_proposal(params)
+
+    def save_routine(
+        self, watch_id: str, steps: Any, *, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        return self.routine_service.save_routine(watch_id, steps, expected_version=expected_version)
+
+    def save_skill_as_routine(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.routine_service.save_skill_as_routine(params)
 
     # ---- the model's standby, effort and the inference slot (ADR-0056, ADR-0058) ------------
     def _agent_backend(self) -> Any:
@@ -704,6 +795,7 @@ class Application:
         return self._leased
 
     def _task_starting(self) -> None:
+        self._start_dead_model()
         self.learning.preempt()
         self.reflexes.task_starting()
         with self._hold_lock:
@@ -711,6 +803,14 @@ class Application:
                 hold = self.arbiter.hold()
                 hold.__enter__()
                 self._task_hold = hold
+
+    def _start_dead_model(self) -> None:
+        """SPA's model program may have died while no task ran, as after a graphics driver reset:
+        start it again for this task, which then waits for it as for a parked one (ADR-0075)."""
+        if self.settings.cloud.provider or self.model.status.get("state") != "error":
+            return
+        if self.model.restart_if_dead(self.model.generation):
+            self.audit.write("repair", repair="model_restart")
 
     def _task_finished(self, run: TaskRun) -> None:
         with self._hold_lock:
@@ -784,141 +884,7 @@ class Application:
         return {"halted": False, "message": "Watches are running again."}
 
     def _foreground_busy(self) -> bool:
-        return self.agent.busy or self._reflex_lock.locked()
-
-    def fast_path(
-        self, text: str, attachments: list[dict[str, Any]] | None
-    ) -> dict[str, Any] | None:
-        """Handle ``text`` without the model when it is one of SPA's commands or matches an
-        enabled reflex; None hands the original message and attachments to the agent."""
-        if attachments:
-            # Fixed steps only see the typed command. The agent owns attachment handling,
-            # including the ephemeral selection and Summon initiator (ADR-0059).
-            return None
-        try:
-            slash = self.slash.run(text)
-        except (ValueError, RuntimeError) as exc:
-            command = " ".join(text.split()).casefold()
-            return {"task_id": None, "fast_path": "slash", "command": command, "error": str(exc)}
-        if slash is not None:
-            return {"task_id": None, "fast_path": "slash", **slash}
-        if self.agent.stopped or self.agent.busy:
-            return None
-        found = self.reflexes.match(text)
-        if found is None:
-            return None
-        reflex, steps = found
-        with self._reflex_lock:
-            return self._run_reflex(text, reflex, steps)
-
-    def _reflex_check(
-        self, text: str, trust: dict[str, bool] | None = None
-    ) -> Callable[[Tool, dict[str, Any]], Decision]:
-        s = self.settings
-        state = trust if trust is not None else self._chat_marks()
-
-        def check(tool: Tool, args: dict[str, Any]) -> Decision:
-            return decide(
-                tool,
-                args,
-                allowed_folders=list(s.allowed_folders),
-                overrides=dict(s.risk_overrides),
-                grants=Grants(always=set(s.always_allow)),
-                mode=s.approval_mode,
-                tainted=state["tainted"],
-                private=state["private"],
-                read_text=state["read_text"],
-                trusted_sources=frozenset(
-                    m.identity() for m in s.mcp_servers if m.enabled and m.trusted_for_auto
-                ),
-                user_words=text,
-                latest_words=text,
-                tool_approvals=dict(s.tool_approvals),
-                initiator="user",
-            )
-
-        return check
-
-    def _chat_marks(self) -> dict[str, bool]:
-        """What the policy needs to know about the chat a reflex runs in (ADR-0057)."""
-        agent = self.agent
-        return {"tainted": agent.tainted, "private": agent.private, "read_text": agent.read_text}
-
-    def _run_reflex(
-        self, text: str, reflex: dict[str, Any], steps: list[Step]
-    ) -> dict[str, Any] | None:
-        skill = str(reflex["skill"])
-        tools = {t.name: t for t in self.tools.enabled()}
-        trust = self._chat_marks()
-        check = self._reflex_check(text, trust)
-
-        def would_run(step: Step) -> bool:
-            tool = tools.get(step.tool)
-            if tool is None:
-                return False
-            try:
-                args = prepare_checked(tool, dict(step.args))
-            except (ToolFailed, OSError, ValueError):
-                return False  # the model meets the refusal or the error and can say so
-            return check(tool, args).action == "allow"
-
-        if not all(map(would_run, steps)):  # what would ask goes to the model, which asks
-            self.reflexes.fell_back(skill)
-            return None
-        allowed = [Path(f) for f in self.settings.allowed_folders]
-
-        def on_step_done(tool: Tool, args: dict[str, Any]) -> None:
-            reads = [Path(p) for p in tool.reads(args)]
-            if tool.untrusted or any(not any(is_inside(r, f) for f in allowed) for r in reads):
-                trust["tainted"] = True
-            if tool.private(args) or reads:
-                trust["private"] = True
-            if tool.reads_text:
-                trust["read_text"] = True
-
-        key = uuid.uuid4().hex[:12]
-        task_id = f"reflex-{key}"
-        self._agent_event("instruction.received", {"task_id": task_id, "text": text})
-        chat_id = self.chats.active
-        outcome = run_steps(
-            steps,
-            tools,
-            check=check,
-            on_change=lambda change: self.chats.record_change(key, change, chat_id),
-            on_step_done=on_step_done,
-            prepare_step=prepare_checked,
-        )
-        self.audit.write(
-            "reflex_ran", skill=skill, ok=outcome.ok, steps=len(outcome.ran), why=outcome.why
-        )
-        if not outcome.ok:
-            self.reflexes.fell_back(skill)
-            mutated = any(s.get("risk") != "read_only" for s in outcome.ran)
-            if mutated:
-                note = (
-                    f"The {skill} reflex stopped after changing files ({outcome.why}). "
-                    "Use Undo if you want to revert those changes."
-                )
-                self._agent_event("task.failed", {"task_id": task_id, "error": note})
-                return {
-                    "task_id": task_id,
-                    "fast_path": "reflex",
-                    "skill": skill,
-                    "undo_key": key,
-                    "error": note,
-                }
-            note = f"The {skill} reflex stopped ({outcome.why}); SPA's model takes over."
-            self._agent_event("task.failed", {"task_id": task_id, "error": note})
-            # The model wakes only because a check failed before any side effects ran.
-            return self.agent.submit(text)
-        done = f"Done with the {skill} reflex, without the model ({len(outcome.ran)} steps)."
-        last = str(outcome.ran[-1]["result"]) if outcome.ran else ""
-        if last:  # what the last step found or did, as the tool said it
-            done = f"{done}\n\n{last}"
-        self._agent_event("agent.message", {"task_id": task_id, "text": done})
-        self._agent_event("task.completed", {"task_id": task_id})
-        self.server.emit("reflex.ran", {"skill": skill, "task_id": task_id, "undo_key": key})
-        return {"task_id": task_id, "fast_path": "reflex", "skill": skill, "undo_key": key}
+        return self.agent.busy or self.reflex_service.running
 
     # ---- watches and the proactive inbox (ADR-0060, ADR-0061) --------------------------------
     def _connected_mcp_watch_tools(self) -> list[Tool]:
@@ -966,119 +932,6 @@ class Application:
             return
         self.audit.write("routine_watch_proposed", watch_id=watch["id"], tool=tool)
         self.server.emit("inbox.changed", {"unread_count": self.watch_store.unread_count()})
-
-    def approve_proposal(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Approve a proposed watch, or raise a watch to Act after its rehearsal."""
-        watch_id = params.get("watch_id")
-        if not isinstance(watch_id, str) or not watch_id:
-            raise ValueError("watch_id is required")
-        if params.get("level") != "act":
-            with self.settings_lock:
-                watch = self.watches.get(watch_id)
-                if watch["status"] != "proposed":
-                    raise ValueError("That automation is no longer waiting for approval.")
-                version = params.get("expected_version")
-                if version is not None and (
-                    type(version) is not int or version != watch["version"]
-                ):
-                    raise ValueError("This proposal changed. Review it again.")
-                level = params.get("level", watch["level"])
-                review = self.watch_store.review(watch_id)
-                token = params.get("review_token", "")
-                if (review or token) and token != canonical_hash(watch):
-                    raise ValueError("This proposal changed. Review it again.")
-                analysis = self.watch_store.analysis(watch_id)
-                if analysis:
-                    if params.get("allow_local_task") is not True or level != "notice":
-                        raise ValueError("Review the local task and its wake permission.")
-                    approved = self.watches.approve_analysis(
-                        watch,
-                        token,
-                        lambda resolved: self.proactive.analysis_scope(resolved, analysis["spec"]),
-                    )
-                elif review and review["replaces"] and watch["kind"] != "mcp":
-                    approved = self.watches.accept_edit(watch, level, token)
-                elif watch["kind"] == "mcp":
-                    approved = self.watches.approve_mcp_proposal(
-                        watch, level, token, params.get("mcp_binding")
-                    )
-                else:
-                    approved = self.watches.approve_proposal(
-                        watch_id, level, expected_version=watch["version"]
-                    )
-                return {"approved": True, "watch": approved}
-        with self.settings_lock:
-            watch = self.watches.get(watch_id)
-            if watch["status"] == "proposed":
-                raise ValueError("Approve the watch at Notice or Suggest first.")
-            confirm = params.get("confirm") is True
-            rehearsal = self._routine_rehearsal(watch, stage=not confirm)
-            if not confirm:
-                return {"approved": False, "rehearsal": rehearsal}
-            revision = params.get("revision")
-            if type(revision) is not int or revision != watch["revision"]:
-                raise ValueError("The watch changed since the rehearsal. Rehearse it again.")
-            dry_run_hash = params.get("dry_run_hash")
-            if dry_run_hash != rehearsal["dry_run_hash"]:
-                raise ValueError("The dry run changed. Review the rehearsal again.")
-            if not rehearsal["approvable"]:
-                raise ValueError(". ".join(rehearsal["problems"]) or "The rehearsal failed.")
-            approved = self.watches.approve_act(
-                watch_id, revision=revision, dry_run_hash=dry_run_hash
-            )
-            return {"approved": True, "watch": approved, "rehearsal": rehearsal}
-
-    def _routine_rehearsal(self, watch: dict[str, Any], *, stage: bool) -> dict[str, Any]:
-        evidence, sample = self.watches.rehearsal_evidence(watch)
-        rehearsal = self.proactive.rehearse_routine(
-            watch,
-            evidence,
-            list(self.settings.allowed_folders),
-            sample_source=sample,
-        )
-        if (
-            stage
-            and rehearsal["approvable"]
-            and not self.watch_store.save_rehearsal(
-                watch["id"],
-                watch["revision"],
-                rehearsal["dry_run_hash"],
-                routine_policy_hash(self.settings),
-            )
-        ):
-            raise ValueError("The watch changed during its rehearsal. Rehearse it again.")
-        return rehearsal
-
-    def save_routine(
-        self, watch_id: str, steps: Any, *, expected_version: int | None = None
-    ) -> dict[str, Any]:
-        with self.settings_lock:
-            watch = self.watches.save_routine(watch_id, steps, expected_version=expected_version)
-            return {"watch": watch, "rehearsal": self._routine_rehearsal(watch, stage=True)}
-
-    def save_skill_as_routine(self, params: dict[str, Any]) -> dict[str, Any]:
-        with self.settings_lock:
-            skill_name = params.get("skill")
-            if (
-                not isinstance(skill_name, str)
-                or skill_name not in self.settings.enabled_skills
-                or self.skills.get(skill_name) is None
-            ):
-                raise ValueError("Choose an existing enabled skill.")
-            target = params.get("target")
-            if not isinstance(target, dict):
-                raise ValueError("A routine needs a target object.")
-            kind = params.get("kind", "folder" if "path" in target else "time")
-            if kind not in ("folder", "time"):
-                raise ValueError("A skill routine needs a folder or time trigger.")
-            steps = validate_routine(params.get("steps"))
-            watch = self.watches.create(
-                {"name": params.get("name") or skill_name, "kind": kind, "target": target,
-                 "level": "suggest", "predicate": {"routine": steps}}, status="proposed",
-            )  # fmt: skip
-            rehearsal = self._routine_rehearsal(watch, stage=True)
-            self.audit.write("skill_saved_as_routine", skill=skill_name, watch_id=watch["id"])
-            return {"watch": watch, "rehearsal": rehearsal}
 
     def egress_summary(self) -> dict[str, Any]:
         """Everything that can leave this computer, in one place (principle 1)."""

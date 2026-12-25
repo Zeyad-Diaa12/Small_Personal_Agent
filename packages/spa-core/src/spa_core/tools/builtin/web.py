@@ -68,7 +68,7 @@ def _search(query: str, limit: int = 6) -> list[tuple[str, str, str]]:
     people is said, never taken for no results; SPA does not try to get past it."""
     page = public_get(SEARCH_PAGE + urllib.parse.urlencode({"q": query}))
     if "anomaly-modal" in page or "anomaly.js" in page:
-        raise ToolFailed(CHECKED)
+        raise ToolFailed(CHECKED, kind="EXTERNAL_RATE_OR_BLOCK")
     results = []
     for m in _RESULT.finditer(page):
         href = html.unescape(m.group(1))
@@ -180,10 +180,17 @@ def _download_file(a: dict[str, Any]) -> str:
             while chunk := response.read(1024 * 256):
                 size += len(chunk)
                 if size > MAX_DOWNLOAD_BYTES:
-                    raise ToolFailed("Error: the download is larger than 500 MB; stopped.")
+                    raise ToolFailed(
+                        "Error: the download is larger than 500 MB; stopped.",
+                        kind="PERMISSION_OR_LOCKED",
+                    )
                 out.write(chunk)
         if dest.exists() and not a["_overwrite"]:
-            raise ToolFailed(f"Error: {dest} appeared after the check. Nothing was changed.")
+            raise ToolFailed(
+                f"Error: {dest} appeared after the check. Nothing was changed.",
+                kind="VERIFICATION_FAILED",
+                target=dest.name,
+            )
         with changes.writing(dest):  # a file of that name goes to the Recycle Bin (ADR-0045)
             finish_staged_file(part, dest, replace=False)
     finally:

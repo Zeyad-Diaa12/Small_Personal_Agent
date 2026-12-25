@@ -191,6 +191,16 @@ def test_matching_digits_in_a_different_number_are_not_a_correct_result() -> Non
     assert not desktop.judge(item, "42", "Value 420")[0]
 
 
+def test_a_longer_name_is_not_the_name_that_was_asked_for() -> None:
+    """A note saved as plan.txt.txt once passed for plan.txt (2026-12-22)."""
+    item = desktop.Task("save", "Save it", "pad", state="Saved as plan.txt")
+    for right in ('Text "Saved as plan.txt"', "Saved as plan.txt.", "Saved as plan.txt"):
+        assert desktop.judge(item, "", right)[0]
+    for wrong in ("Saved as plan.txt.txt", "Saved as plan.txt2", "Saved as plan.txtold"):
+        assert not desktop.judge(item, "", wrong)[0]
+    assert desktop.judge(item, "", "Saved as plan.txt.txt, then Saved as plan.txt")[0]
+
+
 def test_the_scratch_config_starts_with_computer_use_off_and_manual_approvals() -> None:
     # Computer use is turned on after the warm-up, so the warm-up cannot reach a window.
     c = desktop.config_for(Path("m.gguf"), Path("llama-server.exe"), "qwen3.5-4b", 99, 16384,

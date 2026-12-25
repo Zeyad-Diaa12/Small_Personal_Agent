@@ -18,126 +18,20 @@ Full brief: [docs/vision.md](docs/vision.md). Phase plan: [docs/roadmap.md](docs
 ## 2. The prime rule: no premature commitments
 
 The accepted technical choices are recorded in ADRs.
-(Decided so far, see `docs/decisions/` for details:
-license = Apache-2.0 (ADR-0002; dependencies must be compatible; commits signed off with
-`git commit -s`), hardware tiers T1/T2/T3 (ADR-0003), model selection process (ADR-0004),
-OS order Windows → macOS → Linux (ADR-0005), Python ≥3.12 with uv, ruff and pytest for core,
-training and eval, with the companion as a separate process (ADR-0006), llama.cpp/GGUF for on-device inference
-and Transformers for training/eval, behind a model interface (ADR-0007), single repository with planned areas `packages/`,
-`training/`, `eval/`, `companion/` created only when real code arrives (ADR-0008), weights and datasets on the Hugging Face Hub,
-never in git, no Git LFS (ADR-0009), GitHub Actions CI with ruff, pyright and pytest, plus
-pre-commit hooks, all added with the first package (ADR-0010), tools described as MCP definitions plus an `spa`
-block with risk and companion state, every call schema-validated (ADR-0011), every tool call goes through one permission policy
-check with per-risk defaults, audit log and kill switch (ADR-0012), core ↔ companion via JSON-RPC 2.0 over a localhost
-WebSocket whose token, origin check and 127.0.0.1-only binding are mandatory (ADR-0013), companion built with Tauri (Rust shell + TypeScript/canvas),
-bundled assets only (ADR-0014), hybrid evaluation in `eval/` where safety cases are blocking
-gates (ADR-0015), a code-driven agent controller with bounded model decisions and hard
-budgets, no agent frameworks (ADR-0016), computer use via API → accessibility tree → vision, with
-screenshots never stored (ADR-0017), local SQLite memory where secrets are never stored and the
-user has full control (ADR-0018), training via LoRA SFT + DPO on cloud notebooks, where
-notebooks are thin launchers and teacher and data licenses are checked (ADR-0019), one Tauri installer with a Python sidecar,
-models downloaded after user confirmation, no silent updates (ADR-0020), an original pixel-art companion driven only by real events
-(ADR-0021), drawn at 48×48 and shown at ×2 or ×3 (ADR-0023), current dependency list (ADR-0022), first-preview runtime: `packages/spa-core` supervising
-llama-server, `websockets`, files in local app data, companion on Tauri 2 + Svelte 5 (ADR-0024), layered packages with one
-composition root, see `docs/architecture.md` (ADR-0025), computer use through a managed cua-driver MCP
-server, off by default, with its telemetry and update checks forced off (ADR-0026), Manual and
-Auto approval modes, where Auto still asks for code execution and payments (ADR-0027), long chats
-summarized by the local model past a user-adjustable point (ADR-0028), every cua-driver tool
-offered but only a core set sent each step, the rest loaded through `find_tools` (ADR-0029),
-vision per model through the model's own projector, downloaded on request and never
-storing images (ADR-0030), MCP servers on this computer or remote (https only), with keys,
-headers and OAuth sign-in kept in a DPAPI-encrypted secret store and never in config.json
-(ADR-0031), skills in the Agent Skills format that only the user adds or changes, listed at the
-end of the prompt and loaded with `use_skill`, whose scripts always ask (ADR-0032),
-CPU and Vulkan llama.cpp runtimes with model memory sized from the GGUF file and a
-user-started on-device speed test (ADR-0033), rolling chat summaries plus on-device recall
-of summarized messages through SQLite full-text search (ADR-0034), computer use grounded in
-what a window shows: controls named by label, every action reporting what changed, screenshot
-points only for a screenshot the model saw, and a real-app suite (ADR-0035), an About you
-profile always in the prompt plus facts SPA saves when asked, shown with Undo and asking first
-once a chat read outside text, where only the user edits the free-text fields (ADR-0036), long
-running tasks folded step by step and big input read in pieces with `read_more`, plus a context
-meter (ADR-0037), harder windows handled by a real click for classic tabs and lists (the user
-can turn it off), Space for buttons, and a driver restart that describes a blocking dialog
-(ADR-0038), cua-driver bundled in the Windows installer, pinned and signature-checked at build
-time, still off until the user turns computer use on (ADR-0039), browser use through Playwright
-in SPA's own Edge profile with a page reader adapted from browser-use and cua-driver for what
-lies outside the page (ADR-0040), Auto mode asking only for payments, deleting and running code,
-and after outside text asking to send only when the user's own data could go with it, once per
-site or app per task (ADR-0041), SPA's browser chosen by the user from Edge, Chrome and Brave,
-always with SPA's own profile, a plain window for signing in where sites refuse automation,
-results that name the real browser, and one short rule for browser, app, screenshot or command
-(ADR-0042), cloud models only when the user turns them on, through OpenRouter (API key) or the
-ChatGPT plan (Sign in with ChatGPT), always labelled, images off by default, and no Claude or
-Google subscriptions because their terms forbid it (ADR-0043), default apps or sites per kind of
-task kept in `memory.db`, set in Settings or saved by SPA with Undo when the user agrees
-(ADR-0044), deleted and overwritten files sent to the Recycle Bin, every file change recorded so
-the user can undo a whole task while its chat exists, and a task report written by code, not the
-model (ADR-0045), deterministic per-step verification, structured error classification, and
-past-fix recall in `memory.db` (ADR-0046), selective async post-task reflection behind a 0-token
-gate with tailored memory patching (`add`/`update`/`supersede`), cross-chat episodic lesson recall,
-and a taint firewall that auto-saves untainted fixes/facts with Undo while staging tainted
-proposals (ADR-0047), and Markdown-only quarantined skill drafting in `skills/_drafts/`, targeted
-skill patching with `skills/_history/` rollback, and per-skill quality stats that only the user
-can approve (ADR-0048), and images and files attached to a chat message, where images are shrunk,
-reach only a model that can see and are never stored, and files go as their paths (ADR-0049),
-and sign-ins left to the user from their first field with a normal window offered from the
-task, sign-in secrets hidden in every address SPA shows, and the sites signed in on SPA's
-profile listed with Sign out (ADR-0050), and per-tool user approval overrides (`Default`,
-`Ask first`, `Never ask`) in Settings for every tool including CUA and high-risk tools with an
-explicit warning while keeping protected paths and prompt-injection taint checks enforced
-(ADR-0051), and in-app updates read from a fixed `update-feed` release on the public repository,
-signed with an updater key the maintainer holds as a repository secret, checked at most once a day
-(a switch turns it off) and installed only when the user presses Install and restart (ADR-0052),
-and fewer limits on the model, where SPA looks before it asks, creates new files in allowed folders
-with Undo, asks before an unrequested clipboard use and lets watching tools repeat (ADR-0053), and
-the loaded local model itself deciding the route and whether a task worked, with one automatic
-retry only where nothing can happen twice (ADR-0054), and sending to an email address or phone
-number that neither the user nor anything SPA read ever gave stopped, first to be looked up and
-then asked about (ADR-0055), and code, not the model, deciding per step when the model thinks
-harder, raised by real failures, lowered by verified steps, measured per model and surface and
-never returning thinking text (ADR-0056), and after outside text a copy or move the user did not
-name asking once, before per-tool overrides and Auto mode, with every task recording who started
-it (`user`, `summon`, `watch`) (ADR-0057), and the local model unloaded after an idle time with
-SPA under 200 MB in standby and one priority arbiter for it (user, then proactive, then learning)
-(ADR-0058), and the companion as a control center with a HUD, a Summon hotkey whose selection
-read is opt-in, text-only and never stored, and one presence reducer driven by real events
-(ADR-0059), and proactive watches checked by code first with an inbox, quiet hours and a
-`limit_watch_runs` firewall no override can open, amended with generic revocable MCP read grants,
-a `propose_watch` tool, a reminder lane, display minimization and click-only digests (ADR-0060), and approved local routines rehearsed by a dry run and reflexes for proven skills (ADR-0061), and every SPA
-shortcut changeable in one `companion.shortcuts` block, where the stop key can't be turned off,
-a new global key is registered before the old one is released, and the stop key is cached so it
-works at startup (ADR-0062), and a Windows app catalog combining Start-menu shortcuts with
-packaged Shell AppsFolder apps via ctypes COM, a read-only `find_app` search tool, and
-`launch_app` focusing an already-open window instead of starting a second copy (ADR-0063),
-and one Automations UI with structured routines stored separately from Markdown skills,
-rehearsed same-volume no-overwrite Act file moves, and a frozen-argument Ask-later approval queue (ADR-0064),
-and reviewed automation edits, acknowledged notices, scoped local tasks and conversation
-invitations from approved connected reads (ADR-0065),
-and one approval that lets SPA work in an app for a task while sending, deleting and paying still
-ask, an `ask_user` tool that ends the task with a question, and computer use that refuses a label
-it cannot find and never reports text it could not see go in (ADR-0066),
-and one real click when a background press changed nothing, never repeating what pays, deletes or
-sends (ADR-0067),
-and an offline-first curated MCP marketplace of verified remote streamable-HTTP servers plus
-opt-in official MCP Registry search, with atomic one-click OAuth or key-based Connect (ADR-0068),
-and windows read as data with control numbers that stay, whole forms filled in one checked call
-(`computer__fill`, `browser_fill`) that never presses Enter or a button, real keys or a refusal in
-web-based apps, and UI Automation only to find, focus, scroll and tell where a web dialog ends
-(ADR-0069), and task evidence,
-short-lived visual grounding and isolated practice environments (ADR-0070), and SPA's own
-pixel-art pointer that shows where it acts without ever moving the user's mouse, never focused,
-click-through and left out of screenshots, with "Use my mouse" removed (ADR-0071), and anchored
-structured compaction, task working ledgers, evidence-based finish hooks, tool circuit breakers,
-cross-step schema learning, strategy escalation, exact-action approval digest binding, and
-incident-to-eval / consequence-coverage gates (ADR-0072), and approval floors no setting removes
-(payments, running code, startup files), sensitive files that always ask, reads outside the allowed
-folders asked once per folder per task, computer use that stays out of SPA's own windows, and an
-activity log without file or page text, kept 30 days (ADR-0073),
-and a budget for memory and disk: old prompts limited by the model's own size and the computer's
-memory, few checkpoints per prompt, and an upgrade that clears the version before it (ADR-0074).
-Still open: the final base model (Q-002);
-Qwen3.5 and Gemma 4 are both kept as working models until a fine-tuning pilot decides.)
+What they decide is listed by topic in [docs/decisions/README.md](docs/decisions/README.md#what-is-decided).
+
+Every contributor needs these at once:
+
+- **License:** Apache-2.0. Dependencies must be compatible, and commits are signed off with
+  `git commit -s` (ADR-0002).
+- **Python:** ≥3.12 with uv, ruff and pytest for core, training and eval; the companion is a
+  separate process (ADR-0006).
+- **Dependencies:** no new dependency without an ADR (the current list is ADR-0022).
+- **Permission policy:** every tool call goes through one permission policy check with per-risk
+  defaults, audit log and kill switch (ADR-0012).
+- **Local-first:** inference and data processing happen on the device by default (section 3).
+
+How new choices are made:
 
 - **Every technical choice requires a decision record (ADR) first**, in
   [docs/decisions/](docs/decisions/). This includes: adding a language or package manifest

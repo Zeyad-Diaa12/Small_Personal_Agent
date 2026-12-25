@@ -120,7 +120,7 @@ def ask_sensitive_files(ctx: PolicyContext) -> Decision | None:
 # What a task a watch started may never do, whatever the user set elsewhere (ADR-0060).
 WATCH_NEVER = frozenset({
     "money", "computer", "clipboard", "ui", "screen", "send", "upload", "pay", "delete",
-    "exec", "memory", "watches",
+    "exec", "memory", "watches", "profile",
 })  # fmt: skip
 
 
@@ -379,6 +379,29 @@ def ask_outside_reads(ctx: PolicyContext) -> Decision | None:
         f"{note}; for this task covers it and its subfolders",
         ("once", "task"),
         grant=f"{READ_GRANT}{folders[0]}",
+    )
+
+
+def ask_profile_details(ctx: PolicyContext) -> Decision | None:
+    """The user's saved details go into a website only after they saw which, where and what
+    (ADR-0077): once per address, detail and version of the profile in a task, and each time for
+    their own answers. It always decides, so no setting, mode or earlier grant for the tool or
+    the site opens it. "Ask first" in Settings asks again also for what was allowed."""
+    if "profile" not in ctx.tool.side_effects:
+        return None
+    given = ctx.tool.gives(ctx.args)
+    covered = set() if ctx.tool_approval == "ask" else ctx.grants.task
+    new = tuple(g for g in given if not g.key or g.key not in covered)
+    if not given:
+        return Decision("allow", ctx.risk, "none of your details would be filled in")
+    if not new:
+        return Decision("allow", ctx.risk, "you allowed these details here for this task")
+    return Decision(
+        "ask",
+        ctx.risk,
+        "it fills your saved details into this website",
+        ("task",) if any(g.key for g in new) else ("once",),
+        gives=new,
     )
 
 
@@ -680,6 +703,7 @@ RULES: tuple[PolicyRule, ...] = (
     *REFUSALS,
     ask_sensitive_files,
     limit_watch_runs,
+    ask_profile_details,
     ask_unrequested_copy,
     ask_automation_removal,
     ask_payments,

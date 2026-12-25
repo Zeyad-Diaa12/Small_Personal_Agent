@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from spa_model import Message
 
@@ -18,7 +18,9 @@ from spa_core.agent.context import EARLIER
 from spa_core.agent.pieces import Pieces
 from spa_core.agent.report import Untracked
 from spa_core.agent.service_task import Pending
+from spa_core.agent.skills import NOTE_START
 from spa_core.policy import addresses
+from spa_core.tools.builtin.skills import HELPERS
 from spa_core.tools.changes import Journal
 
 
@@ -26,17 +28,23 @@ class Cancelled(Exception):
     """Raised when the user cancels or stops the running task."""
 
 
+class OutOfTime(Exception):
+    """Raised when the task's time is up. It ends the task and is never a tool's error."""
+
+
 class OutOfSteps(Exception):
     """The work stops early; the model answers from what it found so far.
 
-    ``why`` is shown to the model in the final no-tools turn; ``error`` is reported as the task
-    error if that last turn yields no answer.
+    ``why`` is shown to the model in the final no-tools turn. ``error`` is the reason for the
+    user, and ``plain`` the same reason for what is kept, without the words of a tool or a page.
     """
 
-    def __init__(self, why: str, error: str = "") -> None:
+    def __init__(self, why: str, error: str = "", plain: str = "") -> None:
         super().__init__(why)
         self.why = why
         self.error = error or f"Stopped: {why}."
+        self.plain = plain or self.error
+        self.logged = False  # the call that hit the limit has its row in the audit log
 
 
 def may_hold_untrusted(messages: list[Message]) -> bool:
@@ -76,9 +84,25 @@ class StepTrace:
     entered: int = 0
 
 
+@dataclass
+class Action:
+    """One tool run, noted before it starts, so that no ending can lose it (ADR-0075).
+
+    ``target`` is short and masked: a file's name, a site, an app or part of an address, never
+    a value that was typed."""
+
+    call_id: str
+    tool: str
+    target: str = ""
+    state: Literal["pending", "ok", "failed", "uncertain"] = "pending"
+    acts: bool = True  # False for a tool that only looks: it is not kept with the chat
+    seq: int = 0  # its row in the chat store, 0 before it has one
+
+
 def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
     """What a saved chat shows as really seen, and what the model made up. Seen: the user's
-    messages (without the lines of folded steps, which quote calls) and what tools returned.
+    messages (without the lines of folded steps, which quote calls, and SPA's note about skills)
+    and what tools returned.
     Never the model's own words."""
     seen: set[str] = set()
     guessed: set[str] = set()
@@ -87,7 +111,7 @@ def _addresses_in(messages: list[Message]) -> tuple[set[str], set[str]]:
         for c in m.tool_calls or ():
             put_in[c.id] = addresses.in_text(json.dumps(c.arguments, ensure_ascii=False))
         if m.role == "user":
-            seen |= addresses.in_text(m.content.split(EARLIER)[0])
+            seen |= addresses.in_text(m.content.split(EARLIER)[0].split(NOTE_START)[0])
         elif m.role == "tool":
             guessed |= put_in.get(m.tool_call_id, set()) - seen
             seen |= addresses.in_text(m.content) - guessed
@@ -195,7 +219,13 @@ class TaskRun:
         self.rejected: set[str] = set()
         self.deadline = deadline
         self.steps: list[StepTrace] = []
+        # What may have changed something, and the tool run of the call at hand (ADR-0075).
+        self.actions: list[Action] = []
+        self.running: Action | None = None
         self.skills_used: list[str] = []
+        # What the skills loaded in this task allow (ADR-0079); None while no skill has a list.
+        self.allowed_tools: set[str] | None = None
+        self.limited_by: list[str] = []
         self.applied_fixes: list[int] = []
         self.recalled_lessons: list[int] = []
         self.after_undo_or_reject: bool = False
@@ -204,6 +234,7 @@ class TaskRun:
         self.doubted: bool = False  # the check found the task not done
         # It ended with a question for the user, and the answers offered with it (ADR-0066).
         self.asked: bool = False
+        self.end: str = ""  # the TaskEnd kind the task ended with
         self.choices: list[str] = []
         self.answer: str = ""
         self.tainted_at_end: bool = False
@@ -217,6 +248,16 @@ class TaskRun:
         self.artifacts: list[str] = []
         self.schema_mistakes: dict[str, str] = {}
         self.category_failures: dict[tuple[str, str], int] = {}
+
+    def limit_tools(self, skill: str, allowed: frozenset[str]) -> None:
+        """Each skill with a list takes tools away; a second one never gives any back."""
+        kept = self.allowed_tools
+        self.allowed_tools = set(allowed) if kept is None else kept & allowed
+        self.limited_by.append(skill)
+
+    def may_use(self, tool: str) -> bool:
+        """Whether the skills loaded in this task leave ``tool``; SPA's helpers always stay."""
+        return self.allowed_tools is None or tool in HELPERS or tool in self.allowed_tools
 
     def note_artifact(self, item: str, *, limit: int = 8) -> None:
         clean = " ".join(item.split()).strip(".,;:)")[:140]

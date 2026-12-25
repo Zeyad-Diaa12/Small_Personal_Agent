@@ -75,7 +75,8 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
                 files += [folder / name for name in ("models", "runtime")]
                 files += [folder / name for name in ("performance.json", "speed-test.log")]
             if "history" in choices:
-                files += [*all_log_files(folder / "audit.jsonl"), folder / "llama-server.log"]
+                files += all_log_files(folder / "audit.jsonl")
+                files += [folder / f"llama-server{part}.log" for part in ("", "-gpu", "-crash")]
                 files += [
                     folder / (db + suffix)
                     for db in ("chats.db", "memory.db")
@@ -85,7 +86,7 @@ def remove_preview_data(local: Path, roaming: Path, choices: Set[str]) -> None:
                 # SPA's own browser profiles, one per browser the user may choose (ADR-0042):
                 # the user's sign-ins and cookies.
                 names = (
-                    "config.json", "secrets.bin", "skills",
+                    "config.json", "secrets.bin", "web_profile.bin", "web_profile.tmp", "skills",
                     "browser", "browser-chrome", "browser-brave",
                 )  # fmt: skip
                 files += [folder / name for name in names]

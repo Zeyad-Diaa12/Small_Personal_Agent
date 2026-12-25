@@ -28,6 +28,13 @@ function bundledPackages(): Plugin {
 export default defineConfig({
   plugins: [svelte(), bundledPackages()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true, host: "127.0.0.1" },
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: "127.0.0.1",
+    // Cargo watches the Rust side itself. Its build folder holds tens of thousands of files, and
+    // watching them kept the page, and so the companion, blank for minutes.
+    watch: { ignored: ["**/src-tauri/**"] },
+  },
   build: { target: "es2022", outDir: "dist", emptyOutDir: true },
 });

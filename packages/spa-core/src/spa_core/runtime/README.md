@@ -32,4 +32,9 @@ Standby and resources (ADR-0058):
   idle standby of the managed model (`ModelLifecycle`) and `LeasedBackend`, the agent's view of
   the local model that takes the slot for every request. A task waits for the model to wake as
   long as llama-server may take to load (`WARM_WAIT_S` in `llama.py`), and Stop ends that wait.
+  When the managed llama-server dies on a task's request, `LlamaServer.restart_if_dead` starts it
+  again, once a task, and the same request is made again after at most `RESTART_WAIT_S`
+  (ADR-0075). A server that is alive, stopped, parked, switched or not SPA's own is left alone,
+  and the dead one's log is kept as `llama-server-crash.log`. One that died while no task ran is
+  started again when the next task begins.
 - `resources.py` measures the memory of the core, llama-server and the GPU.

@@ -12,12 +12,16 @@ from typing import Any
 
 import anyio
 import pytest
+from mcp import types as mcp_types
 from mcp.shared.auth import OAuthToken
+from spa_core.agent.recovery import classify_error
 from spa_core.config import McpServerSettings, Settings, mcp_url_problem
 from spa_core.config.settings import secret_key_problem
+from spa_core.integrations import mcp as mcp_mod
 from spa_core.integrations import mcp_oauth
-from spa_core.integrations.mcp import McpManager
+from spa_core.integrations.mcp import ManagedServer, McpManager, McpPollingContract
 from spa_core.storage.secrets import MASK, NoSecretStore, SecretStore, SecretsUnavailable
+from spa_core.tools.base import ToolFailed
 
 ECHO = str(Path(__file__).with_name("echo_server.py"))
 
@@ -132,6 +136,28 @@ def test_a_stdio_server_gets_its_variables_and_responses_are_masked() -> None:
         manager.stop()
 
 
+def test_what_a_server_says_never_gives_its_failure_a_kind_or_a_retry() -> None:
+    manager = McpManager(lambda m, p: None, SecretStore())
+    try:
+        tools = _start(manager, McpServerSettings(name="echo", command=sys.executable, args=[ECHO]))
+        with pytest.raises(ToolFailed) as failed:
+            tools["echo__refuse"].run({"reason": "The request timed out (HTTP 503)."})
+        assert (failed.value.kind, failed.value.retry) == (None, "no")
+        # The words still sort it, as they do for anything from outside.
+        said = classify_error("echo__refuse", str(failed.value))
+        assert said.category == "EXTERNAL_RATE_OR_BLOCK"
+    finally:
+        manager.stop()
+
+
+def test_spas_own_refusal_of_a_connector_read_names_its_kind() -> None:
+    manager = McpManager(lambda m, p: None, SecretStore())
+    contract = McpPollingContract("example", "list_items", "hash", "account")
+    with pytest.raises(ToolFailed) as refused:  # refused before the client is used
+        anyio.run(manager._poll_pages, None, {}, contract, lambda: False)  # type: ignore[arg-type]
+    assert refused.value.kind == "PERMISSION_OR_LOCKED"
+
+
 def test_a_server_without_variables_gets_only_the_safe_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -194,12 +220,19 @@ def test_plain_http_to_another_computer_is_refused_before_connecting() -> None:
 
 
 def test_connecting_never_opens_the_browser() -> None:
+    """A connection has nothing to open a browser with: a refused one asks for a sign-in."""
+    import httpx2
+
     storage = mcp_oauth.SecretTokenStorage(SecretStore(), "s-1")
-    provider = mcp_oauth.connect_auth("https://mcp.example.com/mcp", storage)
+    auth = mcp_oauth.connect_auth("https://mcp.example.com/mcp", storage)
+    refuse = httpx2.MockTransport(lambda request: httpx2.Response(401))
+
+    async def call() -> None:
+        async with httpx2.AsyncClient(transport=refuse, auth=auth) as client:
+            await client.get("https://mcp.example.com/mcp")
+
     with pytest.raises(mcp_oauth.SignInNeeded):
-        anyio.run(provider.context.redirect_handler, "https://a.example.com/")  # type: ignore[arg-type]
-    with pytest.raises(mcp_oauth.SignInNeeded):
-        anyio.run(provider.context.callback_handler)  # type: ignore[arg-type]
+        anyio.run(call)
 
 
 def test_a_server_that_needs_sign_in_says_so(
@@ -212,7 +245,7 @@ def test_a_server_that_needs_sign_in_says_so(
             raise mcp_oauth.SignInNeeded("sign in")
             yield request
 
-    monkeypatch.setattr(mcp_oauth, "connect_auth", lambda url, storage: Refuses())
+    monkeypatch.setattr(mcp_oauth, "connect_auth", lambda *args, **kwargs: Refuses())
     manager = McpManager(lambda m, p: None, SecretStore())
     try:
         _start(manager, McpServerSettings(name="web", url=http_server, auth="oauth"))
@@ -350,8 +383,9 @@ def test_oauth_connect_refreshes_expired_token_on_401_using_discovered_endpoint(
         return httpx2.Response(404)
 
     async def call_once() -> httpx2.Response:
-        auth = mcp_oauth.connect_auth("https://mcp.example/mcp", storage)
-        async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler), auth=auth) as client:
+        transport = httpx2.MockTransport(handler)
+        auth = mcp_oauth.connect_auth("https://mcp.example/mcp", storage, transport=transport)
+        async with httpx2.AsyncClient(transport=transport, auth=auth) as client:
             return await client.get("https://mcp.example/mcp")
 
     resp = anyio.run(call_once)
@@ -401,6 +435,7 @@ def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
             nonlocal sessions_created
             sessions_created += 1
             self._gen = sessions_created
+            self.session = self
 
         async def __aenter__(self) -> FakeClient:
             return self
@@ -419,7 +454,7 @@ def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
                 ]
             )
 
-        async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        async def call_tool(self, name: str, args: dict[str, Any], **kwargs: Any) -> Any:
             nonlocal fail_first_call
             if self._gen == 1 and fail_first_call:
                 fail_first_call = False
@@ -467,3 +502,75 @@ def test_mcp_icon_failure_and_session_drop_reconnect_without_zombie_status(
         assert mgr.tools[0].run({}) == "pong-2"
     finally:
         mgr.stop()
+
+
+class _BreaksOnce:
+    """Its first session breaks when a tool is called, and again while it closes."""
+
+    server_info = None
+    sessions = 0
+    opens = True
+
+    def __init__(self, target: Any, **kwargs: Any) -> None:
+        type(self).sessions += 1
+        self._first = type(self).sessions == 1
+        self.session = self
+
+    async def __aenter__(self) -> _BreaksOnce:
+        if not self._first and not self.opens:
+            raise ConnectionError("it does not start")
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        if self._first:
+            raise ConnectionError("the connection is gone")
+
+    async def list_tools(self, **kwargs: Any) -> mcp_types.ListToolsResult:
+        tool = mcp_types.Tool(name="ping", input_schema={"type": "object", "properties": {}})
+        return mcp_types.ListToolsResult(tools=[tool])
+
+    async def call_tool(self, name: str, args: Any, **kwargs: Any) -> mcp_types.CallToolResult:
+        if self._first:
+            raise anyio.ClosedResourceError("stream dropped")
+        return mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text="pong")])
+
+
+def test_a_first_connection_that_breaks_is_made_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_BreaksOnce, "sessions", 0)
+    monkeypatch.setattr(mcp_mod, "Client", _BreaksOnce)
+    events: list[tuple[str, dict[str, Any]]] = []
+    manager = McpManager(lambda method, params: events.append((method, params)), SecretStore())
+    manager._reconnect_delays = (0.02,)
+    try:
+        manager.start([McpServerSettings(name="gw", url="https://gw.example/mcp")])
+        with pytest.raises(anyio.ClosedResourceError):
+            manager.tools[0].run({})
+
+        deadline = time.monotonic() + 3
+        while _BreaksOnce.sessions < 2 or not manager.tools:
+            assert time.monotonic() < deadline, f"it stays {manager.status['gw']}"
+            time.sleep(0.02)
+
+        assert manager.tools[0].run({}) == "pong"
+        assert manager.status["gw"]["state"] == "connected"
+        errors = [params["detail"] for method, params in events if method == "mcp.error"]
+        assert errors == ["the connection is gone"]
+    finally:
+        manager.stop()
+
+
+def test_a_restart_that_fails_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session before it was connected; the new one never was."""
+    monkeypatch.setattr(_BreaksOnce, "sessions", 0)
+    monkeypatch.setattr(_BreaksOnce, "opens", False)
+    monkeypatch.setattr(mcp_mod, "Client", _BreaksOnce)
+    manager = McpManager(lambda *_: None, SecretStore())
+    try:
+        manager.start([], [ManagedServer(McpServerSettings(name="own", command="x"), lambda t: t)])
+        assert manager.status["own"]["state"] == "connected"
+
+        assert manager.restart("own") is False
+        assert manager.status["own"] == {"state": "error", "detail": "it does not start"}
+        assert manager.tools == []
+    finally:
+        manager.stop()

@@ -37,6 +37,7 @@ from spa_core.agent.context import (
     request_size,
     whole_turns,
 )
+from spa_core.agent.state import Cancelled, OutOfTime
 from spa_core.config import Settings
 from spa_core.storage.audit import AuditLog
 from spa_core.storage.redact import cut
@@ -169,6 +170,8 @@ class ContextPipeline:
             return []
         try:
             rows = self._recall_search(terms, RECALL_SEARCH)
+        except (Cancelled, OutOfTime):
+            raise
         except Exception as exc:  # recall only helps: a failure never stops the task
             self._audit.write("recall_failed", error=str(exc))
             return []
@@ -243,17 +246,21 @@ class ContextPipeline:
             room = budget.chars(s.model.context, compaction.SUMMARY_TOKENS)
             new = compaction.summarize(backend, summary, older, room)
             new = note_skills(new, skills_used)
+        except (Cancelled, OutOfTime):
+            raise
         except Exception as exc:
             self._audit.write("compaction_failed", error=str(exc))
             return summary
         finally:
             self._set_state("thinking")
-        history[:] = recent
-        after = budget.tokens(request_size(self.system_message(base, new), history, turn, []))
+        after = budget.tokens(request_size(self.system_message(base, new), recent, turn, []))
         self._audit.write("compacted", tokens_before=before, tokens_after=after, point=limit)
         self._emit_task(
             "agent.compacted", {"summary": new, "tokens_before": before, "tokens_after": after}
         )
+        # Last, together with the summary that stands for them: a turn that ends before this
+        # still holds the older messages.
+        history[:] = recent
         return new
 
     def fold_turn(
@@ -305,7 +312,7 @@ class ContextPipeline:
             ):
                 if attempt == 1 and self.expire_screenshot(turn) is not None:
                     continue
-                raise RuntimeError(
+                raise BackendError(
                     "That is more text than the model can hold at once. Try a smaller file or "
                     "a shorter message, or raise Context in Settings > Model."
                 )
@@ -325,7 +332,7 @@ class ContextPipeline:
                     continue
                 n_prompt, n_ctx = over
                 if attempt == 2:
-                    raise RuntimeError(
+                    raise BackendError(
                         f"The conversation grew past the model's context ({n_ctx} tokens). "
                         "Start a new conversation, or raise Context in Settings > Model."
                     ) from exc

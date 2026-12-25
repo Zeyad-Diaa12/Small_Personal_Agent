@@ -2,6 +2,8 @@
 
 Turns raw tool failures into a small taxonomy with a one-line recovery hint and, when a matching
 fix already worked on this computer, appends it as untrusted past data (zero cost on happy steps).
+SPA's own tools say what kind a failure is; the patterns here read what came from elsewhere
+(ADR-0075).
 """
 
 from __future__ import annotations
@@ -11,8 +13,15 @@ from dataclasses import dataclass
 
 from spa_core.shared.text import shield
 from spa_core.storage.memory import Memory
+from spa_core.tools.base import (
+    EffectUnknown,
+    ErrorKind,
+    Tool,
+    ToolFailed,
+    ToolText,
+)
 
-_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
+_RULES: tuple[tuple[ErrorKind, re.Pattern[str], str], ...] = (
     (
         "NEEDS_SELECTION",
         re.compile(
@@ -169,7 +178,7 @@ _QUOTED_CMD = re.compile(
 @dataclass(frozen=True)
 class ClassifiedError:
     tool: str
-    category: str
+    category: ErrorKind
     signature: str
     hint: str
 
@@ -210,23 +219,28 @@ def _key_token(error_text: str) -> str:
     return "generic"
 
 
-def classify_error(tool_name: str, error_text: str) -> ClassifiedError:
-    """Classify a tool failure into a category, normalized signature, and recovery hint."""
+def classify_error(
+    tool_name: str, error_text: str, *, kind: ErrorKind | None = None
+) -> ClassifiedError:
+    """Classify a tool failure into a category, normalized signature, and recovery hint.
+
+    A ``kind`` SPA set wins over the words. They then only pick among that kind's hints; if none
+    fits, its last and most general one is used."""
     text = str(error_text or "")
-    for category, pattern, hint in _RULES:
-        if pattern.search(text):
-            token = _key_token(text)
-            return ClassifiedError(
-                tool=tool_name,
-                category=category,
-                signature=f"{tool_name}:{category}:{token}",
-                hint=hint,
-            )
+    rules = _RULES if kind is None else tuple(rule for rule in _RULES if rule[0] == kind)
+    found = next((rule for rule in rules if rule[1].search(text)), None)
+    if found is None and kind is not None and rules:
+        found = rules[-1]
+    if found is None:
+        category: ErrorKind = "UNKNOWN"
+        hint = "Read the error carefully and adjust your approach before trying again."
+    else:
+        category, _, hint = found
     return ClassifiedError(
         tool=tool_name,
-        category="UNKNOWN",
-        signature=f"{tool_name}:UNKNOWN:{_key_token(text)}",
-        hint="Read the error carefully and adjust your approach before trying again.",
+        category=category,
+        signature=f"{tool_name}:{category}:{_key_token(text)}",
+        hint=hint,
     )
 
 
@@ -237,6 +251,36 @@ def is_outage(category: str, error_text: str) -> bool:
         return False
     return category == "EXTERNAL_RATE_OR_BLOCK" or error_text.startswith(
         ("Error: Connection", "Error: Timeout")
+    )
+
+
+# ---- a second try (ADR-0075) -------------------------------------------------------------------
+TRIED_TWICE = "[SPA tried this twice.]"
+
+
+def may_read_again(tool: Tool, failure: ToolFailed) -> bool:
+    """Only a read that SPA's own tool marked as safe to repeat. What may have happened is never
+    done again, and a connected server's word never leads to a repeat."""
+    return (
+        failure.retry == "read"
+        and not isinstance(failure, EffectUnknown)
+        and not tool.server_identity
+    )
+
+
+def tried_twice(result: str, ok: bool) -> str:
+    """``result`` saying that SPA ran the read twice: first on a success, so that cutting a long
+    text keeps it, and last on a failure, whose first line the loop guards tell apart."""
+    text = f"{TRIED_TWICE}\n{result}" if ok else f"{result}\n{TRIED_TWICE}"
+    if not isinstance(result, ToolText):
+        return text
+    return ToolText(
+        text,
+        result.images,
+        confirmed=result.confirmed,
+        sent=result.sent,
+        window=result.window,
+        entered=result.entered,
     )
 
 
@@ -287,9 +331,10 @@ class RecoveryAdvisor:
         *,
         memory_paused: bool,
         repeat_count: int = 1,
+        kind: ErrorKind | None = None,
     ) -> tuple[ClassifiedError, str, int | None]:
         """Return ``(classified, enriched_error_text, applied_episode_id)``."""
-        classified = classify_error(tool_name, error_text)
+        classified = classify_error(tool_name, error_text, kind=kind)
         extra: list[str] = [f"[Recovery hint ({classified.category}): {classified.hint}]"]
         if repeat_count >= 2:
             escalation = _ESCALATIONS.get(
@@ -300,7 +345,12 @@ class RecoveryAdvisor:
             extra.append(f"[Strategy escalation: {escalation}]")
         episode_id: int | None = None
         if not memory_paused:
-            past = self._memory.episodes.find_fix(tool_name, classified.signature, error_text)
+            episodes = self._memory.episodes
+            past = episodes.find_fix(tool_name, classified.signature)
+            if past is None:
+                # A fix saved before this failure named its kind is filed under what its words give.
+                by_words = classify_error(tool_name, error_text).signature
+                past = episodes.find_fix(tool_name, by_words, error_text)
             if past is not None:
                 episode_id = int(past["id"])
                 lesson = shield(str(past["lesson"]))

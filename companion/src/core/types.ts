@@ -20,6 +20,32 @@ export interface ApprovalPreviewDiff {
   lines?: string[];
 }
 
+/** One field planned for `browser_fill_profile` (ADR-0077). */
+export interface ProfileApprovalField {
+  n: number;
+  field: string;
+  detail: string;
+  replaces?: boolean;
+}
+
+/** One newly asked detail value shown ONLY on an open approval card (ADR-0077). */
+export interface ProfileApprovalValue {
+  n: number;
+  field: string;
+  detail: string;
+  value: string;
+}
+
+/** Snapshot returned by `web_profile.get`, `web_profile.save`, and `web_profile.clear` (ADR-0077). */
+export interface WebProfileSnapshot {
+  available: boolean;
+  reason: string;
+  unreadable: boolean;
+  details: Record<string, string>;
+  answers: Record<string, string>;
+  revision: string;
+}
+
 export interface Approval {
   approval_id: string;
   tool: string;
@@ -34,6 +60,8 @@ export interface Approval {
   for_folder?: string;
   /** The "task" answer covers working in ``for_app`` with every computer-use tool (ADR-0066). */
   app_session?: boolean;
+  /** Saved profile values shown only while the approval card is open (ADR-0077). */
+  values?: ProfileApprovalValue[];
   data_egress?: string | null;
   description?: string;
   model_label?: string | null;
@@ -405,6 +433,8 @@ export interface ChatItem {
   effort_reason?: string;
   /** Outcome reported by `task.completed` (ADR-0054). */
   outcome?: "done" | "unsure" | "asked";
+  /** How the task ended (ADR-0075). Chats from before that have none. */
+  end?: TaskEnd;
   /** Answers SPA offered with its question (ADR-0066). */
   choices?: string[];
   excerpts?: Excerpt[];
@@ -421,9 +451,21 @@ export interface ChatItem {
   suggestion?: LearningSuggestion;
   draft?: SkillDraft;
   resolved?: "approved" | "dismissed";
+  /** The id of the service whose "failed" line says its sign-in ended (ADR-0078 §6). */
+  signIn?: string;
+  plain?: boolean;
   /** What the user attached to their message (ADR-0049, ADR-0059): names only, never image bytes. */
   attachments?: AttachmentInfo[];
   time: number;
+}
+
+/** How a task ended, sent as `end` with `task.completed`, `task.failed` and `task.cancelled`
+ * (ADR-0075). `why` is a plain sentence. */
+export interface TaskEnd {
+  kind: "done" | "asked" | "steps" | "time" | "model" | "stopped" | "auth_expired" | "error";
+  why: string;
+  /** The connection to sign in to again, for `auth_expired`. */
+  reconnect?: { server_id: string; name: string };
 }
 
 export interface AttachmentInfo {

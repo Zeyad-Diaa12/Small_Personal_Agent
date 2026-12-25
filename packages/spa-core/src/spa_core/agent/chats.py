@@ -8,12 +8,17 @@ old chat gives the model its context back. Switching is refused while a task run
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from collections.abc import Callable
 from typing import Any
 
 from spa_model import Message
 
+from spa_core.agent.attachments import Attached
+from spa_core.agent.ending import TaskEnd, interrupted_note
 from spa_core.agent.events import Emit
+from spa_core.agent.state import Action
 from spa_core.storage.chats import ChatStore
 
 # Agent events the chat window shows, and so the ones a chat keeps.
@@ -36,6 +41,10 @@ RECORDED = frozenset(
         "task.report",  # what the task changed, with Undo task (ADR-0045)
     }
 )
+
+
+TASK_ENDS = frozenset({"task.completed", "task.failed", "task.cancelled"})
+CLOSED = TaskEnd("error", "SPA closed while it was working on this.")
 
 
 class ChatBusy(RuntimeError):
@@ -70,11 +79,48 @@ class ChatSession:
         self._store.close()
 
     def restore(self) -> None:
-        """Reopen the chat that was open when SPA last stopped."""
+        """Reopen the chat that was open when SPA last stopped, after telling every chat with
+        a task SPA did not survive what became of it."""
+        for interrupted in self._store.interrupted():
+            # An unreadable chat or a full disk must not stop SPA's start. The notes stay.
+            with contextlib.suppress(ValueError, sqlite3.Error):
+                self._report_interrupted(interrupted)
         chat_id = self._store.active()
         if chat_id and self._store.get(chat_id):
-            self.active = chat_id
-            self._load_history(*self._saved(chat_id))
+            with contextlib.suppress(ValueError):  # an unreadable chat is not opened
+                saved = self._saved(chat_id)
+                self.active = chat_id
+                self._load_history(*saved)
+
+    def _report_interrupted(self, chat_id: str) -> None:
+        """Close a task whose notes were left behind (ADR-0075). A step that was never settled
+        may have happened. Nothing runs again by itself."""
+        actions = [
+            Action(a["call_id"], a["tool"], a["target"], a["outcome"] or "pending")
+            for a in self._store.actions(chat_id)
+            if a["tool"]  # the first note only says that a task began
+        ]
+        started: dict[str, Any] = {}
+        ended = False
+        for event in self._store.events(chat_id):
+            if event["method"] == "instruction.received":
+                started, ended = event["params"], False
+            elif event["method"] in TASK_ENDS:
+                ended = True
+        text = str(started.get("text") or "")
+        note = interrupted_note(actions, text)
+        shown = (text + Attached(meta=started.get("attachments") or []).note()).strip()
+        messages = [
+            *self._store.history(chat_id),
+            Message("user", shown),
+            Message("assistant", note),
+        ]
+        task_id = started.get("task_id")
+        events = [("agent.message", {"task_id": task_id, "text": note})]
+        if not ended:
+            failed = {"task_id": task_id, "error": CLOSED.why, "end": CLOSED.to_event()}
+            events.append(("task.failed", failed))
+        self._store.close_interrupted(chat_id, messages, events)
 
     # ---- recording -----------------------------------------------------------------------------
     def record(self, method: str, params: dict[str, Any], chat_id: str | None = None) -> None:
@@ -82,6 +128,8 @@ class ChatSession:
         if method not in RECORDED or not params.get("task_id"):
             return
         chat_id = self.active if chat_id is None else chat_id
+        if method in TASK_ENDS and chat_id not in self._task_seq:
+            return  # the task has ended already
         if chat_id is None:
             if method != "instruction.received":
                 return
@@ -90,7 +138,7 @@ class ChatSession:
         seq = self._store.record_event(chat_id, method, params)
         if method == "instruction.received":
             self._task_seq[chat_id] = seq
-        elif method in {"task.completed", "task.failed", "task.cancelled"}:
+        elif method in TASK_ENDS:
             self._task_seq.pop(chat_id, None)
 
     def note(self, method: str, params: dict[str, Any], chat_id: str | None = None) -> None:
@@ -98,6 +146,15 @@ class ChatSession:
         chat_id = self.active if chat_id is None else chat_id
         if chat_id is not None:
             self._store.record_event(chat_id, method, params)
+
+    def keep_action(self, task: str, action: Action) -> None:
+        """Note a step of the open chat's task before it runs, and settle it once it has."""
+        if action.seq:
+            self._store.settle_action(action.seq, action.state)
+        elif self.active is not None:
+            action.seq = self._store.note_action(
+                self.active, task, action.call_id, action.tool, action.target
+            )
 
     # ---- file changes, for Undo task (ADR-0045) ------------------------------------------------
     def record_change(self, key: str, change: dict[str, Any], chat_id: str | None = None) -> None:

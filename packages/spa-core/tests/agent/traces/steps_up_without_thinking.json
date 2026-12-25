@@ -1,0 +1,1060 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "read the rows"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "read the rows"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "read the rows"
+   }
+  ],
+  "tools": [
+   "read_row",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 87,
+  "window": 16384,
+  "point": 9012,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "read_row",
+  "arguments": {
+   "n": 1
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "read_row",
+  "arguments": {
+   "n": 1
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "read_row",
+  "arguments": {
+   "n": 1
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "read_row",
+  "ok": false,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": {
+   "lines": [
+    "Error: there is no row 1.",
+    "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]"
+   ]
+  },
+  "verified": false,
+  "images": 0
+ },
+ {
+  "event": "tool.failed",
+  "task_id": "t1",
+  "tool": "read_row",
+  "preview": "Error: there is no row 1.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 1.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]"
+     ]
+    },
+    "answers": "call_<id 1>"
+   }
+  ],
+  "tools": [
+   "read_row",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 141,
+  "window": 16384,
+  "point": 9012,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "read_row",
+  "arguments": {
+   "n": 2
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "read_row",
+  "arguments": {
+   "n": 2
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "read_row",
+  "arguments": {
+   "n": 2
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "read_row",
+  "ok": false,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": {
+   "lines": [
+    "Error: there is no row 2.",
+    "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+    "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+   ]
+  },
+  "verified": false,
+  "images": 0
+ },
+ {
+  "event": "tool.failed",
+  "task_id": "t1",
+  "tool": "read_row",
+  "preview": "Error: there is no row 2.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 3
+ },
+ {
+  "ran": "step up",
+  "to": "bigger"
+ },
+ {
+  "audit": "effort",
+  "task_id": "t1",
+  "step": 3,
+  "rung": 2,
+  "reason": "recovery_error",
+  "surface": "tools",
+  "budget": null,
+  "step_up": "bigger"
+ },
+ {
+  "event": "agent.effort",
+  "task_id": "t1",
+  "step": 3,
+  "rung": 2,
+  "reason": "recovery_error",
+  "surface": "tools",
+  "budget": null,
+  "step_up": "bigger"
+ },
+ {
+  "model": "bigger",
+  "same_as_last_request": 4,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 2.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+      "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+     ]
+    },
+    "answers": "call_<id 2>"
+   }
+  ],
+  "tools": [
+   "read_row",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 237,
+  "window": 16384,
+  "point": 9012,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "read_row",
+  "arguments": {
+   "n": 3
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "read_row",
+  "arguments": {
+   "n": 3
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "read_row",
+  "arguments": {
+   "n": 3
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "read_row",
+  "ok": false,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": {
+   "lines": [
+    "Error: there is no row 3.",
+    "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+    "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+   ]
+  },
+  "verified": false,
+  "images": 0
+ },
+ {
+  "event": "tool.failed",
+  "task_id": "t1",
+  "tool": "read_row",
+  "preview": "Error: there is no row 3.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 4
+ },
+ {
+  "audit": "effort",
+  "task_id": "t1",
+  "step": 4,
+  "rung": 2,
+  "reason": "recovery_error",
+  "surface": "tools",
+  "budget": null,
+  "step_up": "bigger"
+ },
+ {
+  "event": "agent.effort",
+  "task_id": "t1",
+  "step": 4,
+  "rung": 2,
+  "reason": "recovery_error",
+  "surface": "tools",
+  "budget": null,
+  "step_up": "bigger"
+ },
+ {
+  "model": "bigger",
+  "same_as_last_request": 6,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 3
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 3.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+      "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+     ]
+    },
+    "answers": "call_<id 3>"
+   }
+  ],
+  "tools": [
+   "read_row",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 332,
+  "window": 16384,
+  "point": 9012,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {},
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {},
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {},
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "ok",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "ok",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 5
+ },
+ {
+  "model": "bigger",
+  "same_as_last_request": 8,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 4>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 4>"
+   }
+  ],
+  "tools": [
+   "read_row",
+   "look"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 343,
+  "window": 16384,
+  "point": 9012,
+  "estimated": false
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "at": "end"
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "at": "end"
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "at": "end"
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "ok",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "ok",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "audit": "last_answer",
+  "task_id": "t1",
+  "reason": "This task reached its limit of 5 steps."
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": "last"
+ },
+ {
+  "model": "bigger",
+  "same_as_last_request": 10,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 5>",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 5>"
+   },
+   {
+    "role": "user",
+    "text": "(SPA: this is the step limit (5 steps) for one task. Do not call tools now. Answer the user from what you found so far, and say plainly what you could not finish.)"
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 350,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "read the rows"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 1.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]"
+     ]
+    },
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 2.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+      "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+     ]
+    },
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 3
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 3.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+      "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+     ]
+    },
+    "answers": "call_<id 3>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 4>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 4>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 5>",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 5>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Partly.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": {
+   "chars": 103,
+   "hash": "d4bb625a9c0f"
+  },
+  "end": "steps"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": {
+   "lines": [
+    "Partly.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+   ]
+  },
+  "saveable": false,
+  "outcome": "unsure",
+  "end": {
+   "kind": "steps",
+   "why": "This task reached its limit of 5 steps."
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 5,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": true,
+  "answer": {
+   "lines": [
+    "Partly.",
+    "",
+    "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+   ]
+  },
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "read_row",
+    "args_preview": "n=1",
+    "ok": false,
+    "duration_ms": "<ms>",
+    "error_category": "UNKNOWN",
+    "error_signature": "read_row:UNKNOWN:there",
+    "error_preview": "Error: there is no row 1.",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "read_row",
+    "args_preview": "n=2",
+    "ok": false,
+    "duration_ms": "<ms>",
+    "error_category": "UNKNOWN",
+    "error_signature": "read_row:UNKNOWN:there",
+    "error_preview": "Error: there is no row 2.",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 50,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "read_row",
+    "args_preview": "n=3",
+    "ok": false,
+    "duration_ms": "<ms>",
+    "error_category": "UNKNOWN",
+    "error_signature": "read_row:UNKNOWN:there",
+    "error_preview": "Error: there is no row 3.",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 30,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "at=end",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "read the rows"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 1
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 1.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]"
+     ]
+    },
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 2>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 2.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+      "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+     ]
+    },
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "read_row",
+      "arguments": {
+       "n": 3
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Error: there is no row 3.",
+      "[Recovery hint (UNKNOWN): Read the error carefully and adjust your approach before trying again.]",
+      "[Strategy escalation: This approach failed repeatedly. Switch strategy or ask the user instead of retrying the same call.]"
+     ]
+    },
+    "answers": "call_<id 3>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 4>",
+      "tool": "look",
+      "arguments": {},
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 4>"
+   },
+   {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+     {
+      "id": "call_<id 5>",
+      "tool": "look",
+      "arguments": {
+       "at": "end"
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "ok",
+    "answers": "call_<id 5>"
+   },
+   {
+    "role": "assistant",
+    "text": {
+     "lines": [
+      "Partly.",
+      "",
+      "SPA stopped before finishing. This task reached its limit of 5 steps. No action was completed."
+     ]
+    }
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

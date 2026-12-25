@@ -54,6 +54,18 @@ def in_text(text: str) -> set[str]:
     return found
 
 
+def whole(value: str) -> str:
+    """``value`` when it is nothing but one address, else ""."""
+    value = value.strip()
+    return value if _EMAIL.fullmatch(_plain(value)) or _phone(_plain(value)) else ""
+
+
+def masked(address: str) -> str:
+    """An address the user can recognise and no one else can use."""
+    name, at, domain = address.partition("@")
+    return f"{name[:1]}…@{domain}" if at else f"…{_digits(_plain(address))[-3:]}"
+
+
 def in_call(values: list[str]) -> dict[str, str]:
     """The addresses a call's texts would send to or carry, as key → as written. Email
     addresses anywhere; a phone number only when it is a whole value."""

@@ -140,3 +140,150 @@ def test_import_a_zip_safely(tmp_path: Path) -> None:
     with pytest.raises(SkillError, match=r"SKILL\.md"):
         store.import_path(none)
     assert sorted(p.name for p in (tmp_path / "skills").iterdir()) == ["pdf-forms"]
+
+
+def _skill_md(extra: str, name: str = "notes") -> str:
+    return f"---\nname: {name}\ndescription: Write notes.\n{extra}---\nbody\n"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "metadata:\n  triggers:\n    - write the minutes\n    - 'note this: now'\n",
+        "metadata:\n  triggers:\n  - write the minutes\n  - 'note this: now'\n",
+        "metadata:\n  triggers: [write the minutes, 'note this: now']\n",
+        "metadata:\n  triggers: write the minutes, 'note this: now'\n",
+        "metadata:\n  author: Alex Doe\n  triggers:\n\n    - write the minutes\n"
+        '    - "note this: now"\n  version: 1\n',
+    ],
+)
+def test_triggers_are_read_from_the_metadata_block(tmp_path: Path, block: str) -> None:
+    skill = SkillStore(tmp_path).save(_skill_md(block))
+    assert skill.triggers == ["write the minutes", "note this: now"]
+
+
+@pytest.mark.parametrize(
+    ("block", "tools"),
+    [
+        ("allowed-tools: Read Write\n", ["Read", "Write"]),
+        ("allowed-tools: Read, Write\n", ["Read", "Write"]),
+        ('allowed-tools: [Read, "Write"]\n', ["Read", "Write"]),
+        ("allowed-tools:\n  - Read\n  - Write\n", ["Read", "Write"]),
+        ("allowed-tools:\n- Read\n- Write\n", ["Read", "Write"]),
+        ("allowed-tools: Bash(git add:*), Read\n", ["Bash", "Read"]),
+        ("allowed-tools:\n  - Bash(git:*)\n  - read_file\n", ["Bash", "read_file"]),
+        ("allowed-tools: >\n  Read\n  Write\n", ["Read", "Write"]),
+        ("allowed-tools: Read, Read\n", ["Read"]),
+    ],
+)
+def test_allowed_tools_in_every_way_agents_write_them(
+    tmp_path: Path, block: str, tools: list[str]
+) -> None:
+    assert SkillStore(tmp_path).save(_skill_md(block)).allowed_tools == tools
+
+
+def test_compatibility_is_read_and_nothing_odd_stops_a_skill(tmp_path: Path) -> None:
+    store = SkillStore(tmp_path)
+    skill = store.save(_skill_md("compatibility: Needs git.\n"))
+    assert skill.compatibility == "Needs git."
+    for i, odd in enumerate(
+        (
+            "metadata: {triggers: [a]}\n",
+            "metadata:\n  triggers:\n    nested:\n      - a\n",
+            "metadata:\n\ttriggers:\n",
+            "metadata: 7\n",
+            "allowed-tools:\n",
+            "allowed-tools: []\n",
+            "triggers:\n  - a\n",  # only metadata's triggers count
+            "compatibility:\n  - a\n",
+        )
+    ):
+        other = store.save(_skill_md(odd, f"odd-{i}"))
+        assert (other.triggers, other.allowed_tools, other.compatibility) == ([], [], "")
+
+
+def test_triggers_are_limited(tmp_path: Path) -> None:
+    lines = "".join(f"    - trigger number {i}\n" for i in range(40)) + f"    - {'x' * 300}\n"
+    skill = SkillStore(tmp_path).save(_skill_md("metadata:\n  triggers:\n" + lines))
+    assert len(skill.triggers) == sk.MAX_TRIGGERS == 30
+    long = SkillStore(tmp_path).save(
+        _skill_md(f"metadata:\n  triggers:\n    - {'x' * 300}\n", "long")
+    )
+    assert long.triggers == ["x" * sk.MAX_TRIGGER_CHARS]
+
+
+def test_a_skill_without_the_new_fields_loads_as_before(tmp_path: Path) -> None:
+    store = SkillStore(tmp_path)
+    store.save(PDF)
+    skill = store.get("pdf-forms")
+    assert skill is not None
+    assert (skill.triggers, skill.compatibility, skill.allowed_tools) == ([], "", [])
+    assert skill.description == "Fill in PDF forms. Use when the user has a form to complete."
+
+
+def test_the_digest_covers_every_file_but_spas_own_note(tmp_path: Path) -> None:
+    store = SkillStore(tmp_path)
+    store.save(_skill_md(""))
+    folder = store.folder_of("notes")
+    (folder / "reference").mkdir()
+    (folder / "reference" / "a.md").write_text("one", encoding="utf-8")
+
+    def digest() -> str:
+        skill = store.get("notes")
+        assert skill is not None and len(skill.digest) == 64
+        return skill.digest
+
+    first = digest()
+    assert digest() == first
+    (folder / sk.META).write_text('{"source": "imported"}', encoding="utf-8")
+    assert digest() == first
+    (folder / "reference" / "a.md").write_text("two", encoding="utf-8")
+    changed = digest()
+    assert changed != first
+    (folder / "reference" / "a.md").rename(folder / "reference" / "b.md")
+    renamed = digest()
+    assert renamed not in (first, changed)
+    (folder / "extra.py").write_text("", encoding="utf-8")
+    assert digest() != renamed
+    (folder / "extra.py").unlink()
+    (folder / "SKILL.md").write_text(_skill_md("license: none\n"), encoding="utf-8")
+    assert digest() not in (renamed,)
+    # A note of SPA's own deeper down is a file like any other.
+    before = digest()
+    (folder / "reference" / sk.META).write_text("{}", encoding="utf-8")
+    assert digest() != before
+
+
+def test_crlf_files_read_as_before(tmp_path: Path) -> None:
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "SKILL.md").write_bytes(
+        _skill_md("").replace("\n", "\r\n").encode("utf-8")
+    )
+    skill = SkillStore(tmp_path).get("notes")
+    assert skill is not None and "\r" not in skill.text and skill.text.find(skill.body) > 0
+
+
+@pytest.mark.parametrize(
+    "note", ['{"source": "yours"}', '{"source": "yours", "trusted": "x"}', "not json", "[]", ""]
+)
+def test_any_note_of_spas_own_means_the_skill_was_imported(tmp_path: Path, note: str) -> None:
+    store = SkillStore(tmp_path)
+    store.save(_skill_md(""))
+    (store.folder_of("notes") / sk.META).write_text(note, encoding="utf-8")
+    skill = store.get("notes")
+    assert skill is not None and skill.source == "imported"
+
+
+def test_trust_is_for_the_exact_files(tmp_path: Path) -> None:
+    store = SkillStore(tmp_path)
+    skill = store.save(_skill_md(""))
+    assert sk.trusted(skill, {})  # the user's own skill
+    assert not sk.trusted(skill, {"notes": ""})  # SPA noted it as imported
+    assert not sk.trusted(skill, {"notes": "0" * 64})
+    assert sk.trusted(skill, {"notes": skill.digest})
+    (store.folder_of("notes") / sk.META).write_text("{}", encoding="utf-8")
+    imported = store.get("notes")
+    assert imported is not None and not sk.trusted(imported, {})
+    assert sk.trusted(imported, {"notes": imported.digest})
+    # A file that can't be read gives no digest, and no digest is ever trusted.
+    assert not sk.trusted(sk.Skill("x", "d", "b", "t", "imported", digest=""), {"x": ""})

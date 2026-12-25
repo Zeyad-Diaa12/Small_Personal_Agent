@@ -31,7 +31,12 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_values_go_in_and_only_their_names_come_back(app, tmp_path: Path) -> None:
     sid = app.settings.mcp_servers[0].id
     app.set_mcp_secret(sid, "header", "Authorization", "Bearer sk-very-secret")
-    assert app.mcp_secrets()[sid] == {"env": [], "header": ["Authorization"], "signed_in": False}
+    assert app.mcp_secrets()[sid] == {
+        "env": [],
+        "header": ["Authorization"],
+        "signed_in": False,
+        "has_app_secret": False,
+    }
     handlers = RpcHandlers(app)
     shown = json.dumps([handlers._app.settings.to_dict(), app.mcp_secrets(), app.state()])
     assert "sk-very-secret" not in shown

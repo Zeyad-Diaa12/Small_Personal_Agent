@@ -28,8 +28,8 @@ world state is checked.
 
 ### Websites (`browser/`)
 
-`browser/tasks.json` holds the browser suite's tasks (`spa-eval browser`, ADR-0040): 4 tasks
-and 2 gates, run by the real core against local pages. Its fields are documented in
+`browser/tasks.json` holds the browser suite's tasks (`spa-eval browser`, ADR-0040): 15 tasks
+and 3 gates, run by the real core against local pages. Its fields are documented in
 [`src/spa_eval/browser.py`](../src/spa_eval/browser.py).
 
 The episode format is documented at the top of

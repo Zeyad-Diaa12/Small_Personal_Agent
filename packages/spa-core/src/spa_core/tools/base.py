@@ -11,27 +11,94 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from spa_model import Image, ToolSpec
 
+from spa_core.shared.text import clip_strings
+
 RISKS = ("read_only", "reversible", "sensitive", "destructive", "unknown")
+NAME_SHOWN = 60  # characters of a service's name in a sentence; the settings keep all of it
 
 # Set around managed calls. Only the immediately preceding model decision can
 # use a point, and only on the same image object sent in that request.
 decision_image: ContextVar[Image | None] = ContextVar("decision_image")
 
 
+# The categories ``agent.recovery`` sorts failures into (ADR-0046, ADR-0075).
+ErrorKind = Literal[
+    "NEEDS_SELECTION",
+    "FORM_SCOPE",
+    "STALE_STATE",
+    "VERIFICATION_FAILED",
+    "COVERED",
+    "EXTERNAL_RATE_OR_BLOCK",
+    "INVALID_ARGS",
+    "PERMISSION_OR_LOCKED",
+    "ENVIRONMENT_MISSING",
+    "NOT_FOUND",
+    "UNKNOWN",
+]
+
+
 class ToolFailed(Exception):
-    """A tool ran but could not do what was asked; the message goes back to the model."""
+    """A tool ran but could not do what was asked; the message goes back to the model.
+
+    ``kind`` says what sort of failure SPA knows it is, and beats what the words look like.
+    ``retry="read"`` says the same read may safely run again. ``target`` is what it was about,
+    safe to show: a file name or a label, never a value, a secret or page text (ADR-0075).
+    What a connected server says never sets ``kind`` or ``retry``.
+    """
 
     sent = ""  # what a press sent from a page before the tool failed (``sent_by``)
     window = 0  # the app window the call acted in (``window_of``)
     entered = False  # text or a choice went into it before the tool failed (``entered_by``)
 
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        kind: ErrorKind | None = None,
+        retry: Literal["no", "read"] = "no",
+        target: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.kind: ErrorKind | None = kind
+        self.retry: Literal["no", "read"] = retry
+        self.target = target[:80]
+
 
 class EffectUnknown(ToolFailed):
     """The operation was dispatched, but the adapter lost confirmation."""
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        kind: ErrorKind | None = None,
+        retry: Literal["no", "read"] = "no",
+        target: str = "",
+    ) -> None:
+        # What may already have happened is never done again, whatever ``retry`` asks.
+        super().__init__(message, kind=kind, target=target)
+
+
+class SignInEnded(ToolFailed):
+    """A connected service's sign-in ended and SPA could not renew it, so the service did not run
+    the call (ADR-0078 §6). ``server_id`` and ``name`` are from the user's settings, never from
+    what the server says; the name is cut to fit a sentence. ``key``: it takes a key, which
+    nothing can renew."""
+
+    def __init__(self, server_id: str, name: str, *, key: bool = False) -> None:
+        self.server_id = server_id
+        self.name = str(clip_strings(name, NAME_SHOWN))
+        self.key = key
+        why = (
+            f"{self.name} did not accept its key."
+            if key
+            else f"The sign-in to {self.name} has ended."
+        )
+        super().__init__(why, kind="PERMISSION_OR_LOCKED", target=self.name)
 
 
 class NeedsUser(Exception):
@@ -65,6 +132,8 @@ class ToolText(str):
     sent: str
     window: int
     entered: bool
+    outside: bool  # the text is someone else's: it marks the chat (ADR-0079)
+    limit: frozenset[str] | None  # the only tools the task may use from here on, or None
 
     def __new__(
         cls,
@@ -75,6 +144,8 @@ class ToolText(str):
         sent: str = "",
         window: int = 0,
         entered: bool = False,
+        outside: bool = False,
+        limit: frozenset[str] | None = None,
     ) -> ToolText:
         obj = super().__new__(cls, text)
         obj.images = tuple(images)
@@ -82,7 +153,25 @@ class ToolText(str):
         obj.sent = sent
         obj.window = window
         obj.entered = entered
+        obj.outside = bool(outside)
+        obj.limit = limit
         return obj
+
+
+def with_text(result: str, text: str) -> str:
+    """``result`` saying ``text`` instead, with everything else it carries."""
+    if not isinstance(result, ToolText):
+        return text
+    return ToolText(
+        text,
+        result.images,
+        confirmed=result.confirmed,
+        sent=result.sent,
+        window=result.window,
+        entered=result.entered,
+        outside=result.outside,
+        limit=result.limit,
+    )
 
 
 def images_of(result: str) -> tuple[Image, ...]:
@@ -92,6 +181,14 @@ def images_of(result: str) -> tuple[Image, ...]:
 def is_confirmed(result: str) -> bool:
     """Whether a trusted adapter structurally observed a commit action complete."""
     return bool(isinstance(result, ToolText) and result.confirmed)
+
+
+def is_outside(result: str) -> bool:
+    return bool(isinstance(result, ToolText) and result.outside)
+
+
+def limit_of(result: str) -> frozenset[str] | None:
+    return result.limit if isinstance(result, ToolText) else None
 
 
 def sent_by(outcome: str | ToolFailed) -> str:
@@ -110,6 +207,16 @@ def window_of(outcome: str | ToolFailed) -> int:
 def entered_by(outcome: str | ToolFailed) -> bool:
     """Whether the call put text or a choice into that window."""
     return bool(isinstance(outcome, (ToolText, ToolFailed)) and outcome.entered)
+
+
+@dataclass(frozen=True)
+class Given:
+    """One detail of the agent profile a call would put into a page (ADR-0077): only names."""
+
+    key: str  # what a yes to it covers for the rest of the task; "" asks every time
+    n: int
+    field: str
+    detail: str
 
 
 @dataclass
@@ -181,6 +288,9 @@ class Tool:
     # other apps' windows, MCP servers). In Auto mode such a task asks again before anything
     # that cannot be undone (ADR-0027).
     untrusted: bool = False
+    # The same for a tool that only sometimes does: whether this call brings in text someone
+    # else wrote, judged from its arguments, so the chat is marked before it runs (ADR-0079).
+    outside: Callable[[dict[str, Any]], bool] = field(default=lambda a: False)
     # Whether the result returns text read from a file on this computer (even inside an allowed
     # folder, a saved attachment or shared document can plant copy/move instructions; ADR-0057).
     reads_text: bool = False
@@ -199,6 +309,12 @@ class Tool:
     # What the call would finish that such an answer never covers: "send", "delete", "payment",
     # or "point" for a press SPA cannot name.
     commits: Callable[[dict[str, Any]], str | None] = field(default=lambda a: None)
+    # What of the agent profile the call would put into a page, and the values themselves in the
+    # same order (ADR-0077). Only the companion's card gets the values.
+    gives: Callable[[dict[str, Any]], tuple[Given, ...]] = field(default=lambda a: ())
+    given_values: Callable[[dict[str, Any]], tuple[str, ...]] = field(default=lambda a: ())
+    # What the log keeps of the arguments on a card, when a page wrote some of them.
+    logged: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # Internal arguments resolved once, before policy and approval.
     prepare: Callable[[dict[str, Any]], dict[str, Any]] = field(default=lambda a: a)
     # Kept out of the model's tool list until it loads the tool with find_tools (ADR-0029), so
@@ -257,7 +373,7 @@ def text_param(description: str) -> dict[str, str]:
 def absolute_path(value: str) -> Path:
     path = Path(value).expanduser()
     if not path.is_absolute():
-        raise ToolFailed(f"Error: use an absolute path, got {value!r}.")
+        raise ToolFailed(f"Error: use an absolute path, got {value!r}.", kind="INVALID_ARGS")
     return path
 
 
@@ -288,7 +404,9 @@ def arg_paths(*keys: str) -> Callable[[dict[str, Any]], list[str]]:
 def finish_staged_file(part: Path, destination: Path, *, replace: bool) -> None:
     """Publish the staged file without granting a previously unchecked overwrite."""
     if destination.resolve() != destination:
-        raise ToolFailed("Error: the destination changed during the operation.")
+        raise ToolFailed(
+            "Error: the destination changed during the operation.", kind="VERIFICATION_FAILED"
+        )
     if replace:
         part.replace(destination)
     elif os.name == "nt":

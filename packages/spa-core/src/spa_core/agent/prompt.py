@@ -160,6 +160,18 @@ SKILLS = (
 )
 
 
+def skill_list(skills: list[tuple[str, str]], left_out: int) -> str:
+    """The list of skills at the end of the prompt, saying how many it could not hold."""
+    if not skills and not left_out:
+        return ""
+    more = (
+        f"\nSkills not listed here: {left_out}. The user can still start one with /name."
+        if left_out
+        else ""
+    )
+    return SKILLS + "".join(f"\n- {n}: {d}" for n, d in skills) + more
+
+
 # Scripts that tell a message's language apart from English, as (name, first, last) ranges.
 # Kana is checked before Han, so Japanese with kanji is not taken for Chinese.
 SCRIPTS = (
@@ -276,6 +288,7 @@ def system_prompt(
     skills: list[tuple[str, str]] | None = None,
     profile: dict[str, str] | None = None,
     defaults: list[dict[str, str]] | None = None,
+    skills_left_out: int = 0,
 ) -> str:
     """The prompt every request of the day starts with. The skill list, the default apps and
     then the user's profile come last: changing one changes only the end of the prompt
@@ -291,7 +304,7 @@ def system_prompt(
         )
         + (BROWSER if settings.browser_use else "")
         + routes(settings),
-        skills=(SKILLS + "".join(f"\n- {n}: {d}" for n, d in skills)) if skills else "",
+        skills=skill_list(skills or [], skills_left_out),
         defaults=default_apps(defaults or []),
         about=about_user(profile or {}),
     )

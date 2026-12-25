@@ -24,6 +24,20 @@ def host_of(url: str) -> str:
     return (urlparse(url).hostname or "").lower().rstrip(".").removeprefix("www.")
 
 
+def exact_address(url: str) -> str:
+    """Scheme, host and port of a website ("https://example.org:443"), which all three have to be
+    the same for a permission to hold (ADR-0077); "" for anything that is not a website."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return ""
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not host:
+        return ""
+    return f"{parts.scheme}://{f'[{host}]' if ':' in host else host}:{port}"
+
+
 def is_loopback_url(url: str) -> bool:
     """Whether the URL points at this computer (localhost, 127.0.0.0/8, ::1)."""
     host = url_host(url)

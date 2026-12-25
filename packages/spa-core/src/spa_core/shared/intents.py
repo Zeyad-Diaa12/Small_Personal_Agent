@@ -117,6 +117,26 @@ def claims_done(text: str) -> bool:
     return False
 
 
+# A question that only offers more help (English and Arabic, formal and spoken): it closes an answer
+# and waits for nothing.
+_MORE = re.compile(
+    r"\W*(?:(?:and|so|ok(?:ay)?|now)\W+)?(?:(?:is|was) there )?anything (?:else|more)"
+    r"(?: (?:that )?(?:i can (?:do|help|assist)\b.*|you(?:['\u2019]d)? (?:need|want|like)|"
+    r"for you|today))?\W*"
+    r"|\W*(?:(?:do you|would you) (?:need|want|like)|can i (?:help|assist)(?: you)? with)"
+    r" anything else(?: today)?\W*"
+    r"|\W*(?:هل )?(?:هناك |تحتاج |تريد |تحب |عايز |محتاج )?(?:إلى |الى )?(?:أي |اي )?"
+    r"(?:شيء|شيئا|شيئًا|شي|حاجة) (?:آخر|اخر|أخرى|اخرى|تانية|ثانية)\W*",
+    re.IGNORECASE,
+)
+
+
+def only_offers_more(text: str) -> bool:
+    """Whether the only thing an answer asks is whether the user wants anything else."""
+    questions = re.findall(r"([^.!?؟\n]*)[?؟]", str(text or ""))
+    return bool(questions) and all(_MORE.fullmatch(q) for q in questions)
+
+
 # A request to send, pay, order or publish something, not a question about it (English and
 # Arabic). Only then can an answer that says it was done be checked against the steps.
 _COMMIT_EN = re.compile(

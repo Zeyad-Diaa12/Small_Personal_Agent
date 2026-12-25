@@ -125,9 +125,13 @@ def path_risk(a: dict[str, Any]) -> str | None:
 def _open_path(a: dict[str, Any]) -> str:
     path = absolute_path(str(a["path"]))
     if _rewritten_by_windows(path.name):
-        raise ToolFailed(f"Error: {path.name!r} ends in a dot or space or names a stream.")
+        raise ToolFailed(
+            f"Error: {path.name!r} ends in a dot or space or names a stream.",
+            kind="INVALID_ARGS",
+            target=path.name,
+        )
     if not path.exists():
-        raise ToolFailed(f"Error: {path} does not exist.")
+        raise ToolFailed(f"Error: {path} does not exist.", kind="NOT_FOUND", target=path.name)
     open_with_default_app(str(path))
     kind = "folder" if path.is_dir() else "file"
     return f"Opened the {kind} {path} for the user."
@@ -238,7 +242,8 @@ def _named_browser(name: str) -> tuple[str, Path]:
             return full, path
     here = [full for _, full, program in NAMED_BROWSERS if installed.find_program(program)]
     raise ToolFailed(
-        f"Error: {name} is not installed here. Installed browsers: {', '.join(here) or 'none'}."
+        f"Error: {name} is not installed here. Installed browsers: {', '.join(here) or 'none'}.",
+        kind="ENVIRONMENT_MISSING",
     )
 
 
@@ -246,7 +251,9 @@ def _open_url(a: dict[str, Any]) -> str:
     url = str(a["url"]).strip()
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ToolFailed("Error: only http and https web addresses can be opened.")
+        raise ToolFailed(
+            "Error: only http and https web addresses can be opened.", kind="INVALID_ARGS"
+        )
     browser = str(a.get("browser") or "").strip()
     if browser:
         full, program = _named_browser(browser)
@@ -257,7 +264,7 @@ def _open_url(a: dict[str, Any]) -> str:
             f"(app '{full}') and use computer use."
         )
     if not webbrowser.open(url):
-        raise ToolFailed("Error: no web browser could be started.")
+        raise ToolFailed("Error: no web browser could be started.", kind="ENVIRONMENT_MISSING")
     return f"Opened {url} in the user's web browser."
 
 
@@ -383,9 +390,12 @@ def _launch_app(a: dict[str, Any]) -> str:
     raw_name = str(a["name"]).strip()
     name = raw_name.lower().removesuffix(".exe")
     if not name or any(c in name for c in "\\/:"):
-        raise ToolFailed("Error: give the app's name as shown in the Start menu, not a path.")
+        raise ToolFailed(
+            "Error: give the app's name as shown in the Start menu, not a path.",
+            kind="INVALID_ARGS",
+        )
     if windows_apps.is_blocked_app(name):
-        raise ToolFailed(SHELL_REFUSAL)
+        raise ToolFailed(SHELL_REFUSAL, kind="PERMISSION_OR_LOCKED")
     if name in BUILTIN_APPS:
         focused = _focus_if_running(raw_name, BUILTIN_APPS[name])
         if focused is not None:
@@ -394,7 +404,10 @@ def _launch_app(a: dict[str, Any]) -> str:
             subprocess.Popen([exe])  # noqa: S603 - a fixed Windows program
             return f"Started {name}.{_opened(raw_name, BUILTIN_APPS[name])}"
     if sys.platform != "win32":
-        raise ToolFailed("Error: launching apps by name works on Windows only for now.")
+        raise ToolFailed(
+            "Error: launching apps by name works on Windows only for now.",
+            kind="ENVIRONMENT_MISSING",
+        )
     catalog = _catalog()
     entry = catalog.get(name)
     if entry is None:
@@ -402,7 +415,7 @@ def _launch_app(a: dict[str, Any]) -> str:
         if len(partials) > 1:
             non_shells = [e for e in partials if not windows_apps.is_blocked_app(e.name, e.target)]
             if not non_shells:
-                raise ToolFailed(SHELL_REFUSAL)
+                raise ToolFailed(SHELL_REFUSAL, kind="PERMISSION_OR_LOCKED")
             listed = ", ".join(e.name for e in non_shells[:8])
             return (
                 f"Several apps match '{raw_name}': {listed}. "
@@ -427,15 +440,22 @@ def _launch_app(a: dict[str, Any]) -> str:
             scored.sort(key=lambda item: (-round(item[0], 3), item[1].casefold()))
             close = [n for _, n in scored[:8]]
         hint = f" Similar: {', '.join(close)}." if close else ""
-        raise ToolFailed(f"Error: no app called {a['name']!r} is installed.{hint}")
+        raise ToolFailed(
+            f"Error: no app called {a['name']!r} is installed.{hint}", kind="ENVIRONMENT_MISSING"
+        )
     if windows_apps.is_blocked_app(entry.name, entry.target):
-        raise ToolFailed(SHELL_REFUSAL)  # e.g. "power" would match "Windows PowerShell"
+        raise ToolFailed(
+            SHELL_REFUSAL, kind="PERMISSION_OR_LOCKED"
+        )  # e.g. "power" would match "Windows PowerShell"
     focused = _focus_if_running(entry.name, entry.target)
     if focused is not None:
         return focused
     if entry.kind == "packaged":
         if not windows_apps.valid_aumid(entry.target):
-            raise ToolFailed(f"Error: cannot start {entry.name!r}: invalid app identifier.")
+            raise ToolFailed(
+                f"Error: cannot start {entry.name!r}: invalid app identifier.",
+                kind="ENVIRONMENT_MISSING",
+            )
         open_with_default_app(f"shell:AppsFolder\\{entry.target}")
     else:
         open_with_default_app(entry.target)

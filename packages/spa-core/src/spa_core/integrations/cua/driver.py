@@ -20,7 +20,15 @@ from spa_model import Image, ToolSpec
 from spa_core.config import McpServerSettings
 from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations import local_apps, private_windows, win32_ui, win32_uia
-from spa_core.integrations.cua import diffing, filling, predicates, scene
+from spa_core.integrations.cua import (
+    diffing,
+    filling,
+    focus_text,
+    popups,
+    predicates,
+    scene,
+    window_keys,
+)
 from spa_core.integrations.cua.constants import (
     APP_TOOLS,
     ARG_DOCS,
@@ -47,16 +55,19 @@ from spa_core.integrations.cua.constants import (
     POINTER_SESSION,
     POINTER_TOOLS,
     PRIVATE_ENV,
+    READ_ON,
     REPORTED,
     SCROLLED,
     SERVER,
     SHELL_WAITS,
     SPACE,
+    UNREAD,
     WEB_HOSTS,
     WHOLE_TEXT,
     WINDOW_TOOLS,
     CuaUnavailable,
 )
+from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.integrations.cua.schema import (
     as_int,
     clip,
@@ -97,6 +108,11 @@ FRAME_ONLY = (
 )
 
 
+def _shown_by(view: grounding.View) -> list[tuple[Any, ...]]:
+    """What a window shows, whatever numbers its controls have."""
+    return [(n.role, n.name, n.enabled, n.value, n.selected) for n in view.nodes]
+
+
 @dataclass
 class CuaDriver:
     """The installed cua-driver: version, telemetry, and SPA's view of its tools."""
@@ -114,6 +130,8 @@ class CuaDriver:
     on_hang: Callable[[], bool] | None = None
     # SPA's own pointer (ADR-0071): where SPA is about to act, then whether it worked.
     pointer: Callable[[dict[str, Any]], None] | None = None
+    # SPA's own browser: what its window shows of the user's saved details (ADR-0077).
+    browser: OwnBrowser | None = None
     _read: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
     _press: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
     _front: Callable[[dict[str, Any]], str] | None = field(default=None, repr=False)
@@ -135,6 +153,14 @@ class CuaDriver:
     )
     # Windows SPA already showed a screenshot of because nothing changed there.
     _looked: set[tuple[int, int]] = field(default_factory=set, repr=False)
+    # Windows whose last read showed nothing, with what SPA said about it, and those of them
+    # another window was open over (ADR-0076).
+    blank: dict[int, str] = field(default_factory=dict, repr=False)
+    covered: set[int] = field(default_factory=set, repr=False)
+    # The control pressed last in each window, and what the window showed before that press.
+    _flipped: dict[tuple[int, int], tuple[tuple[str, ...], list[tuple[Any, ...]]]] = field(
+        default_factory=dict, repr=False
+    )
 
     def version(self) -> str:
         out = self.run([str(self.exe), "--version"]).strip()
@@ -171,7 +197,7 @@ class CuaDriver:
         schema = tool.spec.input_schema
         driver_props = set(schema.get("properties") or {})
         uses_token = "element_token" in driver_props
-        inner = tool.run
+        inner = self.browser.raw(remote, tool.run) if self.browser else tool.run
         if remote == "get_window_state":
             self._read = inner
             self._read_props = driver_props
@@ -187,6 +213,7 @@ class CuaDriver:
         def run(args: dict[str, Any]) -> str:
             return self._dispatch(remote, args, offer, driver_props, uses_token, inner)
 
+        covered = self.browser.tool(remote, run, lambda: self.last) if self.browser else run
         keep = model_args(remote, offer, driver_props)
         spec_schema = slim_schema(schema, keep)
         name = tool.name
@@ -218,7 +245,7 @@ class CuaDriver:
             tool,
             spec=ToolSpec(name, offer.description, spec_schema),
             risk=offer.risk,
-            run=run,
+            run=covered,
             prepare=lambda a: self.plan(remote, a),
             app=lambda a: a.get("_app"),
             commits=lambda a: a.get("_commit"),
@@ -246,6 +273,7 @@ class CuaDriver:
         args = {k: v for k, v in args.items() if not k.startswith("_")}
         if remote not in WINDOW_TOOLS | APP_TOOLS:
             return args
+        named = args.get("window_id") is not None
         if remote in WINDOW_TOOLS:
             self._default_window(args)
         if remote in APP_TOOLS:
@@ -258,7 +286,9 @@ class CuaDriver:
         elif remote in ELEMENT_TOOLS and (
             "element_index" in args or "label" in args or not any(k in args for k in COORDS)
         ):
-            row = self._pick(args, remote)[0]
+            row, note = self._pick(args, remote)
+            if note == window_keys.NOTE and not named:
+                raise window_keys.unnamed(args)
         if remote not in APP_TOOLS:
             return args
         app = local_apps.target_app(args, {}, self.local_apps())
@@ -344,7 +374,12 @@ class CuaDriver:
                     "Windows kept keyboard focus in another window. Bring the app you want "
                     "to use to the front, then press Continue. SPA will need to check it again."
                 ) from exc
-            failed = ToolFailed(redact_text(str(exc)))
+            failed = ToolFailed(
+                redact_text(str(exc)),
+                kind=exc.kind,
+                retry=exc.retry,
+                target=redact_text(exc.target),
+            )
             failed.window, failed.entered = exc.window, exc.entered
             raise failed from exc
 
@@ -358,16 +393,20 @@ class CuaDriver:
         inner: Callable[[dict[str, Any]], str],
     ) -> str:
         commit = args.get("_commit")
+        flipped = None
         if remote in APP_TOOLS:
+            acts_in = (as_int(args.get("pid")) or 0, as_int(args.get("window_id")) or 0)
+            flipped = self._flipped.pop(acts_in if all(acts_in) else self.last or acts_in, None)
             self._check_content(remote, args)
             if commit == "send" and (hint := self._pending_hint(args)):
-                raise ToolFailed("Nothing submitted. " + hint)
+                raise ToolFailed("Nothing submitted. " + hint, kind="NEEDS_SELECTION")
         if remote == "set_value":
             return self._fill(args, inner)
         if remote == "type_text" and not str(args.get("text") or ""):
             raise ToolFailed(
                 "There is no text to type, so nothing was sent. To empty a field, call "
-                'computer__fill with "" for it.'
+                'computer__fill with "" for it.',
+                kind="INVALID_ARGS",
             )
         args = prepare(remote, args, offer, driver_props, look=self.vision())
         # A line break can submit a message before the field clears. An unchanged
@@ -375,6 +414,7 @@ class CuaDriver:
         may_retry = not commit and not (
             remote == "type_text" and any(c in str(args.get("text", "")) for c in "\r\n")
         )
+        named = args.get("window_id") is not None
         if remote in WINDOW_TOOLS:
             self._default_window(args)
         # The driver would return only the matching rows, and SPA would forget the rest of the
@@ -383,18 +423,25 @@ class CuaDriver:
         how = self._to_waiting(remote, args)
         reason = predicates.private_target(remote, args)
         if reason:
-            raise ToolFailed(f"SPA does not read or control this: {reason}.")
+            raise ToolFailed(
+                f"SPA does not read or control this: {reason}.", kind="PERMISSION_OR_LOCKED"
+            )
         if remote == "get_desktop_state" and not self.vision():
             raise ToolFailed(
                 "This model cannot see images, so it cannot see the screen. Tell the user, "
                 "and offer to list the open windows (computer__list_windows) or read one "
                 "window's text (computer__get_window_state). A model that can see images "
-                "is set up in Settings > Model."
+                "is set up in Settings > Model.",
+                kind="ENVIRONMENT_MISSING",
             )
         self._point(args, driver_props)
         hit: tuple[grounding.Row | None, str] = (None, "")
         if remote in ELEMENT_TOOLS:
             hit = self._resolve(args, uses_token, remote)
+        if hit[1] == window_keys.NOTE:
+            if not named:
+                raise window_keys.unnamed(args)
+            return window_keys.send(self, args, inner, driver_props)
         if remote == "run_steps":
             for _, target in step_actions(args):
                 if "element_index" in target:
@@ -402,7 +449,7 @@ class CuaDriver:
         picking = None
         if remote == "click" and hit[0] is not None:
             if not hit[0].enabled:
-                raise ToolFailed(self._disabled(args, hit[0]))
+                raise ToolFailed(self._disabled(args, hit[0]), kind="STALE_STATE")
             view = self._view(args)
             if view:
                 for name, item in self._pending_entries(args).items():
@@ -445,13 +492,20 @@ class CuaDriver:
                 text, images, confirmed=confirmed, sent=sent, window=window, entered=entered
             )
 
+        there = remote in KEYS and win32_ui.exists(window)
+        held: focus_text.Held | None = None
+        if remote == "type_text" and not any(k in args for k in ("element_token", *COORDS)):
+            held = focus_text.make_way(self, args, window, driver_props)
         try:
             pressed = self._space(args, hit[0]) if remote == "click" and not how else None
             raw = pressed or json.loads(
                 self._in_front(inner, args, driver_props, remote, hit[0], may_retry)
             )
+            seen = popups.Seen(raw)
             if remote == "get_window_state":
-                raw = self._awake(args, raw, inner)
+                seen = popups.read(self, args, self._awake(args, raw, inner), inner)
+                raw = seen.raw
+                window = as_int(args.get("window_id")) or 0
         except Exception as exc:
             if aimed:
                 self._pointer_done(args, False)
@@ -465,6 +519,8 @@ class CuaDriver:
             how = SPACE
         elif not how and args.get("delivery_mode") == "foreground":
             how = IN_FRONT
+        if seen.whole:
+            return acted(clip(redact_text(seen.note)))
         if remote == "get_window_state":
             confirmed = False
             shot = bool(decode_images(raw.get("images")))
@@ -474,8 +530,13 @@ class CuaDriver:
                 if previous:
                     previous.capture_id = None
                 if not self._same_capture_target(args, structured, require_complete=False):
-                    raise ToolFailed("Could not verify the screenshot's window. Read it again.")
+                    raise ToolFailed(
+                        "Could not verify the screenshot's window. Read it again.",
+                        kind="STALE_STATE",
+                    )
             out = self._remember(args, structured, out, shot, query)
+            if seen.note:
+                out = f"{seen.note}\n\n{out}"
             view = self._view(args)
             if shot and (not view or view.has_password):
                 raw.pop("images", None)
@@ -486,12 +547,14 @@ class CuaDriver:
                     if shown:
                         self._looked.add(key)
                         return ToolText(clip(redact_text(out)) + LOOKED, shown)
-            if predicates.not_answering(str(raw.get("text") or ""), structured):
-                out += "\n\n" + diffing.describe_waiting_window(args, self._set_last)
         elif remote in REPORTED:
             confirmed = False
             unsure = remote == "type_text" and NOT_VERIFIED in out
             out = self._report(remote, args, hit, out, how)
+            if there and (UNREAD in out or READ_ON in out):
+                if held is not None:
+                    focus_text.check(self, window, str(args.get("text") or ""), held)
+                out += diffing.after_keys(window)
             if picking:
                 name, item = picking
                 current = self._view(args)
@@ -540,6 +603,8 @@ class CuaDriver:
                 out = f"Verified selection of {choice.describe()}.\n{out}"
             elif remote == "click" and hit[0] is not None:
                 out = self._after_click(args, hit[0], driver_props, out, inner, how)
+            if remote == "click" and hit[0] is not None:
+                out += self._flips(args, hit[0], shown, flipped)
             if unsure and grounding.NO_CHANGE in out:
                 out = self._typed_again(remote, args, hit, driver_props, out, inner, how)
             if unsure and grounding.NO_CHANGE in out:
@@ -644,9 +709,12 @@ class CuaDriver:
     def _check_content(self, remote: str, args: dict[str, Any]) -> None:
         view = self._view(args)
         if view and view.needs_read:
-            raise ToolFailed("Read the window again with get_window_state after the user handoff.")
+            raise ToolFailed(
+                "Read the window again with get_window_state after the user handoff.",
+                kind="STALE_STATE",
+            )
         if view and view.frame_only and remote in ("type_text", "scroll", "set_value"):
-            raise ToolFailed(FRAME_ONLY)
+            raise ToolFailed(FRAME_ONLY, kind="STALE_STATE")
 
     def _read_first(self, args: dict[str, Any]) -> None:
         """A fill may be the first thing done in a window: read it then."""
@@ -662,12 +730,15 @@ class CuaDriver:
         self._default_window(args)
         reason = predicates.private_target("set_value", args)
         if reason:
-            raise ToolFailed(f"SPA does not read or control this: {reason}.")
+            raise ToolFailed(
+                f"SPA does not read or control this: {reason}.", kind="PERMISSION_OR_LOCKED"
+            )
         self._read_first(args)
         self._check_content("set_value", args)
         if self._view(args) is None:
             raise ToolFailed(
-                "Find the window with computer__list_windows first, then give its window_id."
+                "Find the window with computer__list_windows first, then give its window_id.",
+                kind="STALE_STATE",
             )
         form = filling.Form(
             self, args, inner, self._type or filling.unavailable, self._press or filling.unavailable
@@ -902,7 +973,9 @@ class CuaDriver:
         named = grounding.listed(usable)
         raise ToolFailed(
             f"No text field is labelled '{clean}'. "
-            + (f"The fields here: {named}." if usable else "This window has no text field.")
+            + (f"The fields here: {named}." if usable else "This window has no text field."),
+            kind="NOT_FOUND",
+            target=clean,
         )
 
     def _resolve(
@@ -924,7 +997,10 @@ class CuaDriver:
         ref = as_int(args.get("element_index"))
         view = self._view(args)
         if remote == "type_text" and view and view.choice_refs:
-            raise ToolFailed("Choose an option instead of typing. " + diffing.choice_hint(view))
+            raise ToolFailed(
+                "Choose an option instead of typing. " + diffing.choice_hint(view),
+                kind="NEEDS_SELECTION",
+            )
         if not (isinstance(label, str) and label.strip()) and ref is None:
             return self._where_to_type(args) if remote == "type_text" else (None, "")
         self._snapshot(args)
@@ -934,7 +1010,8 @@ class CuaDriver:
             rows = scene.numbered(scope)
             if ref is not None and (target := view.numbered(ref)) and target.index not in rows:
                 raise ToolFailed(
-                    "Control outside the active dialog. " + scene.dialog_note(view.nodes)
+                    "Control outside the active dialog. " + scene.dialog_note(view.nodes),
+                    kind="FORM_SCOPE",
                 )
         past_cut = view.past_cut if view else frozenset()
         row, note = None, ""
@@ -943,7 +1020,8 @@ class CuaDriver:
             raise ToolFailed(
                 f"Control [{ref}] is not in this window any more. Nothing pressed. Read the "
                 "window again. Reopen the choices if needed. A matching label elsewhere "
-                "may be a different control."
+                "may be a different control.",
+                kind="STALE_STATE",
             )
         typed = remote == "type_text"
         if view and remote == "click" and scene.dialog_at(view.nodes) is None:
@@ -954,7 +1032,10 @@ class CuaDriver:
                 if str(label or identified).casefold() == name.casefold() and filling.options(
                     view, name, item
                 ):
-                    raise ToolFailed("Nothing pressed. " + filling.pending_hint(view, name, item))
+                    raise ToolFailed(
+                        "Nothing pressed. " + filling.pending_hint(view, name, item),
+                        kind="NEEDS_SELECTION",
+                    )
                 if not (
                     filling.matches_entry(str(label or ""), item.text)
                     or filling.matches_entry(identified, item.text)
@@ -967,7 +1048,10 @@ class CuaDriver:
                 ]
                 if len(options) == 1 and (given is None or given is options[0]):
                     return options[0], ""
-                raise ToolFailed("Nothing pressed. " + filling.pending_hint(view, name, item))
+                raise ToolFailed(
+                    "Nothing pressed. " + filling.pending_hint(view, name, item),
+                    kind="NEEDS_SELECTION",
+                )
         if (
             view
             and view.choice_refs
@@ -977,7 +1061,8 @@ class CuaDriver:
             and any(c.name and c.name.casefold() == given.name.casefold() for c in view.choices())
         ):
             raise ToolFailed(
-                "That control is outside the open choices. " + diffing.choice_hint(view)
+                "That control is outside the open choices. " + diffing.choice_hint(view),
+                kind="NEEDS_SELECTION",
             )
         if view and view.choice_refs and remote == "click" and label:
             matching = [
@@ -990,20 +1075,28 @@ class CuaDriver:
                 if ref is not None and given is not choice:
                     raise ToolFailed(
                         f"Use the open choice {choice.describe()}. Click with element_index "
-                        f"{choice.ref} only. Nothing changed."
+                        f"{choice.ref} only. Nothing changed.",
+                        kind="NEEDS_SELECTION",
                     )
                 return choice, ""
         if isinstance(label, str) and label.strip():
             if not rows:
                 if view is not None:
+                    why, over = popups.why_empty(
+                        self, as_int(args.get("window_id")) or 0, as_int(args.get("pid"))
+                    )
+                    if why:
+                        raise ToolFailed(why, kind="COVERED" if over else "STALE_STATE")
                     raise ToolFailed(
                         "This window exposes no readable controls right now. Try a connected "
                         "tool, SPA's browser, or a screenshot if enabled; do not keep re-reading "
-                        "the same empty window."
+                        "the same empty window.",
+                        kind="ENVIRONMENT_MISSING",
                     )
                 raise ToolFailed(
                     "Read this window again with computer__get_window_state: its controls "
-                    "changed since the last read."
+                    "changed since the last read.",
+                    kind="STALE_STATE",
                 )
             try:
                 if typed:
@@ -1027,7 +1120,9 @@ class CuaDriver:
                         if view and (where := scene.owner(view.nodes, r))
                     ]
                     hint = " " + "; ".join(scopes) if len(scopes) > 1 else ""
-                    raise ToolFailed(f"{exc}{wrong}{hint}") from exc
+                    raise ToolFailed(
+                        f"{exc}{wrong}{hint}", kind=exc.kind, target=exc.target
+                    ) from exc
                 if str(exc).startswith("No control") or str(exc).startswith("No text field"):
                     note = f" (nothing is labelled '{label.strip()}'; this is the number you gave)"
         if row is not None and given is not None and row is not given:
@@ -1046,7 +1141,8 @@ class CuaDriver:
                         f"The fields here: {usable}."
                         if usable
                         else "This window has no text field."
-                    )
+                    ),
+                    kind="INVALID_ARGS",
                 )
             row = inside
         return row, note
@@ -1054,7 +1150,7 @@ class CuaDriver:
     def _where_to_type(self, args: dict[str, Any]) -> tuple[grounding.Row | None, str]:
         """The field for text given without one: the field used last, or the only one. With
         several to choose from the model must say; without any, only where Windows says the
-        cursor is (ADR-0069)."""
+        cursor is (ADR-0069), or into the window itself, under the rules of ``window_keys``."""
         view = self._view(args)
         window = as_int(args.get("window_id"))
         if view is None or window is None or win32_ui.waiting_over(window) is not None:
@@ -1073,15 +1169,25 @@ class CuaDriver:
         if usable:
             raise ToolFailed(
                 "Say which field the text goes in, with label. The fields here: "
-                f"{grounding.listed(usable)}."
+                f"{grounding.listed(usable)}.",
+                kind="INVALID_ARGS",
             )
+        if scene.blank(view.nodes) and any(
+            c.focused and c.kind == "Field" and not c.password for c in win32_ui.controls(window)
+        ):
+            # A dialog UI Automation cannot read: the window manager says where the cursor is.
+            return None, ""
         cursor = win32_uia.focused(window)
         if cursor is not None and cursor.role and not cursor.password:
-            return None, ""  # Windows says the cursor is in something that takes text
-        raise ToolFailed(
-            "Nothing in this window has the cursor, so the text would go nowhere. Use fill with "
-            "the field's name, or click the place first."
-        )
+            # Windows says the cursor is in something that takes text, or in a plain area, which
+            # is the window itself for a program that draws its own.
+            if cursor.text or cursor.role not in ("Pane", "Group"):
+                return None, ""
+            why = window_keys.refusal(window, key[0], view, str(args.get("text") or ""))
+            return None, window_keys.NOTE if why is None else ""
+        if why := window_keys.refusal(window, key[0], view, str(args.get("text") or "")):
+            raise why
+        return None, window_keys.NOTE
 
     @staticmethod
     def _erases(remote: str, args: dict[str, Any]) -> bool:
@@ -1097,7 +1203,8 @@ class CuaDriver:
         if count >= MAX_ERASED:
             raise ToolFailed(
                 "Nothing was pressed: text is not deleted letter by letter. Before that the field "
-                f"held {grounding.quote(first, 400)}. {WHOLE_TEXT}"
+                f"held {grounding.quote(first, 400)}. {WHOLE_TEXT}",
+                kind="PERMISSION_OR_LOCKED",
             )
 
     def _edited(
@@ -1152,7 +1259,8 @@ class CuaDriver:
         if not self.vision():
             raise ToolFailed(
                 "Clicking a point needs a model that can see screenshots (Settings > Model). "
-                "Name the control with label or element_index instead."
+                "Name the control with label or element_index instead.",
+                kind="ENVIRONMENT_MISSING",
             )
         view = self._view(args)
         try:
@@ -1166,7 +1274,8 @@ class CuaDriver:
         if view is None or not view.capture_id:
             raise ToolFailed(
                 "Look at the window first: computer__get_window_state with include_screenshot "
-                "true, then use x and y from that screenshot. Look again after each point click."
+                "true, then use x and y from that screenshot. Look again after each point click.",
+                kind="STALE_STATE",
             )
         if "capture_id" in driver_props:
             args["capture_id"] = view.capture_id
@@ -1185,20 +1294,25 @@ class CuaDriver:
         if not self._may_front():
             raise ToolFailed(
                 "This control responds only to a real click, which brings the window forward "
-                "for a moment, and that is off in Settings > Computer use. Tell the user."
+                "for a moment, and that is off in Settings > Computer use. Tell the user.",
+                kind="PERMISSION_OR_LOCKED",
             )
         spot = self._spot(args, row)
         if spot is None:
             if learned:
                 return ""
-            raise ToolFailed("SPA could not verify the control's position. Read the window again.")
+            raise ToolFailed(
+                "SPA could not verify the control's position. Read the window again.",
+                kind="STALE_STATE",
+            )
         cover = self._cover(args, spot)
         if cover and learned:
             return ""
         if cover:
             raise ToolFailed(
                 f"This control responds only to a real click, and the window '{cover}' stays on "
-                "top of it, so nothing was clicked. Ask the user to move that window."
+                "top of it, so nothing was clicked. Ask the user to move that window.",
+                kind="COVERED",
             )
         args["delivery_mode"] = "foreground"
         return FRONT
@@ -1263,12 +1377,16 @@ class CuaDriver:
             if not self._may_front():
                 raise ToolFailed(
                     "This app takes input only with its window in front for a moment, and that "
-                    "is off in Settings > Computer use. Tell the user."
+                    "is off in Settings > Computer use. Tell the user.",
+                    kind="PERMISSION_OR_LOCKED",
                 ) from exc
         if remote in POINTER_TOOLS:
             spot = self._spot(args, row)
             if not spot or self._cover(args, spot):
-                raise ToolFailed("SPA could not verify a clear target for a real click.")
+                raise ToolFailed(
+                    "SPA could not verify a clear target for a real click.",
+                    kind="VERIFICATION_FAILED",
+                )
         args["delivery_mode"] = "foreground"
         return inner(args)
 
@@ -1341,7 +1459,8 @@ class CuaDriver:
         if verdict == "rejected":
             raise ToolFailed(
                 f"Clicked {button.describe()}, but the action did not complete: {detail}. "
-                f"Fix the issue in the window before trying again, or tell the user.\n{out}"
+                f"Fix the issue in the window before trying again, or tell the user.\n{out}",
+                kind="VERIFICATION_FAILED",
             )
         if verdict == "confirmed":
             return f"{out}\nConfirmed: {detail}.", True
@@ -1376,10 +1495,17 @@ class CuaDriver:
         key = self._button_key(args, row)
         if how == SPACE:
             self._no_space.add(key)
+        repeat = self._may_repeat(args, row, props)
+        if not repeat:  # what it opens can take a moment: one more look
+            if self.settle:
+                time.sleep(self.settle * 3)
+            opened = diffing.describe_opened_dialog(args, self._set_last)
+            if opened:
+                return out.split(grounding.NO_CHANGE, 1)[0] + opened
         if predicates.finishes(row.name):
             return out + "\nThe action may have taken effect. Do not repeat it. Check the result."
         again = "\nIf it should have done something, click it again." if how == SPACE else ""
-        if not self._may_repeat(args, row, props):
+        if not repeat:
             return out + again
         # Some effects show late: look once more before pressing a second time.
         late = self._report("click", args, (row, ""), "", how, settle=self.settle * 3)
@@ -1428,6 +1554,35 @@ class CuaDriver:
             and not predicates.finishes(row.name)
         )
 
+    def readable(self, window: int | None) -> None:
+        """A read of this window showed what it holds."""
+        self.blank.pop(window or 0, None)
+        self.covered.discard(window or 0)
+
+    def _flips(
+        self,
+        args: dict[str, Any],
+        row: grounding.Row,
+        before: grounding.View | None,
+        last: tuple[tuple[str, ...], list[tuple[Any, ...]]] | None,
+    ) -> str:
+        """Say when a press only took back the one before it. A model whose words fit part of a
+        switch's name pressed it until its steps ran out (2026-12-22)."""
+        key = (as_int(args.get("pid")) or 0, as_int(args.get("window_id")) or 0)
+        now = self._view(args)
+        if before is None or now is None:
+            return ""
+        pressed = (row.role, row.name, row.ident)
+        was, shows = _shown_by(before), _shown_by(now)
+        self._flipped[key] = (pressed, was)
+        if last is None or last[0] != pressed or shows == was or shows != last[1]:
+            return ""
+        return (
+            f"\nThis took back what the press before it did: {row.describe()} switches between two "
+            "states, and the window is as it was before both presses. Pressing it again only "
+            "switches it once more. If neither state is what you need, use another control."
+        )
+
     def _hung(
         self, remote: str, args: dict[str, Any], hit: tuple[grounding.Row | None, str]
     ) -> str:
@@ -1435,6 +1590,8 @@ class CuaDriver:
         self.snapshots.clear()
         self.views.clear()
         self._cursor.clear()
+        self.blank.clear()
+        self.covered.clear()
         self.last = None
         waiting = diffing.describe_waiting_window(args, self._set_last)
         return diffing.format_hang_report(remote, hit, waiting, restarted=back)
@@ -1471,7 +1628,9 @@ class CuaDriver:
             try:
                 inner(again)
             except Exception as exc:
-                raise ToolFailed(f"The text did not go into {row.describe()}: {exc}") from exc
+                raise ToolFailed(
+                    f"The text did not go into {row.describe()}: {exc}", kind="VERIFICATION_FAILED"
+                ) from exc
             late = self._report(remote, again, hit, "", IN_FRONT)
             if grounding.NO_CHANGE not in late:
                 return late
@@ -1479,7 +1638,8 @@ class CuaDriver:
         raise ToolFailed(
             f"Typed into {row.describe()}, but the window shows no change, so the text most "
             f"likely did not go in. Read the window again{look}, click the field first, or tell "
-            "the user."
+            "the user.",
+            kind="STALE_STATE",
         )
 
     def _look(self, args: dict[str, Any]) -> tuple[Image, ...]:
@@ -1568,7 +1728,7 @@ class CuaDriver:
         """Read the window again and say what is different; the new read is the one kept."""
         view = self._view(args)
         if self._read is None or view is None:
-            return "Read the window to see what changed."
+            return READ_ON
         before, behind = view.nodes, view.behind
         if settle:
             time.sleep(settle)
@@ -1579,9 +1739,11 @@ class CuaDriver:
                 raise ValueError("an empty read")
             now = self._keep(args, structured, str(raw.get("text") or ""))
         except Exception:
-            return "SPA could not read the window after this action; read it to check."
+            return UNREAD
         if now is None:
-            return "Read the window to see what changed."
+            return READ_ON
+        if scene.blank(before) and scene.blank(now.nodes):
+            return UNREAD  # it showed nothing before and after: that is not "nothing changed"
         return diffing.what_changed(before, now, behind)
 
     def _now(self, args: dict[str, Any], row: grounding.Row) -> grounding.Row:
@@ -1634,7 +1796,8 @@ class CuaDriver:
         now = view.numbered(row.ref) if view else None
         if now is None:
             raise ToolFailed(
-                f"{row.describe()} went away while SPA scrolled to it. Read the window again."
+                f"{row.describe()} went away while SPA scrolled to it. Read the window again.",
+                kind="STALE_STATE",
             )
         return now
 
@@ -1648,7 +1811,9 @@ class CuaDriver:
         ref = as_int(target["element_index"])
         row = view.numbered(ref) if view and ref is not None else None
         if row is None:
-            raise ToolFailed(f"Control [{ref}] is not in this window. Read the window again.")
+            raise ToolFailed(
+                f"Control [{ref}] is not in this window. Read the window again.", kind="STALE_STATE"
+            )
         self._aim(target, row, snapshot, uses_token)
 
     @staticmethod
@@ -1670,6 +1835,7 @@ class CuaDriver:
         if not found:
             raise ToolFailed(
                 "Read this window with computer__get_window_state first, then use the "
-                "element_index it shows."
+                "element_index it shows.",
+                kind="STALE_STATE",
             )
         return found[-1]

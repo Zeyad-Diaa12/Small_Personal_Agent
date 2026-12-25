@@ -13,9 +13,13 @@ from typing import Any
 from spa_core.shared.text import NO_CHANGE_MARK
 from spa_core.tools.base import Tool
 
+# What a press chooses, so that the next Delete means that item.
+ITEMS = frozenset({"ListItem", "TreeItem", "option", "listitem", "treeitem"})
+
 
 def commit_scope(tool: Tool, args: dict[str, Any]) -> str | None:
-    """A newly numbered submit button can still perform the same external operation."""
+    """A newly numbered submit button can still perform the same external operation. Deleting is
+    one operation per item: the button's own row, where it has one."""
     if tool.server_identity or not tool.name.startswith(("computer__", "browser_")):
         return None
     if args.get("_commit") not in ("send", "delete", "payment"):
@@ -27,8 +31,22 @@ def commit_scope(tool: Tool, args: dict[str, Any]) -> str | None:
             args.get("pid"),
             args.get("window_id"),
             args["_commit"],
+            args.get("_item") if args["_commit"] == "delete" else None,
         )
     )
+
+
+def chosen_item(tool: Tool, args: dict[str, Any], result: str) -> tuple[str, str] | None:
+    """The item this press chose, after the scope of a Delete button there that has no row of its
+    own: from now on that button means this item. Only its kind and name count, because the rest
+    changes with the window."""
+    chosen = args.get("_selection") or ()
+    at = next((i for i, part in enumerate(chosen) if part in ITEMS), None)
+    if at is None or unchanged_click(tool.name, result):
+        return None
+    site = {} if tool.name.startswith("computer__") else {"_site": tool.sends_to(args)}
+    scope = commit_scope(tool, {**args, **site, "_commit": "delete", "_item": None})
+    return (scope, repr(chosen[at : at + 2])) if scope else None
 
 
 def requires_receipt(tool: Tool, args: dict[str, Any], risk: str) -> bool:

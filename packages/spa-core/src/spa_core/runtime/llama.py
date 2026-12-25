@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import http.client
 import os
@@ -35,6 +36,8 @@ WARM_WAIT_S = 2 * LOAD_DEADLINE_S + 15.0
 """The longest a task waits for the model to wake: a graphics-card attempt, the processor
 fallback after it, and the connection check (ADR-0058)."""
 _WAIT_SLICE_S = 0.25
+EXIT_WAIT_S = 2.0
+"""How long a server that dropped a request may take to end before it counts as alive."""
 MAX_IMAGE_TOKENS = 640
 """Without Flash Attention the vision encoder needs memory for every pair of image patches. Past
 about 900 tokens that left the graphics card: 19 s for one screenshot instead of 0.7 s (measured
@@ -131,6 +134,8 @@ class LlamaServer:
         self._changed = threading.Condition(self._lock)
         self._generation = 0
         self._settings: ModelSettings | None = None
+        # The process SPA started that last got ready, and its generation.
+        self._served: tuple[int, subprocess.Popen[bytes]] | None = None
         self.backend: OpenAICompatBackend | None = None
         self.status: Status = {"state": "stopped", "alias": None, "detail": ""}
 
@@ -139,6 +144,12 @@ class LlamaServer:
         """PID of the live managed child, when there is one."""
         with self._lock:
             return self._proc.pid if self._proc and self._proc.poll() is None else None
+
+    @property
+    def generation(self) -> int:
+        """Goes up with every start, stop and park: take it before a request, to ask afterwards
+        whether the server that got it has died."""
+        return self._generation
 
     def _set(self, state: str, alias: str | None, detail: str = "", *, reason: str = "") -> None:
         self.status = {"state": state, "alias": alias, "detail": detail}
@@ -192,6 +203,26 @@ class LlamaServer:
                     break
                 self._changed.wait(min(_WAIT_SLICE_S, left))
             return self._generation == generation and self.status["state"] == "ready"
+
+    def restart_if_dead(self, generation: int) -> bool:
+        """Start the server again when the process of ``generation`` ended by itself and nothing
+        has happened since: never after a stop, a switch of models, parking or a speed test, and
+        never a server SPA didn't start. Whether it was started (ADR-0075)."""
+        with self._lock:
+            served = self._served
+            if served is None or served[0] != generation or generation != self._generation:
+                return False
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            served[1].wait(EXIT_WAIT_S)  # a crash closes connections a moment before it ends
+        with self._lock:
+            # A process that has not ended is alive, however slow.
+            if served[1].poll() is None or generation != self._generation or self._settings is None:
+                return False
+            log = self._log_dir / "llama-server.log"
+            with contextlib.suppress(OSError):  # keep what it said about its end
+                log.replace(self._log_dir / "llama-server-crash.log")
+            self._launch(self._settings)
+            return True
 
     def _start(
         self,
@@ -294,6 +325,7 @@ class LlamaServer:
         with self._lock:
             if self._generation == generation:
                 self.backend = backend
+                self._served = (generation, self._proc) if self._proc else None
                 self._set("ready", m.alias, note)
 
     def _publish(self, generation: int, state: str, alias: str, detail: str) -> None:

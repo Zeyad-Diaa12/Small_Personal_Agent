@@ -1,0 +1,308 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "Send this text in an email to alex@example.org",
+  "attachments": [
+   {
+    "kind": "selection",
+    "name": "Reader",
+    "app": "Reader",
+    "title": "",
+    "chars": "28"
+   }
+  ]
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "Send this text in an email to alex@example.org",
+  "attachments": [
+   {
+    "kind": "selection",
+    "name": "Reader",
+    "app": "Reader",
+    "title": "",
+    "chars": "28"
+   }
+  ]
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send this text in an email to alex@example.org",
+      "",
+      "[Attached by the user:",
+      "- text selected in Reader (28 characters)]",
+      "",
+      "<selected_text source=\"Reader\">",
+      "The quarterly garden figures",
+      "</selected_text>",
+      "[SPA task guidance] Goal: send an email. Write any needed title, subject or description from the supplied content. No wording question. SPA handles approval."
+     ]
+    }
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 81,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send this text in an email to alex@example.org",
+      "",
+      "[Attached by the user:",
+      "- text selected in Reader (28 characters)]"
+     ]
+    }
+   },
+   {
+    "role": "assistant",
+    "text": "Which address should it come from?"
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "Which address should it come from?"
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "Which address should it come from?",
+  "saveable": false,
+  "outcome": "asked",
+  "end": {
+   "kind": "asked",
+   "why": ""
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 1,
+  "completed": false,
+  "cancelled": false,
+  "asked": true,
+  "doubted": false,
+  "answer": "Which address should it come from?",
+  "tainted_at_end": true,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": []
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t2",
+  "text": "from the work one"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t2",
+  "text": "from the work one"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t2",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 1,
+  "messages": [
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send this text in an email to alex@example.org",
+      "",
+      "[Attached by the user:",
+      "- text selected in Reader (28 characters)]"
+     ]
+    }
+   },
+   {
+    "role": "assistant",
+    "text": "Which address should it come from?"
+   },
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Original request: Send this text in an email to alex@example.org",
+      "Clarification: from the work one",
+      "",
+      "<selected_text source=\"Reader\">",
+      "The quarterly garden figures",
+      "</selected_text>",
+      "[SPA task guidance] Goal: send an email. Write any needed title, subject or description from the supplied content. No wording question. SPA handles approval."
+     ]
+    }
+   }
+  ],
+  "tools": [],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 133,
+  "window": 16384,
+  "point": 8985,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send this text in an email to alex@example.org",
+      "",
+      "[Attached by the user:",
+      "- text selected in Reader (28 characters)]"
+     ]
+    }
+   },
+   {
+    "role": "assistant",
+    "text": "Which address should it come from?"
+   },
+   {
+    "role": "user",
+    "text": "from the work one"
+   },
+   {
+    "role": "assistant",
+    "text": "I have no way to send it."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t2",
+  "answer": "I have no way to send it."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t2",
+  "answer": "I have no way to send it.",
+  "saveable": false,
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t2",
+  "steps_taken": 1,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "I have no way to send it.",
+  "tainted_at_end": true,
+  "recalled_lessons": [],
+  "discovery_request": "Send this text in an email to alex@example.org",
+  "steps": []
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": {
+     "lines": [
+      "Send this text in an email to alex@example.org",
+      "",
+      "[Attached by the user:",
+      "- text selected in Reader (28 characters)]"
+     ]
+    }
+   },
+   {
+    "role": "assistant",
+    "text": "Which address should it come from?"
+   },
+   {
+    "role": "user",
+    "text": "from the work one"
+   },
+   {
+    "role": "assistant",
+    "text": "I have no way to send it."
+   }
+  ],
+  "tainted": true,
+  "private": true,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

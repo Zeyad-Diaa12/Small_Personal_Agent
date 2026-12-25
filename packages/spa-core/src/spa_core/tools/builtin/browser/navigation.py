@@ -5,13 +5,14 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote_plus, urljoin, urlparse
 
 from playwright.sync_api import BrowserContext, Error, Page
 
 from spa_core.integrations.browser import reader
 from spa_core.integrations.browser.session import BrowserUnavailable
-from spa_core.shared.text import shield
+from spa_core.integrations.browser.veil import LIVE
+from spa_core.shared.text import clip_strings, shield
 from spa_core.shared.urls import host_of, redact
 from spa_core.tools.base import Tool, ToolFailed, object_schema, text_param, tool
 from spa_core.tools.builtin.apps import own_browser_steer
@@ -24,6 +25,28 @@ from spa_core.tools.builtin.browser.runner import (
 )
 from spa_core.tools.builtin.browser.vision import visual_read
 
+MATCHED_CHARS = 2000  # of the text a search found, before the page itself
+
+
+def _wait_for_shown(b: BrowserRunner, page: Page, text: str) -> None:
+    """Wait for ``text`` as the model would read it, so waiting is no way to try out a guess."""
+    wanted = " ".join(text.split()).casefold()
+    end = time.monotonic() + MAX_WAIT_S
+    while True:
+        try:
+            said = b.veil.hide(str(page.evaluate(LIVE)["text"]), page.url)
+        except Error:  # the page is loading anew
+            if page.is_closed():
+                raise
+            said = ""
+        if wanted in " ".join(said.split()).casefold():
+            return
+        if time.monotonic() >= end:
+            raise ToolFailed(
+                "Error: timed out waiting for that text.", kind="EXTERNAL_RATE_OR_BLOCK"
+            )
+        page.wait_for_timeout(200)
+
 
 def navigation_tools(
     b: BrowserRunner, common: dict[str, Any], spa_browser: Callable[[], str | None] = lambda: None
@@ -33,7 +56,15 @@ def navigation_tools(
     def _url(a: dict[str, Any]) -> str:
         url = str(a.get("url", "")).strip()
         if urlparse(url).scheme not in ("http", "https"):
-            raise ToolFailed("Error: SPA's browser opens http and https addresses only.")
+            raise ToolFailed(
+                "Error: SPA's browser opens http and https addresses only.", kind="INVALID_ARGS"
+            )
+        if b.veil.names_in(url, unquote_plus(url)):
+            raise ToolFailed(
+                "Error: this address has a name in place of one of the user's details, so it "
+                "leads nowhere. Use the link or button on the page instead.",
+                kind="INVALID_ARGS",
+            )
         return url
 
     def open_url(a: dict[str, Any]) -> str:
@@ -45,7 +76,7 @@ def navigation_tools(
                 b.session.select(page)
             page.goto(url, wait_until="domcontentloaded")
 
-        out = b.run(act, diff=False)
+        out = b.run(act, diff=False, reread_after_act=True)
         name = b.session.name or "browser"
         return f"In SPA's own {name} window, not the user's everyday browser.\n{out}"
 
@@ -73,19 +104,27 @@ def navigation_tools(
 
     def read(a: dict[str, Any]) -> str:
         query = a.get("query") or None
-        out = b.run(lambda page: None, diff=False)
+        # The page itself is never asked for the word while there is something to hide: which
+        # controls come first would say whether a guess is right.
+        asked = str(query) if query and not b.veil.on else None
+        out = b.run(lambda page: None, diff=False, query=asked, retry_read=True)
         explicit = a.get("include_screenshot") is True
         if query and b.current:
             found = reader.only(b.current, str(query))
             if found.elements:
                 shown = shield(reader.format_view(found))
             else:  # a small model guesses numbers when it sees none (v0.2.0 report)
-                shown = shield(
-                    f'Nothing matched "{query}"; here is the whole page.\n'
-                    + reader.format_view(b.current)
+                what = "" if b.veil.on else f' "{query}"'
+                said = clip_strings(found.text, MATCHED_CHARS)
+                head = (
+                    f"No control matches{what}, but this text does:\n{said}\n\n"
+                    "Here is the whole page.\n"
+                    if said
+                    else f"Nothing matched{what}; here is the whole page.\n"
                 )
+                shown = shield(head + reader.format_view(b.current))
             url = redact(b.current.url)
-            out = f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
+            out = b.with_offer(f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>')
             if explicit or len(found.elements) != 1:
                 return visual_read(b, out, [e.n for e in found.elements])
             return out
@@ -112,7 +151,11 @@ def navigation_tools(
         action = str(a.get("action", "list"))
         if action == "list":
             listed = b.session.tabs()
-            tabs = (f"[tab {i}] {title} - {redact(url)}" for i, title, url in listed)
+            # Each with its own address: a plain word is hidden only on the site that got it.
+            tabs = (
+                f"[tab {i}] {b.veil.whole(title, url)} - {b.veil.hide(redact(url), url)}"
+                for i, title, url in listed
+            )
             return shield("\n".join(tabs)) or "No tabs."
 
         def act(page: Page) -> str | None:
@@ -122,14 +165,14 @@ def navigation_tools(
                 return "Opened a new tab."
             i = a.get("tab")
             if not isinstance(i, int) or not 0 <= i < len(pages):
-                raise ToolFailed(f"Error: there is no tab {i}. Use action list.")
+                raise ToolFailed(f"Error: there is no tab {i}. Use action list.", kind="NOT_FOUND")
             if action == "switch":
                 b.session.select(pages[i])
                 return f"Switched to tab {i}."
             if action == "close":
                 pages[i].close()
                 return f"Closed tab {i}."
-            raise ToolFailed("Error: action is list, switch, close or new.")
+            raise ToolFailed("Error: action is list, switch, close or new.", kind="INVALID_ARGS")
 
         return b.run(act, diff=action != "switch")
 
@@ -137,7 +180,9 @@ def navigation_tools(
         text, seconds = a.get("text"), a.get("seconds")
 
         def act(page: Page) -> None:
-            if text:
+            if text and b.veil.on:
+                _wait_for_shown(b, page, str(text))
+            elif text:
                 page.get_by_text(str(text)).first.wait_for(timeout=MAX_WAIT_S * 1000)
             else:
                 time.sleep(min(max(float(seconds or 1), 0), MAX_WAIT_S))

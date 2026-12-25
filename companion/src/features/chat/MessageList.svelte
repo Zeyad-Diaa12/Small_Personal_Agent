@@ -11,12 +11,17 @@
   import RichText from "../../ui/RichText.svelte";
   import ApprovalCard from "./ApprovalCard.svelte";
   import LearningCard from "./LearningCard.svelte";
+  import SignInCard from "./SignInCard.svelte";
+  import { requestBefore, withoutSignInRepeats } from "./signInAgain";
   import WaitingCard from "./WaitingCard.svelte";
-  import { SUGGESTIONS, groupChatRows, speakerLabel, when } from "./format";
+  import { SUGGESTIONS, cutShort, groupChatRows, speakerLabel, when } from "./format";
   import TaskReport from "./TaskReport.svelte";
   import ToolSteps from "./ToolSteps.svelte";
 
-  let { onsuggest }: { onsuggest: (text: string) => void } = $props();
+  let {
+    onsuggest,
+    onrewrite,
+  }: { onsuggest: (text: string) => void; onrewrite: (text: string) => Promise<boolean> } = $props();
 
   let log: HTMLDivElement | undefined = $state();
   let awayFromBottom = $state(false);
@@ -55,7 +60,7 @@
 
   // Consecutive turn work (thinking notes, tool calls, commands, recalls) is grouped into
   // one collapsible dropdown above the final answer.
-  const rows = $derived(groupChatRows(core.chat));
+  const rows = $derived(groupChatRows(withoutSignInRepeats(core.chat)));
 
   // Manual "Save as skill" trigger on completed multi-step tasks (ADR-0048).
   let savingSkill = $state<Record<string, "working" | "done" | string>>({});
@@ -82,9 +87,13 @@
     }
   }
 
+  let lastTop = 0;
   function onScroll() {
     if (!log) return;
-    awayFromBottom = log.scrollHeight - log.scrollTop - log.clientHeight > 64;
+    // Only going up leaves the bottom: SPA's own scroll on its way down does not.
+    if (log.scrollHeight - log.scrollTop - log.clientHeight <= 64) awayFromBottom = false;
+    else if (log.scrollTop < lastTop) awayFromBottom = true;
+    lastTop = log.scrollTop;
   }
 
   function jumpToBottom() {
@@ -92,14 +101,17 @@
     awayFromBottom = false;
   }
 
+  /** Stays on the newest, unless the user has scrolled up to read. */
+  function keepBottom() {
+    if (!awayFromBottom) log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+  }
+
   $effect(() => {
     core.chat.length;
     core.approvals.length;
     core.waiting;
     core.busy;
-    tick().then(() => {
-      if (!awayFromBottom) log?.scrollTo({ top: log.scrollHeight, behavior: reduced ? "auto" : "smooth" });
-    });
+    tick().then(keepBottom);
   });
 </script>
 
@@ -165,6 +177,8 @@
                 Summarize this update
               </button>
             {/if}
+          {:else if item.plain}
+            <div class="outside-text" dir="auto">{item.text}</div>
           {:else}
             {@const parts = splitLeadingNotice(item.text)}
             {#if parts.notice}
@@ -177,7 +191,9 @@
               <RichText text={parts.body} />
             {/if}
           {/if}
-          {#if item.outcome === "unsure" && !alreadyExplainsUnsure(item.text)}
+          {#if cutShort(item)}
+            <p class="unsure-note"><Icon name="warn" size={11} /> Not finished. Say "continue" to go on.</p>
+          {:else if item.outcome === "unsure" && !alreadyExplainsUnsure(item.text)}
             <p class="unsure-note"><Icon name="warn" size={11} /> Could not confirm the final result — please check.</p>
           {/if}
         </div>
@@ -208,6 +224,9 @@
           <p class="mnote">{savingSkill[item.task_id]}</p>
         {/if}
       </div>
+    {:else if row.item.kind === "error" && row.item.end?.reconnect}
+      <SignInCard reconnect={row.item.end.reconnect} why={row.item.end.why}
+        message={requestBefore(core.chat, row.item)} {onrewrite} onresize={keepBottom} />
     {:else if row.item.kind === "error"}
       <div class="msg error" role="alert">
         <b>{row.item.text}</b>
@@ -277,7 +296,7 @@
     </div>
   {/if}
 </div>
-{#if awayFromBottom}
+{#if awayFromBottom && core.approvals.length === 0}
   <button type="button" class="jump" onclick={jumpToBottom} aria-label="Jump to latest message">
     <Icon name="chevron" size={11} /> Latest
   </button>
@@ -294,6 +313,10 @@
     background-image: radial-gradient(rgba(31, 42, 68, 0.06) 1px, transparent 1px); background-size: 12px 12px;
     /* The window turns selection off so the character can be dragged; the chat is text to copy. */
     user-select: text; cursor: auto;
+  }
+  /* Keep approval buttons flush with the bottom of the chat scrollport. */
+  .log :global(.approval .actions) {
+    bottom: -14px;
   }
   .jump {
     position: absolute; right: 14px; bottom: 10px; z-index: 6;

@@ -13,7 +13,8 @@
   runs is spelled out in the user's own message, the steps compile into a reflex: a command
   template plus parameterized steps. A new reflex is off until the user turns it on; matching
   and running it costs no tokens, and any mismatch or failed check hands the message to the
-  model.
+  model. A reflex belongs to the skill's files it was learned from and stays inside the skill's
+  list of tools (ADR-0079): after a change, three clean runs teach it again.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from spa_core.agent.verifier import verify_step
 from spa_core.policy import Decision
 from spa_core.shared.clock import utc_now
 from spa_core.storage.audit import AuditLog
-from spa_core.tools.base import NeedsUser, Tool, ToolFailed
+from spa_core.tools.base import NeedsUser, SignInEnded, Tool, ToolFailed
 from spa_core.tools.changes import Journal, recording
 
 # ---- slash commands --------------------------------------------------------------------------
@@ -85,6 +86,7 @@ class StepsOutcome:
     why: str = ""
     failed_step: int | None = None
     decision: str = ""  # "ask" or "deny" when the policy stopped it
+    sign_in: SignInEnded | None = None  # a service that only the user can let SPA back into
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -157,6 +159,8 @@ def run_steps(
         try:
             with recording(journal):
                 result = str(tool.run(args))
+        except SignInEnded as exc:
+            return StepsOutcome(False, ran, f"{tool.name} failed: {exc}", i, sign_in=exc)
         except (ToolFailed, NeedsUser, OSError, ValueError, RuntimeError) as exc:
             return StepsOutcome(False, ran, f"{tool.name} failed: {exc}", i)
         if on_step_done is not None:
@@ -182,20 +186,31 @@ LEARNING_INITIATORS = frozenset({"user", "summon"})
 MIN_LITERAL = 3  # a template made only of parameters would match anything
 
 
+# The skill as it is now: its files' digest and the tools its list leaves (None: it has no
+# list), or None when the skill is gone.
+SkillNow = Callable[[str], tuple[str, frozenset[str] | None] | None]
+
+
+def _unbound(skill: str) -> tuple[str, frozenset[str] | None]:
+    return "", None
+
+
 @dataclass(frozen=True)
 class Call:
     tool: str
     args: dict[str, Any]
     ok: bool
     verified: bool
+    digest: str = ""  # of the files use_skill loaded
 
 
 class CallRecorder:
     """Keeps the full arguments of the calls of the running task (step traces clip them)."""
 
-    def __init__(self) -> None:
+    def __init__(self, skill_now: SkillNow = _unbound) -> None:
         self._lock = threading.Lock()
         self._calls: list[Call] | None = None
+        self._skill_now = skill_now
 
     def start(self) -> None:
         with self._lock:
@@ -218,6 +233,10 @@ class CallRecorder:
         inner = tool.run
 
         def run(args: dict[str, Any]) -> str:
+            digest = ""
+            if tool.name == "use_skill":  # asked first, so that a change meanwhile counts
+                now = self._skill_now(str(args.get("name") or ""))
+                digest = now[0] if now else ""
             try:
                 result = inner(args)
             except Exception:
@@ -226,7 +245,7 @@ class CallRecorder:
             text = str(result)
             ok = not text.startswith("Error")
             verified = ok and verify_step(tool, args, text).ok
-            self._note(Call(tool.name, deepcopy(args), ok, verified))
+            self._note(Call(tool.name, deepcopy(args), ok, verified, digest))
             return result
 
         return replace(tool, run=run)
@@ -247,6 +266,8 @@ def compile_reflex(skill: str, runs: list[dict[str, Any]], min_runs: int = MIN_R
     """A reflex from the recorded runs of one skill, or None when they do not agree."""
     if not runs:
         return None
+    digest = runs[-1].get("digest", "")
+    runs = [r for r in runs if r.get("digest", "") == digest]  # only runs of the same files
     signature = [s["tool"] for s in runs[-1]["steps"]]
     same = [r for r in runs if [s["tool"] for s in r["steps"]] == signature]
     if len(same) < min_runs or not signature or len(signature) > MAX_REFLEX_STEPS:
@@ -288,6 +309,7 @@ def compile_reflex(skill: str, runs: list[dict[str, Any]], min_runs: int = MIN_R
         return None
     return {
         "skill": skill,
+        "digest": digest,
         "template": template,
         "params": sorted(params),
         "steps": steps,
@@ -334,14 +356,41 @@ class ReflexCompiler:
         enabled_skills: Callable[[], list[str]],
         audit: AuditLog,
         min_runs: int = MIN_RUNS,
+        skill_now: SkillNow = _unbound,
     ) -> None:
         self._path = path
         self._enabled_skills = enabled_skills
         self._audit = audit
         self._min_runs = min_runs
+        self._skill_now = skill_now
         self._lock = threading.Lock()
-        self.recorder = CallRecorder()
+        self.recorder = CallRecorder(skill_now)
         self._data = self._load()
+        self._bind_old()
+
+    def _bind_old(self) -> None:
+        """A reflex saved without a digest takes the skill's present one, once and for good."""
+        bound = False
+        for reflex in self._data["reflexes"].values():
+            old = isinstance(reflex, dict) and "digest" not in reflex
+            now = self._skill_now(str(reflex.get("skill"))) if old else None
+            if now and now[0]:
+                reflex["digest"], bound = now[0], True
+        if bound:
+            with contextlib.suppress(OSError):
+                self._save()
+
+    def _current(self, reflex: dict[str, Any]) -> bool:
+        """Whether the skill's files are still the ones the reflex was learned from, and its
+        list still leaves every step."""
+        now = self._skill_now(str(reflex.get("skill")))
+        if now is None:
+            return False
+        digest, allowed = now
+        steps = reflex.get("steps") or []
+        return reflex.get("digest", "") == digest and (
+            allowed is None or all(step.get("tool") in allowed for step in steps)
+        )
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -387,8 +436,16 @@ class ReflexCompiler:
             return None
         if any(not c.ok or not c.verified for c in steps):
             return None
+        loaded = {
+            c.digest
+            for c in calls
+            if c.tool == "use_skill" and c.ok and c.args.get("name") == skill
+        }
+        if len(loaded) > 1:  # the files changed while the task ran: what it followed is unclear
+            return None
         record = {
             "instruction": str(run.info.get("instruction", "")),
+            "digest": next(iter(loaded), ""),
             "steps": [{"tool": c.tool, "args": c.args} for c in steps],
         }
         with self._lock:
@@ -405,7 +462,8 @@ class ReflexCompiler:
                 self._data["reflexes"][skill] = compiled
                 new = compiled
             elif compiled is not None and old is not None:
-                old["runs"] = compiled["runs"]
+                # The same steps, perhaps learned from changed files: the user's switch stays.
+                old["runs"], old["digest"] = compiled["runs"], compiled["digest"]
             try:
                 self._save()
             except OSError:
@@ -418,7 +476,10 @@ class ReflexCompiler:
         on = set(self._enabled_skills())
         with self._lock:
             reflexes = deepcopy(list(self._data["reflexes"].values()))
-        return [{**r, "skill_enabled": r.get("skill") in on} for r in reflexes]
+        return [
+            {**r, "skill_enabled": r.get("skill") in on, "learning_again": not self._current(r)}
+            for r in reflexes
+        ]
 
     def set_enabled(self, skill: str, on: bool) -> dict[str, Any]:
         with self._lock:
@@ -440,7 +501,7 @@ class ReflexCompiler:
             if not reflex.get("enabled") or reflex.get("skill") not in on:
                 continue
             steps = fill(reflex, text)
-            if steps is not None:
+            if steps is not None and self._current(reflex):
                 return reflex, steps
         return None
 

@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Deciders:** project owner
 - **Related:** extends [ADR-0033](0033-hardware-aware-performance.md) (model sizing) and
-  [ADR-0058](0058-idle-standby-and-arbiter.md) (standby); [ADR-0003](0003-target-hardware-tiers.md)
+  [ADR-0058](0058-model-standby-and-inference-arbiter.md) (standby); [ADR-0003](0003-target-hardware-tiers.md)
   (8 GB computers are supported), [ADR-0020](0020-packaging-distribution.md) (installer)
 
 ## Context

@@ -14,26 +14,40 @@ _PS = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
 _UTF8 = "[Console]::InputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
 
 
-def _run(args: list[str], stdin: str | None = None) -> str:
+def _run(args: list[str], stdin: str | None = None, *, read: bool = False) -> str:
     try:
         done = subprocess.run(  # noqa: S603 - fixed commands, text passed on stdin
             args, input=stdin, capture_output=True, text=True, encoding="utf-8", timeout=15,
             creationflags=0x0800_0000 if sys.platform == "win32" else 0,
         )  # fmt: skip
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ToolFailed(f"Error: the clipboard is not available: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ToolFailed(
+            f"Error: the clipboard is not available: {exc}",
+            kind="EXTERNAL_RATE_OR_BLOCK",
+            retry="read" if read else "no",
+        ) from exc
+    except OSError as exc:
+        raise ToolFailed(
+            f"Error: the clipboard is not available: {exc}", kind="ENVIRONMENT_MISSING"
+        ) from exc
     if done.returncode != 0:
-        raise ToolFailed(f"Error: the clipboard is not available: {done.stderr.strip()[:200]}")
+        raise ToolFailed(
+            f"Error: the clipboard is not available: {done.stderr.strip()[:200]}",
+            kind="PERMISSION_OR_LOCKED",
+        )
     return done.stdout
 
 
 def _read(a: dict[str, Any]) -> str:
     if sys.platform == "win32":
-        text = _run([*_PS, _UTF8 + "Get-Clipboard -Raw"])
+        text = _run([*_PS, _UTF8 + "Get-Clipboard -Raw"], read=True)
     elif sys.platform == "darwin":
-        text = _run(["/usr/bin/pbpaste"])
+        text = _run(["/usr/bin/pbpaste"], read=True)
     else:
-        raise ToolFailed("Error: the clipboard tools work on Windows and macOS for now.")
+        raise ToolFailed(
+            "Error: the clipboard tools work on Windows and macOS for now.",
+            kind="ENVIRONMENT_MISSING",
+        )
     text = text.removesuffix("\r\n").removesuffix("\n")
     if not text:
         return "(the clipboard has no text)"
@@ -52,7 +66,10 @@ def _write(a: dict[str, Any]) -> str:
     elif sys.platform == "darwin":
         _run(["/usr/bin/pbcopy"], stdin=text)
     else:
-        raise ToolFailed("Error: the clipboard tools work on Windows and macOS for now.")
+        raise ToolFailed(
+            "Error: the clipboard tools work on Windows and macOS for now.",
+            kind="ENVIRONMENT_MISSING",
+        )
     return f"Copied {len(text)} characters to the clipboard."
 
 

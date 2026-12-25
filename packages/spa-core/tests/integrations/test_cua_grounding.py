@@ -13,6 +13,8 @@ import pytest
 from spa_core.integrations import cua, private_windows, win32_ui, win32_uia
 from spa_core.integrations import cua_grounding as g
 from spa_core.integrations.cua import scene
+from spa_core.integrations.cua.schema import prepare
+from spa_core.integrations.cua_tools import OFFERS
 from spa_core.tools.base import Tool, ToolFailed
 from spa_model import ToolSpec
 
@@ -730,3 +732,13 @@ def test_a_search_falls_back_to_part_of_a_word() -> None:
     shown = scene.render(nodes, only)
     assert hits == 2 and "Toggle bold" in shown and "Footer" in shown
     assert 'ToolBar "Tools"' in shown  # what holds a match stays
+
+
+def test_a_missed_label_and_a_refused_step_say_what_kind() -> None:
+    with pytest.raises(ToolFailed) as missed:
+        g.resolve_label({}, "Title", g.PRESSED)
+    assert (missed.value.kind, missed.value.target) == ("NOT_FOUND", "Title")
+    with pytest.raises(ToolFailed) as refused:
+        steps = {"steps": [{"tool": "kill_app", "args": {}}]}
+        prepare("run_steps", steps, OFFERS["run_steps"], {"steps"})
+    assert refused.value.kind == "INVALID_ARGS"

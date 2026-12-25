@@ -33,7 +33,7 @@ working model and approve the displayed download. SPA verifies the files, instal
 llama.cpp runtime if needed and starts the model. **Use existing files** opens the local GGUF
 and llama-server fields. Setup can pause and resume downloads and reuse verified SPA-managed models. The walkthrough explains approvals and opens a first chat when the model is ready. Stop the agent from the tray, the chat, or the Stop everything key (**Ctrl+Alt+Shift+K** by default; change it in Settings › Shortcuts).
 
-The [Windows installer experiment](../experiments/2026-12-03-windows-installer/README.md)
+The [Windows release build](../packaging/windows/README.md)
 stages a frozen core, llama.cpp and WebView2 in a single NSIS setup executable. See the [Windows quick start](../docs/windows-quick-start.md) for the tester instructions.
 
 - **Window:** when the chat is closed, the window is only as big as the character, so it never

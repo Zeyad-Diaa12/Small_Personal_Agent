@@ -541,7 +541,7 @@ def test_a_whole_form_is_one_step_and_its_button_stays_a_step_of_its_own(
     fill = tools["browser_fill"]
     fields = {"Guest": "Alex Doe", "City": "oslo", "Room": "maple", "Quiet floor": "yes"}
     out = fill.run({"fields": fields})
-    assert "4 of 4" in out and "City: chose 'Oslo'" in out
+    assert "4 of 4" in out and "City: filled (chose 'Oslo')" in out
     assert "changed: [" in out and 'button "Reserve"\n' in out + "\n"
     assert "Reserved" not in out.split("Filled in", 1)[1]
     assert "Reserved Alex Doe Oslo Maple true" in tools["browser_click"].run(book)
@@ -561,17 +561,22 @@ def test_a_fill_stops_where_it_is_not_certain_and_says_what_is_done(kit, local_s
     with pytest.raises(ToolFailed) as stopped:
         fill.run({"fields": {"Guest": "Alex Doe", "City": "Os", "Room": "Maple"}})
     said = str(stopped.value)
-    assert "Stopped at 'City'" in said and "Osaka" in said and "Ostrava" in said
-    assert "do not repeat these:\n- Guest" in said and "Not tried yet: 'Room'" in said
-    assert value("room") == "None"
+    assert "- Guest: filled" in said
+    assert "- City: refused" in said and "Osaka" in said and "Ostrava" in said
+    assert "does not count" in said
+    assert "- Room: filled" in said and value("room") == "Maple"
+    assert "do not repeat these:\n- Guest" in said and "- Room" in said
     with pytest.raises(ToolFailed, match=r"does not offer 'Birch'\. It offers: None, Maple"):
         fill.run({"fields": {"Room": "Birch"}})
-    # A wrong name or a field for the user: nothing at all is typed.
-    with pytest.raises(ToolFailed, match="no field has this name"):
+    # A wrong name reports not found for that field while filling the others.
+    with pytest.raises(ToolFailed) as missing:
         fill.run({"fields": {"Guest": "Other", "Phone": "1"}})
+    assert "- Guest: filled" in str(missing.value)
+    assert "- Phone: not found" in str(missing.value)
+    # A field for the user: nothing at all is typed.
     with pytest.raises(NeedsUser, match="password"):
-        fill.run({"fields": {"Guest": "Other", "Password": "x"}})
-    assert value("guest") == "Alex Doe"
+        fill.run({"fields": {"Guest": "Alex Doe", "Password": "x"}})
+    assert value("guest") == "Other"
 
 
 @pytest.mark.browser

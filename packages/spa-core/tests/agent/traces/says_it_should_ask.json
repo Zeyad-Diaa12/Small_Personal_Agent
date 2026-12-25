@@ -1,0 +1,583 @@
+[
+ {
+  "state": "idle"
+ },
+ {
+  "audit": "instruction",
+  "task_id": "t1",
+  "text": "look through all the pages"
+ },
+ {
+  "state": "listening"
+ },
+ {
+  "event": "instruction.received",
+  "task_id": "t1",
+  "text": "look through all the pages"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 1
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 0,
+  "messages": [
+   {
+    "role": "system",
+    "text": "You are SPA. Folders: none."
+   },
+   {
+    "role": "user",
+    "text": "look through all the pages"
+   }
+  ],
+  "tools": [
+   "look",
+   "ask_user"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 194,
+  "window": 16384,
+  "point": 9052,
+  "estimated": false
+ },
+ {
+  "event": "agent.message",
+  "task_id": "t1",
+  "text": "I should ask the user.",
+  "intermediate": true
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 1
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 1
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "page": 1
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Page 1.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Page 1.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 2
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 2
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "page": 2
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Page 2.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Page 2.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 2
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 2,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "I should ask the user.",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "page": 1
+      },
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "page": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Page 1.",
+      "",
+      "[To ask the user something, call ask_user with the question; nothing else asks them.]"
+     ]
+    },
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Page 2.",
+    "answers": "call_<id 2>"
+   }
+  ],
+  "tools": [
+   "look",
+   "ask_user"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 257,
+  "window": 16384,
+  "point": 9052,
+  "estimated": false
+ },
+ {
+  "event": "agent.message",
+  "task_id": "t1",
+  "text": "I should ask the user.",
+  "intermediate": true
+ },
+ {
+  "audit": "tool_check",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 3
+  },
+  "decision": "allow",
+  "risk": "read_only",
+  "reason": "read-only",
+  "rule": "decide_manual_mode"
+ },
+ {
+  "state": "tool_use"
+ },
+ {
+  "event": "tool.started",
+  "task_id": "t1",
+  "tool": "look",
+  "arguments": {
+   "page": 3
+  },
+  "risk": "read_only",
+  "companion_state": "tool_use",
+  "source": "builtin"
+ },
+ {
+  "ran": "look",
+  "arguments": {
+   "page": 3
+  },
+  "seen_by_the_model": null
+ },
+ {
+  "audit": "tool_result",
+  "task_id": "t1",
+  "tool": "look",
+  "ok": true,
+  "approved_by": "policy",
+  "duration_ms": "<ms>",
+  "result": "Page 3.",
+  "verified": true,
+  "images": 0
+ },
+ {
+  "event": "tool.finished",
+  "task_id": "t1",
+  "tool": "look",
+  "preview": "Page 3.",
+  "duration_ms": "<ms>",
+  "companion_state": "tool_use"
+ },
+ {
+  "state": "thinking"
+ },
+ {
+  "event": "agent.thinking",
+  "task_id": "t1",
+  "step": 3
+ },
+ {
+  "model": "scripted",
+  "same_as_last_request": 5,
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "I should ask the user.",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "look",
+      "arguments": {
+       "page": 3
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 3.",
+    "answers": "call_<id 3>"
+   }
+  ],
+  "tools": [
+   "look",
+   "ask_user"
+  ],
+  "settings": {
+   "max_tokens": 1024,
+   "temperature": 0.2,
+   "seed": null,
+   "thinking": null,
+   "reasoning_budget": null
+  }
+ },
+ {
+  "event": "context.usage",
+  "tokens": 280,
+  "window": 16384,
+  "point": 9052,
+  "estimated": false
+ },
+ {
+  "saved": "chat",
+  "messages": [
+   {
+    "role": "user",
+    "text": "look through all the pages"
+   },
+   {
+    "role": "assistant",
+    "text": "I should ask the user.",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "page": 1
+      },
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "page": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Page 1.",
+      "",
+      "[To ask the user something, call ask_user with the question; nothing else asks them.]"
+     ]
+    },
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Page 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I should ask the user.",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "look",
+      "arguments": {
+       "page": 3
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 3.",
+    "answers": "call_<id 3>"
+   },
+   {
+    "role": "assistant",
+    "text": "All read."
+   }
+  ]
+ },
+ {
+  "audit": "task_completed",
+  "task_id": "t1",
+  "answer": "All read."
+ },
+ {
+  "event": "task.completed",
+  "task_id": "t1",
+  "answer": "All read.",
+  "saveable": true,
+  "outcome": "done",
+  "end": {
+   "kind": "done",
+   "why": ""
+  }
+ },
+ {
+  "state": "idle"
+ },
+ {
+  "event": "session.idle"
+ },
+ {
+  "finished": "t1",
+  "steps_taken": 3,
+  "completed": true,
+  "cancelled": false,
+  "asked": false,
+  "doubted": false,
+  "answer": "All read.",
+  "tainted_at_end": false,
+  "recalled_lessons": [],
+  "discovery_request": "",
+  "steps": [
+   {
+    "tool": "look",
+    "args_preview": "page=1",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "page=2",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   },
+   {
+    "tool": "look",
+    "args_preview": "page=3",
+    "ok": true,
+    "duration_ms": "<ms>",
+    "error_category": "",
+    "error_signature": "",
+    "error_preview": "",
+    "verified": true,
+    "applied_fix_id": null,
+    "rung": 0,
+    "effort_reason": "",
+    "think_tokens": 0,
+    "uncertain_effect": false,
+    "commit": false,
+    "discovery": false,
+    "may_have_sent": false,
+    "entered": 0
+   }
+  ]
+ },
+ {
+  "end": "chat",
+  "history": [
+   {
+    "role": "user",
+    "text": "look through all the pages"
+   },
+   {
+    "role": "assistant",
+    "text": "I should ask the user.",
+    "calls": [
+     {
+      "id": "call_<id 1>",
+      "tool": "look",
+      "arguments": {
+       "page": 1
+      },
+      "raw": null
+     },
+     {
+      "id": "call_<id 2>",
+      "tool": "look",
+      "arguments": {
+       "page": 2
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": {
+     "lines": [
+      "Page 1.",
+      "",
+      "[To ask the user something, call ask_user with the question; nothing else asks them.]"
+     ]
+    },
+    "answers": "call_<id 1>"
+   },
+   {
+    "role": "tool",
+    "text": "Page 2.",
+    "answers": "call_<id 2>"
+   },
+   {
+    "role": "assistant",
+    "text": "I should ask the user.",
+    "calls": [
+     {
+      "id": "call_<id 3>",
+      "tool": "look",
+      "arguments": {
+       "page": 3
+      },
+      "raw": null
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "text": "Page 3.",
+    "answers": "call_<id 3>"
+   },
+   {
+    "role": "assistant",
+    "text": "All read."
+   }
+  ],
+  "tainted": false,
+  "private": false,
+  "read_text": false,
+  "skills_used": [],
+  "waits_for_an_answer_to": null,
+  "keeps_the_selection": false
+ }
+]

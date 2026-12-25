@@ -11,6 +11,7 @@ import pytest
 from spa_core.agent.reflex import Step
 from spa_core.agent.state import SessionState
 from spa_core.app import Application
+from spa_core.tools.base import SignInEnded, ToolText, object_schema, tool
 from spa_model import ModelResponse
 
 
@@ -139,3 +140,41 @@ def test_a_reflex_marks_the_file_it_read(app, monkeypatch, tmp_path: Path) -> No
     app.fast_path("do the demo", None)
     assert app.submitted == ["do the demo"]  # the copy would ask, so the model takes over
     assert not (tmp_path / "ok" / "kept" / "b.txt").exists()
+
+
+def test_a_reflex_says_how_it_ended(app, monkeypatch, tmp_path: Path) -> None:
+    read, copy = _read_then_copy(tmp_path)
+    for steps, kind in (((read,), "done"), ((read, copy), "error")):
+        _reflex(app, monkeypatch, *steps)
+        app.fast_path("do the demo", None)
+        last = app.chats._store.events(app.chats.active)[-1]
+        assert last["params"]["end"]["kind"] == kind
+
+
+def test_a_reflex_that_meets_an_ended_sign_in_stops_without_the_model(app, monkeypatch) -> None:
+    posted: list[str] = []
+
+    def post(args: dict[str, Any]) -> str:
+        posted.append(args["text"])
+        if args["text"] == "two":
+            raise SignInEnded("s-1", "Hub")
+        return ToolText("posted", confirmed=True)
+
+    schema = object_schema(["text"], text={"type": "string"})
+    posts = tool(
+        "hub__post", "Posts.", schema, risk="sensitive", side_effects=("external",), run=post
+    )
+    fell_back: list[str] = []
+    monkeypatch.setattr(app.tools, "enabled", lambda: [posts])
+    monkeypatch.setattr(app.reflexes, "fell_back", fell_back.append)
+    _reflex(app, monkeypatch, *(Step("hub__post", {"text": t}) for t in ("one", "two", "three")))
+    app.fast_path("do the demo", None)
+    assert posted == ["one", "two"] and app.submitted == [] and fell_back == []
+    events = app.chats._store.events(app.chats.active)
+    said, ended = events[-2]["params"], events[-1]
+    assert said["text"] == (
+        "SPA stopped before finishing. The sign-in to Hub has ended. Done: hub__post."
+    )
+    assert ended["method"] == "task.failed"
+    assert ended["params"]["end"]["kind"] == "auth_expired"
+    assert ended["params"]["end"]["reconnect"] == {"server_id": "s-1", "name": "Hub"}

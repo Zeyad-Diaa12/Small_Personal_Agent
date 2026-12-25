@@ -22,6 +22,7 @@ NO_SIGN = (
     "SPA saw no sign that anything was sent, submitted, paid or ordered in this task, so check "
     "before relying on this answer or doing it again."
 )
+MAY_HAVE = "May have happened, so check before doing it again: browser_click."
 UNCONFIRMED = "SPA could not confirm that this was sent. Check before doing it again."
 CLICK_MANUAL = [("browser_open", "ask"), ("browser_click", "ask")]
 CLICK_AUTO = [("browser_open", "allow"), ("browser_click", "allow")]
@@ -142,7 +143,7 @@ def test_a_press_that_posts_nothing_leaves_the_claim_to_be_checked(
     [
         ("Note it", "", 3),
         # Nothing on the page changed, so the model is told to read it, not to act (ADR-0070).
-        ("Log it", judge.unsure(ASKED), 4),
+        ("Log it", f"{judge.unsure(ASKED)}\n\n{MAY_HAVE}", 4),
     ],
 )
 def test_a_script_post_may_have_sent_so_the_claim_is_not_sent_back(
