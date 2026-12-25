@@ -200,6 +200,9 @@ class BrowserRunner:
         # Knows the user's saved details and hides them (ADR-0077).
         self.veil = veil or Veil(lambda: WebProfile({}, {}, ""))
         self.vision: Callable[[], bool] = lambda: False
+        # What SPA itself says above a page: that saved details fit its fields.
+        self.offer: Callable[..., str] = lambda view, whole: ""
+        self.offered = ""
         self.views: dict[int, PageView] = {}
         self.current: PageView | None = None
         self.notes: list[str] = []
@@ -579,7 +582,13 @@ class BrowserRunner:
         notes, self.notes = self.notes, []
         body = "\n".join([*(x for x in [said] if x), *notes, shown])
         url = redact(view.url)
-        return f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shield(body)}\n</web_page>'
+        self.offered = self.offer(view, whole=not diff)
+        out = f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shield(body)}\n</web_page>'
+        return self.with_offer(out)
+
+    def with_offer(self, out: str) -> str:
+        """``out`` with SPA's own line about the page first: a long page is cut at its end."""
+        return f"{self.offered}\n{out}" if self.offered else out
 
     @staticmethod
     def _settle(page: Page, *, new_page: bool = False) -> None:

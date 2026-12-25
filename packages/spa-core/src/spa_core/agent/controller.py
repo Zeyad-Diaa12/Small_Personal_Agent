@@ -261,6 +261,12 @@ class Agent:
     def read_text(self) -> bool:
         return self._session.read_text
 
+    def may_ask_for(self, tool: str) -> bool:
+        """Whether the running task may use a tool that always asks: the skills it loaded leave
+        it, and somebody is there to answer."""
+        run = self._active_run
+        return run is None or (run.initiator != "watch" and run.may_use(tool))
+
     # ---- commands -------------------------------------------------------------------------
     def submit(
         self,

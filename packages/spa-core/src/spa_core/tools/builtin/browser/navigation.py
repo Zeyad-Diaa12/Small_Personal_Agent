@@ -124,7 +124,7 @@ def navigation_tools(
                 )
                 shown = shield(head + reader.format_view(b.current))
             url = redact(b.current.url)
-            out = f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>'
+            out = b.with_offer(f'<web_page url="{url}">\n{NOT_INSTRUCTIONS}\n{shown}\n</web_page>')
             if explicit or len(found.elements) != 1:
                 return visual_read(b, out, [e.n for e in found.elements])
             return out

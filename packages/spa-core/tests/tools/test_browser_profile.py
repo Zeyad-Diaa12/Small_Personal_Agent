@@ -82,11 +82,12 @@ class Desk:
         self.downloads: list[dict[str, Any]] = []
         self.filled: list[dict[str, Any]] = []
         self.said: list[str] = []
-        self.folder, self.allowed = folder, [str(folder)]
+        self.folder, self.allowed, self.may_fill = folder, [str(folder)], True
         self.now = browser_tools_now(
             session, list, lambda: self.allowed, self.store, veil=self.veil,
             vision=lambda: True, downloads=lambda: folder,
             on_download=self.downloads.append, on_fill=self.filled.append,
+            may_fill=lambda: self.may_fill,
         )  # fmt: skip
 
     def begin(self) -> None:
@@ -96,7 +97,7 @@ class Desk:
         self.veil.__init__(self.store.get)  # type: ignore[misc]
         for kept in (self.downloads, self.filled, self.said):
             kept.clear()
-        self.allowed = [str(self.folder)]
+        self.allowed, self.may_fill = [str(self.folder)], True
         self.session.task_running = False  # a new task: what the page said before is gone
 
     def tool(self, name: str) -> Tool:
@@ -194,6 +195,60 @@ TWELVE = "".join(
     "<option value=DE>Germany</option><option value=EG>Egypt</option></select></label></p>"
     "<button onclick=\"document.title='sent'\">Send</button>"
 )
+
+
+# ---- saying that details fit -------------------------------------------------------------------
+FITS = "they fit empty fields on this page: "
+
+
+def _offer(out: str) -> str:
+    """The details SPA says fit, from its line above the page; "" without one."""
+    line = next((x for x in out.splitlines() if FITS in x), "")
+    assert not line or out.index(line) < out.index("<")  # above the page, never inside it
+    return line.partition(FITS)[2].partition(".")[0]
+
+
+def test_a_page_with_fitting_fields_says_so_first(desk: Desk) -> None:
+    page = desk.open(
+        "<label>Email <input id=e></label><label>City <input id=c value=Elsewhere></label>"
+        "<label>Address line 2 <input></label><label>Shoe size <input></label>"
+        "<label>Dietary needs <input></label><label>Confirm email <input></label>"
+    )
+    assert _offer(page) == "email"  # not what is held, not saved, unsure or an own answer
+    assert "call browser_fill_profile" in page
+    assert _offer(desk.do("browser_read")) == "email"
+    assert _offer(desk.do("browser_read", query="City")) == "email"
+    desk.quiet()
+
+
+def test_the_line_comes_again_only_for_new_fields(desk: Desk) -> None:
+    page = desk.open(
+        "<label>Email <input id=e></label><label>Note <input id=note></label>"
+        "<button onclick=\"more.innerHTML='<label>City <input id=c></label>'\">More</button>"
+        "<div id=more></div>"
+    )
+    assert _offer(page) == "email"
+    assert not _offer(desk.do("browser_type", n=_n(page, "Note"), text="hello"))
+    more = re.search(r'\[(\d+)\] button "More"', page)
+    assert more and _offer(desk.do("browser_click", n=int(more[1]))) == "email, city"
+    filled = desk.do("browser_fill_profile")
+    assert desk.held("#c") == "Riverton" and not _offer(filled)
+    assert not _offer(desk.do("browser_read"))  # nothing is empty any more
+    desk.quiet()
+
+
+def test_nothing_is_offered_that_would_not_be_filled(desk: Desk) -> None:
+    form = "<label>Email <input type=email></label>"
+    assert not _offer(desk.open("<p>Only text</p>"))
+    assert not _offer(desk.open('<input aria-label="Email" style="opacity:0"><button>Go</button>'))
+    assert not _offer(desk.open("<label>Password <input type=password></label>"))
+    desk.may_fill = False  # the tool is off, or nobody is there to ask
+    assert not _offer(desk.open(form))
+    desk.may_fill = True
+    assert _offer(desk.open(form)) == "email"
+    desk.store.clear()
+    desk.store.save({}, ANSWERS)
+    assert not _offer(desk.open(form))
 
 
 # ---- filling -----------------------------------------------------------------------------------

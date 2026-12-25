@@ -13,7 +13,7 @@ from spa_core.tools.base import Tool
 from spa_core.tools.builtin.browser.covering import covered_tool
 from spa_core.tools.builtin.browser.interaction import interaction_tools
 from spa_core.tools.builtin.browser.navigation import navigation_tools
-from spa_core.tools.builtin.browser.profile import Plan, profile_tool
+from spa_core.tools.builtin.browser.profile import Offer, Plan, profile_tool
 from spa_core.tools.builtin.browser.profile_fill import fill_plan
 from spa_core.tools.builtin.browser.runner import SETTLE_MS as SETTLE_MS
 from spa_core.tools.builtin.browser.runner import BrowserRunner
@@ -49,11 +49,14 @@ def browser_tools_now(
     downloads: Callable[[], Path] = lambda: Path.home() / "Downloads",
     on_download: Callable[[dict[str, Any]], object] = lambda entry: None,
     spa_browser: Callable[[], str | None] = lambda: None,
+    may_fill: Callable[[], bool] = lambda: True,
 ) -> Callable[[], list[Tool]]:
     """The same suite as it is at each moment: with ``browser_fill_profile`` while the user has
-    saved details (ADR-0077)."""
+    saved details (ADR-0077). ``may_fill``: whether the running task may use that tool, so a page
+    never points to a tool that would be refused."""
     runner = BrowserRunner(session, user_sites, allowed_folders, downloads, on_download, veil)
     runner.vision = vision
+    runner.offer = Offer(profile, may_fill)
     always = _suite(runner, spa_browser)
     made: dict[str, list[Tool]] = {}  # by the profile's revision: its names are in the tool
 

@@ -305,6 +305,37 @@ def short_label(el: Element) -> str:
     return label if len(label) <= LABEL_CHARS else label[: LABEL_CHARS - 1] + "…"
 
 
+# ---- telling the model -------------------------------------------------------------------------
+class Offer:
+    """The line above a page that says saved details fit its empty fields. A small model that only
+    sees the tool in its list asks the user for what SPA already has (measured 2026-12-25). It
+    holds names only and nothing the page wrote."""
+
+    def __init__(self, store: WebProfileStore, may_fill: Callable[[], bool]) -> None:
+        self._store = store
+        self._may_fill = may_fill
+        self._told: tuple[str, frozenset[str]] = ("", frozenset())  # the page load, its fields
+
+    def __call__(self, view: PageView, *, whole: bool) -> str:
+        """For a page read as a ``whole``, or when an action brought fields not told before."""
+        now = self._store.get()
+        if not now.details or not self._may_fill() or not exact_address(view.url):
+            return ""
+        fill = make_plan(view, now, []).fill
+        epoch, told = self._told
+        told = told if epoch == view.epoch else frozenset()
+        new = {slot.token for slot in fill} - told
+        self._told = (view.epoch, told | new)
+        if not fill or not (whole or new):
+            return ""
+        names = ", ".join(dict.fromkeys(slot.detail for slot in fill))
+        return (
+            "The user saved these details in SPA, and they fit empty fields on this page: "
+            f"{names}. If the task needs the user's own details, call {NAME}. Do not ask the user "
+            "for them."
+        )
+
+
 # ---- the tool ----------------------------------------------------------------------------------
 def grant_key(address: str, revision: str, detail: str) -> str:
     """What one yes covers for the rest of the task: this address, this version of the profile

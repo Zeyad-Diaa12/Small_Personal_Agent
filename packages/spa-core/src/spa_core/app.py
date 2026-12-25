@@ -142,6 +142,10 @@ class Application:
             on_fill=lambda entry: self.audit.write("profile_filled", **entry),
             vision=lambda: self.settings.for_agent().model.sees_images(),
             on_download=lambda entry: self.audit.write("browser_download", **entry),
+            may_fill=lambda: (
+                PROFILE_TOOL not in self.settings.disabled_tools
+                and self.agent.may_ask_for(PROFILE_TOOL)
+            ),
             spa_browser=lambda: (
                 installed.KINDS.get(self.settings.browser, installed.KINDS["edge"]).id
             ),

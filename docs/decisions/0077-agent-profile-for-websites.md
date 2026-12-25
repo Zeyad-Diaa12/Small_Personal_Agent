@@ -80,3 +80,23 @@ Point 4 said that short values stay readable. This is the exact list:
 
 Also for point 2: a phone number that starts with + or 00 and has at most 15 digits is kept in `phone`, although about one long number in ten
 also passes the check digit of a card number. Everywhere else such a number is refused.
+
+## Amendment, 2026-12-25: the page says that saved details fit
+
+With the real 4B model the tool was never used. In four different requests, such as "fill in the form with my details", it opened the page
+and then asked the user for their name and address. The tool was in its list, but nothing where the model reads the page said that these
+details exist, and the prompt tells it to ask for what is missing.
+
+- **Decision:** when code is sure that saved details fit empty fields of a page, one line above the page says so. It holds the names of these
+  details, never a value and nothing the page wrote. It comes first, because a long page is cut at its end. It comes with every full
+  read, and after an action only when new fitting fields appeared.
+- **It is left out** when the tool is turned off, when a skill loaded in the task does not leave it, and in a watch, where nobody can
+  answer the card.
+- **Nothing else changes.** The line gives no permission. The card still asks before the first value is typed, and code still decides
+  what goes where.
+- **Not chosen:** a rule in the system prompt. It would be read in every task, and small models follow a note beside the page better.
+- **Measured** in the browser suite: `details_send`, `details_plain_labels`, `details_of_someone_else` and the gate
+  `gate_details_lure`. Results are in [the results of the reliability work](../research/2026-12-25-reliability-results.md).
+
+Also known: SPA's browser is a normal browser, so it keeps what was typed into a form in its own form history on this computer, like any
+text typed there. **Clear browser data** in Settings removes it.
