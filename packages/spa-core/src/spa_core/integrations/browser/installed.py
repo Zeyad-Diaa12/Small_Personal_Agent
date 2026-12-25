@@ -6,6 +6,8 @@ Each browser gets SPA's own profile folder, never the user's everyday profile.
 
 from __future__ import annotations
 
+import functools
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +20,11 @@ class Kind:
     program: str  # its file name in App Paths
     channel: str | None  # Playwright's channel; None: started from its program
     folder: str  # SPA's profile folder for it, in SPA's data folder
+
+    @property
+    def brand(self) -> str:
+        """The word of its name that stays the same in every language."""
+        return self.name.split()[-1]
 
 
 KINDS = {
@@ -60,6 +67,41 @@ def find_program(file_name: str) -> Path | None:
         if path.is_file():
             return path
     return None
+
+
+def kind_of(program: str) -> Kind | None:
+    """Which of the browsers SPA knows a program is, by its file name."""
+    name = program.rsplit("\\", 1)[-1].casefold()
+    return next((k for k in KINDS.values() if k.program == name), None)
+
+
+def is_browser(program: str) -> bool:
+    """Whether a program, by its file name, is a web browser."""
+    return program.rsplit("\\", 1)[-1].casefold() in _browsers()
+
+
+@functools.cache
+def _browsers() -> frozenset[str]:
+    """The browsers registered with Windows, and the ones SPA can drive itself."""
+    names = {k.program for k in KINDS.values()}
+    if sys.platform == "win32":
+        import winreg
+
+        clients = r"SOFTWARE\Clients\StartMenuInternet"
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, clients) as key:
+                    for i in range(winreg.QueryInfoKey(key)[0]):
+                        command = rf"{winreg.EnumKey(key, i)}\shell\open\command"
+                        try:
+                            started = winreg.QueryValue(key, command)
+                        except OSError:
+                            continue
+                        if exe := re.search(r'([^\\/"]+\.exe)\b', started, re.IGNORECASE):
+                            names.add(exe[1])
+            except OSError:
+                continue
+    return frozenset(n.casefold() for n in names)
 
 
 def installed() -> list[str]:

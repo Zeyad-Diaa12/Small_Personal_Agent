@@ -263,7 +263,7 @@
     <div class="field">
       <div class="lbl">
         <b>See the screen</b>
-        <small>{sight.on ? "On." : "Off."} When reading a window as text is not enough, the model can look at a screenshot. It stays in memory for one step and is never saved. Needs about {sight.extra_gb.toFixed(1)} GB more memory{sight.fits === false ? ", which may not fit this computer" : ""}.</small>
+        <small>{sight.on ? "On." : "Off."} When reading a window as text is not enough, the model can look at a screenshot. You can open what it saw in the step. Screenshots are never saved: they stay in memory until SPA closes. Needs about {sight.extra_gb.toFixed(1)} GB more memory{sight.fits === false ? ", which may not fit this computer" : ""}.</small>
       </div>
       {#if projector}
         <div class="bar" role="progressbar" aria-label="Downloading the vision file" aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct(projector)}>

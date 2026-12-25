@@ -149,3 +149,6 @@ model saw. See [ADR-0035](0035-grounded-computer-use.md).
 cursor overlay glided to where it guessed a control was, while the input went to the control
 itself through UI Automation; on another PC it stopped short of what was clicked, which looked
 like missed clicks. The companion already shows what SPA does (ADR-0021).
+
+**Note (2026-12-25, ADR-0081):** the driver captures the main display only. With more than one display SPA
+takes the pictures itself, and it adds the open tabs to the driver's window lists and reads.

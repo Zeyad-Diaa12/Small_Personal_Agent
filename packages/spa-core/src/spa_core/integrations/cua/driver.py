@@ -18,8 +18,15 @@ from typing import Any
 from spa_model import Image, ToolSpec
 
 from spa_core.config import McpServerSettings
+from spa_core.integrations import (
+    browser_tabs,
+    displays,
+    local_apps,
+    private_windows,
+    win32_ui,
+    win32_uia,
+)
 from spa_core.integrations import cua_grounding as grounding
-from spa_core.integrations import local_apps, private_windows, win32_ui, win32_uia
 from spa_core.integrations.cua import (
     diffing,
     filling,
@@ -197,7 +204,12 @@ class CuaDriver:
         schema = tool.spec.input_schema
         driver_props = set(schema.get("properties") or {})
         uses_token = "element_token" in driver_props
-        inner = self.browser.raw(remote, tool.run) if self.browser else tool.run
+        direct = tool.run
+        if remote == "get_desktop_state":  # the driver sees the main display only (ADR-0081)
+            direct = displays.look_at_all(direct, MAX_IMAGE_SIDE)
+        if remote == "get_screen_size":
+            direct = displays.sizes_of_all(direct)
+        inner = self.browser.raw(remote, direct) if self.browser else direct
         if remote == "get_window_state":
             self._read = inner
             self._read_props = driver_props
@@ -237,6 +249,11 @@ class CuaDriver:
             }
             props = spec_schema["properties"]
             spec_schema["properties"] = {k: props[k] for k in keep if k in props}
+        if remote == "get_desktop_state":
+            spec_schema["properties"]["display"] = {
+                "type": "integer",
+                "description": ARG_DOCS["display"],
+            }
         if remote in WINDOW_TOOLS:
             spec_schema["required"] = [
                 r for r in spec_schema["required"] if r not in ("pid", "window_id")
@@ -427,6 +444,8 @@ class CuaDriver:
                 f"SPA does not read or control this: {reason}.", kind="PERMISSION_OR_LOCKED"
             )
         if remote == "get_desktop_state" and not self.vision():
+            if known := displays.in_words():
+                return ToolText(clip(redact_text(known)))
             raise ToolFailed(
                 "This model cannot see images, so it cannot see the screen. Tell the user, "
                 "and offer to list the open windows (computer__list_windows) or read one "
@@ -634,6 +653,8 @@ class CuaDriver:
             out = windows_named(args["app"], json.loads(inner({})).get("text") or "") or out
         if remote in ("list_windows", "list_apps", "get_accessibility_tree"):
             out = private_windows.hide_private_lines(out)
+        if remote == "list_windows":
+            out = browser_tabs.with_tabs(out)
         out = redact_text(out)
         if remote != "get_window_state":
             out = clip(out)
@@ -891,7 +912,9 @@ class CuaDriver:
         elif not total:
             said = "SPA could read nothing in this window."
         else:
-            said = scene.render(view.nodes)
+            window = self.last[1] if self.last else 0
+            known = private_windows.known_browser(window) is not None
+            said = scene.render(view.nodes, tabs=known)
             if total > 24 and (summary := scene.form_summary(view.nodes)):
                 said = summary + "\n" + said
             first = said[:MAX_RESULT_CHARS]

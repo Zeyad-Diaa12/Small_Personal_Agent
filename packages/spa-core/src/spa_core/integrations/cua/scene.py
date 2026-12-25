@@ -27,6 +27,7 @@ from spa_core.integrations.cua_grounding import (
     fields,
     listed,
     quote,
+    tab_name,
 )
 from spa_core.shared import page_signals
 from spa_core.shared.text import fuzzy_score
@@ -45,6 +46,7 @@ MAX_VALUE = 160
 # More neighbours of one kind than this are one line: a toolbar or a long list would otherwise
 # push the form the user wants out of the model's sight.
 MAX_ALIKE, SHOWN_ALIKE = 10, 4
+MAX_TABS, MAX_TAB_NAME = 20, 48  # open tabs named in one read, and letters of each
 # Where a dialog's contents end: the driver leaves out boxes without a name, so a control after
 # a dialog looked like part of it (2026-12-14). Never printed, never pressed.
 END = "(end)"
@@ -581,10 +583,11 @@ def describe(n: Row) -> str:
     return head
 
 
-def render(nodes: list[Row], only: set[int] | None = None) -> str:
+def render(nodes: list[Row], only: set[int] | None = None, tabs: bool = True) -> str:
     """The window for the model: what is in the open dialog, else what is in the page, then the
     frame. Long runs of the same kind are one line with a count; a field, a disabled button or
-    plain text is never folded away. ``only``: positions to print, for a search."""
+    plain text is never folded away. ``only``: positions to print, for a search. ``tabs``: whether
+    to name a browser's open tabs."""
     up = parents(nodes)
     hidden = {i for i, n in enumerate(nodes) if _in_frame(nodes, up, i)}
     top = dialog_at(nodes)
@@ -596,12 +599,34 @@ def render(nodes: list[Row], only: set[int] | None = None) -> str:
     if first:
         parts.append("\n".join(_lines(nodes, up, sorted(first))))
         parts.append("Behind the dialog (unavailable until it closes):")
+    # Before the page: a long page is cut, and what comes after it is lost.
+    if tabs:
+        parts.append(open_tabs([nodes[i] for i in sorted(hidden)]))
     parts.append("\n".join(_lines(nodes, up, page)))
     frame = [nodes[i] for i in sorted(hidden) if nodes[i].name and nodes[i].role == "Button"]
     if frame and any(n.enabled for n in frame):
         named = ", ".join(f"[{n.ref}] {quote(n.name, 40)}" for n in frame if n.enabled)
         parts.append(f"Window frame: {named}")
     return "\n".join(p for p in parts if p)
+
+
+def open_tabs(frame: list[Row]) -> str:
+    """The tabs around a page, on one line. A window's title names only the tab that shows,
+    so a page the user already had open was not found and opened again (2026-12-25)."""
+    tabs = [n for n in frame if n.role == "TabItem" and n.name and n.index >= 0]
+    if len(tabs) < 2:
+        return ""
+    # The one that shows always gets a place.
+    tabs.sort(key=lambda n: not n.selected)
+    shown = tabs[:MAX_TABS]
+    named = ", ".join(
+        f"[{n.ref}] {quote(tab_name(n.name), MAX_TAB_NAME)}"
+        + (" (showing now)" if n.selected else "")
+        for n in shown
+    )
+    left = len(tabs) - len(shown)
+    more = f", and {left} more (all work by name; a query finds one)" if left else ""
+    return f"Open tabs, click one to show it: {named}{more}"
 
 
 def _in_frame(nodes: list[Row], up: list[int | None], i: int) -> bool:

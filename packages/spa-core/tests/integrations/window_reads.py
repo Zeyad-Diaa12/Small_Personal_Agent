@@ -44,6 +44,10 @@ def parsed(tree: str) -> dict[str, Any]:
             node["value"] = value[1].replace('\\"', '"')
         if re.search(r"(?:^|\s)(?:is_)?password", attrs):
             node["is_password"] = True
+        if "selected=true" in attrs:
+            node["selected"] = True
+        if "web=true" in attrs:  # inside the page, not the browser's own frame
+            node["in_web_content"] = True
         elements.append(node)
     return {"elements": elements, "observations": boxes, "elements_complete": True}
 

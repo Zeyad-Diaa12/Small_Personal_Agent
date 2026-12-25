@@ -643,6 +643,16 @@ def test_silent_prefer_resolution_notes_other_same_name_controls() -> None:
     assert "Other controls with this name:" in note and '[45] Group "Inbox"' in note
 
 
+def test_the_name_of_a_page_that_is_showing_means_its_tab() -> None:
+    """A press on the page itself would land on whatever is in its middle."""
+    rows = {
+        3: g.Row(3, "TabItem", "Seed list - Memory usage - 17.3 MB", actions=("select",)),
+        9: g.Row(9, "Document", "Seed list", actions=("invoke",)),
+    }
+    assert g.resolve_label(rows, "Seed list", g.PRESSED)[0].index == 3
+    assert g.resolve_label(rows, "Seed list", g.TYPED)[0].index == 9
+
+
 def test_password_field_adds_sign_in_notice_and_non_password_does_not() -> None:
     pw_tree = (
         "window_id=2 pid=1 elements=2 snapshot_id=s00000001\n\n"

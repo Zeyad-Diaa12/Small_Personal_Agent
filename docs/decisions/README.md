@@ -85,6 +85,7 @@ One entry per decision, by topic. The ADR has the reasons and the details, and t
 - [ADR-0067](0067-using-the-real-mouse.md): one real click when a background press changed nothing, never repeating what pays, deletes or sends.
 - [ADR-0069](0069-windows-as-data-and-filling-forms.md): windows are read as data with control numbers that stay, whole forms are filled in one checked call (`computer__fill`, `browser_fill`) that never presses Enter or a button, web-based apps get real keys or a refusal, and UI Automation only finds, focuses, scrolls and tells where a web dialog ends.
 - [ADR-0071](0071-spas-own-pointer.md): SPA's own pixel-art pointer shows where it acts without ever moving the user's mouse. It is never focused, click-through and left out of screenshots, and "Use my mouse" is removed.
+- [ADR-0081](0081-seeing-the-whole-desktop.md): SPA sees every display, the windows not in sight and the open tabs of Chrome, Edge and Brave, stays out of their private windows in every language, and shows the user the pictures it looked at, kept in memory only.
 
 ### The browser and websites
 
@@ -216,5 +217,6 @@ The final base model (Q-002): Qwen3.5 and Gemma 4 are both kept as working model
 | [0078](0078-your-own-oauth-app-and-service-accounts.md) | Your own OAuth app and service accounts | Accepted |
 | [0079](0079-choosing-and-trusting-skills.md) | Choosing and trusting skills | Accepted |
 | [0080](0080-packaging-folder.md) | A folder for the release build | Accepted |
+| [0081](0081-seeing-the-whole-desktop.md) | Seeing the whole desktop, and showing the user what SPA saw | Accepted |
 
 Open, undecided topics: [open-questions.md](open-questions.md).

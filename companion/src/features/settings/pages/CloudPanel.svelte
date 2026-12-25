@@ -244,7 +244,7 @@
       <div class="field">
         <div class="lbl">
           <b>Send images</b>
-          <small>Off: screenshots never leave this computer, and the model reads windows as text. On: the model can look at screenshots too.</small>
+          <small>Off: screenshots never leave this computer, and the model reads windows as text. On: the model can look at screenshots too, of a window or of all your displays.</small>
         </div>
         <Switch on={!!s.cloud.images?.[p]} set={(v) => setImages(p, v)} label="Send images to {NAME[p]}" />
       </div>

@@ -132,7 +132,11 @@ def routes(settings: Settings) -> str:
     lines.append(
         f"- A site in a browser the user names{other}: open_url with the site's address and "
         "browser set to it, never launch_app"
-        + (", then work in its window with computer use." if settings.computer_use else ".")
+        + (
+            ", then work in its window. If it is open already, click its tab."
+            if settings.computer_use
+            else "."
+        )
         + " Never say you used a browser you did not use."
     )
     if settings.computer_use:
@@ -142,11 +146,12 @@ def routes(settings: Settings) -> str:
             "its buttons with computer__click."
         )
         lines.append(
-            "- What is on the screen: computer__get_desktop_state. Otherwise prefer the "
+            "- What is on the screen or another display: computer__get_desktop_state. "
+            "Say only what it shows. Otherwise prefer the "
             "window's text to a screenshot."
             if settings.model.sees_images()
-            else "- You cannot see images: asked what is on the screen, say so and offer to "
-            "read the open windows (computer__get_desktop_state explains)."
+            else "- You cannot see images: asked what is on the screen, say so, then what "
+            "computer__get_desktop_state names as open."
         )
     lines.append("- run_command only when no other tool can do it.")
     return "\n".join(lines)

@@ -12,6 +12,9 @@ from __future__ import annotations
 import re
 import sys
 
+from spa_core.integrations import win32_uia
+from spa_core.integrations.browser.installed import Kind, is_browser, kind_of
+
 # Executable names, lower case.
 PRIVATE_APPS = frozenset(
     {
@@ -35,6 +38,9 @@ PRIVATE_TITLES = re.compile(r"\b(InPrivate|Incognito|Private Browsing|Private wi
 _LIST_LINE = re.compile(r"^\s*-\s+(?P<exe>[^(\n]+?)\s+\(pid \d+\)")
 # The companion: its program (companion/src-tauri/Cargo.toml) and what its windows are called.
 _OWN_APP, _OWN_NAMES = "spa-companion", frozenset({"spa", "spa-companion"})
+# The driver's own mark at the end of a line, after the title.
+_LISTED_WINDOW = re.compile(r"\[window_id: (\d+)\](?: \[off-screen\])?\s*$")
+PRIVATE_BROWSING = "it is a private browsing window"
 OWN_WINDOW = "it is SPA's own window, which only the user controls"
 
 _STEMS = frozenset(name.removesuffix(".exe") for name in PRIVATE_APPS)
@@ -69,12 +75,63 @@ def is_private_target(name: str) -> bool:
     return is_private_name(text) or is_private_title(text) or any(b in text for b in _BRANDS)
 
 
+# What ends the browser's own part of a name; the user's profile follows it.
+_PROFILE = re.compile(r"\s[-\u2013\u2014]\s|[:,]\s")
+
+
+def names_a_private_mode(title: str, inside: str, brand: str = "") -> bool:
+    """Whether a browser says inside its window that it is private, as in "News - Brave
+    (Private)" for a window titled "News - Brave". Chrome and Brave leave it out of the title.
+    What counts is a bracket after the last mention of the browser, before a profile's name:
+    Chromium's own texts have it there in all 81 languages (2026-12-25). In Russian a profile
+    stands in brackets too, so SPA stays out of that window as well. ``brand``: how the browser
+    is called in every language, else the end of the title is taken for it."""
+    title, inside = (re.sub("[\u200b-\u200f]", "", t).strip() for t in (title, inside))
+    name = brand if brand and brand in inside else title.rsplit(" - ", 1)[-1]
+    if not name:
+        return False
+    _, named, rest = inside.rpartition(name)
+    said = _PROFILE.split(rest, maxsplit=1)[0]
+    return bool(named) and any(bracket in said for bracket in "(\uff08")
+
+
+# What each browser window said, by window and process: it never changes while it is open, and
+# asking takes about half a second.
+_ASKED: dict[tuple[int, int], bool] = {}
+
+
+def known_browser(window: int) -> Kind | None:
+    """The browser a window belongs to, if it is one whose private windows SPA can tell. SPA
+    names the tabs of these only (ADR-0081)."""
+    return kind_of(process_exe(window_owner_and_title(window)[0]) or "")
+
+
+def _private_browsing(window: int) -> str | None:
+    """Why a browser's window is off-limits, or None if it is not."""
+    pid, title = window_owner_and_title(window)
+    exe = process_exe(pid) or ""
+    if not title.strip() or not is_browser(exe):
+        return None  # a browser's menus and lists have no title; their window is asked
+    if (window, pid) not in _ASKED:
+        inside = win32_uia.inner_name(window)
+        brand = kind.brand if (kind := kind_of(exe)) else ""
+        if inside is None or (brand in title and brand not in inside):
+            return "its browser did not say whether it is a private window"
+        if len(_ASKED) >= 500:
+            _ASKED.clear()
+        _ASKED[window, pid] = names_a_private_mode(title, inside, brand)
+    return PRIVATE_BROWSING if _ASKED[window, pid] else None
+
+
 def hide_private_lines(text: str) -> str:
     """A window or app list without the lines for private programs and windows, or SPA's own."""
     kept = []
     for line in text.splitlines():
         m = _LIST_LINE.match(line)
         if m and (is_private_name(m["exe"]) or is_own_app(m["exe"]) or is_private_title(line)):
+            continue
+        window = _LISTED_WINDOW.search(line) if m else None
+        if window and _private_browsing(int(window[1])):
             continue
         kept.append(line)
     return "\n".join(kept)
@@ -163,7 +220,9 @@ def private_reason(pid: int | None, window_id: int | None) -> str | None:
     for window in window_family(int(window_id)) if window_id else ():
         owner, title = window_owner_and_title(window)
         if is_private_title(title):
-            return "it is a private browsing window"
+            return PRIVATE_BROWSING
+        if reason := _private_browsing(window):
+            return reason
         if owner:
             pids.add(owner)
     for exe in filter(None, (process_exe(int(p)) for p in pids)):

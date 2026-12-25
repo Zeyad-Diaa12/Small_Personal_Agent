@@ -85,8 +85,11 @@ cua-driver, comes with SPA, so there is nothing else to install.
 Good to know:
 
 - SPA reads windows as text. It looks at a screenshot only if you turn on vision under
-  **Settings → Model**, when it needs one or when an action changed nothing. It never saves
-  screenshots. A password field or an incomplete window read blocks automatic capture.
+  **Settings → Model**, when it needs one or when an action changed nothing. A password field or
+  an incomplete window read blocks automatic capture.
+- Ask what is on your screen and SPA looks at every connected display. To see exactly what it saw,
+  open the steps above its answer and select a picture. SPA never saves these pictures: they stay
+  in memory until SPA closes, the chat is deleted or newer ones need the room.
 - When something only you know is missing, such as which app to use, SPA asks. Pick one of its
   answers or type your own.
 - SPA normally works in the background, so your pointer doesn't move. When a press changes
