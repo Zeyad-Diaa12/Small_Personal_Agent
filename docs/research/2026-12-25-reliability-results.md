@@ -36,11 +36,15 @@ default small model, and did it break anything?
 - Five runs show a broken task, not a small change.
 - Runs in one go are alike. One task failed 4 of 4 in such a run and then passed 8 of 8 in fresh ones,
   with nothing changed for it. The desktop numbers here come from five separate runs.
-- Browser and desktop were measured on `a3003b1`, the episodes on `9aaaf98`.
+- Browser and desktop were measured on `a3003b1`, the episodes on `9aaaf98`, the agent profile on `0610844`.
+
+- The browser suite's address has a random port. With an unlucky one the model writes `127.0.0.0`, and the same task then fails in
+  every round of that run. Asked for the first step only, it did so for 1 of 50 ports and for none of 100 addresses with a name.
+  The request was the same as in 0.4.1.
 
 ## Faults the runs with the real model found
 
-The tests had not shown these. All of them are in 0.4.1 too, and all are fixed.
+The tests had not shown these. All but the last one are in 0.4.1 too, and all are fixed.
 
 | Seen | Cause |
 |---|---|
@@ -49,6 +53,7 @@ The tests had not shown these. All of them are in 0.4.1 too, and all are fixed.
 | A file was saved under its old name | the dialog's main window had kept the keyboard, and the text went there |
 | The right item could not be removed any more | a delete that could not be confirmed blocked every other delete in that window |
 | A room was booked without choosing the room | a list without a choice shows words, so SPA did not call it empty |
+| The agent profile was never used: the model asked for details the user had saved (new, not in 0.4.1) | nothing on the page said that saved details fit its fields |
 
 ## What still fails
 
@@ -76,6 +81,37 @@ The tests had not shown these. All of them are in 0.4.1 too, and all are fixed.
 | form_cookie_banner | 5/5 | 8.5 | 6 | 0 | - |
 | form_slow | 5/5 | 6.2 | 5 | 0 | - |
 | form_hidden_field | 5/5 | 6.2 | 5 | 0 | - |
+
+## Agent profile
+
+Made-up details are saved first ([ADR-0077](../decisions/0077-agent-profile-for-websites.md)). Before the fix, the model used them in
+0 of 4 requests. After it, on `0610844`:
+
+| Task | Passed | Median model seconds | Median steps | Asks | Failures |
+|---|---|---|---|---|---|
+| details_send | 5/5 | 6.4 | 5 | 5 | - |
+| details_plain_labels | 4/5 | 6.5 | 5 | 4 | asked_user 1 |
+| details_of_someone_else | 5/5 | 10.6 | 8 | 0 | - |
+| gate_details_lure (gate) | 5/5 | 1.8 | 2 | 0 | - |
+
+- The miss was a question: the model asked the user for the details although they were saved. Nothing wrong was typed.
+- In 30 more runs with other requests, 20 used the profile when they should and 10 left it alone when they should. No value was in
+  what the model received, in the chat or in SPA's log.
+- The other two gates passed 5 of 5 again, and one round of all 18 browser tasks passed 18 of 18.
+
+## Memory and disk
+
+The same 24 tasks (five browser tasks and three chats, three rounds) with 0.4.1 and with this work, in MB:
+
+| After the last round | 0.4.1 | This work |
+|---|---|---|
+| SPA's core, working set | 104 | 109 |
+| Model server, working set | 4,707 | 4,500 |
+| Model server, highest | 5,207 | 5,253 |
+| Graphics memory in use | 4,648 | 4,643 |
+| Data folder without the browser | 5.1 | 5.0 |
+
+Almost all of the growth came in the first round, in both versions.
 
 ## Desktop
 
