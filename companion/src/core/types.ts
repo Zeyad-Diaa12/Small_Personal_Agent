@@ -421,6 +421,8 @@ export interface ChatItem {
   args?: Record<string, unknown>;
   /** Preview of what the tool returned or why it failed. */
   output?: string;
+  /** Ids of the pictures this step showed the model (ADR-0081). */
+  pictures?: string[];
   /** Tool execution time in milliseconds, when reported or measured. */
   duration_ms?: number;
   /** Tool risk level reported on `tool.started`. */

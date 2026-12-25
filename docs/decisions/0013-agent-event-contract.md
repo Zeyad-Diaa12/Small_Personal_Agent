@@ -63,7 +63,8 @@ All of the following are mandatory and covered by tests:
   `task.pause`, `task.resume`, `task.cancel`, `agent.stop` (kill switch), `state.get`.
   (Added by ADR-0040: `task.waiting`, `task.continued` and the `task.continue` command, for a
   step only the user can do. Added by ADR-0045: `task.report` after a task that changed
-  something, the `tasks.undo` command, and `task.undone` with what Undo task did.)
+  something, the `tasks.undo` command, and `task.undone` with what Undo task did. Added by
+  ADR-0081: `tool.pictures` with the ids of what a step showed the model, and `chats.picture`.)
 
 ### 3. Semantics
 

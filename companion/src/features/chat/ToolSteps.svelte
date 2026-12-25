@@ -6,6 +6,7 @@
   import Dots from "../../ui/Dots.svelte";
   import Icon from "../../ui/Icon.svelte";
   import RichText from "../../ui/RichText.svelte";
+  import StepPictures from "./StepPictures.svelte";
   import { effortReasonLabel, formatDuration, formattedArgs, label, speakerLabel, when } from "./format";
 
   let { items }: { items: ChatItem[] } = $props();
@@ -22,6 +23,7 @@
   const otherToolCount = $derived(toolItems.length - commandCount);
   const thoughtCount = $derived(items.filter((i) => i.kind === "thought").length);
   const recallCount = $derived(items.filter((i) => i.kind === "recall").length);
+  const pictureCount = $derived(toolItems.reduce((sum, i) => sum + (i.pictures?.length ?? 0), 0));
   const failedCount = $derived(toolItems.filter((i) => i.status === "failed").length);
   const maxEffort = $derived(Math.max(0, ...items.map((i) => i.effort_rung ?? 0)));
   const totalMs = $derived(
@@ -88,6 +90,11 @@
       {/if}
     </span>
     <span class="act-title" title={summaryText}>{summaryText}</span>
+    {#if pictureCount > 0}
+      <span class="seen" title={pictureCount === 1 ? "Open to see the picture SPA looked at" : "Open to see the pictures SPA looked at"}>
+        <Icon name="image" size={11} /> {pictureCount}
+      </span>
+    {/if}
     {#if maxEffort > 0}
       <span class="effort-badge" title={`Adaptive effort rung ${maxEffort}`}>
         <Icon name="bolt" size={9} /> {maxEffort >= 2 ? "Step-up" : "Deep"}
@@ -161,6 +168,8 @@
                   {#if dur}<span class="step-dur">{dur}</span>{/if}
                 </div>
               {/if}
+
+              {#if item.pictures?.length}<StepPictures ids={item.pictures} />{/if}
 
               {#if stepOpen}
                 <div class="step-detail">
@@ -299,6 +308,16 @@
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
+  .seen {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--navy);
+    font-variant-numeric: tabular-nums;
+  }
   .chev, .step-chev {
     flex: none;
     display: inline-grid;
@@ -423,6 +442,7 @@
   }
   .step-btn {
     cursor: pointer;
+    justify-content: flex-start; /* a step without details keeps its name on the left */
   }
   .step-btn:hover {
     background: rgba(31, 42, 68, 0.05);

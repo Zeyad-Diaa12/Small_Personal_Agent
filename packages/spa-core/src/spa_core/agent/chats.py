@@ -13,11 +13,12 @@ import sqlite3
 from collections.abc import Callable
 from typing import Any
 
-from spa_model import Message
+from spa_model import Image, Message
 
 from spa_core.agent.attachments import Attached
 from spa_core.agent.ending import TaskEnd, interrupted_note
 from spa_core.agent.events import Emit
+from spa_core.agent.pictures import Pictures
 from spa_core.agent.state import Action
 from spa_core.storage.chats import ChatStore
 
@@ -32,6 +33,7 @@ RECORDED = frozenset(
         "tool.started",
         "tool.finished",
         "tool.failed",
+        "tool.pictures",  # their ids only (ADR-0081)
         "tool.blocked",
         "memory.changed",
         "approval.resolved",
@@ -71,6 +73,7 @@ class ChatSession:
         self._private = private
         self._read_text = read_text
         self.active: str | None = None
+        self.pictures = Pictures()  # what the model looked at, until SPA closes (ADR-0081)
         # Where the running task's events start in the open chat: recall searches only what
         # came before, since the task's own messages are in front of the model already.
         self._task_seq: dict[str, int] = {}
@@ -155,6 +158,10 @@ class ChatSession:
             action.seq = self._store.note_action(
                 self.active, task, action.call_id, action.tool, action.target
             )
+
+    def keep_pictures(self, images: tuple[Image, ...]) -> list[str]:
+        """Keep what a step showed the model with the open chat."""
+        return self.pictures.keep(self.active, images)
 
     # ---- file changes, for Undo task (ADR-0045) ------------------------------------------------
     def record_change(self, key: str, change: dict[str, Any], chat_id: str | None = None) -> None:
@@ -280,11 +287,13 @@ class ChatSession:
             self.active = None
             self._store.set_active(None)
         self._store.delete(chat_id)
+        self.pictures.forget(chat_id)
         self._changed(reload=self.active is None)
 
     def delete_all(self) -> int:
         self._check_idle()
         removed = self._store.delete_all()
+        self.pictures.clear()
         self._load_history([], False, False, False)
         self._set_active(None, reload=True)
         return removed

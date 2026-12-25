@@ -83,6 +83,12 @@ export function applyEvent(chat: ChatItem[], method: string, p: any, time = Date
         });
       }
       break;
+    case "tool.pictures": {
+      // What the step just finished showed the model (ADR-0081): ids only, the core has the rest.
+      const step = [...chat].reverse().find((c) => c.kind === "tool" && c.text === p.tool);
+      if (step && Array.isArray(p.pictures)) step.pictures = p.pictures.map(String);
+      break;
+    }
     case "tool.blocked":
       add({ kind: "error", text: `Blocked ${p.tool}`, detail: p.reason });
       break;
