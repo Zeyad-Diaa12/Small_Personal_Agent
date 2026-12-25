@@ -42,7 +42,7 @@ from spa_core.agent.state import (
 )
 from spa_core.agent.tool_finder import parameters, rank
 from spa_core.agent.verifier import (
-    chosen_for_delete,
+    chosen_item,
     commit_scope,
     requires_receipt,
     unchanged_click,
@@ -288,7 +288,7 @@ class StepExecutor:
         selection = (
             args.get("_selection") if call.name in ("computer__click", "browser_click") else None
         )
-        identity = commit_scope(tool, args) or guard.call_signature(call)
+        identity = guard.about(commit_scope(tool, args) or guard.call_signature(call))
         try:
             duplicate = (
                 guard.check_write(identity)
@@ -345,7 +345,7 @@ class StepExecutor:
         observation = succeeded and tool.risk == "read_only"
         if succeeded and not observation:
             guard.after_change(selection)
-            guard.chose(chosen_for_delete(tool, args, result))
+            guard.chose(chosen_item(tool, args, result))
         guard.record_call_result(call, result, observation=observation)
         return tried_twice(result, succeeded) if tries else result
 

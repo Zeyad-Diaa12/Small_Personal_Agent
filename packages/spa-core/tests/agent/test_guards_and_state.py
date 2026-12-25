@@ -224,14 +224,18 @@ def test_computer_use_no_change_survives_reads_and_counts_non_error_failures() -
 
 
 @pytest.mark.parametrize(
-    ("between", "pressed"),
+    ("presses", "removed"),
     [
-        (None, 1),  # the same item may be gone already
-        ((1, 2, "Fruit", "ListItem", "Cherries", False), 2),  # now it means another item
-        ((1, 2, "", "TabItem", "Fruit", False), 1),  # a tab is not an item
+        ("Remove Remove", 1),  # it may be gone already
+        ("Remove Cherries Remove", 2),  # nothing was chosen before, so this is about the cherries
+        ("Figs Remove Cherries Remove", 2),
+        ("Figs Remove Figs Remove", 1),  # the app cleared the choice: still the same item
+        ("Figs Remove Cherries Figs Remove", 1),  # a detour does not change that
+        ("Figs Remove Cherries Remove Cherries Remove", 2),
+        ("Remove Tab Remove", 1),  # a tab is not an item
     ],
 )
-def test_an_unconfirmed_delete_blocks_only_that_item(harness, between, pressed) -> None:
+def test_an_unconfirmed_delete_blocks_only_that_item(harness, presses, removed) -> None:
     """An app answered "Pick one first" to a Delete, and SPA then refused every later one in that
     window (real run, 2026-12-25)."""
     from spa_core.tools.base import tool
@@ -240,48 +244,53 @@ def test_an_unconfirmed_delete_blocks_only_that_item(harness, between, pressed) 
     done: list[str] = []
 
     def plan(args):
-        if args["label"] == "Remove":
-            return args | {"_commit": "delete", "_app": "pad", "window_id": 2}
-        return args | {"_selection": between, "_app": "pad", "window_id": 2}
+        out = args | {"_app": "pad", "window_id": 2}
+        if (name := args["label"]) == "Remove":
+            return out | {"_commit": "delete"}
+        role = "TabItem" if name == "Tab" else "ListItem"
+        # What else the press is told apart by changes as the window does.
+        return out | {"_selection": (1, 2, f"List {len(done)}", role, name, False)}
 
     press = tool(
         "computer__click",
         "Press",
         {"type": "object", "properties": {"label": {"type": "string"}}},
         risk="sensitive",
-        run=lambda a: done.append(a["label"]) or f"Clicked {a['label']}.",
+        run=lambda a: done.append(a["label"]) or f"Clicked {a['label']} {len(done)}.",
         prepare=plan,
     )
-    labels = ["Remove", *(["Cherries"] if between else []), "Remove"]
-    replies = [ModelResponse.of_call(press.name, {"label": name}) for name in labels]
+    replies = [ModelResponse.of_call(press.name, {"label": name}) for name in presses.split()]
     h = harness([*replies, ModelResponse.of_text("Done.")], extra=[press])
     h.settings.approval_mode = "auto"
-    h.agent.submit("Remove Cherries")
+    h.agent.submit("Remove the fruit")
     h.wait_for("task.completed")
-    assert done.count("Remove") == pressed
-    assert ("may already have happened" in repr(h.events)) == (pressed == 1)
+    assert done.count("Remove") == removed
+    blocked = presses.split().count("Remove") > removed
+    assert ("may already have happened" in repr(h.events)) == blocked
 
 
-def test_only_a_choice_that_changed_something_frees_the_next_delete() -> None:
-    from spa_core.agent.verifier import chosen_for_delete, commit_scope
+def test_only_a_choice_that_changed_something_counts_as_the_item() -> None:
+    from spa_core.agent.verifier import chosen_item, commit_scope
     from spa_core.tools.base import tool
 
     schema = {"type": "object", "properties": {}}
     press = tool("computer__click", "Press", schema, risk="sensitive", run=lambda a: "")
     row = {"window_id": 2, "_app": "pad", "_selection": (1, 2, "", "ListItem", "Figs", False)}
     remove = {"window_id": 2, "_app": "pad", "_commit": "delete"}
-    assert chosen_for_delete(press, row, "Clicked Figs.") == commit_scope(press, remove)
-    assert chosen_for_delete(press, row, UNCHANGED) is None
-    assert chosen_for_delete(press, row | {"_selection": None}, "Clicked Figs.") is None
-    other = chosen_for_delete(press, row | {"window_id": 3}, "Clicked Figs.")
-    assert other != commit_scope(press, remove)
-    # Sending and paying are never freed by choosing something.
-    assert chosen_for_delete(press, row, "") != commit_scope(press, remove | {"_commit": "send"})
+    chosen = chosen_item(press, row, "Clicked Figs.")
+    assert chosen and chosen[0] == commit_scope(press, remove) and "Figs" in chosen[1]
+    assert chosen_item(press, row, UNCHANGED) is None
+    assert chosen_item(press, row | {"_selection": None}, "Clicked Figs.") is None
+    other = chosen_item(press, row | {"window_id": 3}, "Clicked Figs.")
+    assert other and other[0] != chosen[0]
+    # Sending and paying are one operation, whatever is chosen.
+    assert chosen[0] != commit_scope(press, remove | {"_commit": "send"})
     page = tool("browser_click", "Press", schema, risk="sensitive", run=lambda a: "",
                 sends_to=lambda a: "site:example.org")  # fmt: skip
     option = {"n": 4, "_selection": ("https://example.org/", "", "option", "Figs", "", "", False)}
     scope = commit_scope(page, {"n": 9, "_commit": "delete", "_site": "site:example.org"})
-    assert chosen_for_delete(page, option, "Clicked.") == scope
+    picked = chosen_item(page, option, "Clicked.")
+    assert picked and picked[0] == scope and "Figs" in picked[1]
     rows = [scope] + [
         commit_scope(page, {"_commit": "delete", "_site": "site:example.org", "_item": item})
         for item in ("a1", "b2")

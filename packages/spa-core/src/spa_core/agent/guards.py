@@ -58,6 +58,7 @@ class LoopGuard:
         self._observations: set[str] = set()
         self._selections: list[tuple[object, ...]] = []
         self._uncertain: set[str] = set()
+        self._chosen: dict[str, str] = {}
         # What the model said last and how many steps in a row; actions that changed nothing.
         self._last_said = ""
         self.same_text_in_a_row = 0
@@ -99,10 +100,16 @@ class LoopGuard:
         """A potentially irreversible write lacked confirmation. Never replay in this task."""
         self._uncertain.add(identity)
 
-    def chose(self, identity: str | None) -> None:
-        """Another item was chosen, so the write of this name now means that one."""
-        if identity is not None:
-            self._uncertain.discard(identity)
+    def chose(self, choice: tuple[str, str] | None) -> None:
+        """An item was chosen: (the write that now means it, the item)."""
+        if choice is not None:
+            self._chosen[choice[0]] = choice[1]
+
+    def about(self, identity: str) -> str:
+        """The write together with the item it means now. Coming back to an item whose write is
+        unconfirmed gives the same name again, so it stays blocked."""
+        item = self._chosen.get(identity)
+        return identity if item is None else f"{identity} {item}"
 
     def check_write(self, identity: str) -> str | None:
         if identity not in self._uncertain:

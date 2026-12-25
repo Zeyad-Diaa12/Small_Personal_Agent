@@ -119,7 +119,11 @@ first", and the right item could then no longer be removed.
 
 - In SPA's browser, a delete button inside a row belongs to that row. Only a hash of the row's
   text is kept, for the length of the task.
-- Elsewhere, choosing another list or tree item in the same window ends the block, if the choice
-  changed something. From then on the button means that item.
-- The same item is still never deleted twice without a confirmation, and sending and paying stay
-  one operation per window. Whether a delete asks the user first has not changed.
+- Elsewhere, a delete button means the list or tree item SPA chose last in that window, if the
+  choice changed something. Another item can then be deleted. Coming back to the first one, also
+  after a detour or after the app cleared the choice, stays blocked.
+- Items are told apart by kind and name, so two items with the same name count as one. If SPA has
+  not chosen an item, the block covers the button until it does. An item the app had chosen by
+  itself is not known, and a name that changes looks like another item.
+- Sending and paying stay one operation per window. Whether a delete asks the user first has not
+  changed. This guard matters most where the user set a tool to "Never ask" (ADR-0051).
