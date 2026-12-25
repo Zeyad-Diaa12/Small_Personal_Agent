@@ -8,7 +8,7 @@ built. Why this order, and how each idea compares with what exists, is in
 
 ## Where SPA stands (2026-12-25)
 
-SPA is a Windows developer preview. The latest release is 0.4.3. Phases 0–4 below are done or
+SPA is a Windows developer preview. The latest release is 0.4.4. Phases 0–4 below are done or
 nearly done: the agent loop, the companion, computer use, the browser, MCP, skills, memory and
 approvals all ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0076), and
 parts of Phases 6 and 7 ship already (ADR-0057–0065). New in 0.4.2: one end for every task that
@@ -18,7 +18,8 @@ skills picked by code and trusted by the user (ADR-0079). From Phase 5 on, the p
 positioning in [vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small
 models, a companion that is the control center, execution the user can check and undo, and
 intelligence the user owns. 0.4.3 cleans up what SPA left on the disk and lets the user delete models
-(ADR-0074).
+(ADR-0074). 0.4.4 lets SPA see every display and the open browser tabs, and shows the user the pictures it
+looked at (ADR-0081).
 
 ## Phase 0 — Foundations ✅
 - [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.
