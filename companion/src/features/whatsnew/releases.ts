@@ -20,6 +20,30 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.4.3",
+    date: "2026-12-25",
+    headline: "SPA cleans up after itself",
+    items: [
+      {
+        icon: "trash",
+        title: "Delete models you no longer use",
+        summary: "Each model takes 1.3 to 5.7 GB. The Model page can now delete one you don't use, with its vision file and unfinished downloads. It shows how much space that frees and asks first. Files in your own folders stay.",
+        tab: "model",
+        action: "Model",
+      },
+      {
+        icon: "refresh",
+        title: "Updates leave nothing behind",
+        summary: "SPA deletes the installer of an update, copies of its AI engine that an older version downloaded, and downloads that were cut off.",
+      },
+      {
+        icon: "shield",
+        title: "Uninstalling removes all you choose",
+        summary: "Automations, reminders, the Inbox and learned steps now go with your chats, and shortcuts with your settings. Before, they stayed on the computer.",
+      },
+    ],
+  },
+  {
     version: "0.4.2",
     date: "2026-12-25",
     headline: "Steadier with websites, apps and long tasks",
