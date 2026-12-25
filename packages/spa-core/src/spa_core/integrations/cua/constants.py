@@ -114,6 +114,7 @@ ARG_DOCS = {
     "x": "Pixels from the left of the window's screenshot (only after you looked at it).",
     "y": "Pixels from the top of the window's screenshot (only after you looked at it).",
     "path": "Menu item names from the top menu down.",
+    "display": "Only this display: 1 is the main one. Leave it out to see all of them.",
     "steps": (
         'Actions in order, e.g. {"click": {"app": "Notepad", "role": "button", "name": "Save"}} '
         'or {"click": {"pid": 1, "window_id": 2, "element_index": 5}}.'

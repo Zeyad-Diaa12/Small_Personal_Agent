@@ -17,7 +17,12 @@ from typing import Any, Literal
 from spa_model import BackendError, ModelBackend
 
 from spa_core.agent.state import TaskRun
-from spa_core.shared.intents import asks_to_commit, claims_done
+from spa_core.shared.intents import (
+    asks_to_commit,
+    claims_done,
+    offers_to_act,
+    only_offers_more,
+)
 from spa_core.tools.discovery import operation
 
 _SYSTEM = (
@@ -112,11 +117,39 @@ _YES_NO = {
     "yes": "an error, rejection, or missing requirement remains unresolved in the tool results",
     "no": "no unresolved error or missing requirement remains in the tool results",
 }
+# Whether an answer offers or describes what the user had asked for instead of doing it
+# (ADR-0070, 2026-12-25). An offer of extra work and a choice only the user can make have a way
+# out of their own: they must still reach the user.
+_LEFT_QUESTION = "The assistant has stopped. What should happen next?"
+_LEFT = {
+    "finished": "what the user asked for was done or answered, or the user only wanted to talk",
+    "act": "the user asked for something to be done on the computer, and the assistant only "
+    "described it, or offered to do it, instead of doing it",
+    "user": "the next step goes beyond what the user asked for, or only the user can decide it",
+}
+# A task that took no step, in a chat where SPA works in a window or on a page.
+_WANTED_QUESTION = "What does the user's latest message ask for?"
+_WANTED = {
+    "act": "to do something on the computer now, go on with it, or check how something there is "
+    "now",
+    "talk": "nothing on the computer: thanks, small talk, an opinion, an explanation, or "
+    "something the earlier messages already say",
+}
 GRAY_ZONE_CEIL = 0.50
 ERROR_EVIDENCE_DOUBT = 0.60
 # Per model, the chance of "done" under which SPA says it is not sure. Measured on task runs
 # (docs/research/2026-12-10-harness-review.md); a model that is not listed is not asked.
 DOUBT_BELOW: dict[str, float] = {"qwen3.5-2b": 0.05, "qwen3.5-4b": 0.05, "gemma-4-e2b": 0.05}
+# From which chances an answer stops short of the work: that it offers or describes it, and under
+# which one that it is done. Then the chance that a message asks for a step at all. Measured
+# 2026-12-25 on made-up chats: the 2B model finds its own work done nearly always, and Gemma sent
+# back 3 of 13 good answers.
+STOPS_SHORT: dict[str, tuple[float, float]] = {"qwen3.5-4b": (0.45, 0.50)}
+WANTS_STEP: dict[str, float] = {
+    "qwen3.5-2b": 0.70,
+    "qwen3.5-4b": 0.70,
+    "gemma-4-e2b": 0.70,
+}
 _MAX_STEPS = 20
 Status = Literal["ok", "failed", "not_run", "unconfirmed", "skipped"]
 
@@ -320,6 +353,23 @@ def chance_done(
     return None if chances is None else chances["true"]
 
 
+def left_undone(
+    backend: ModelBackend, said: Sequence[str], steps: Sequence[Step], answer: str
+) -> float | None:
+    """How likely the answer offers or describes what the user had already asked for, instead
+    of doing it; None when the model cannot say."""
+    chances = _ask(backend, _build_evidence(said, steps, (), answer), _LEFT_QUESTION, _LEFT)
+    return None if chances is None else chances["act"]
+
+
+def wants_action(backend: ModelBackend, said: Sequence[str]) -> float | None:
+    """How likely the user's latest message asks for a step on the computer, a look included;
+    None when the model cannot say."""
+    evidence = {"earlier_messages": [m[:500] for m in said[-4:-1]], "latest": said[-1][:1500]}
+    chances = _ask(backend, evidence, _WANTED_QUESTION, _WANTED)
+    return None if chances is None else chances["act"]
+
+
 def unresolved_error_chance(
     backend: ModelBackend,
     said: Sequence[str],
@@ -356,7 +406,7 @@ def finish_hook(
     Returns ``(hook_name, note_for_model)`` for the first hook that should continue the loop
     once, or ``None`` when the answer may proceed to the outcome judge.
     """
-    if asks_user(answer):
+    if needs_user(answer):
         return None
     # Asking the model to go on is what repeats an action that may already have happened.
     if (
@@ -368,6 +418,35 @@ def finish_hook(
     if "observe_pending" not in fired and needs_observation(done, tools):
         return "observe_pending", OBSERVE_NOTE
     return None
+
+
+def stops_short(
+    backend: ModelBackend,
+    run: TaskRun,
+    said: Sequence[str],
+    steps: Sequence[Step],
+    answer: str,
+    *,
+    follows_work: bool,
+) -> bool:
+    """Whether the answer offers or describes what the user asked for, or, right after work in a
+    window or on a page (``follows_work``), tells how things are there without having looked.
+    Never after a step that may not happen twice."""
+    if not hasattr(backend, "choose") or not said or needs_user(answer) or run.rejected:
+        return False
+    if any(s.commit or s.may_have_sent or s.uncertain_effect for s in run.steps):
+        return False
+    model = backend.info().model.lower()
+    if not steps:
+        wanted = WANTS_STEP.get(model) if follows_work else None
+        return wanted is not None and (wants_action(backend, said) or 0.0) >= wanted
+    if model not in STOPS_SHORT:
+        return False
+    offered, finished = STOPS_SHORT[model]
+    if (left_undone(backend, said, steps, answer) or 0.0) < offered:
+        return False
+    done = chance_done(backend, said, steps, (), answer)
+    return done is not None and done < finished
 
 
 def doubt_below(backend: ModelBackend) -> float | None:
@@ -390,6 +469,12 @@ def asks_user(answer: str) -> bool:
     return "?" in answer or "؟" in answer
 
 
+def needs_user(answer: str) -> bool:
+    """Whether the answer asks something only the user can say. An offer to go on, or of more
+    help, does not: a claim in front of it is checked like any other (2026-12-25)."""
+    return asks_user(answer) and not (only_offers_more(answer) or offers_to_act(answer))
+
+
 RETRY_START = "Check your work before finishing."
 
 
@@ -398,6 +483,14 @@ CLAIM_NOTE = (
     "this task, so what your answer says was done has no evidence. Check the requested "
     "service for a receipt. Do not repeat an uncertain action. If it was done in an earlier "
     "message, or it is not done, say exactly that."
+)
+
+STOPPED_NOTE = (
+    f"{RETRY_START} The user asked for this to be done, and your answer only describes it or "
+    "offers it. Look at the window or page as it is now and do what is still missing. SPA itself "
+    "asks the user before anything sensitive, so do not ask whether to go on. If it cannot be "
+    "done, or only the user can decide something, say exactly that. Say only what your tools "
+    "showed."
 )
 
 OBSERVE_NOTE = (

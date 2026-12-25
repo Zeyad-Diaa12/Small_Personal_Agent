@@ -90,3 +90,7 @@ the hardware needs recalculated to include it.
   - the fine-tuned model (Q-002) ships with a different projector;
   - images need to persist (for example a "show me what you saw" view), which would need its
     own ADR under ADR-0017.
+
+**Note (2026-12-25, ADR-0081):** point 8 changes in one way. The last pictures stay in the core's memory until
+SPA closes, so the user can see in the chat what SPA saw. Events carry their ids, never their bytes. A desktop
+picture can now be one for each display.

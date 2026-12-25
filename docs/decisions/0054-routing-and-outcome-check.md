@@ -98,3 +98,9 @@ Qwen3.5-4B caught 39 of 44 failures but also doubted 32 of 177 successes.
   and the added time reported.
 - **Revisit** if a model smaller than 2B becomes a working model, or if the retry fixes fewer
   tasks than it breaks.
+
+**Amendment 2026-12-25.** "An answer that is not a question" let claims through: "I started it. Would you like
+me to press Start?" was not checked at all. An offer to do something harmless, or of more help, no longer counts
+as a question here. An offer to send, pay, delete, close, install or sign in still does, and so does a question for a
+fact or a choice. How SPA sends such an answer back is in
+[ADR-0070](0070-verified-actions-and-practice.md), amendment 2026-12-25.

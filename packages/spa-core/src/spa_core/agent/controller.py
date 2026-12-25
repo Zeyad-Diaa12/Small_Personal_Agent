@@ -21,6 +21,7 @@ from typing import Any
 from spa_model import (
     BackendError,
     GenerationConfig,
+    Image,
     Message,
     ModelBackend,
     ModelResponse,
@@ -45,6 +46,13 @@ from spa_core.agent.context_pipeline import (
     HISTORY_MESSAGES as HISTORY_MESSAGES,
 )
 from spa_core.agent.context_pipeline import (
+    MAX_SHOTS,
+    ON_SCREEN,
+    ContextPipeline,
+    image_ready,
+    worked_on_screen,
+)
+from spa_core.agent.context_pipeline import (
     NO_VISION as NO_VISION,
 )
 from spa_core.agent.context_pipeline import (
@@ -52,10 +60,6 @@ from spa_core.agent.context_pipeline import (
 )
 from spa_core.agent.context_pipeline import (
     SUPERSEDED as SUPERSEDED,
-)
-from spa_core.agent.context_pipeline import (
-    ContextPipeline,
-    image_ready,
 )
 from spa_core.agent.context_pipeline import (
     note_skills as note_skills,
@@ -150,11 +154,14 @@ class Agent:
         effort_profile: Callable[[], EffortProfile | None] = lambda: None,
         step_up: Callable[[str], ModelBackend | None] | None = None,
         keep_action: Callable[[str, Action], None] = lambda task, action: None,
+        keep_pictures: Callable[[tuple[Image, ...]], list[str]] = lambda images: [],
     ) -> None:
         """``effort_profile`` gives the loaded model's measured effort profile (ADR-0056);
         without one the model never thinks harder on its own. ``step_up`` optionally loads a
         higher local model on Rung 2 (ADR-0072). ``keep_action`` keeps each step that can change
-        something with the open chat, before it runs and once it has (ADR-0075)."""
+        something with the open chat, before it runs and once it has (ADR-0075).
+        ``keep_pictures`` keeps what the model is shown for the user and returns an id for each
+        picture (ADR-0081)."""
         self._settings = settings
         self._backend = backend
         self._tools = tools
@@ -171,6 +178,7 @@ class Agent:
         self._effort_profile = effort_profile
         self._step_up = step_up
         self._keep_action = keep_action
+        self._keep_pictures = keep_pictures
 
         self._lock = threading.Lock()
         self._session = SessionState()
@@ -910,7 +918,32 @@ class Agent:
                 turn.fired_hooks.add(hook_name)
                 self._audit.write(hook_name, task_id=run.id)
                 return hook_note
+            if self._stops_short(turn, step, answer):
+                return judge.STOPPED_NOTE
         return ""
+
+    def _stops_short(self, turn: TurnState, step: ModelStep, answer: str) -> bool:
+        """Once per task: the answer offers or describes what the user asked for (ADR-0070)."""
+        hook, run = "stopped_short", turn.run
+        # Nobody reads the answer of a watch's own task, and some users said to ask first.
+        alone = run.initiator == "watch" or turn.guide.wants_review
+        if hook in turn.fired_hooks or alone or not turn.settings.outcome_check or not turn.text:
+            return False
+        can_look = any(name.startswith(ON_SCREEN) for name in step.tools)
+        short = judge.stops_short(
+            turn.model,
+            run,
+            self._session.said,
+            turn.done,
+            answer,
+            follows_work=can_look and worked_on_screen(turn.history),
+        )
+        self._checkpoint()
+        if short:
+            turn.fired_hooks.add(hook)
+            turn.retried = True  # one more try a task, whichever check asks for it
+            self._audit.write(hook, task_id=run.id)
+        return short
 
     @staticmethod
     def _has_room(turn: TurnState) -> bool:
@@ -1127,6 +1160,8 @@ class Agent:
         self._context.supersede(turn.messages, turn.latest, step.tools.get(call.name), call, body)
         if images and turn.can_see and self._settings().model.sees_images():
             batch.shots += [(call.name, im) for im in images]
+            if ids := self._keep_pictures(images[-MAX_SHOTS:]):  # what the model sees
+                self._event("tool.pictures", {"tool": call.name, "pictures": ids})
             batch.pause = "Inspect the new image before choosing the next action."
 
     def _reply(self, turn: TurnState, step: ModelStep, progress: str) -> ModelResponse:
@@ -1227,7 +1262,7 @@ class Agent:
         # A message with no text has no request to judge the work against.
         if threshold is None or not done or not turn.text:
             return None
-        if judge.asks_user(answer) and not judge.unresolved(done):
+        if judge.needs_user(answer) and not judge.unresolved(done):
             return None
         changes = [c.summary() for c in run.journal.changes]
         chance = judge.chance_done(turn.model, said, done, changes, answer)

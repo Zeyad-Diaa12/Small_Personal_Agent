@@ -218,6 +218,7 @@ class Application:
             recall_search=self.chats.recall,
             record_change=self.chats.record_change,
             keep_action=self.chats.keep_action,
+            keep_pictures=self.chats.keep_pictures,
             on_task_starting=self._task_starting,
             on_task_finished=self._task_finished,
             effort_profile=self._effort_profile,

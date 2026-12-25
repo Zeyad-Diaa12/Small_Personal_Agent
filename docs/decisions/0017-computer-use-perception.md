@@ -62,3 +62,7 @@ granted for one task at most. A per-application allowlist chosen by the user is 
 **Note (2026-12-02, ADR-0030):** the vision rung now exists. Screenshots are taken only while
 vision is on for the model in use, reach the model for one step, and are never stored: not in
 chat history, the audit log or events.
+
+**Note (2026-12-25, ADR-0081):** SPA now sees every display, the windows not in sight and the names of open
+browser tabs. The user can open the pictures SPA looked at from the chat. They stay in memory only, so point 3
+holds. Private windows of Chrome and Brave, which have an ordinary title, are now recognised as well.

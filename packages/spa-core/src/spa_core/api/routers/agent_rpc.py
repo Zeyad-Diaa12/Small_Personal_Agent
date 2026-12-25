@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from threading import RLock
 from typing import Any, Protocol
 
@@ -65,6 +66,14 @@ def register(server: EventServer, app: AgentApi, chat_lock: RLock) -> None:
     def undo(p: dict[str, Any]) -> Any:
         return checked(lambda: app.task_undo.undo(str(p["undo_key"]), _chat_id(p)))
 
+    def picture(p: dict[str, Any]) -> dict[str, Any]:
+        """One picture the model looked at (ADR-0081): gone once SPA closed or newer ones came."""
+        image = app.chats.pictures.get(str(p["id"]))
+        if image is None:
+            return {"kept": False}
+        data = base64.b64encode(image.data).decode("ascii")
+        return {"kept": True, "mime": image.mime, "data": data}
+
     agent, chats, h = app.agent, app.chats, server.handle
     h("state.get", lambda p: app.state())
     h("instruction.submit", lambda p: with_chat(lambda: submit(p)))
@@ -83,6 +92,7 @@ def register(server: EventServer, app: AgentApi, chat_lock: RLock) -> None:
     h("chat.clear", lambda p: with_chat(chats.new))  # older companions: same as a new chat
     h("chats.current", lambda p: chats.current())
     h("chats.list", lambda p: chats.list())
+    h("chats.picture", picture)
     h("chats.new", lambda p: with_chat(chats.new))
     h("chats.open", lambda p: with_chat(lambda: chats.open(str(p["id"]))))
     h("chats.rename", lambda p: chats.rename(str(p["id"]), str(p["title"])))

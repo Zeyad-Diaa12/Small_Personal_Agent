@@ -190,6 +190,16 @@ def about(row: Row, label: str) -> bool:
 NO_CHANGE = f"{NO_CHANGE_MARK} in the window"
 
 
+# What some browsers add to the name of a tab: a word or two in the user's language and a size,
+# which changes all the time.
+_TAB_MEMORY = re.compile(r" - [^-]{1,40} - [\d.,\u0660-\u0669]+\s?\w{1,3}$")
+
+
+def tab_name(name: str) -> str:
+    """A browser tab's name without how much memory it uses."""
+    return _TAB_MEMORY.sub("", name)
+
+
 def report(lines: list[str]) -> str:
     """What changed, for the model: at most a dozen rows."""
     if not lines:
@@ -260,7 +270,8 @@ def resolve_label(
 ) -> tuple[Row, str]:
     """Resolve ``label`` to a control row and an optional note about other same-name controls.
     ``whole_words``: "To" must not mean "Topic"."""
-    clean = label.strip().strip("\"'")
+    # SPA shows a long name cut, with "…" at its end.
+    clean = label.strip().strip("\"'").removesuffix("…")
     want = _norm(clean)
     if not want:
         raise ToolFailed(
@@ -268,7 +279,8 @@ def resolve_label(
         )
     words = set(_words(clean))
     stages = (
-        lambda r: _norm(r.name) == want,
+        # A tab goes by the name SPA lists: a page and its own tab have the same one.
+        lambda r: want in (_norm(r.name), _norm(tab_name(r.name)) if r.role == "TabItem" else ""),
         lambda r: bool(r.ident) and r.ident.casefold() == want,
         lambda r: r.role == "Button" and _DIGIT_NAMES.get(want) == _norm(r.name),
         lambda r: bool(words) and words <= set(_words(r.name) + _words(r.ident)),

@@ -138,6 +138,11 @@ class ServiceTask:
             not self.action and any(_WRITE.search(name) for name in self.matches)
         )
 
+    @property
+    def wants_review(self) -> bool:
+        """The user said to wait for them, or to ask first."""
+        return bool(_REVIEW.search(self.request + " " + self.reply))
+
     def bind(self, tools: dict[str, Tool]) -> None:
         self.matches = matching_operations(self.request, tools)
         self.matches.update(t.name for t in tools.values() if direct(t, self.action))
@@ -182,7 +187,7 @@ class ServiceTask:
         lines = []
         if self.action:
             lines.append("Goal: " + self.action + ".")
-        if _REVIEW.search(self.request + " " + self.reply):
+        if self.wants_review:
             lines.append("Honor the user's review instructions. Wait before acting.")
         elif self.writing and (self.selected or self.delegated):
             lines.append(
@@ -225,7 +230,7 @@ class ServiceTask:
 
     def correction(self, response: ModelResponse, tools: dict[str, Tool], auto: bool) -> str:
         """Intercept both plain questions and ask_user. Never discard a mixed action batch."""
-        if _REVIEW.search(self.request + " " + self.reply):
+        if self.wants_review:
             return ""
         if response.tool_calls:
             if len(response.tool_calls) != 1 or response.tool_calls[0].name != "ask_user":

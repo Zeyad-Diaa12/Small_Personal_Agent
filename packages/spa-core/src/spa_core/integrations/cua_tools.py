@@ -56,7 +56,9 @@ OFFERS: dict[str, Offer] = {
     # ---- windows and apps ----------------------------------------------------------------------
     "list_apps": Offer("read_only", "List running apps with their pid.", "windows", ()),
     "list_windows": Offer(
-        "read_only", "List open windows: pid, window_id and title. Start here to find a window.",
+        "read_only",
+        "List open windows: pid, window_id and title, and the tabs of each browser "
+        "window. Start here to find a window or an open page.",
         "windows", ("pid", "app", "on_screen_only"), core=True, watches=True,
     ),
     "get_window_state": Offer(
@@ -136,17 +138,18 @@ OFFERS: dict[str, Offer] = {
     "move_cursor": Offer("reversible", "Move SPA's on-screen cursor marker (not the real mouse).", "cursor and sessions"),
     # ---- screen and vision -------------------------------------------------------------------------
     "get_desktop_state": Offer(
-        "read_only", "See what is on the screen now: a screenshot of the whole screen. Use it when "
-        "the user asks what is on their screen.",
+        "read_only", "See what is on the screen now: a picture of each connected display, the main one "
+        "first, and the windows on it. Use it when the user asks what is on their screen or on "
+        "another display.",
         # Every step: asked what was on the screen, a model listed window titles instead
-        # (2026-12-05). Without vision it says so (CuaDriver.adapt).
-        "screen", ("max_image_dimension",), core=True, watches=True,
+        # (2026-12-05). Without vision it says so first (displays.in_words).
+        "screen", ("display", "max_image_dimension"), core=True, watches=True,
     ),
     "zoom": Offer(
         "read_only", "Zoom into part of a window's screenshot (needs a model that can see images).",
         "screen", (*W, "x1", "y1", "x2", "y2"),
     ),
-    "get_screen_size": Offer("read_only", "The screen's size and scale.", "screen", ()),
+    "get_screen_size": Offer("read_only", "The size of each display, and the main one's scale.", "screen", ()),
     "get_cursor_position": Offer("read_only", "Where the mouse pointer is.", "screen", ()),
     "parse_visual_regions": Offer(
         "read_only", "Find text and icon regions in a screenshot capture.", "screen", ("capture_id", "options")

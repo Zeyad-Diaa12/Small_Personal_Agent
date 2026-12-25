@@ -31,6 +31,8 @@ _ALL_TYPES = dict(enumerate([
     "Custom", "Group", "Thumb", "DataGrid", "DataItem", "Document", "SplitButton", "Window",
     "Pane", "Header", "HeaderItem", "Table", "TitleBar", "Separator", "SemanticZoom", "AppBar",
 ], start=50000))  # fmt: skip
+# What the tab strip of a browser is inside of.
+_FRAME = frozenset({"Window", "Pane", "Group", "Tab", "Custom", "ToolBar", "TitleBar"})
 SECONDS = 3.0
 
 
@@ -94,6 +96,23 @@ def contents(window: int, role: str, name: str) -> list[list[tuple[str, str]]] |
     if sys.platform != "win32" or role not in _ALL_TYPES.values() or not name:
         return None
     return _run(lambda: _contents(window, role, name))
+
+
+def inner_name(window: int) -> str | None:
+    """The name a program gives the inside of its window for screen readers, "" when it has
+    none. Browsers say there that a window is private, and most leave it out of the title.
+    None when Windows does not answer."""
+    if sys.platform != "win32":
+        return None
+    return _run(lambda: _inner_name(window))
+
+
+def tabs(window: int) -> list[tuple[str, bool]]:
+    """The tabs in the frame of a browser window, in order: name, and whether it shows. The
+    pages themselves are not looked into."""
+    if sys.platform != "win32":
+        return []
+    return _run(lambda: _tabs(window)) or []
 
 
 def focused(window: int) -> Focusable | None:
@@ -166,8 +185,10 @@ if sys.platform == "win32":
     NAME, TEXT_PATTERN, VALUE_PATTERN = 30005, 30040, 30043  # property ids
     SCROLL_ITEM = 10017  # pattern id
     ISCROLLITEM = "b488300f-d015-4f19-9c29-bb595e3645ef"
-    DESCENDANTS = 4
+    CHILDREN, DESCENDANTS = 2, 4
     MAX_CONTENTS = 2000  # a dialog with more is read no further
+    MAX_FRAME = 600  # controls around a page; more than that is not a browser's frame
+    SELECTED = 30079  # property id: SelectionItem.IsSelected
 
     class VARIANT(ctypes.Structure):
         _fields_ = [
@@ -345,6 +366,47 @@ if sys.platform == "win32":
                     inner.append((kind, _name(el)))
                 out.append(inner)
             return out
+
+    def _inner_name(window: int) -> str:
+        with _Com() as com:
+            auto, root, walker = com.automation(), ctypes.c_void_p(), ctypes.c_void_p()
+            _call(auto, 6, window, ctypes.byref(root), types=(wintypes.HWND, POINTER))
+            _call(auto, 14, ctypes.byref(walker), types=(POINTER,))  # get_ControlViewWalker
+            com.keep(walker)
+            at, step = com.keep(root), 4  # GetFirstChildElement, then GetNextSiblingElement
+            for _ in range(4):
+                el = ctypes.c_void_p()
+                _call(walker, step, at, ctypes.byref(el), types=(ctypes.c_void_p, POINTER))
+                if not el.value:
+                    break
+                at, step = com.keep(el), 6
+                if name := _name(el).strip():
+                    return name
+            return ""
+
+    def _tabs(window: int) -> list[tuple[str, bool]]:
+        with _Com() as com:
+            auto, root, view = com.automation(), ctypes.c_void_p(), ctypes.c_void_p()
+            _call(auto, 6, window, ctypes.byref(root), types=(wintypes.HWND, POINTER))
+            _call(auto, 18, ctypes.byref(view), types=(POINTER,))  # get_ControlViewCondition
+            com.keep(view)
+            out, waiting, seen = [], [com.keep(root)], 0
+            while waiting and seen < MAX_FRAME:
+                found = ctypes.c_void_p()
+                _call(waiting.pop(0), 6, CHILDREN, view, ctypes.byref(found),
+                      types=(ctypes.c_int, ctypes.c_void_p, POINTER))  # fmt: skip
+                com.keep(found)
+                for i in range(_get(found, 3, ctypes.c_int).value):
+                    el = ctypes.c_void_p()
+                    _call(found, 4, i, ctypes.byref(el), types=(ctypes.c_int, POINTER))
+                    com.keep(el)
+                    seen += 1
+                    kind = _ALL_TYPES.get(_get(el, 21, ctypes.c_int).value, "")
+                    if kind == "TabItem":
+                        out.append((_name(el), _flag(el, SELECTED)))
+                    elif kind in _FRAME:  # never a page, which is a Document
+                        waiting.append(el)
+            return [t for t in out if t[0].strip()]
 
     def _focused(window: int) -> Focusable | None:
         owner = wintypes.DWORD()

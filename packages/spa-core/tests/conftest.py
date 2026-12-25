@@ -76,8 +76,11 @@ def no_app_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test asks Windows about the user's own windows or where their cursor is."""
+    """No test asks Windows about the user's own windows, their screen or their cursor."""
     monkeypatch.setattr("spa_core.integrations.win32_uia._run", lambda job: None)
+    monkeypatch.setattr("spa_core.integrations.win32_uia.inner_name", lambda window: "")
+    monkeypatch.setattr("spa_core.integrations.private_windows._ASKED", {})
+    monkeypatch.setattr("spa_core.integrations.displays.connected", lambda: [])
 
 
 @pytest.fixture
@@ -99,9 +102,12 @@ def _decide(tool, args, allowed=(), grants=None, overrides=None, **mode):
 
 
 class Harness:
-    def __init__(self, tmp_path: Path, script: Any, extra: Any = (), skills: Any = None) -> None:
+    def __init__(
+        self, tmp_path: Path, script: Any, extra: Any = (), skills: Any = None, **more: Any
+    ) -> None:
         """``script``: model replies in order, or a function of (messages, tools).
-        ``extra``: more tools next to the built-in ones; ``skills``: a ``SkillBook``."""
+        ``extra``: more tools next to the built-in ones; ``skills``: a ``SkillBook``; ``more``:
+        anything else the agent takes."""
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.changes: list[tuple[str, dict[str, Any]]] = []  # (task key, change), ADR-0045
         self.settings = Settings(allowed_folders=[str(tmp_path / "ok")])
@@ -120,6 +126,7 @@ class Harness:
             save_always=self.settings.always_allow.append,
             skills=skills,
             record_change=lambda key, change: self.changes.append((key, change)),
+            **more,
         )
 
     def wait_for(self, method: str, timeout: float = 5.0) -> dict[str, Any]:

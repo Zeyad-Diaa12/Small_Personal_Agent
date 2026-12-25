@@ -20,6 +20,33 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.4.4",
+    date: "2026-12-25",
+    headline: "SPA sees your whole desktop",
+    items: [
+      {
+        icon: "monitor",
+        title: "Every display, not only the main one",
+        summary: "Ask what is on your screens and SPA looks at up to three displays, or at the one you name. It also knows which windows are behind others or minimized. If you use a cloud model, what it looks at goes to that provider.",
+      },
+      {
+        icon: "globe",
+        title: "It knows your open tabs",
+        summary: "SPA sees the names of the tabs open in Chrome, Edge or Brave and can switch to one instead of opening the site again. A cloud model gets these names too. SPA stays out of private windows, now in Chrome and Brave as well.",
+      },
+      {
+        icon: "list",
+        title: "See what SPA saw",
+        summary: "When SPA looks at a picture of your screen, the step in the chat shows it. Click it to see it large. The pictures stay in memory only and are gone when SPA closes.",
+      },
+      {
+        icon: "check",
+        title: "Fewer tasks that stop too early",
+        summary: "With Qwen3.5 4B, SPA checks once whether an answer only offers or describes what you asked for, and then does it. It still asks before anything sensitive.",
+      },
+    ],
+  },
+  {
     version: "0.4.3",
     date: "2026-12-25",
     headline: "SPA cleans up after itself",

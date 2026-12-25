@@ -131,10 +131,65 @@ _MORE = re.compile(
 )
 
 
+def _questions(text: str) -> list[str]:
+    return re.findall(r"([^.!?؟\n]*)[?؟]", str(text or ""))
+
+
 def only_offers_more(text: str) -> bool:
     """Whether the only thing an answer asks is whether the user wants anything else."""
-    questions = re.findall(r"([^.!?؟\n]*)[?؟]", str(text or ""))
+    questions = _questions(text)
     return bool(questions) and all(_MORE.fullmatch(q) for q in questions)
+
+
+# An offer to do something: "Would you like me to press Start?". It asks for no fact, so it may
+# stand in for work the user had already asked for (reported 2026-12-25).
+_OFFER_EN = re.compile(
+    r"\b(?:(?:would|do) you (?:like|want|prefer) (?:for )?me to|(?:want|like) me to|"
+    r"(?:shall|should) I)\b",
+    re.IGNORECASE,
+)
+_OFFER_AR = re.compile(
+    r"(?:تريد|تحب|تود|ترغب|تفضل|عايز|عاوز)(?:ني|نى)?\s+(?:مني\s+|في\s+)?(?:ان\s+)?\u0627\w+"
+    r"|هل\s+\u0627(?!ن[تا]?\s)\w{2,}"
+)
+# Not an offer: a question for a fact, or a choice between things. "Or would you rather do it
+# yourself" is still an offer.
+_FACT_EN = re.compile(
+    r"\b(?:which|what|who|whom|whose|when|where|how|why)\b|\bor\b(?! (?:would|do) you)",
+    re.IGNORECASE,
+)
+_FACT_AR = re.compile(r"(?:^|\s)(?:ام|او|ولا|اي|ما|ماذا|من|متى|اين|كيف|كم)\s")
+# What must always be asked: it leaves the device, costs money, removes something or agrees to it.
+_ASK_FIRST_EN = re.compile(
+    r"\b(?:delet|remov|eras|clear|empty|uninstall|install|download|overwrit|replac|discard|"
+    r"cancel|clos|transfer|donat|subscrib|unsubscrib|sign|log|run|shut|restart|reset|format|"
+    r"accept|agree|confirm|approv|allow|grant|invit|upload|call\b)",
+    re.IGNORECASE,
+)
+_ASK_FIRST_AR = (
+    "ارسل", "ابعت", "ادفع", "اشتر", "اطلب", "احجز", "انشر", "ارد", "احذف", "امسح", "ازيل", "الغ",
+    "اثبت", "احمل", "انزل", "اغلق", "اقفل", "اوافق", "اقبل", "اؤكد", "اسمح", "ارفع",
+)  # fmt: skip
+
+
+def offers_to_act(text: str) -> bool:
+    """Whether an answer asks nothing but whether SPA should do something harmless. An offer to
+    send, pay, delete or the like is a question the user must see."""
+    questions = [q for q in _questions(text) if not _MORE.fullmatch(q)]
+    return bool(questions) and all(_harmless_offer(q) for q in questions)
+
+
+def _harmless_offer(question: str) -> bool:
+    arabic = re.sub("[أإآ]", "\u0627", question)
+    if _OFFER_EN.search(question):
+        return not (
+            _FACT_EN.search(question)
+            or _COMMIT_EN.search(question)
+            or _ASK_FIRST_EN.search(question)
+        )
+    return bool(_OFFER_AR.search(arabic)) and not (
+        _FACT_AR.search(arabic) or any(stem in arabic for stem in _ASK_FIRST_AR)
+    )
 
 
 # A request to send, pay, order or publish something, not a question about it (English and

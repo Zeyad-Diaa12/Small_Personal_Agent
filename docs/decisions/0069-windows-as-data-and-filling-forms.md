@@ -267,3 +267,10 @@ Decisions:
    its subject, with ten formatting buttons before Send. It passes only when one message
    arrives with the right fields and only one form was opened. Qwen 3.5 4B: 5/5, 5 tools,
    about 10 s each (2026-12-14).
+
+## Amendment (2026-12-25): the tabs of a browser window
+
+A read left out the browser's tab strip, so a model could not know that a page was already open. A read of a
+browser window now starts with its open tabs ([ADR-0081](0081-seeing-the-whole-desktop.md)). A page and
+its own tab have the same name: a click by that name means the tab, because a press on the page lands on
+whatever is in its middle. Typing by that name still means the page.

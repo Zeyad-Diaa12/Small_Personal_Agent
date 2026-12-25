@@ -40,9 +40,12 @@ def unknown_offer(description: str) -> Offer:
 
 
 def model_args(remote: str, offer: Offer, driver_props: set[str]) -> tuple[str, ...]:
-    """The arguments the model sees, with ``element_index`` and ``label`` exposed."""
+    """The arguments the model sees, with those only SPA knows: ``element_index``, ``label``
+    and ``display``."""
     wanted = offer.args if offer.args is not None else tuple(sorted(driver_props - HIDDEN_ARGS))
     present = driver_props | ({"element_index", "label"} if remote in ELEMENT_TOOLS else set())
+    if remote == "get_desktop_state":
+        present = present | {"display"}
     return tuple(a for a in wanted if a in present)
 
 
