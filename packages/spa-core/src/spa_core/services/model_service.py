@@ -230,6 +230,7 @@ class ModelService:
             ),
             "gpu_runtime_bytes": setup.RUNTIME_VULKAN.size,
             "setup": self._get_setup_status(),
+            "step_up": self.available_step_up(),  # the model SPA loads for a harder step
         }
 
     def use_model(self, key: str, context: int | None = None) -> dict[str, Any]:

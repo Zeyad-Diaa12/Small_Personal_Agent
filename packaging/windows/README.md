@@ -61,6 +61,9 @@ four minutes).
   and the programs it started may need a moment to end, so the setup waits up to 20 seconds; if one
   still runs, it clears nothing rather than half of it. The user's data and downloaded models are
   in `%LOCALAPPDATA%\SPA` and are not touched.
+- **The app clears the rest at its next start** (ADR-0074): the installer an in-app update ran from
+  the temporary folder (`companion/src-tauri/src/updater.rs`), and llama.cpp builds a version before
+  0.3.1 downloaded (`runtime/setup.py` in the core).
 - The script runs in Windows PowerShell 5.1 and PowerShell 7, with or without its output
   redirected to a log.
 
@@ -87,9 +90,9 @@ SPA Preview is installed):
   then compares the first install with a clean one: an upgrade must leave the same files;
 - it uninstalls and checks that the folder, shortcut and entry are gone, no SPA process is
   left, and the data folder stays;
-- last, it uninstalls with `/DELETEAPPDATA` against fake data, by pointing LOCALAPPDATA and
-  APPDATA at a scratch folder for the uninstaller only, and checks that it is all removed,
-  website sign-ins included.
+- last, it uninstalls with `/DELETEAPPDATA` against the files the installed core wrote on its
+  scratch folder and some fake ones, by pointing LOCALAPPDATA and APPDATA at a scratch folder for
+  the uninstaller only, and checks that it is all removed, website sign-ins included.
 
 ## Release build
 

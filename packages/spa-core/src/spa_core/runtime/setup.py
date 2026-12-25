@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import shutil
 import sys
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from pathlib import Path
 
-from spa_core.runtime.downloads import DownloadFailed, FileSpec
+from spa_core.runtime.downloads import DownloadFailed, FileSpec, part_path
 
 RUNTIME = FileSpec(
     "",
@@ -105,6 +107,51 @@ def available_vulkan(folder: Path) -> Path | None:
         str(vulkan_folder(folder) / "llama-server.exe"),
     )
     return next((Path(p).absolute() for p in candidates if p and Path(p).is_file()), None)
+
+
+def _replaced(folder: Path) -> Iterator[tuple[Path, Path, FileSpec]]:
+    """Each build the installer brings: the folder an older version downloaded it to, the
+    installer's own llama-server, and that download."""
+    for variable, downloaded, spec in (
+        ("SPA_BUNDLED_LLAMA", runtime_folder(folder), RUNTIME),
+        ("SPA_BUNDLED_LLAMA_VULKAN", vulkan_folder(folder), RUNTIME_VULKAN),
+    ):
+        bundled = os.environ.get(variable, "")
+        if bundled and Path(bundled).is_file():
+            yield downloaded.absolute(), Path(bundled).absolute(), spec
+
+
+def bundled_copy(configured: str, folder: Path) -> str:
+    """The installer's copy of the llama-server in the settings, if that is one an older version
+    downloaded; else ``configured`` as it is."""
+    if configured:
+        for downloaded, bundled, _ in _replaced(folder):
+            if Path(configured).absolute().parent == downloaded:
+                return str(bundled)
+    return configured
+
+
+def remove_replaced(folder: Path, configured: str) -> bool:
+    """Delete the llama.cpp builds an older version downloaded and the installer now brings
+    (ADR-0074). Builds the user put there, and one the settings still name, stay. False if a
+    build could not go, such as one that still runs; it stays whole for the next try."""
+    done = True
+    for downloaded, _, spec in _replaced(folder):
+        if configured and Path(configured).absolute().parent == downloaded:
+            continue
+        archive = folder / "runtime" / spec.local
+        try:
+            for file in (archive, part_path(spec, archive)):
+                file.unlink(missing_ok=True)
+            if downloaded.is_dir() and not (downloaded.is_symlink() or downloaded.is_junction()):
+                # Windows refuses this while it runs, before anything else is gone.
+                (downloaded / "llama-server.exe").unlink(missing_ok=True)
+                shutil.rmtree(downloaded)
+        except OSError:
+            done = False
+    with contextlib.suppress(OSError):
+        (folder / "runtime").rmdir()  # only when empty
+    return done
 
 
 def is_spa_vulkan(binary: Path, folder: Path) -> bool:

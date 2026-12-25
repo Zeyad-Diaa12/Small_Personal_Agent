@@ -130,7 +130,7 @@ def test_invalid_saved_model_does_not_start_a_download(tmp_path: Path) -> None:
 
 def test_resuming_with_invalid_range_keeps_partial_file(tmp_path: Path) -> None:
     target = tmp_path / "m.gguf"
-    part = downloads._part_path(spec(), target)
+    part = downloads.part_path(spec(), target)
     part.write_bytes(DATA[:100])
 
     def mismatch(_url: str, offset: int) -> HTTPResponse:
@@ -144,7 +144,7 @@ def test_resuming_with_invalid_range_keeps_partial_file(tmp_path: Path) -> None:
 
 def test_corrupt_resumed_model_never_becomes_available(tmp_path: Path) -> None:
     target = tmp_path / "m.gguf"
-    downloads._part_path(spec(), target).write_bytes(b"z" * len(DATA))
+    downloads.part_path(spec(), target).write_bytes(b"z" * len(DATA))
 
     def unexpected_network(_url: str, _offset: int) -> HTTPResponse:
         raise AssertionError("complete partial file should be checked before the network")

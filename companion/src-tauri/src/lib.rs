@@ -41,6 +41,7 @@ pub fn run() {
         .setup(|app| {
             placement::home(app.handle());
             tray::install(app)?;
+            updater::clear_installers(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

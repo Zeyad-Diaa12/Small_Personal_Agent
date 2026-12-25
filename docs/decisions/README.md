@@ -45,7 +45,7 @@ One entry per decision, by topic. The ADR has the reasons and the details, and t
 - [ADR-0043](0043-cloud-model-providers.md): cloud models only when the user turns them on, through OpenRouter (API key) or the ChatGPT plan (Sign in with ChatGPT), always labelled, images off by default, and no Claude or Google subscriptions because their terms forbid it.
 - [ADR-0056](0056-adaptive-effort.md): code, not the model, decides per step when the model thinks harder. Real failures raise it, verified steps lower it, it is measured per model and surface, and thinking text is never returned.
 - [ADR-0058](0058-model-standby-and-inference-arbiter.md): the local model is unloaded after an idle time with SPA under 200 MB in standby, and one priority arbiter serves it (user, then proactive, then learning).
-- [ADR-0074](0074-memory-and-disk-budget.md): a budget for memory and disk. Old prompts are limited by the model's own size and the computer's memory, few checkpoints are kept per prompt, and an upgrade clears the version before it.
+- [ADR-0074](0074-memory-and-disk-budget.md): a budget for memory and disk. Old prompts are limited by the model's own size and the computer's memory, few checkpoints are kept per prompt, an upgrade clears the version before it, an uninstall removes every file SPA writes, and the user can delete a model that is not in use.
 
 ### The agent loop and long chats
 
