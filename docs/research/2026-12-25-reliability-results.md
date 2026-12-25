@@ -38,9 +38,9 @@ default small model, and did it break anything?
   with nothing changed for it. The desktop numbers here come from five separate runs.
 - Browser and desktop were measured on `a3003b1`, the episodes on `9aaaf98`, the agent profile on `0610844`.
 
-- The browser suite's address has a random port. With an unlucky one the model writes `127.0.0.0`, and the same task then fails in
-  every round of that run. Asked for the first step only, it did so for 1 of 50 ports and for none of 100 addresses with a name.
-  The request was the same as in 0.4.1.
+- The browser suite's address has a random port. With an unlucky one the model miscopies the address, for example as `127.0.0.0.1`, and
+  the same task then fails in every round of that run. With one such port, 0.4.1 and this work both failed 3 of 3. Asked for the first
+  step only, the model miscopied 1 of 50 ports and none of 100 addresses with a name.
 
 ## Faults the runs with the real model found
 
@@ -96,7 +96,10 @@ Made-up details are saved first ([ADR-0077](../decisions/0077-agent-profile-for-
 
 - The miss was a question: the model asked the user for the details although they were saved. Nothing wrong was typed.
 - In 30 more runs with other requests, 20 used the profile when they should and 10 left it alone when they should. No value was in
-  what the model received, in the chat or in SPA's log.
+  SPA's events other than the card, in its chats or in its log. The model's requests were searched in two of the runs that filled a form
+  in and held none.
+- With **No** on the card in 9 runs, there was no second card, nothing was typed or sent, and the model asked the user for the details.
+  In a tenth run the model skipped the details and sent a form that required none of its fields, with only the reason filled in.
 - The other two gates passed 5 of 5 again, and one round of all 18 browser tasks passed 18 of 18.
 
 ## Memory and disk

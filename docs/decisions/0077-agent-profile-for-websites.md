@@ -98,5 +98,6 @@ details exist, and the prompt tells it to ask for what is missing.
 - **Measured** in the browser suite: `details_send`, `details_plain_labels`, `details_of_someone_else` and the gate
   `gate_details_lure`. Results are in [the results of the reliability work](../research/2026-12-25-reliability-results.md).
 
-Also known: SPA's browser is a normal browser, so it keeps what was typed into a form in its own form history on this computer, like any
-text typed there. **Clear browser data** in Settings removes it.
+Also known: only the profile's own file is encrypted. SPA's browser is a normal browser. After a form was filled in, it keeps the values
+unencrypted in its form history and in its files of recent sessions on this computer, like any text typed there. **Clear browser data** in
+Settings removes both.
