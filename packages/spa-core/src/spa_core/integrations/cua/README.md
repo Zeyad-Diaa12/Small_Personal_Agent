@@ -21,6 +21,9 @@ ADR-0069, ADR-0071):
 - `window_keys.py` — keys into a window that takes them but has no text field (ADR-0076). Only when
   the call names it and it is in front with the keyboard in it, asked again right before the keys;
   never a web page, a terminal or a window of SPA's. Keys without a visible effect are a failure.
+- `focus_text.py` — text for the field that has the keyboard, when the call names none (ADR-0076):
+  a dialog whose main window kept the keyboard comes to the front first, and text that changed no
+  field is a failure, so nobody presses Enter on what was there before.
 - `own_browser.py` — SPA's own browser as computer use sees it: the driver's answers about its window
   are hidden before SPA makes anything of them, and a picture is dropped while the browser shows one
   of the user's saved details (ADR-0077). Not knowing whose window it is counts as SPA's.

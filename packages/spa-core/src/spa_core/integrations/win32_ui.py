@@ -119,6 +119,7 @@ if sys.platform == "win32":
     _user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     _user32.IsWindowVisible.argtypes = [wintypes.HWND]
     _user32.IsWindow.argtypes = [wintypes.HWND]
+    _user32.IsChild.argtypes = [wintypes.HWND, wintypes.HWND]
     _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 
     class _GuiThreadInfo(ctypes.Structure):
@@ -221,18 +222,30 @@ if sys.platform == "win32":
                 break
         return out
 
+    def _fields(hwnd: int) -> list[int]:
+        return [
+            c
+            for c in _children(hwnd)
+            if _user32.IsWindowVisible(c) and _kind(_class(c), 0) == "Field"
+        ]
+
+    def _inside(hwnd: int, other: int) -> bool:
+        return other == hwnd or bool(_user32.IsChild(hwnd, other))
+
+    def keyboard_elsewhere(hwnd: int) -> bool:
+        """Whether text sent to this window would miss its fields, because another window of the
+        same program still has the keyboard: a dialog that opened behind its main window."""
+        focus = _focus(hwnd) if _user32.IsWindow(hwnd) else None
+        return focus is not None and not _inside(hwnd, focus) and bool(_fields(hwnd))
+
     def drop_selected(hwnd: int) -> bool:
         """Delete the text that typing into the window would replace: what is selected in the
         field that has the focus, or in its only one. True when there was some."""
         if not _user32.IsWindow(hwnd):  # 0 would mean every window there is
             return False
-        fields = [
-            c
-            for c in _children(hwnd)
-            if _user32.IsWindowVisible(c) and _kind(_class(c), 0) == "Field"
-        ]
+        fields = _fields(hwnd)
         focus = _focus(hwnd)
-        if focus is None and len(fields) == 1:
+        if len(fields) == 1 and (focus is None or not _inside(hwnd, focus)):
             focus = fields[0]
         if focus not in fields:
             return False
@@ -444,6 +457,9 @@ else:
 
     def controls(hwnd: int) -> list[Control]:
         return []
+
+    def keyboard_elsewhere(hwnd: int) -> bool:
+        return False
 
     def drop_selected(hwnd: int) -> bool:
         return False

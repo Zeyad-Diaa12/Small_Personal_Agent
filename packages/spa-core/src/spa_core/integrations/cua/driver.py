@@ -20,7 +20,15 @@ from spa_model import Image, ToolSpec
 from spa_core.config import McpServerSettings
 from spa_core.integrations import cua_grounding as grounding
 from spa_core.integrations import local_apps, private_windows, win32_ui, win32_uia
-from spa_core.integrations.cua import diffing, filling, popups, predicates, scene, window_keys
+from spa_core.integrations.cua import (
+    diffing,
+    filling,
+    focus_text,
+    popups,
+    predicates,
+    scene,
+    window_keys,
+)
 from spa_core.integrations.cua.constants import (
     APP_TOOLS,
     ARG_DOCS,
@@ -485,11 +493,9 @@ class CuaDriver:
             )
 
         there = remote in KEYS and win32_ui.exists(window)
+        held: focus_text.Held | None = None
         if remote == "type_text" and not any(k in args for k in ("element_token", *COORDS)):
-            # cua-driver 0.71.1 takes the end of the text for what was there before when the
-            # selected text it types over ended the same way, and types that end once more: a name
-            # over a selected "Untitled.txt" became "plan.txt.txt" (2026-12-25).
-            win32_ui.drop_selected(window)
+            held = focus_text.make_way(self, args, window, driver_props)
         try:
             pressed = self._space(args, hit[0]) if remote == "click" and not how else None
             raw = pressed or json.loads(
@@ -546,6 +552,8 @@ class CuaDriver:
             unsure = remote == "type_text" and NOT_VERIFIED in out
             out = self._report(remote, args, hit, out, how)
             if there and (UNREAD in out or READ_ON in out):
+                if held is not None:
+                    focus_text.check(self, window, str(args.get("text") or ""), held)
                 out += diffing.after_keys(window)
             if picking:
                 name, item = picking

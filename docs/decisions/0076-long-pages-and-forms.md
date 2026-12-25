@@ -91,6 +91,11 @@ Added 2026-12-25, from a run with the real model that saved a file under a doubl
 - **A field is shown with what it holds now.** For classic fields SPA showed the text the field was created with, so the model
   could not see the doubled name. SPA now asks the field. If the program does not answer within 0.2 seconds, SPA shows the old
   text and asks no further fields of that window. A password field still never shows its text.
+- **A dialog whose main window kept the keyboard.** The text went to the window behind the dialog, and Enter then saved under
+  the old name. SPA now brings the dialog to the front with the text. If the user turned that off, nothing is typed and SPA
+  says why.
+- **Text that went nowhere is a failure.** When no classic field of the window changed, SPA says that the text did not go in and
+  that Enter must wait. It does not judge windows with a password field, or texts longer than it can read back.
 
 ## Notes on points 5 and 6: lists (2026-12-25)
 

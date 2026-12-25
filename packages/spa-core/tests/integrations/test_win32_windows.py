@@ -174,3 +174,19 @@ def test_asking_who_has_the_keyboard_gives_an_answer_or_none() -> None:
     where, who = win32_ui.keyboard_in(), win32_uia.holder()
     assert where is None or all(isinstance(n, int) for n in where)
     assert who is None or isinstance(who.pid, int)
+
+
+def test_a_window_whose_fields_get_no_keys_is_told_apart(
+    windows: Windows, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dialog opened, but its main window kept the keyboard (2026-12-25)."""
+    main = windows.open("Notes")
+    dialog, plain = windows.open("Save As", main), windows.open("Question", main)
+    name = windows.field(dialog, "Untitled.txt", selected=(0, -1))
+    for focus, elsewhere in ((main, True), (None, False), (dialog, False), (name, False)):
+        monkeypatch.setattr(win32_ui, "_focus", lambda hwnd, focus=focus: focus)
+        assert win32_ui.keyboard_elsewhere(dialog) is elsewhere
+    monkeypatch.setattr(win32_ui, "_focus", lambda hwnd: main)
+    assert not win32_ui.keyboard_elsewhere(plain)  # no field, so nothing to miss
+    assert not win32_ui.keyboard_elsewhere(0)
+    assert win32_ui.drop_selected(dialog) and shown(dialog) == ["Field"]  # its only field

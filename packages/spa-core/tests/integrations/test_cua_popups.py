@@ -317,6 +317,9 @@ def test_text_typed_over_a_selection_goes_in_once(desktop: Desktop) -> None:
 
     def types(args: dict) -> str:
         order.append(f"typed after {desktop.dropped}")
+        desktop.windows[MAIN].controls = desktop.windows.get(DIALOG, Win("")).controls = [
+            Control("Field", args["text"])
+        ]
         return json.dumps({"text": "Sent 8 char(s)"})
 
     d, t = ready(fake)
@@ -330,6 +333,81 @@ def test_text_typed_over_a_selection_goes_in_once(desktop: Desktop) -> None:
     read(t)  # a field SPA can name is written and checked by the driver itself
     t["type_text"].run({"pid": 1, "window_id": MAIN, "label": "Note", "text": "plan.txt"})
     assert len(order) == 2 and desktop.dropped == [DIALOG]
+
+
+@pytest.mark.parametrize("front", [True, False])
+def test_text_for_a_dialog_without_the_keyboard_comes_with_it_in_front(
+    desktop: Desktop, front: bool
+) -> None:
+    """The text went to the window behind the dialog, and Enter saved the old name."""
+    save_as(desktop)
+    desktop.elsewhere = True
+    fake = Trees({})
+    sent: list[dict] = []
+
+    def types(args: dict) -> str:
+        sent.append(args)
+        desktop.windows[DIALOG].controls = [Control("Field", args["text"])]
+        return json.dumps({"text": "Sent 8 char(s)"})
+
+    d, t = ready(fake)
+    d.foreground = lambda: front
+    t["type_text"] = offered(d, replace(fake.tool("type_text"), run=types))
+    read(t, DIALOG)
+    call = {"pid": 1, "window_id": DIALOG, "text": "plan.txt"}
+    if front:
+        assert 'Field "plan.txt"' in str(t["type_text"].run(call))
+        assert sent[0]["delivery_mode"] == "foreground"
+    else:
+        with pytest.raises(ToolFailed, match="Nothing was typed") as why:
+            t["type_text"].run(call)
+        assert why.value.kind == "PERMISSION_OR_LOCKED" and not sent and not desktop.dropped
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "fails"),
+    [
+        (["Untitled.txt"], ["Untitled.txt"], True),
+        (["Untitled.txt"], ["plan.txt"], False),
+        (["plan.txt"], ["plan.txt"], False),  # it said so already
+        (["1", "2"], ["1", "25"], False),  # a field that takes only a part of it still changed
+        (["x" * 120], ["x" * 120], False),  # only the start of a long text is known
+    ],
+)
+def test_text_that_reached_no_field_is_an_error(
+    desktop: Desktop, before: list[str], after: list[str], fails: bool
+) -> None:
+    def holding(texts: list[str]) -> list[Control]:
+        return [*(Control("Field", t, focused=i == 0) for i, t in enumerate(texts)), SAVE]
+
+    save_as(desktop)
+    desktop.windows[DIALOG].controls = holding(before)
+    fake = Trees({})
+
+    def types(args: dict) -> str:
+        desktop.windows[DIALOG].controls = holding(after)
+        return json.dumps({"text": "Sent 8 char(s)"})
+
+    d, t = ready(fake)
+    t["type_text"] = offered(d, replace(fake.tool("type_text"), run=types))
+    read(t, DIALOG)
+    call = {"pid": 1, "window_id": DIALOG, "text": "plan.txt"}
+    if fails:
+        with pytest.raises(ToolFailed, match="did not go in") as why:
+            t["type_text"].run(call)
+        assert why.value.kind == "VERIFICATION_FAILED"
+        assert "Do not press Enter" in str(why.value) and "Untitled.txt" in str(why.value)
+    else:
+        assert "did not go in" not in str(t["type_text"].run(call))
+
+
+def test_a_password_field_never_counts_as_unchanged(desktop: Desktop) -> None:
+    save_as(desktop)
+    desktop.windows[DIALOG].controls = [FIELD, Control("Field", "", password=True)]
+    _, t = ready(Trees({}), "type_text")
+    read(t, DIALOG)
+    out = t["type_text"].run({"pid": 1, "window_id": DIALOG, "text": "plan"})
+    assert "did not go in" not in str(out)
 
 
 def test_keys_that_close_a_dialog_say_so(desktop: Desktop) -> None:
