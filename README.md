@@ -9,7 +9,7 @@ It works with your files, apps and the web, runs on your own computer, and alway
 anything risky.
 
 [![CI](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Zeyad-Diaa12/Small_Personal_Agent/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.4.1--preview-e3a832)](../../releases)
+[![Release](https://img.shields.io/badge/release-v0.4.2--preview-e3a832)](../../releases)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-1f2a44)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078d4)](docs/windows-quick-start.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)](pyproject.toml)
@@ -73,8 +73,8 @@ The full [vision](docs/vision.md) and [roadmap](docs/roadmap.md) explain the pla
 | 📁 **Work with your files** | Read, sort, rename and organise files in the folders you allow. |
 | 🌐 **Research the web** | Search and read several pages at once, then answer with the sources named. |
 | 🖥️ **Use your apps** | Read windows as text, fill whole forms in one checked step, launch Start-menu and Microsoft Store apps, and watch SPA act with its own pixel-art pointer that never moves your mouse. |
-| 🧭 **Browse for you** | Open sites, read them and fill in forms in its own separate browser profile (Edge, Chrome or Brave), with a plain sign-in window for strict sites. |
-| 🔌 **Connect tools (MCP Marketplace)** | Browse a built-in offline catalogue or search the official [MCP Registry](https://registry.modelcontextprotocol.io), connect remote services in one click (OAuth or API key) with auto-reconnect and token refresh, or add local servers — keys stay in an encrypted store. |
+| 🧭 **Browse for you** | Open sites, read them and fill in forms in its own separate browser profile (Edge, Chrome or Brave), with a plain sign-in window for strict sites. Save your details once in an agent profile, and SPA fills them into forms after you allow it. |
+| 🔌 **Connect tools (MCP Marketplace)** | Browse a built-in offline catalogue or search the official [MCP Registry](https://registry.modelcontextprotocol.io), connect remote services in one click (OAuth or API key) or with your own OAuth app or service account, with auto-reconnect and token refresh, or add local servers — keys stay in an encrypted store. |
 | ⏰ **Automations, reminders & Inbox** | Set reminders, watch folders, files, websites or approved connected reads on a schedule, run rehearsed local routines, and review updates or queued actions in your Inbox. |
 | ⚡ **Summon anywhere** | Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> from any app to bring the companion to your cursor (optionally with your selected text), and rebind every shortcut in Settings. |
 | 🧩 **Learn skills** | Add instructions SPA can follow for your recurring tasks, in the open Agent Skills format. SPA can draft new skills in quarantine; only you approve or edit them. |
@@ -167,7 +167,7 @@ installer, its SHA-256 checksum, a quick start guide and the third-party notices
 **Check the download** before you run it. In PowerShell, in the folder you saved it to:
 
 ```powershell
-Get-FileHash .\SPA-Preview_0.4.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\SPA-Preview_0.4.2_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the one in the `.sha256` file on the release page. Then run the installer.

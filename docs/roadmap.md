@@ -6,18 +6,18 @@ Every item marked *ADR* is a technical commitment that needs a decision record b
 built. Why this order, and how each idea compares with what exists, is in
 [research/positioning.md](research/positioning.md).
 
-## Where SPA stands (2026-12-24)
+## Where SPA stands (2026-12-25)
 
-SPA is a Windows developer preview. The latest release is 0.4.1. Phases 0–4 below are done or
+SPA is a Windows developer preview. The latest release is 0.4.2. Phases 0–4 below are done or
 nearly done: the agent loop, the companion, computer use, the browser, MCP, skills, memory and
 approvals all ship in the preview. Phase 5 is under way (ADR-0045–0056, ADR-0066–0076), and
-parts of Phases 6 and 7 ship already (ADR-0057–0065). Built since 0.4.1 and not released yet:
-one end for every task that keeps its work (ADR-0075), long pages and forms (ADR-0076), an agent
-profile for websites (ADR-0077), connected services through your own OAuth app or a service
-account (ADR-0078), and skills picked by code and trusted by the user (ADR-0079). From Phase 5
-on, the plan follows SPA's positioning in [vision.md](vision.md): **Observe, Learn, Act**, built
-on a harness for small models, a companion that is the control center, execution the user can
-check and undo, and intelligence the user owns.
+parts of Phases 6 and 7 ship already (ADR-0057–0065). New in 0.4.2: one end for every task that
+keeps its work (ADR-0075), long pages and forms (ADR-0076), an agent profile for websites
+(ADR-0077), connected services through your own OAuth app or a service account (ADR-0078), and
+skills picked by code and trusted by the user (ADR-0079). From Phase 5 on, the plan follows SPA's
+positioning in [vision.md](vision.md): **Observe, Learn, Act**, built on a harness for small
+models, a companion that is the control center, execution the user can check and undo, and
+intelligence the user owns.
 
 ## Phase 0 — Foundations ✅
 - [x] Repository, rules (AGENTS.md), decision process (ADRs), experiment template.

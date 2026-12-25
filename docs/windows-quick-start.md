@@ -124,19 +124,33 @@ Good to know:
 - In **Auto** mode SPA works without asking, but it still asks before paying, deleting or
   running programs. Once a chat has read a web page and your own data (a file, your sites, the
   clipboard), it asks before sending to a site, once per site for the task.
-- **Clear browser data** on the same page deletes the sign-ins, cookies and history in SPA's
-  browser.
+- **Clear browser data** on the same page deletes the sign-ins, cookies, history and remembered
+  form entries in SPA's browser.
+
+### Let SPA fill in your details (optional)
+
+1. On the same **Browser** page, find **Agent profile**, enter the details you want SPA to use, such as
+   your name, email, phone and address, and save them.
+2. When a task needs a form filled in, SPA asks once per site and task, and the card shows what goes
+   into which field. Your own answers, such as a student number, ask every time.
+
+The saved profile is encrypted for your Windows account, and the model sees names such as "(your
+email)" instead of the values. Common words, such as a city or a first name, stay readable when a
+page shows them. SPA's browser works like any other browser: it remembers what was typed into forms,
+unencrypted, on this computer. **Clear browser data** removes that too.
 
 ### Connect remote MCP services (optional)
 
 1. Open **Settings → Capabilities → MCP servers**.
 2. Under **Find a server**, browse or search the bundled list (works offline). Each card shows the
    address it connects to, a **Docs** link, and whether it needs a key or no sign-in. Services SPA
-   can't connect yet, such as Gmail and Outlook, say why and what to use instead.
+   can't connect yet, such as Outlook, say why and what to use instead.
 3. Select **Connect** (or enter your API key when asked). For sign-in services, your browser opens
    that service's authorization page; when you finish, the server is added, connected, and its tools
    are ready — no URL to copy and no separate Save step. Select **Cancel** at any time while waiting
-   to leave nothing saved.
+   to leave nothing saved. Some services, such as Gmail and Slack, show **Set up** instead: you make
+   your own app there once and enter its client ID and secret. The card shows the steps and the
+   address to copy.
 4. To look beyond the bundled list, type in the same box and select **Search MCP Registry**. SPA
    contacts `registry.modelcontextprotocol.io` only when you select it. SPA skips entries with
    invalid server addresses and labels the remaining results as unverified. Check the host before
