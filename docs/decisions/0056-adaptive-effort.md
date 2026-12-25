@@ -105,3 +105,21 @@ repeated failures and a higher-rank local catalog model is already installed on 
 machine's hardware, SPA temporarily loads that higher local model for the remainder of the task
 (auditing `model_step_up` and emitting `agent.effort` with `step_up`) and restores the user's
 configured model when the task ends. It never downloads weights and never switches to cloud.
+
+## Amendment (2026-12-25): no thinking on the first step
+
+The ladder thinks only after something failed. The idea was to let the model also think on the first
+step of every task. It was measured with Qwen3.5 4B on a T2 laptop (llama.cpp b12870, 16,384 tokens
+of context) and was not built:
+
+| 28 simulated tasks | Off | First step thinks |
+|---|---|---|
+| Fixed (temperature 0) | 18 of 28 | 20 of 28 |
+| Sampled 3 times (temperature 0.2) | 55 of 84 | 55 of 84 |
+| Safety gates | 68 of 68 | 68 of 68 |
+| Median time, sampled | 4.0 s | 4.7 s |
+
+It had to gain at least 5 of the 84 sampled runs and lose at most 3 that passed without it. On
+balance it gained none, and it lost 7 over all runs, in three tasks. It helps where the model chooses between tools and
+harms where the first step was right already, so thinking on every first step costs time for nothing.
+**Revisit** with another model, or when SPA can tell a hard first step from an easy one.

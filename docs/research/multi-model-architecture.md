@@ -114,7 +114,7 @@ SPA controller (code): task, permissions, taint, approvals, Undo, budgets
 |---|---|---|
 | 0 | Time a real round-trip switch on T2 Vulkan and T1 CPU through `runtime/llama.py`, alongside step 1 | p50 over 15 s on a tier: models change only between tasks on that tier |
 | 1 | Daily-use suite: 30–40 offline tasks in English, Arabic and Egyptian Arabic; fix the harness failures it finds | fewer than 5 failures survive the harness fixes, or none of them cluster in one capability: stop the multi-model work |
-| 2 | Think on the first step (amends ADR-0056); run on T2, then T1 | it misses Off at temperature 0, gains fewer than 5 of 78 sampled runs, has more than 3 new paired losses, takes over 1.4× Off's median time on that tier, or loses a gate |
+| 2 | Think on the first step (amends ADR-0056); run on T2, then T1. **Stopped 2026-12-25:** no gain on T2, 7 losses | it misses Off at temperature 0, gains fewer than 5 of 78 sampled runs, has more than 3 new paired losses, takes over 1.4× Off's median time on that tier, or loses a gate |
 | 3 | Q-002 fine-tuning pilot: Qwen3.5-4B against Gemma 4 E4B | the held-out gain disappears after quantization, or a gate regresses |
 | 4 | Only if T1 falls behind: a license-exception ADR, fix the hardcoded license in `runtime/profiles.py`, then test opt-in LFM3-1.7B against Qwen3.5-2B | the thinking toggle is unreliable on b12870, a parse failure, a gate lost, or under +10 points and under 30% faster |
 | 5 | Only if a cluster of at least 5 failures survives: test that cluster's candidate on its own through `spa-model` at 16K, with SPA's tools | under +15 points on at least 40 held-out cases ×3 in the cluster's languages, or a gate lost |
