@@ -7,6 +7,7 @@ download is deleted. Requests use a plain GET with a generic User-Agent.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import shutil
 import stat
@@ -129,7 +130,8 @@ def fetch(
         part.unlink(missing_ok=True)
 
 
-def _part_path(spec: FileSpec, dest: Path) -> Path:
+def part_path(spec: FileSpec, dest: Path) -> Path:
+    """Where a download that can go on later keeps what it has."""
     return dest.with_name(f".{dest.name}.{spec.sha256[:16]}.part")
 
 
@@ -147,7 +149,7 @@ def saved_download(spec: FileSpec, dest: Path) -> tuple[bool, int]:
     """Return an on-disk candidate and partial size for display. Activation verifies the SHA."""
     try:
         saved = _size(dest) == spec.size
-        partial = min(spec.size, _size(_part_path(spec, dest)))
+        partial = min(spec.size, _size(part_path(spec, dest)))
     except (DownloadFailed, OSError):
         return False, 0
     return saved, partial
@@ -163,7 +165,7 @@ def fetch_resumable(
 ) -> Path:
     """Verify an existing file or fetch a range into SPA's private model cache."""
     _validate_source(spec)
-    part = _part_path(spec, dest)
+    part = part_path(spec, dest)
 
     def checkpoint() -> None:
         if cancelled():
@@ -225,6 +227,15 @@ def fetch_resumable(
         return dest
     except (OSError, HTTPException) as exc:
         raise DownloadFailed(f"The download could not finish. Try again. {exc}") from exc
+
+
+def remove_interrupted(data_folder: Path) -> None:
+    """Delete what ``fetch`` was writing when SPA was closed or killed: up to 1 GB that nothing
+    can use. For the start of SPA, before any download. A paused download has another name."""
+    for folder in ("models", "models/projectors", "runtime"):
+        for part in (data_folder / folder).glob("tmp????????.part"):
+            with contextlib.suppress(OSError):
+                part.unlink()
 
 
 class Downloads:

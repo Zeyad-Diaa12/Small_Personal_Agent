@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any
 from spa_core.config.settings import ModelSettings
 from spa_core.runtime import setup
 from spa_core.runtime.devices import best_gpu, cached_devices
-from spa_core.runtime.downloads import FileSpec
+from spa_core.runtime.downloads import FileSpec, part_path
 from spa_core.runtime.gguf import GgufError, read_gguf
 from spa_core.runtime.hardware import Hardware
 from spa_core.runtime.sizing import place, shape_of
@@ -182,6 +183,17 @@ def find_file(m: Model, folders: list[Path]) -> Path | None:
     return next((f / m.file for f in folders if (f / m.file).is_file()), None)
 
 
+def own_files(alias: str, data_folder: Path) -> list[Path]:
+    """What SPA downloaded for a catalog model and is on disk: the model, its vision file and
+    downloads that were paused. Never a file in a folder of the user's."""
+    models = data_folder / "models"
+    saved = [(setup.WEIGHTS[alias], models / setup.WEIGHTS[alias].local)]
+    if alias in PROJECTORS:
+        saved.append((PROJECTORS[alias], models / "projectors" / PROJECTORS[alias].local))
+    paths = [path for spec, dest in saved for path in (dest, part_path(spec, dest))]
+    return [path for path in paths if path.is_file() and not path.is_symlink()]
+
+
 def setup_for(
     m: Model, path: Path | None, context: int, hw: Hardware, current: ModelSettings,
     data_folder: Path,
@@ -237,6 +249,14 @@ def _runs(m: Model, sized: Setup | None, hw: Hardware, sees: bool, gpu_capable: 
     return "cpu" if _cpu_ok(m, hw, context, sees) else "too_big"
 
 
+def _size_on_disk(files: list[Path]) -> int:
+    total = 0
+    for file in files:
+        with contextlib.suppress(OSError):
+            total += file.stat().st_size
+    return total
+
+
 def catalog(hw: Hardware, current: ModelSettings, data_folder: Path) -> list[dict[str, Any]]:
     """Every model SPA knows: on this computer or not, where it would run and in how much
     memory, and which one fits best per family. Nothing is downloaded or started here."""
@@ -267,6 +287,8 @@ def catalog(hw: Hardware, current: ModelSettings, data_folder: Path) -> list[dic
             "layers_total": sized.layers_total if sized else 0, "context": context,
             "memory_gb": round(_need(m, context, sees), 1), "vision": sees, "rank": m.rank,
             "recommended": False,
+            # What deleting it frees: SPA's own downloads, for a model that is not in use.
+            "own_bytes": 0 if is_current else _size_on_disk(own_files(m.alias, data_folder)),
         })  # fmt: skip
     # Best fit per family: the largest model that runs fully on the GPU, else the largest a
     # computer with this much memory runs comfortably on the CPU.

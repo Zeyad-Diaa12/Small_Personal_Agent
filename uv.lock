@@ -966,7 +966,7 @@ wheels = [
 
 [[package]]
 name = "spa-core"
-version = "0.4.2"
+version = "0.4.3"
 source = { editable = "packages/spa-core" }
 dependencies = [
     { name = "httpx2" },

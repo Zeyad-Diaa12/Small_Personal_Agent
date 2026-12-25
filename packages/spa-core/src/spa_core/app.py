@@ -43,11 +43,12 @@ from spa_core.integrations.cua.own_browser import OwnBrowser
 from spa_core.integrations.mcp import McpManager
 from spa_core.integrations.win32_system import power_status
 from spa_core.runtime.cloud import CloudModels
-from spa_core.runtime.downloads import Downloads
+from spa_core.runtime.downloads import Downloads, remove_interrupted
 from spa_core.runtime.lifecycle import LeasedBackend, ModelLifecycle
 from spa_core.runtime.llama import LlamaServer
 from spa_core.runtime.profiles import effort_of
 from spa_core.runtime.resources import resource_snapshot
+from spa_core.runtime.setup import bundled_copy, remove_replaced
 from spa_core.services import (
     BrowserService,
     InferenceSetupService,
@@ -87,6 +88,7 @@ class Application:
         self._closing = threading.Event()
         self.settings = load_settings()
         name_known_model(self.settings)
+        self._use_bundled_runtime()
 
         self.audit = AuditLog(folder / "audit.jsonl")
         self.memory = Memory(folder / "memory.db")
@@ -96,6 +98,7 @@ class Application:
         self.audit.mask = self.secrets.mask
         self.web_profile = open_web_profile(folder)
 
+        remove_interrupted(folder)
         self.downloads = Downloads()
         self.cloud = CloudModels(self.secrets, self.audit)
         self.model = LlamaServer(folder, lambda status: self.models.on_llama_status(status))
@@ -581,6 +584,9 @@ class Application:
     def start_inference_setup(self, key: str, context: int | None = None) -> dict[str, Any]:
         return self.setup.start_setup(key, context)
 
+    def delete_model(self, alias: str) -> dict[str, Any]:
+        return self.setup.delete_model(alias)
+
     def performance(self) -> dict[str, Any]:
         return self.setup.performance()
 
@@ -1013,6 +1019,7 @@ class Application:
         parts = (
             ("log", self._clean_old_log),
             ("chats", lambda: self.chat_store.clean(self._closing)),
+            ("runtime", lambda: remove_replaced(self.folder, self.settings.model.llama_server)),
         )
         for part, clean in parts:
             try:
@@ -1020,6 +1027,20 @@ class Application:
                     self.audit.write("cleanup_failed", part=part)
             except Exception as exc:  # SPA works meanwhile
                 self.audit.write("cleanup_failed", part=part, error=type(exc).__name__)
+
+    def _use_bundled_runtime(self) -> None:
+        """The installer brings the llama.cpp builds older versions downloaded: the settings name
+        its copy first, so the old one can go (ADR-0074)."""
+        model = self.settings.model
+        before, model.llama_server = (
+            model.llama_server,
+            bundled_copy(model.llama_server, self.folder),
+        )
+        if model.llama_server != before:
+            try:
+                save_settings(self.settings)
+            except OSError:
+                model.llama_server = before  # nothing is removed; tried again at the next start
 
     def _clean_old_log(self) -> bool:
         if self.chat_store.log_cleaned():

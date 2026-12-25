@@ -218,7 +218,7 @@ Potential long-term deliverables:
 - User-facing applications and customization capabilities.
 
 ## 8. Current stage
-*(Updated 2026-12-25.)* SPA runs as a Windows developer preview (version 0.4.2). The agent core,
+*(Updated 2026-12-25.)* SPA runs as a Windows developer preview (version 0.4.3). The agent core,
 the companion, local inference, files, web research, app windows, the browser, MCP servers,
 skills, memory, approvals, the audit log and optional cloud models are built. Since 0.2.0 the
 harness checks each step and classifies failures (ADR-0046), learns from finished tasks behind a

@@ -17,11 +17,13 @@
     path: string; on_disk: boolean; current: boolean; runs: Runs; gpu_layers: number;
     layers_total: number; context: number; memory_gb: number; vision: boolean; recommended: boolean;
     better: "" | "gpu" | "partial"; // the model in use runs on the CPU, but the GPU could take it
+    own_bytes: number; // what SPA downloaded for a model not in use: deleting it frees this
   };
   type Setup = { state: string; alias?: string; file?: string; done?: number; total?: number; detail?: string };
   type Catalog = {
     models: Row[]; contexts: number[]; hardware: any; gpu_runtime: boolean; gpu_runtime_bytes: number;
     extra_bytes: number; runtime_missing: boolean; setup: Setup;
+    step_up: string | null; // the model SPA loads when a step is too hard for the one in use
   };
   type VisionRow = {
     alias: string; current: boolean; on: boolean; file: string; size: number; extra_gb: number;
@@ -39,6 +41,9 @@
   let gpuFetch = $state<Transfer | null>(null);
   let switching = $state("");
   let error = $state("");
+  let asking = $state(""); // the model whose delete question is open
+  let deleting = $state(false);
+  let deleteError = $state("");
   let advanced = $state<HTMLDetailsElement>();
   let turnOnAfter = false;
 
@@ -104,6 +109,25 @@
       error = (e as Error).message;
     } finally {
       switching = "";
+      await load();
+    }
+  }
+
+  function askDelete(alias: string): void {
+    asking = alias;
+    deleteError = "";
+  }
+
+  async function deleteModel(m: Row): Promise<void> {
+    deleting = true;
+    deleteError = "";
+    try {
+      await core.request("model.delete", { model: m.alias });
+      asking = "";
+    } catch (e) {
+      deleteError = (e as Error).message;
+    } finally {
+      deleting = false;
       await load();
     }
   }
@@ -313,8 +337,22 @@
                 {switching === m.alias ? "Switching…" : m.on_disk ? "Use" : mine && setupState.state === "paused" ? "Resume download"
                   : `Download · ${size(m.bytes)}`}
               </button>
+              {#if !guided && m.own_bytes > 0 && asking !== m.alias}
+                <button class="ghost" aria-label={`Delete the files of ${m.label}`} disabled={blocked || downloading || deleting}
+                  onclick={() => askDelete(m.alias)}><Icon name="trash" size={12} /> Delete</button>
+              {/if}
             {/if}
           </div>
+          {#if asking === m.alias && m.own_bytes > 0}
+            <div class="confirm-rm" role="alert">
+              <span><b>Delete the files SPA downloaded for {m.label}?</b> This frees {size(m.own_bytes)}. You can download them again later.{cat.step_up === m.alias ? " SPA loads this model when a step is too hard for the one in use." : ""}</span>
+              <div class="rm-actions">
+                <button class="ghost" disabled={deleting} onclick={() => askDelete("")}>Cancel</button>
+                <button class="danger" aria-label={`Confirm deleting the files of ${m.label}`} disabled={blocked || downloading || deleting} onclick={() => deleteModel(m)}>{deleting ? "Deleting…" : "Delete"}</button>
+              </div>
+              {#if deleteError}<small class="err">{deleteError}</small>{/if}
+            </div>
+          {/if}
           {#if mine && setupState.state === "paused"}<small class="sub">Download paused. Your progress is saved.</small>{/if}
           {#if mine && setupState.state === "error"}<small class="sub err">{setupState.detail}</small>{/if}
         </li>
@@ -399,6 +437,10 @@
   .act { grid-area: act; display: flex; align-items: center; gap: 8px; justify-self: end; }
   .sub { grid-area: sub; color: var(--muted); font-size: 12px; }
   .sub.err { color: var(--dest); }
+  .confirm-rm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 6px; padding: 8px 10px; border: 2px solid var(--dest); background: var(--dest-soft); font-size: 12.5px; line-height: 1.45; color: var(--dest-ink); }
+  .confirm-rm span { flex: 1 1 260px; }
+  .confirm-rm .err { flex-basis: 100%; font-weight: 600; }
+  .rm-actions { display: flex; gap: 8px; }
   .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 5px; background: var(--navy); color: var(--cream); }
   .tag.gold { background: var(--gold); color: var(--navy); }
   .bar { position: relative; width: 150px; height: 20px; background: var(--surface-raised); border: 2px solid var(--navy); }

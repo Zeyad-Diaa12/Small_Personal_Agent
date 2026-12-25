@@ -16,9 +16,18 @@ from spa_core.runtime import benchmark, setup
 from spa_core.runtime.downloads import PAUSED, Downloads, FileSpec, saved_download
 from spa_core.runtime.hardware import Hardware, detect
 from spa_core.runtime.llama import LlamaServer
-from spa_core.runtime.profiles import CATALOG, CONTEXTS, Model, find_file, model_folders
+from spa_core.runtime.profiles import (
+    CATALOG,
+    CONTEXTS,
+    Model,
+    find_file,
+    model_folders,
+    own_files,
+)
 from spa_core.services.model_service import runtimes_to_fetch
 from spa_core.storage.audit import AuditLog
+
+SETTING_UP = frozenset({"downloading", "verifying", "configuring"})
 
 
 class InferenceSetupService:
@@ -106,7 +115,7 @@ class InferenceSetupService:
         if not planned["supported"]:
             raise ValueError("Use an existing llama-server for this platform.")
         with self._setup_lock:
-            if self.setup_status["state"] in {"downloading", "verifying", "configuring"}:
+            if self.setup_status["state"] in SETTING_UP:
                 return {"started": False}
             model = self._get_settings().model
             baseline = model.server_config()
@@ -183,6 +192,56 @@ class InferenceSetupService:
                 "inference_setup_started", sources=[s.url for s, _ in files], by="user"
             )
             return {"started": True}
+
+    def delete_model(self, alias: str) -> dict[str, Any]:
+        """Delete what SPA downloaded for a model that is not in use, once the user confirmed
+        it (ADR-0074). Files in the user's own folders stay."""
+        entry = next((m for m in CATALOG if m.alias == alias), None)
+        if entry is None:
+            raise ValueError("SPA does not know this model.")
+        with self._setup_lock, self._settings_lock:
+            settings = self._get_settings()
+            status = self._model.status
+            loaded = status["alias"] if status["state"] in ("starting", "ready") else None
+            if alias == loaded or Path(settings.model.gguf_path).name.lower() == entry.file.lower():
+                raise ValueError("SPA uses this model. Choose another one first.")
+            if self._agent_busy():
+                raise ValueError("Wait until the current task has finished.")
+            if self.measure_status["state"] == "measuring":
+                raise ValueError("Wait until the speed test has finished, or skip it.")
+            if self._downloads.current() is not None or self.setup_status["state"] in SETTING_UP:
+                raise ValueError("Wait until the download has finished, or pause it.")
+            files = own_files(alias, self._folder)
+            if not files:
+                raise ValueError("SPA downloaded nothing for this model, so nothing to delete.")
+            gone: list[str] = []
+            freed, refused = 0, ""
+            for file in files:
+                try:
+                    size = file.stat().st_size
+                    file.unlink()
+                except OSError:
+                    refused = file.name
+                    break
+                gone.append(file.name)
+                freed += size
+            if gone:
+                self._audit.write("model_deleted", model=alias, files=gone, bytes=freed, by="user")
+            if refused:
+                raise ValueError(
+                    f"{refused} could not be deleted. If another program uses it, close that "
+                    "program and try again."
+                )
+            data = settings.to_dict()
+            model = data["model"]
+            if Path(model["projectors"].get(alias, "")) in files:
+                model["projectors"] = {k: v for k, v in model["projectors"].items() if k != alias}
+                model["vision"] = {k: v for k, v in model["vision"].items() if k != alias}
+                self._apply_settings(Settings.from_dict(data))
+            if self.setup_status.get("alias") == alias:
+                self.setup_status = {"state": "idle"}  # a paused download has nothing to resume
+        self._emit("model.setup_changed", self.setup_status)
+        return {"freed": freed}
 
     def performance(self) -> dict[str, Any]:
         m = self._get_settings().model

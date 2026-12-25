@@ -161,9 +161,13 @@ unencrypted, on this computer. **Clear browser data** removes that too.
 
 ## 7. Update SPA
 
-From version 0.3.0, SPA checks once a day whether a newer version is out and says so in the chat. Open **Settings → About** to read what it brings and select **Install and restart**. SPA downloads the new installer, checks its signature, closes, installs it and opens again. Your settings, chats and models stay. Nothing installs until you choose it. To stop the daily check, turn off **Check for new versions** on the same page; **Check now** still works.
+From version 0.3.0, SPA checks once a day whether a newer version is out and says so in the chat. Open **Settings → About** to read what it brings and select **Install and restart**. SPA downloads the new installer, checks its signature, closes, installs it and opens again. Then it deletes the installer and program files the new version replaced. Your settings, chats and models stay. Nothing installs until you choose it. To stop the daily check, turn off **Check for new versions** on the same page; **Check now** still works.
 
 On 0.2.1 or older, install 0.3.0 by hand once: download the newest **SPA Preview** from the Releases page and run it over your copy (section 2). It keeps your data.
+
+### Free disk space
+
+Each model takes 1.3 to 5.7 GB. To remove one you no longer use, open **Settings → Model** and select **Delete** next to it. SPA shows how much space this frees and asks first. It deletes only what it downloaded itself: the model, its vision file and unfinished downloads. The model in use and files in your own folders stay, and you can download a deleted model again.
 
 ## 8. Uninstall or keep data for later
 
@@ -173,8 +177,8 @@ On 0.2.1 or older, install 0.3.0 by hand once: download the newest **SPA Preview
    | Choice | What it removes |
    | --- | --- |
    | Downloaded AI models and runtime | SPA-managed weights, downloaded vision files, partial downloads, runtime files and speed test results in SPA app data. |
-   | Chats, saved notes and activity log | Local chat history, saved memory, audit events and inference logs. |
-   | Settings, connection keys, skills and website sign-ins | Preferences, stored integration credentials, local skills, the dedicated SPA WebView profile, and SPA's own browser profile with the sign-ins and cookies of the websites you used in it. |
+   | Chats, saved notes, automations and activity log | Local chat history, saved memory, automations with their reminders and Inbox, the steps SPA learned from your tasks, audit events and inference logs. |
+   | Settings, connection keys, skills and website sign-ins | Preferences, keyboard shortcuts, stored integration credentials, local skills, the dedicated SPA WebView profile, and SPA's own browser profile with the sign-ins and cookies of the websites you used in it. |
 
 3. To remove all managed SPA data, choose **Select all**, then **Uninstall**. The app and its shortcuts are always removed. Model files you selected from elsewhere, Windows shared components and cua-driver's own small settings file in your user profile (where SPA keeps its telemetry turned off) stay in place. If SPA is still running, the uninstaller asks you to quit it from its tray icon first.
 4. If you keep models for a future reinstall, select **Use saved model** in Getting started. SPA checks the files before loading them.

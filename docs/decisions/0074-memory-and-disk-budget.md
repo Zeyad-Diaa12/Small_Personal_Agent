@@ -1,6 +1,6 @@
 # ADR-0074: A budget for the memory and disk SPA takes
 
-- **Status:** Accepted
+- **Status:** Accepted; amended on 2026-12-25 (what still stayed on the disk, see the end)
 - **Date:** 2026-12-22
 - **Deciders:** project owner
 - **Related:** extends [ADR-0033](0033-hardware-aware-performance.md) (model sizing) and
@@ -120,3 +120,37 @@ In real use on the 32 GB computer, 33 minutes of the browser and episode suites 
   `LLAMA_ARG_CACHE_RAM` for the computer.
 - **Revisit triggers:** a new llama.cpp version (measure both numbers again), more than one slot, a
   model family whose state works differently, or a context above 32k by default.
+
+## Amendment, 2026-12-25: nothing stays that nobody needs
+
+A check of what SPA leaves on a computer found five gaps. An uninstall with everything ticked kept
+the automations with their reminders and Inbox (`watches.db`), the learned steps (`reflexes.json`) and
+the keyboard shortcuts (`shortcuts.json`). Every update from inside SPA left its installer, about
+80 MB, in the temporary folder. The llama.cpp builds that versions before 0.3.1 downloaded, about 150 MB,
+stayed next to the ones the installer brings since. A download that ended with SPA itself left up
+to 1 GB. And a model the user no longer wanted could not be removed in SPA.
+
+7. **An uninstall removes every file SPA writes.** Each file belongs to one of the three choices:
+   automations and learned steps go with the chats, shortcuts with the settings. The list stays
+   explicit, because the folder may hold a file of the user's. Tests start a real core, and read the
+   file names in the code, and fail when a file belongs to no choice.
+8. **SPA deletes the installer of an update at its next start.** The updater plugin saves it in
+   `<app>-<version>-updater-<random>` and ends SPA at once, so it cannot do this itself. SPA
+   deletes only the installer the plugin names there, and the folder when it is empty then. The
+   installer may still be running, so SPA tries for a few minutes and again at the next start.
+9. **A llama.cpp build the installer brings replaces the downloaded one.** This changes point 6. If
+   the settings name the downloaded build, they are moved to the installer's copy and saved first; only
+   then does the old one go. A build that still runs, and any other build the user put there, stays.
+   Where the app brings no copy, as in development, nothing is removed.
+10. **Half a file goes at the next start.** A paused download is not half a file: it keeps its
+   progress.
+11. **The user can delete a model that is not in use** on the Model page, after a question that
+   says how much space it frees. SPA deletes only what it downloaded itself: the model, its vision
+   file and paused downloads, never a file in a folder the user chose. It refuses while a task, a
+   speed test or a download runs. The files do not go to the Recycle Bin, because that would free
+   nothing, and they can be downloaded again. The agent has no tool for it. A larger model may look
+   unused and still help with harder steps (ADR-0072), so the question says so.
+
+**Consequence.** Someone who runs SPA from its source and also has it installed shares one data folder.
+The installed SPA removes the downloaded llama.cpp builds there, and the one from source downloads them
+again when asked.

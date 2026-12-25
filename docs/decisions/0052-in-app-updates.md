@@ -88,3 +88,8 @@ job that installs packages and builds the app never sees the updater key. The si
 the GitHub environment `release-signing`. The maintainer creates that environment, limits it to tags
 matching `v*`, moves both secrets there and deletes the repository copies. Until then the workflow
 still finds the repository secrets, so releases keep working.
+
+## Note, 2026-12-25: the installer of an update is deleted
+
+The updater plugin leaves the installer it ran in the temporary folder. SPA deletes it at its next
+start ([ADR-0074](0074-memory-and-disk-budget.md), point 8).
